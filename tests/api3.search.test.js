@@ -3,6 +3,7 @@
 'use strict';
 
 require('should');
+const shapes = require('./lib/regex-shapes');
 
 
 /**
@@ -82,6 +83,22 @@ describe('API3 SEARCH INPUT', function() {
     }, {});
 
     filter.should.eql([]);
+  });
+
+  it('rejects unsafe regular expression filters', function() {
+    const response = {
+      status: function (status) {
+        this.statusCode = status;
+        return this;
+      },
+      json: function () {}
+    };
+    const filter = input.parseFilter({
+      query: { 'notes$re': shapes.repeatedGroup('a') }
+    }, response);
+
+    should.equal(filter, null);
+    response.statusCode.should.equal(400);
   });
 });
 

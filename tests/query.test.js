@@ -6,6 +6,8 @@ var moment = require('moment');
 
 describe('query', function ( ) {
   var query = require('../lib/server/query');
+  var safeRegex = require('../lib/server/safe-regex');
+  var shapes = require('./lib/regex-shapes');
 
   it('should provide default options', function ( ) {
     var opts = query();
@@ -360,4 +362,38 @@ describe('query', function ( ) {
       });
     });
   });
-});
+
+  it('rejects the patterns the backtracking check refuses before they reach MongoDB', function () {
+    (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedGroup('a') } }))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedChoice('a', 'aa') } }))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
+  it('keeps ordinary regular expression filters working', function () {
+    safeRegex.validateQuery({ notes: { $regex: '^Correction' } });
+    query.parseRegEx('/^Correction/i').should.eql(/^Correction/i);
+  });
+
+  it('rejects oversized regular expressions', function () {
+    (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
+  it('applies the shared MongoDB query timeout to cursors', function () {
+    var cursor = {
+      maxTimeMS: function (value) {
+        this.timeout = value;
+        return this;
+      }
+    };
+
+    query.withMaxTimeMS(cursor).should.equal(cursor);
+    cursor.timeout.should.equal(query.MAX_USER_REGEX_TIME_MS);
+  });
+
+  it('does not time-limit queries without regular expressions', function () {
+    var cursor = { maxTimeMS: function () { throw new Error('unexpected timeout'); } };
+    query.withRegexTimeout(cursor, { date: { $gte: 1 } }, true).should.equal(cursor);
+  });
+}); 
