@@ -375,6 +375,22 @@ describe('query', function ( ) {
     query.parseRegEx('/^Correction/i').should.eql(/^Correction/i);
   });
 
+  // A group that repeats a repeated term (tests/lib/regex-shapes.js).
+  function nestedQuantifier (term) {
+    return shapes.repeatedGroup(term);
+  }
+
+  it('checks a compiled RegExp under $regex by its source', function () {
+    // /api/v1/times and /slice build this shape: a RegExp for the prefix and
+    // an $in list of RegExp, not strings.
+    var built = { dateString: { $in: [new RegExp('^2014-07.*T09')], $regex: new RegExp('^2014-07') } };
+    safeRegex.validateQuery(built).should.equal(built);
+    query({ find: built }, { useEpoch: true }).dateString.$regex.should.be.instanceof(RegExp);
+
+    (() => safeRegex.validateQuery({ dateString: { $regex: new RegExp(nestedQuantifier('x')) } }))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
   it('rejects oversized regular expressions', function () {
     (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
       .should.throw({ code: 'UNSAFE_REGEX' });
@@ -409,4 +425,4 @@ describe('query', function ( ) {
     query.hasRegex({ notes: pattern }).should.equal(true);
     query.hasRegex({ nested: [{ notes: pattern }] }).should.equal(true);
   });
-}); 
+});
