@@ -391,6 +391,53 @@ describe('query', function ( ) {
       .should.throw({ code: 'UNSAFE_REGEX' });
   });
 
+  it('reads the caller time limit from the environment when the query is built', function () {
+    var cursor = { maxTimeMS: function (value) { this.timeout = value; return this; } };
+    process.env.MONGO_USER_REGEX_MAX_TIME_MS = '7';
+    try {
+      query.withRegexTimeout(cursor, { notes: { $regex: '^a' } }, true);
+    } finally {
+      delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+    }
+    cursor.timeout.should.equal(7);
+  });
+
+  describe('API v1 answers for the regular-expression guards', function () {
+    var sendQueryValidationError = require('../lib/api/shared/query-error');
+
+    function fakeRes () {
+      return {
+        status: function (code) { this.code = code; return this; }
+        , json: function (body) { this.body = body; return this; }
+      };
+    }
+
+    it('answers a refused pattern with 400 and the guard\'s message', function () {
+      var res = fakeRes();
+      var err;
+      try { safeRegex.validate(nestedQuantifier('x')); } catch (e) { err = e; }
+      sendQueryValidationError(res, err).should.equal(true);
+      res.code.should.equal(400);
+      res.body.should.eql({ status: 400, message: 'Regular expression may cause excessive backtracking' });
+    });
+
+    it('answers a query stopped at the time limit with 503 and no driver text', function () {
+      var res = fakeRes();
+      var err = new Error('Executor error during find command :: caused by :: operation exceeded time limit');
+      err.code = 50;
+      err.codeName = 'MaxTimeMSExpired';
+      sendQueryValidationError(res, err).should.equal(true);
+      res.code.should.equal(503);
+      res.body.should.eql({ status: 503, message: 'Query took too long' });
+    });
+
+    it('leaves other errors to the caller', function () {
+      var res = fakeRes();
+      sendQueryValidationError(res, new Error('connection reset')).should.equal(false);
+      (res.code === undefined).should.equal(true);
+    });
+  });
+
   it('rejects oversized regular expressions', function () {
     (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
       .should.throw({ code: 'UNSAFE_REGEX' });
