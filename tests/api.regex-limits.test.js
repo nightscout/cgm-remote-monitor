@@ -79,6 +79,11 @@ describe('regular-expression query limits', function () {
       });
     });
 
+    it('answers 400 on API v1 count', async function () {
+      const res = await v1('/count/entries/where.json').query({ 'find[notes][$regex]': refused }).expect(400);
+      res.body.message.should.equal('Regular expression may cause excessive backtracking');
+    });
+
     it('answers 400 on API v1 /times instead of an error page', async function () {
       const res = await v1('/times/2014-07/' + encodeURIComponent(refused) + '.json').expect(400);
       res.body.message.should.equal('Regular expression may cause excessive backtracking');
@@ -101,6 +106,12 @@ describe('regular-expression query limits', function () {
 
     it('answers 503 on API v1 entries', async function () {
       const res = await v1('/entries.json').query({ 'find[notes][$regex]': allowedButSlow, count: DOCS }).expect(503);
+      res.body.should.eql({ status: 503, message: 'Query took too long' });
+      noDriverText(res.body);
+    });
+
+    it('answers 503 on API v1 count', async function () {
+      const res = await v1('/count/entries/where.json').query({ 'find[notes][$regex]': allowedButSlow }).expect(503);
       res.body.should.eql({ status: 503, message: 'Query took too long' });
       noDriverText(res.body);
     });
