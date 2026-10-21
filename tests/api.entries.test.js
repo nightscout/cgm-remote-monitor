@@ -365,6 +365,72 @@ describe('Entries REST api', function ( ) {
     });
   });
 
+  describe('brace patterns are limited to 10 levels of nesting', function ( ) {
+    function nested (depth, open, close) {
+      return open.repeat(depth) + 'a' + close.repeat(depth);
+    }
+
+    function refused (url, done) {
+      var started = Date.now();
+      request(self.app)
+        .get(url)
+        .expect(400)
+        .end(function (err, res) {
+          if (err) return done(err);
+          (Date.now() - started).should.be.below(500);
+          res.body.status.should.equal(400);
+          res.body.description.should.match(/at most 10 levels/);
+          done( );
+        });
+    }
+
+    it('/times/echo refuses a prefix nested 11 levels deep', function (done) {
+      refused('/times/echo/' + nested(11, '{', '}') + '/T.json', done);
+    });
+
+    it('/times refuses a regex nested 11 levels deep', function (done) {
+      refused('/times/2014/' + nested(11, '(', ')') + '.json', done);
+    });
+
+    it('/slice refuses a prefix nested 11 levels deep', function (done) {
+      refused('/slice/entries/dateString/sgv/' + nested(11, '{', '}') + '.json', done);
+    });
+
+    it('/times/echo counts braces and parentheses together', function (done) {
+      refused('/times/echo/2014/' + nested(6, '{(', ')}') + '.json', done);
+    });
+
+    it('/times/echo reads bracket expressions and quotes as text, as braces does', function (done) {
+      refused('/times/echo/' + nested(11, '{[}]"}"', '}') + '/T.json', done);
+    });
+
+    it('/times/echo refuses a pattern nested 2000 levels deep, and the server answers afterwards', function (done) {
+      refused('/times/echo/' + nested(2000, '{', '}') + '/T.json', function (err) {
+        if (err) return done(err);
+        request(self.app)
+          .get('/times/echo/20{14..15}/T{13..18}:{00..15}.json')
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.pattern.should.have.lengthOf(192);
+            done( );
+          });
+      });
+    });
+
+    it('/times/echo expands a pattern nested 10 levels deep as before', function (done) {
+      var prefix = nested(10, '{', ',b}');
+      request(self.app)
+        .get('/times/echo/' + prefix + '/T.json')
+        .expect(200)
+        .end(function (err, res) {
+          if (err) return done(err);
+          res.body.pattern.should.eql(require('braces').expand('^' + prefix + '.*T'));
+          done( );
+        });
+    });
+  });
+
   it('/entries/current.json', function (done) {
     request(self.app)
       .get('/entries/current.json')
