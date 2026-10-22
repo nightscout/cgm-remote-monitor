@@ -363,10 +363,37 @@ describe('query', function ( ) {
     });
   });
 
+  function withRefuseUnsafe (fn) {
+    process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'true';
+    try { return fn(); } finally { delete process.env[safeRegex.REFUSE_UNSAFE_ENV]; }
+  }
+
   it('rejects the patterns the backtracking check refuses before they reach MongoDB', function () {
-    (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedGroup('a') } }))
-      .should.throw({ code: 'UNSAFE_REGEX' });
-    (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedChoice('a', 'aa') } }))
+    withRefuseUnsafe(function () {
+      (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedGroup('a') } }))
+        .should.throw({ code: 'UNSAFE_REGEX' });
+      (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedChoice('a', 'aa') } }))
+        .should.throw({ code: 'UNSAFE_REGEX' });
+    });
+  });
+
+  it('leaves the backtracking check off unless QUERY_REGEX_REFUSE_UNSAFE=true', function () {
+    (process.env[safeRegex.REFUSE_UNSAFE_ENV] === undefined).should.equal(true);
+    var pattern = nestedQuantifier('x');
+    safeRegex.validate(pattern).should.equal(pattern);
+    process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'false';
+    try {
+      safeRegex.validate(pattern).should.equal(pattern);
+    } finally {
+      delete process.env[safeRegex.REFUSE_UNSAFE_ENV];
+    }
+  });
+
+  it('refuses a pattern over the length limit whether or not the check is on', function () {
+    var long = shapes.overLength(safeRegex.MAX_PATTERN_LENGTH);
+    (() => safeRegex.validate(long)).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validateGenerated(long)).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validateQuery({ dateString: { $regex: new RegExp(long) } }))
       .should.throw({ code: 'UNSAFE_REGEX' });
   });
 
@@ -375,7 +402,6 @@ describe('query', function ( ) {
     query.parseRegEx('/^Correction/i').should.eql(/^Correction/i);
   });
 
-  // A group that repeats a repeated term (tests/lib/regex-shapes.js).
   function nestedQuantifier (term) {
     return shapes.repeatedGroup(term);
   }
@@ -387,8 +413,12 @@ describe('query', function ( ) {
     safeRegex.validateQuery(built).should.equal(built);
     query({ find: built }, { useEpoch: true }).dateString.$regex.should.be.instanceof(RegExp);
 
-    (() => safeRegex.validateQuery({ dateString: { $regex: new RegExp(nestedQuantifier('x')) } }))
-      .should.throw({ code: 'UNSAFE_REGEX' });
+    // A RegExp the server built is held to the length limit only, with the
+    // check for caller-written patterns on or off.
+    withRefuseUnsafe(function () {
+      var generated = { dateString: { $regex: new RegExp('^2017-11.*T(20|22)*') } };
+      safeRegex.validateQuery(generated).should.equal(generated);
+    });
   });
 
   it('reads the caller time limit from the environment when the query is built', function () {
@@ -415,7 +445,9 @@ describe('query', function ( ) {
     it('answers a refused pattern with 400 and the guard\'s message', function () {
       var res = fakeRes();
       var err;
-      try { safeRegex.validate(nestedQuantifier('x')); } catch (e) { err = e; }
+      withRefuseUnsafe(function () {
+        try { safeRegex.validate(nestedQuantifier('x')); } catch (e) { err = e; }
+      });
       sendQueryValidationError(res, err).should.equal(true);
       res.code.should.equal(400);
       res.body.should.eql({ status: 400, message: 'Regular expression may cause excessive backtracking' });

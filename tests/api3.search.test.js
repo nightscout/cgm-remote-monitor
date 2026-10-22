@@ -85,7 +85,7 @@ describe('API3 SEARCH INPUT', function() {
     filter.should.eql([]);
   });
 
-  it('rejects unsafe regular expression filters', function() {
+  it('rejects unsafe regular expression filters when QUERY_REGEX_REFUSE_UNSAFE=true', function() {
     const response = {
       status: function (status) {
         this.statusCode = status;
@@ -93,9 +93,15 @@ describe('API3 SEARCH INPUT', function() {
       },
       json: function () {}
     };
-    const filter = input.parseFilter({
-      query: { 'notes$re': shapes.repeatedGroup('a') }
-    }, response);
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    let filter;
+    try {
+      filter = input.parseFilter({
+        query: { 'notes$re': shapes.repeatedGroup('a') }
+      }, response);
+    } finally {
+      delete process.env.QUERY_REGEX_REFUSE_UNSAFE;
+    }
 
     should.equal(filter, null);
     response.statusCode.should.equal(400);

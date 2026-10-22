@@ -68,10 +68,15 @@ describe('API3 mongoCollection selector helpers', function () {
     });
   });
 
-  it('rejects unsafe regular expressions', function () {
-    (() => utils.parseFilter([
-      { field: 'notes', operator: 're', value: shapes.repeatedGroup('a') }
-    ])).should.throw({ code: 'UNSAFE_REGEX' });
+  it('rejects unsafe regular expressions when QUERY_REGEX_REFUSE_UNSAFE=true', function () {
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    try {
+      (() => utils.parseFilter([
+        { field: 'notes', operator: 're', value: shapes.repeatedGroup('a') }
+      ])).should.throw({ code: 'UNSAFE_REGEX' });
+    } finally {
+      delete process.env.QUERY_REGEX_REFUSE_UNSAFE;
+    }
   });
 
   it('preserves safe regular expression filters', function () {

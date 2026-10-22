@@ -41,18 +41,20 @@ describe('Treatment API', function ( ) {
   });
 
   it('rejects unsafe regular-expression treatment filters without crashing', function (done) {
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    var finish = function (err) { delete process.env.QUERY_REGEX_REFUSE_UNSAFE; done(err); };
     request(self.app)
       .get('/api/treatments.json')
       .set('api-secret', api_secret_hash)
       .query({ 'find[notes][$regex]': shapes.repeatedGroup('a') })
       .expect(400)
       .end(function (err) {
-        if (err) return done(err);
+        if (err) return finish(err);
 
         request(self.app)
           .get('/api/status.json')
           .set('api-secret', api_secret_hash)
-          .expect(200, done);
+          .expect(200, finish);
       });
   });
 
