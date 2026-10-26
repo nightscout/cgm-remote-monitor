@@ -504,4 +504,17 @@ describe('query', function ( ) {
     query.hasRegex({ notes: pattern }).should.equal(true);
     query.hasRegex({ nested: [{ notes: pattern }] }).should.equal(true);
   });
+
+  it('walks a query with a cycle in it once, as the query leaf walker does', function () {
+    var plain = { date: { $gte: 1 } };
+    plain.self = plain;
+    query.hasRegex(plain).should.equal(false);
+    safeRegex.validateQuery(plain).should.equal(plain);
+
+    var looped = { notes: { $regex: '^Correction' } };
+    looped.notes.back = looped;
+    query.hasRegex(looped).should.equal(true);
+    looped.notes.$regex = shapes.overLength(safeRegex.MAX_PATTERN_LENGTH);
+    (() => safeRegex.validateQuery(looped)).should.throw({ code: 'UNSAFE_REGEX' });
+  });
 });
