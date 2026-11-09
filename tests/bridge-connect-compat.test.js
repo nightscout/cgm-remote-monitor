@@ -180,4 +180,111 @@ describe('bridge connect compatibility', function () {
       should.not.exist(env.extendedSettings.connect.shareServer);
     });
   });
+
+  describe('CONNECT_* jitter settings', function () {
+    var configure = require('../lib/server/env');
+    var names = ['ENABLE', 'BRIDGE_USER_NAME', 'BRIDGE_PASSWORD', 'CONNECT_SOURCE'
+      , 'CONNECT_SHARE_ACCOUNT_NAME', 'CONNECT_SHARE_PASSWORD'
+      , 'CONNECT_START_JITTER_MS', 'CONNECT_INTERVAL_JITTER_MS'
+      , 'CUSTOMCONNSTR_CONNECT_START_JITTER_MS', 'connect_interval_jitter_ms'];
+    var saved;
+    beforeEach(function () {
+      saved = {};
+      names.forEach(function (name) { saved[name] = process.env[name]; delete process.env[name]; });
+    });
+    afterEach(function () {
+      names.forEach(function (name) {
+        if (saved[name] === undefined) { delete process.env[name]; } else { process.env[name] = saved[name]; }
+      });
+    });
+
+    function bridgeSite (enable) {
+      process.env.ENABLE = enable;
+      process.env.BRIDGE_USER_NAME = 'fixture-user';
+      process.env.BRIDGE_PASSWORD = 'fixture-password';
+    }
+
+    it('applies them with ENABLE=bridge only', function () {
+      bridgeSite('bridge');
+      process.env.CONNECT_START_JITTER_MS = '30000';
+      process.env.CONNECT_INTERVAL_JITTER_MS = ' 15000 ';
+      process.env.CONNECT_SHARE_ACCOUNT_NAME = 'not-read';
+      var env = configure();
+      compat.applyBridgeToConnectCompatibility(env).migrated.should.equal(true);
+      env.extendedSettings.connect.startJitterMs.should.equal(30000);
+      env.extendedSettings.connect.intervalJitterMs.should.equal(15000);
+      // only the jitter settings are taken from CONNECT_* for a bridge site
+      env.extendedSettings.connect.shareAccountName.should.equal('fixture-user');
+    });
+
+    it('reads CUSTOMCONNSTR_ and lowercase spellings', function () {
+      bridgeSite('bridge');
+      process.env.CUSTOMCONNSTR_CONNECT_START_JITTER_MS = '20000';
+      process.env.connect_interval_jitter_ms = '0';
+      var env = configure();
+      compat.applyBridgeToConnectCompatibility(env);
+      env.extendedSettings.connect.startJitterMs.should.equal(20000);
+      env.extendedSettings.connect.intervalJitterMs.should.equal(0);
+    });
+
+    it('keeps the values read with ENABLE=connect', function () {
+      bridgeSite('bridge connect');
+      process.env.CONNECT_START_JITTER_MS = '30000';
+      process.env.CONNECT_INTERVAL_JITTER_MS = '15000';
+      var env = configure();
+      env.bridgeConnectJitter = { startJitterMs: 1, intervalJitterMs: 2 };
+      compat.applyBridgeToConnectCompatibility(env).migrated.should.equal(true);
+      env.extendedSettings.connect.startJitterMs.should.equal(30000);
+      env.extendedSettings.connect.intervalJitterMs.should.equal(15000);
+    });
+
+    it('keeps explicit connect settings, including 0', function () {
+      var env = {
+        extendedSettings: {
+          bridge: { userName: 'u', password: 'p' }
+          , connect: { startJitterMs: 0 }
+        }
+        , bridgeConnectJitter: { startJitterMs: 30000, intervalJitterMs: 15000 }
+      };
+      compat.applyBridgeToConnectCompatibility(env);
+      env.extendedSettings.connect.startJitterMs.should.equal(0);
+      env.extendedSettings.connect.intervalJitterMs.should.equal(15000);
+    });
+
+    [undefined, '', 'soon', '30s'].forEach(function (value) {
+      it('leaves them unset for ' + JSON.stringify(value), function () {
+        bridgeSite('bridge');
+        if (value !== undefined) {
+          process.env.CONNECT_START_JITTER_MS = value;
+          process.env.CONNECT_INTERVAL_JITTER_MS = value;
+        }
+        var env = configure();
+        compat.applyBridgeToConnectCompatibility(env).migrated.should.equal(true);
+        should.not.exist(env.extendedSettings.connect.startJitterMs);
+        should.not.exist(env.extendedSettings.connect.intervalJitterMs);
+      });
+    });
+
+    it('does not add them when there is nothing to migrate', function () {
+      process.env.ENABLE = 'bridge';
+      process.env.BRIDGE_USER_NAME = 'fixture-user';
+      process.env.CONNECT_START_JITTER_MS = '30000';
+      var env = configure();
+      compat.applyBridgeToConnectCompatibility(env).migrated.should.equal(false);
+      should.not.exist(env.extendedSettings.connect);
+    });
+
+    it('does not add them to another connect source', function () {
+      var env = {
+        extendedSettings: {
+          bridge: { userName: 'u', password: 'p' }
+          , connect: { source: 'glooko' }
+        }
+        , bridgeConnectJitter: { startJitterMs: 30000, intervalJitterMs: 15000 }
+      };
+      compat.applyBridgeToConnectCompatibility(env).migrated.should.equal(false);
+      should.not.exist(env.extendedSettings.connect.startJitterMs);
+      should.not.exist(env.extendedSettings.connect.intervalJitterMs);
+    });
+  });
 });
