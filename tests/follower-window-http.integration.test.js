@@ -54,8 +54,12 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     const environments = new Map(TENANTS.map(t => [t, tenantEnvironment()]));
     let mode, admin, connection, authority, mongo, app, control, reference, emptyReference, versions;
     let seen = [];
-    const now = Date.now();
+    let now;
     const iso = offset => new Date(now + offset).toISOString();
+
+    // Requests use the live clock. Other corpus suites can run for minutes
+    // between registration and execution, aging the fixture past a window edge.
+    beforeEach(() => { now = Date.now(); });
 
     function referenceApp (suffix) {
       const env = tenantEnvironment();
