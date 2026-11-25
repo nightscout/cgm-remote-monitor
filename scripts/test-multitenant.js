@@ -78,6 +78,8 @@ const INVENTORY = [
     note: 'upload target, _id and identifier lookups (v3 read/create/update/delete, v1 identifier uploads) read an index range, not the tenant history; answers equal to MongoDB for every bounded field' },
   { file: 'tests/postgres-latest-treatments.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'v1 ten-treatment page under RLS, both catalogue tie orders, off-page array refusal and indexed time reads' },
+  { file: 'tests/profile-window-bounded.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'the working-set profile read from the start-time index equals the read over every profile and examines only the winner and its ties' },
   { file: 'tests/migrations-concurrent-index.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'a single-index migration builds CONCURRENTLY on a populated table: writer insert during the build, INVALID leftover replaced, ledger row after the index is valid, own build bound' },
   { file: 'tests/devicestatus-sealing.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,

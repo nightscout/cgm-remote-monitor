@@ -110,6 +110,20 @@
         "ALTER TABLE \"nightscout_migration_namespace\".\"profile\" DROP COLUMN storage_bytes"
       ],
       "checksum": "a5d965d382b7fa5b54fff01fa353745ed7ece2279d95990346ce7d905f2ea4bb"
+    },
+    {
+      "name": "0101_profile_start_text",
+      "up": [
+        "CREATE INDEX profile_tenant_start_text ON profile (tenant_id, ((doc->>'startDate') COLLATE \"C\") DESC) WHERE jsonb_typeof(doc->'startDate') = 'string'"
+      ],
+      "checksum": "eaf4febed999cb174de0980f04cc7056de74277a7383d441106f686a6e3f34c1"
+    },
+    {
+      "name": "0102_profile_start_exception",
+      "up": [
+        "CREATE INDEX profile_tenant_start_exception ON profile (tenant_id) WHERE (CASE WHEN jsonb_typeof(doc->'startDate') = 'string' THEN false ELSE true END)"
+      ],
+      "checksum": "55b8c1c08bb012c606a6429260f5da4c04ae2412b88d033e4530830f4abe0720"
     }
   ]
 }
