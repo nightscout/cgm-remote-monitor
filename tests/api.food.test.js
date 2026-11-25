@@ -60,7 +60,7 @@ describe('Food API', function ( ) {
           const row = owned.find(row => row._id === ids[index].toHexString());
           const raw = stored.find(row => row._id.equals(ids[index]));
           const portions = index === 0 ? 2 : (cycle === 0 ? 0 : 3);
-          assert.equal(row.carbs, String(portions * 10));
+          assert.equal(row.carbs, portions * 10);
           assert.equal(raw.carbs, row.carbs);
           assert.equal(row.hidden, 'false');
           assert.equal(row.hideafteruse, 'true');

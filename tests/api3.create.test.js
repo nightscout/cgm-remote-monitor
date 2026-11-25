@@ -243,7 +243,7 @@ describe('API3 CREATE', function() {
       .expect(400);
 
     res.body.status.should.equal(400);
-    res.body.message.should.equal('Bad or missing utcOffset field');
+    res.body.message.should.equal('record: utcOffset must be a finite decimal number');
   });
 
 
@@ -269,7 +269,7 @@ describe('API3 CREATE', function() {
       .expect(400);
 
     res.body.status.should.equal(400);
-    res.body.message.should.equal('Bad or missing utcOffset field');
+    res.body.message.should.equal('record: utcOffset must be a finite decimal number');
   });
 
 

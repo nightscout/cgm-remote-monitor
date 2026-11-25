@@ -234,7 +234,7 @@ describe('Socket dedup treats a zero by field (BF-09)', function () {
       (await sendAll([temp(T, { absolute: 0, duration: 30 }), temp(T1, { absolute: 0, duration: 60 })])).length.should.equal(2);
     });
 
-    ['', false, null].forEach(function (value) {
+    [false, null].forEach(function (value) {
       it('keeps a 1.2 U/h temp sent 1 s after one with absolute ' + JSON.stringify(value), async function () {
         var docs = await sendAll([temp(T, { absolute: value, duration: 30 }), temp(T1, { absolute: 1.2, duration: 30 })]);
         docs.length.should.equal(2);

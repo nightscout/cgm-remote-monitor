@@ -1416,8 +1416,8 @@
                 "description": "The type of treatment event.\n\nNote&#58; this field is immutable by the client (it cannot be updated or patched)"
               },
               "glucose": {
-                "type": "string",
-                "description": "Current glucose."
+                "type": "number",
+                "description": "Current glucose. A plain decimal string on write is converted to a number."
               },
               "glucoseType": {
                 "type": "string",
