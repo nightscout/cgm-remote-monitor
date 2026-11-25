@@ -280,6 +280,124 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     } finally { connection.query = query; }
   });
 
+  it('search by date keeps the four-key order, ties, null order, filters and skip against MongoDB and the unbounded reader', async function () {
+    const other = lab.workers[1];
+    const storage = other.collections.get(lab.A).storage;
+    const original = storage.findMany;
+    const generic = require('../lib/storage/postgres-entries-read')({ connection: other.connection, table: lab.table });
+    const response = reply => ({ status: reply.status, body: reply.body, etag: reply.headers.etag,
+      modified: reply.headers['last-modified'], warnings: reply.headers['nightscout-data-warnings'] });
+    const hex = n => new ObjectId(String(n).padStart(24, '0')).toHexString();
+    const base = [
+      { _id: 'a', date: BASE + 5, type: 'sgv', sgv: 100 },
+      { _id: 'b', date: BASE + 4, type: 'sgv', sgv: 101, identifier: 'id-b', created_at: '2026-11-01T00:00:00.000Z' },
+      // One date, every tie-break kind: identifier text, none; created_at text, number, none; both _id kinds.
+      { _id: 'tie-1', date: BASE + 3, type: 'sgv', sgv: 102, identifier: 'id-2' },
+      { _id: 'tie-2', date: BASE + 3, type: 'sgv', sgv: 103, identifier: 'id-1' },
+      { _id: 'tie-3', date: BASE + 3, type: 'mbg', mbg: 104, created_at: '2026-11-02T00:00:00.000Z' },
+      { _id: 'tie-4', date: BASE + 3, type: 'sgv', sgv: 105, created_at: '2026-11-01T00:00:00.000Z' },
+      { _id: 'tie-5', date: BASE + 3, type: 'sgv', sgv: 106, created_at: 7 },
+      { _id: 'tie-6', date: BASE + 3, type: 'sgv', sgv: 107 },
+      { _id: new ObjectId(hex(1)), date: BASE + 3, type: 'sgv', sgv: 108 },
+      { _id: 'tie-8', date: BASE + 3, type: 'sgv', sgv: 109, identifier: null },
+      { _id: 'gone', date: BASE + 3, type: 'sgv', sgv: 110, isValid: false },
+      { _id: 'c', date: BASE + 2, type: 'sgv', sgv: 111 },
+      { _id: 'd', date: BASE + 1, type: 'mbg', mbg: 112 },
+      { _id: 'e', date: BASE - 0, type: 'sgv', sgv: 113 },
+      { _id: 'negative', date: -5, type: 'sgv', sgv: 114 }
+    ].map(doc => ({ srvCreated: BASE, srvModified: BASE, ...doc }));
+    const queries = ['', '&sgv$gte=103', '&type$eq=sgv', '&date$gt=' + (BASE + 1) + '&date$lte=' + (BASE + 4),
+      '&fields=identifier,date,sgv', '&type$eq=absent'];
+    // The page equals MongoDB's and the unbounded reader's, with every header.
+    async function compare (docs, { mongo = true, status = 200, pages = [[3, 0], [3, 2], [3, 9], [1, 5], [50, 0], [4, 14], [2, 40]] } = {}) {
+      await lab.seed(docs);
+      for (const sort of ['sort$desc=date', 'sort=date']) for (const query of queries) for (const [limit, skip] of pages) {
+        const path = '/entries?' + sort + '&limit=' + limit + '&skip=' + skip + query;
+        const expected = await lab.http('get', path, { worker: 1 }).expect(status);
+        const actual = await lab.http('get', path).expect(status);
+        assert.deepEqual(response(actual), response(expected), path);
+        if (mongo && status === 200) assert.deepEqual(actual.body.result, (await lab.reference('get', path).expect(200)).body.result, path);
+      }
+    }
+    storage.findMany = generic.findMany;
+    try {
+      await compare(base);
+      // Dates the native column cannot order send the read to the original query.
+      for (const exception of [{ _id: 'x', sgv: 120, type: 'sgv' }, { _id: 'x', date: null, sgv: 120, type: 'sgv' },
+        { _id: 'x', date: 'text', sgv: 120, type: 'sgv' }, { _id: 'x', date: true, sgv: 120, type: 'sgv' },
+        { _id: 'x', date: BASE + 3.5, sgv: 120, type: 'sgv' }, { _id: 'x', date: 1e300, sgv: 120, type: 'sgv' }]) {
+        await compare([...base, { srvCreated: BASE, srvModified: BASE, ...exception }], { pages: [[3, 0], [3, 2], [50, 0]] });
+      }
+      // The unbounded reader refuses these wherever they sort; so does the page.
+      const refused = async (doc, path) => {
+        await lab.seed([...base, doc]);
+        const expected = await lab.http('get', path, { worker: 1 }).expect(500);
+        assert.deepEqual(response(await lab.http('get', path).expect(500)), response(expected));
+      };
+      await refused({ _id: 'x', date: [-9], sgv: 120 }, '/entries?sort$desc=date&limit=1');
+      await refused({ _id: 'x', date: { at: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=1');
+      await refused({ _id: 'x', date: -9, identifier: ['i'], sgv: 120 }, '/entries?sort$desc=date&limit=1');
+      // An excluded exception is not a refusal.
+      await compare([...base, { _id: 'x', date: [-9], sgv: 120, isValid: false }], { pages: [[3, 0]] });
+      // A subdocument identifier or an array or subdocument created_at decides
+      // only a date tie. Among the rows read it is refused as before.
+      await refused({ _id: 'x', date: BASE + 3, created_at: ['2026'], sgv: 120 }, '/entries?sort$desc=date&limit=3');
+      await refused({ _id: 'x', date: BASE + 5, identifier: { a: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=1');
+      await refused({ _id: 'x', date: -9, created_at: { a: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=50');
+      // CHANGED RESPONSE: beyond the page and its ties the unbounded reader
+      // refuses, and the page now answers as MongoDB does.
+      for (const doc of [{ _id: 'x', date: -9, created_at: ['2026'], sgv: 120 }, { _id: 'x', date: -9, identifier: { a: 1 }, sgv: 120 }]) {
+        await lab.seed([...base, doc]);
+        const path = '/entries?sort$desc=date&limit=3&skip=2';
+        await lab.http('get', path, { worker: 1 }).expect(500);
+        assert.deepEqual((await lab.http('get', path).expect(200)).body.result, (await lab.reference('get', path).expect(200)).body.result);
+      }
+    } finally { storage.findMany = original; }
+  });
+
+  it('bounds the actual search-by-date page and its exception probes as retained history grows', async function () {
+    const { withTenant } = require('./fixtures/tenant-insertion-grants');
+    const connection = lab.workers[0].connection;
+    const query = connection.query;
+    const reads = [];
+    await lab.seed([]);
+    try {
+      connection.query = (input, values) => {
+        const sql = typeof input === 'string' ? input : input.text;
+        if (sql.includes('"' + lab.name + '"."entries"')) reads.push({ sql, values: values || input.values });
+        return query(input, values);
+      };
+      for (const [first, last] of [[1, 597], [-1151, 0]]) {
+        for (const tenant of [lab.A, lab.B]) {
+          await withTenant(lab.admin, tenant, () => lab.admin.query(`INSERT INTO ${lab.table} (tenant_id, id_kind, doc)
+            SELECT $1, 'string', jsonb_build_object('_id', 'page-' || i, 'date', $2::bigint+i, 'type', 'sgv',
+              'sgv', $3::int) FROM generate_series($4::int, $5::int) i`,
+          [tenant, BASE, tenant === lab.A ? 111 : 222, first, last]));
+        }
+        await lab.admin.query('ANALYZE ' + lab.table);
+        for (const [path, expected, budget] of [
+          ['/entries?sort$desc=date&limit=10&fields=identifier,sgv', i => 597 - i, 10],
+          ['/entries?sort$desc=date&limit=10&skip=20&fields=identifier,sgv', i => 577 - i, 30],
+          ['/entries?sort$desc=date&limit=10&date$lte=' + (BASE + 500) + '&fields=identifier,sgv', i => 500 - i, 10],
+          ['/entries?sort=date&limit=10&date$gte=' + (BASE + 100) + '&fields=identifier,sgv', i => 100 + i, 10]]) {
+          reads.length = 0;
+          const reply = await lab.http('get', path).expect(200);
+          assert.deepEqual(reply.body.result, Array.from({ length: 10 }, (_, i) => ({ identifier: 'page-' + expected(i), sgv: 111 })));
+          assert.equal(reads.length, 1);
+          const plan = await connection.withTenant(lab.A, async () =>
+            (await query('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' + reads[0].sql, reads[0].values)).rows[0]['QUERY PLAN'][0].Plan);
+          const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
+          const scans = walk(plan).filter(node => node['Relation Name'] === 'entries');
+          assert(scans.length > 0);
+          const examined = scans.reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] +
+            (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0);
+          // The page, its skipped rows, and the one row past them that ends the tie.
+          assert(examined <= budget + 1, path + ' examined ' + examined + ' clinical rows');
+        }
+      }
+    } finally { connection.query = query; }
+  });
+
   it('refuses cross-tenant credentials, revoked current grants and anonymous mutations on both workers', async function () {
     const before = await lab.rows();
     const foreign = await lab.rows(lab.B);
