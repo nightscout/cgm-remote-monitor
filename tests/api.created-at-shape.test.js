@@ -92,15 +92,15 @@ describe('clinical field write contract', function ( ) {
   }
 
   it('checks v3 POST, PUT and PATCH before parsing or resolving the record', async function () {
-    for (const [method, path, body] of [
-      ['post', 'treatments', { date: T0, created_at: '2026-02-30T00:00:00Z' }],
-      ['put', 'treatments/synthetic', { date: [T0] }],
-      ['patch', 'treatments/synthetic', { identifier: ['synthetic'] }]
+    for (const [method, path, body, message] of [
+      ['post', 'treatments', { date: T0, created_at: '2026-02-30T00:00:00Z' }, 'record: created_at must be an ISO 8601 date string'],
+      ['put', 'treatments/synthetic', { date: [T0] }, 'Bad or missing date field'],
+      ['patch', 'treatments/synthetic', { identifier: ['synthetic'] }, 'Bad or missing identifier field']
     ]) {
       const res = await self.instance[method]('/api/v3/' + path)
         .set('Authorization', 'Bearer ' + self.jwt.all).send(body);
       assert.equal(res.status, 400);
-      assert.match(res.body.message, /^record: /);
+      assert.equal(res.body.message, message);
     }
   });
 
@@ -151,6 +151,49 @@ describe('clinical field write contract', function ( ) {
     assert.equal(added.carbs, 12.5);
     await emit('dbUpdate', { collection: 'food', _id: String(added._id), data: { carbs: '13.75' } });
     assert.equal((await stored('food', socketDoc.wc))[0].carbs, 13.75);
+  });
+
+  it('normalizes v3 POST and PUT wire dates and keeps date and offset immutable', async function () {
+    const date = Date.UTC(2026, 1, 28, 9, 48, 27);
+    const offsetDate = '2026-02-28T15:18:27+05:30';
+    const auth = 'Bearer ' + self.jwt.all;
+    for (const [wireDate, offset] of [[date, 0], [date / 1000, 0], [offsetDate, 330]]) {
+      const doc = record('entries', { date: wireDate, app: 'cashape', identifier: TAG + '-date-' + n,
+        ...(typeof wireDate === 'number' ? { utcOffset: 0 } : {}) });
+      const create = await self.instance.post('/api/v3/entries').set('Authorization', auth).send(doc);
+      assert.equal(create.status, 201, JSON.stringify(create.body));
+      const route = '/api/v3/entries/' + create.body.identifier;
+      const created = (await stored('entries', doc.wc))[0];
+      assert.deepEqual([created.date, created.utcOffset], [date, offset]);
+
+      const put = await self.instance.put(route).set('Authorization', auth).send({ ...doc, sgv: 125 });
+      assert.equal(put.status, 200, JSON.stringify(put.body));
+      const replaced = (await stored('entries', doc.wc))[0];
+      assert.deepEqual([replaced.date, replaced.utcOffset, replaced.sgv], [date, offset, 125]);
+
+      const changed = await self.instance.put(route).set('Authorization', auth).send({
+        ...doc, date: date + 1000, utcOffset: offset
+      });
+      assert.equal(changed.status, 400);
+      assert.match(changed.body.message, /Field date cannot be modified/);
+      const changedOffset = await self.instance.patch(route).set('Authorization', auth).send({ utcOffset: offset + 1 });
+      assert.equal(changedOffset.status, 400);
+      assert.match(changedOffset.body.message, /Field utcOffset cannot be modified/);
+
+      for (const invalid of [[date], { date }, 'unparseable', '2026-02-30T15:18:27+05:30']) {
+        const refused = await self.instance.put(route).set('Authorization', auth).send({ ...doc, date: invalid });
+        assert.equal(refused.status, 400);
+        assert.equal(refused.body.message, 'Bad or missing date field');
+      }
+      assert.deepEqual((await stored('entries', doc.wc))[0], replaced);
+
+      for (const invalid of [[date], { date }, 'unparseable']) {
+        const refused = await self.instance.post('/api/v3/entries').set('Authorization', auth)
+          .send({ ...doc, date: invalid });
+        assert.equal(refused.status, 400);
+        assert.equal(refused.body.message, 'Bad or missing date field');
+      }
+    }
   });
 
   describe('reject', function ( ) {

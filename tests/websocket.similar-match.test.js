@@ -206,7 +206,7 @@ describe('Socket similar match keeps client identity (BF-209)', function () {
       ]));
     });
 
-    ['', false, null].forEach(function (value) {
+    [false, null].forEach(function (value) {
       it('absorbs a Correction Bolus with insulin ' + JSON.stringify(value) + ' sent 1 s after a 1 U bolus, as before', async function () {
         merged(await sendAll([
           treatment(T, { eventType: 'Correction Bolus', insulin: 1 })
@@ -227,6 +227,15 @@ describe('Socket similar match keeps client identity (BF-209)', function () {
           , treatment(T1, { eventType: 'Correction Bolus', insulin: value })
         ]));
       });
+    });
+
+    it('refuses an empty numeric string and leaves the original treatment unchanged', async function () {
+      await dbAdd(treatment(T, { eventType: 'Correction Bolus', insulin: 1 }));
+      const before = await stored();
+      const reply = await dbAdd(treatment(T1, { eventType: 'Correction Bolus', insulin: '' }));
+      reply[0].refused.status.should.equal(400);
+      reply[0].refused.message.should.match(/insulin must be a finite decimal number/);
+      (await stored()).should.eql(before);
     });
 
     describe('controls', function () {
