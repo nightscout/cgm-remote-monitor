@@ -34,7 +34,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', f
     admin=new Client({connectionString:uri}); await admin.connect();
     operator=new Client({connectionString:uri}); await operator.connect();
     // Upgrade a populated prior catalogue in place.
-    await run('up',{namespace:ns,direct:true,connectionString:uri,catalogue:{...catalogue,migrations:catalogue.migrations.slice(0,-1)}});
+    await run('up',{namespace:ns,direct:true,connectionString:uri,catalogue:{...catalogue,migrations:catalogue.migrations.slice(0,catalogue.migrations.findIndex(m=>m.operation?.kind==='devicestatus-sealed-days-v1'))}});
     await withTenant(admin,A,()=>admin.query('INSERT INTO '+table+'(tenant_id,id_kind,doc) VALUES($1,\'string\',$2)',[A,eligible]));
     await run('up',{namespace:ns,direct:true,connectionString:uri,catalogue});
     const upgraded=await admin.query('SELECT doc,received_ms FROM '+table);

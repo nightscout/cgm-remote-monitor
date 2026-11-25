@@ -158,6 +158,13 @@
         "REVOKE ALL ON FUNCTION \"nightscout_migration_namespace\".devicestatus_seal_day() FROM PUBLIC"
       ],
       "checksum": "4b2c2c1263396c407c032657089c9189e455eb9b607ed50b415285dba12adb50"
+    },
+    {
+      "name": "0104_devicestatus_clinical_instant_parallel",
+      "up": [
+        "ALTER FUNCTION clinical_instant_ms(jsonb) PARALLEL UNSAFE"
+      ],
+      "checksum": "0c1440fd3085c3bd9ebe0d14d9a74f811815edcc6878b4fd6205cdce4f85814f"
     }
   ]
 }

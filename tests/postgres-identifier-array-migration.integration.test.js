@@ -62,7 +62,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI (disposable PostgreSQL)')('identif
       // 0098 installs an index on the heap. Exercise the predecessor layout
       // here; the later rename to the sealing view has its own upgrade test.
       const source = load(file);
-      const catalogue = {...source, migrations: source.migrations.filter(m => m.operation?.kind !== 'devicestatus-sealed-days-v1')};
+      const sealed = source.migrations.findIndex(m => m.operation?.kind === 'devicestatus-sealed-days-v1');
+      // The sealing conversion and its successors are left out together.
+      const catalogue = {...source, migrations: sealed < 0 ? source.migrations : source.migrations.slice(0, sealed)};
       const previous = without0098(catalogue, domain);
       assert.equal(catalogue.migrations.length - previous.migrations.length, 1, 'ONE_NEW_MIGRATION');
       assert.deepEqual(catalogue.migrations.find(m => m.name === index.NAME(domain)).operation, { kind: 'identifier-array-index-v1', domain });

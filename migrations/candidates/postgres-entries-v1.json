@@ -172,6 +172,13 @@
         "CREATE INDEX entries_tenant_history_page ON entries (tenant_id, history_ms) WHERE jsonb_typeof(doc->'srvModified') IN ('number', 'array')"
       ],
       "checksum": "bff9943c2f704198db42879f5a416d344c24bf795e1d9aa5bbfb9f19081716bb"
+    },
+    {
+      "name": "0107_entries_clinical_instant_parallel",
+      "up": [
+        "ALTER FUNCTION clinical_instant_ms(jsonb) PARALLEL UNSAFE"
+      ],
+      "checksum": "0c1440fd3085c3bd9ebe0d14d9a74f811815edcc6878b4fd6205cdce4f85814f"
     }
   ]
 }

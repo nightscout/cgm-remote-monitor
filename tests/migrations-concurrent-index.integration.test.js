@@ -101,3 +101,39 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('index migrations on a populated
     await assert.rejects(run('up', options({ indexBuildTimeoutMs: 0 })), { code: 'MIG_OPTIONS' });
   });
 });
+
+// clinical_instant_ms has an EXCEPTION block, which starts a subtransaction.
+// PostgreSQL refuses one in any process of a parallel operation, so the
+// function was wrongly declared PARALLEL SAFE (0104) and is now UNSAFE.
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('clinical_instant_ms in a parallel index build', function () {
+  this.timeout(120000);
+  const entries = require('../migrations/candidates/postgres-entries-v1.json');
+  const FIX = '0107_entries_clinical_instant_parallel';
+  const build = async (admin, namespace) => {
+    await admin.query('SET max_parallel_maintenance_workers = 2; SET min_parallel_table_scan_size = 0; SET maintenance_work_mem = \'256MB\'');
+    await admin.query(`ALTER TABLE "${namespace}".entries SET (parallel_workers = 2)`);
+    await admin.query(`CREATE INDEX parallel_probe ON "${namespace}".entries (tenant_id, ("${namespace}".clinical_instant_ms(doc->'dateString')))`);
+  };
+  for (const fixed of [false, true]) {
+    it(fixed ? 'builds once the successor migration has marked the function PARALLEL UNSAFE' : 'control: with the 0104 marking the same build is refused', async function () {
+      const namespace = 'parallel_' + randomBytes(6).toString('hex'), admin = new Client({ connectionString: uri });
+      await admin.connect();
+      try {
+        const cut = entries.migrations.findIndex(m => m.name === FIX);
+        assert(cut > 0);
+        await run('up', { direct: true, connectionString: uri, namespace, catalogue: { ...entries, migrations: fixed ? entries.migrations : entries.migrations.slice(0, cut) } });
+        const marking = async () => (await admin.query(`SELECT proparallel FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1 AND proname='clinical_instant_ms'`, [namespace])).rows[0].proparallel;
+        assert.equal(await marking(), fixed ? 'u' : 's');
+        const tenant = '11111111-1111-4111-8111-111111111111';
+        await admin.query('BEGIN'); await admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenant]);
+        await admin.query(`INSERT INTO "${namespace}".entries (tenant_id,id_kind,doc) SELECT $1,'string',jsonb_build_object('_id','p'||i,'date',1793664000000+i,
+          'dateString',to_char(to_timestamp(1793664000+i) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS".000Z"')) FROM generate_series(1,20000) i`, [tenant]);
+        await admin.query('COMMIT');
+        if (fixed) {
+          await build(admin, namespace);
+          assert.equal((await admin.query(`SELECT indisvalid FROM pg_index WHERE indexrelid='"${namespace}".parallel_probe'::regclass`)).rows[0].indisvalid, true);
+        } else await assert.rejects(build(admin, namespace), { code: '25000', message: /cannot start subtransactions during a parallel operation/ });
+      } finally { await admin.query('DROP SCHEMA IF EXISTS "' + namespace + '" CASCADE').catch(() => {}); await admin.end(); }
+    });
+  }
+});
