@@ -126,6 +126,27 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'disposable NS_TEST_POSTGRE
       await q(`DROP ROLE IF EXISTS "${group}"`);
     }
   });
+  it('SL_PROOF: the statement that binds the snapshot reports read-only and isolation; no read asks again, and a wrong report refuses the read', async function () {
+    const PROOF = /^SELECT current_setting\('transaction_read_only'\)/, REPORT = /current_setting\('transaction_read_only'\) AS read_only/, hooked = SettingsClient.prototype.query;
+    const settings = await open();
+    try {
+      const reads = await readsOf(settings, 3);
+      console.log('    SL_PROOF statements per read=' + JSON.stringify(reads.map(texts => texts.length)) + ' separate proof statements=' + reads.flat().filter(text => PROOF.test(text)).length);
+      assert(reads.every(texts => !texts.some(text => PROOF.test(text))), 'no separate proof statement in any read');
+      assert(reads.every(texts => texts.filter(text => REPORT.test(text)).length === 1), 'one statement of each read carries the report');
+      // Control: PostgreSQL's report, altered on its way back, refuses the read before any value is read.
+      for (const wrong of [{ read_only: 'off' }, { isolation: 'read committed' }]) {
+        SettingsClient.prototype.query = function (...args) {
+          const text = typeof args[0] === 'string' ? args[0] : args[0]?.text, sent = hooked.apply(this, args);
+          return REPORT.test(text) ? sent.then(results => { Object.assign((Array.isArray(results) ? results.at(-1) : results).rows[0], wrong); return results; }) : sent;
+        };
+        const refused = await counted(() => assert.rejects(settings.read(tenant), /read-only repeatable snapshot required/));
+        assert(!refused.texts.some(text => /tenant_settings/.test(text)), 'no settings value was read');
+        SettingsClient.prototype.query = hooked;
+      }
+      assert.equal((await settings.read(tenant)).version, 1);
+    } finally { SettingsClient.prototype.query = hooked; await settings.close(); }
+  });
   it('control B: a screen put back into the read is detected by the same counter', async function () {
     const settings = await open('perRead');
     try {
