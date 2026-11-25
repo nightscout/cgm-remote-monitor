@@ -1,0 +1,286 @@
+'use strict';
+
+// Synthetic transport regressions for clinical writes, including BF-249.
+require('should');
+const assert = require('node:assert/strict');
+
+describe('clinical field write contract', function ( ) {
+  const self = this
+    , instance = require('./fixtures/api3/instance')
+    , authSubject = require('./fixtures/api3/authSubject')
+    , io = require('socket.io-client')
+    , HASH = 'b723e97aa97846eb92d5264f084b2823f57c4aa1'
+    , TAG = 'cashape-' + Date.now()
+    , COLLECTIONS = ['entries', 'treatments', 'devicestatus', 'profile', 'food']
+    ;
+
+  self.timeout(30000);
+
+  let n = 0;
+  const T0 = Date.now() - 6 * 3600000;
+  const col = (name) => self.instance.ctx.store.collection(self.instance.env[name + '_collection'] || name);
+  const iso = (ms) => new Date(ms).toISOString();
+  const SHAPES = {
+    array: (t) => [iso(t)]
+    , object: (t) => ({ at: iso(t) })
+    , number: (t) => t
+  };
+
+  // A v1 record of `name` marked `wc`, at its own minute.
+  function record (name, extra) {
+    const t = T0 + (++n) * 60000;
+    const wc = TAG + '-' + n;
+    const docs = {
+      entries: { type: 'sgv', sgv: 120, date: t, dateString: iso(t), device: 'cashape' }
+      , treatments: { eventType: 'Note', notes: 'synthetic', created_at: iso(t), enteredBy: 'cashape' }
+      , devicestatus: { device: 'cashape', created_at: iso(t), uploaderBattery: 50 }
+      , profile: { defaultProfile: 'Default', startDate: iso(t), created_at: iso(t), store: { Default: { dia: 5 } } }
+      , food: { type: 'food', name: 'synthetic', carbs: 10 }
+    };
+    return Object.assign({ }, docs[name], { wc }, extra);
+  }
+
+  const stored = (name, wc) => col(name).find({ wc }).toArray();
+  const v1 = (method, name, body) => self.instance[method]('/api/v1/' + name + '/').set('api-secret', HASH).send(body);
+  const setMode = (mode) => { self.instance.env.writeValidation = mode; };
+
+  function emit (event, data) {
+    return new Promise(function (resolve, reject) {
+      const timer = setTimeout(function ( ) { reject(new Error('no reply to ' + event)); }, 5000);
+      self.socket.emit(event, data, function (reply) { clearTimeout(timer); resolve(reply); });
+    });
+  }
+
+  before(async ( ) => {
+    delete process.env.WRITE_VALIDATION;
+    self.instance = await instance.create({ useHttps: false });
+    self.instance.app.use('/api/v1', require('../lib/api/')(self.instance.env, self.instance.ctx));
+    const auth = await authSubject(self.instance.ctx.authorization.storage
+      , ['create', 'update', 'read', 'delete', 'all'], self.instance.app);
+    self.jwt = auth.jwt;
+    self.bootMode = self.instance.env.writeValidation;
+    self.socket = io(self.instance.baseUrl, { transports: ['websocket'], reconnection: false });
+    await new Promise((resolve, reject) => {
+      self.socket.on('connect', function ( ) {
+        self.socket.emit('authorize', { client: 'test', secret: HASH }, function (granted) {
+          if (!granted || !granted.write || !granted.write_treatment) return reject(new Error('socket not authorized to write'));
+          resolve();
+        });
+      });
+      self.socket.on('connect_error', reject);
+    });
+  });
+
+  after(async ( ) => {
+    setMode(self.bootMode);
+    if (self.socket) self.socket.close();
+    await Promise.all(COLLECTIONS.map((name) => col(name).deleteMany({ wc: { $regex: '^' + TAG } })));
+    self.instance.ctx.bus.teardown();
+  });
+
+  afterEach(( ) => setMode(self.bootMode));
+
+  for (const mode of ['off', 'log', 'reject']) {
+    it('refuses malformed clinical fields with WRITE_VALIDATION=' + mode, async function () {
+      setMode(mode);
+      const doc = record('entries', { sgv: [120] });
+      const reply = await v1('post', 'entries', doc);
+      assert.equal(reply.status, 400);
+      assert.match(reply.body.message, /sgv must be a finite decimal number/);
+      assert.equal((await stored('entries', doc.wc)).length, 0);
+    });
+  }
+
+  it('checks v3 POST, PUT and PATCH before parsing or resolving the record', async function () {
+    for (const [method, path, body] of [
+      ['post', 'treatments', { date: T0, created_at: '2026-02-30T00:00:00Z' }],
+      ['put', 'treatments/synthetic', { date: [T0] }],
+      ['patch', 'treatments/synthetic', { identifier: ['synthetic'] }]
+    ]) {
+      const res = await self.instance[method]('/api/v3/' + path)
+        .set('Authorization', 'Bearer ' + self.jwt.all).send(body);
+      assert.equal(res.status, 400);
+      assert.match(res.body.message, /^record: /);
+    }
+  });
+
+  it('stores Careportal decimal strings and returns numbers through v1 and v3', async function () {
+    const doc = require('../lib/client-core/careportal/normalize-treatment')({
+      eventType: 'BG Check', glucose: ' 110.50 ', insulin: '1.50', carbs: '12.0', enteredBy: 'cashape'
+    }, { now: new Date(T0), units: 'mg/dl' });
+    doc.identifier = TAG + '-careportal';
+    doc.wc = TAG + '-careportal';
+    assert.equal(typeof doc.glucose, 'string');
+    assert.equal((await v1('post', 'treatments', doc)).status, 200);
+    const list = await self.instance.get('/api/v1/treatments.json?find[wc]=' + doc.wc).set('api-secret', HASH);
+    const read = await self.instance.get('/api/v3/treatments/' + doc.identifier).set('Authorization', 'Bearer ' + self.jwt.all);
+    assert.equal(list.status, 200);
+    assert.equal(read.status, 200);
+    for (const row of [list.body[0], read.body.result, (await stored('treatments', doc.wc))[0]]) {
+      assert.deepEqual([row.glucose, row.insulin, row.carbs], [110.5, 1.5, 12]);
+    }
+  });
+
+  it('preserves a valid ISO offset and converts numeric fields on v3 and socket edits', async function () {
+    const offsetDate = '2026-02-28T15:18:27.045+05:30';
+    const doc = record('treatments', {
+      created_at: offsetDate, date: Date.parse(offsetDate), utcOffset: 330, app: 'cashape', insulin: ' 1.250 ',
+      extension: { readings: ['12.50', { value: 7 }] }
+    });
+    const auth = 'Bearer ' + self.jwt.all;
+    const reply = await self.instance.post('/api/v3/treatments').set('Authorization', auth).send(doc);
+    assert.equal(reply.status, 201, JSON.stringify(reply.body));
+    const [created] = await stored('treatments', doc.wc);
+    assert.equal(Date.parse(created.created_at), Date.parse(offsetDate));
+    assert.equal(created.insulin, 1.25);
+    assert.deepEqual(created.extension, doc.extension);
+
+    const route = '/api/v3/treatments/' + created.identifier;
+    const rejected = await self.instance.patch(route).set('Authorization', auth).send({ insulin: '1e2' });
+    assert.equal(rejected.status, 400);
+    assert.match(rejected.body.message, /insulin must be a finite decimal number/);
+    assert.equal((await stored('treatments', doc.wc))[0].insulin, 1.25);
+
+    const patch = await self.instance.patch(route).set('Authorization', auth).send({ insulin: '2.50' });
+    assert.equal(patch.status, 200, JSON.stringify(patch.body));
+    assert.equal((await stored('treatments', doc.wc))[0].insulin, 2.5);
+
+    const socketDoc = record('food', { carbs: '12.50' });
+    await emit('dbAdd', { collection: 'food', data: socketDoc });
+    const [added] = await stored('food', socketDoc.wc);
+    assert.equal(added.carbs, 12.5);
+    await emit('dbUpdate', { collection: 'food', _id: String(added._id), data: { carbs: '13.75' } });
+    assert.equal((await stored('food', socketDoc.wc))[0].carbs, 13.75);
+  });
+
+  describe('reject', function ( ) {
+    COLLECTIONS.forEach((name) => {
+      Object.keys(SHAPES).forEach((shape) => {
+        it('API v1 POST ' + name + ' refuses a ' + shape + ' created_at with 400 and stores nothing', async ( ) => {
+          setMode('reject');
+          const doc = record(name);
+          doc.created_at = SHAPES[shape](T0);
+          const res = await v1('post', name, doc);
+          res.status.should.equal(400);
+          JSON.stringify(res.body).should.containEql('created_at must be an ISO 8601 date string');
+          JSON.stringify(res.body).should.not.match(/Bad or missing utcOffset|cannot be modified/i);
+          (await stored(name, doc.wc)).length.should.equal(0);
+        });
+      });
+
+      it('API v1 POST ' + name + ' stores a string created_at', async ( ) => {
+        setMode('reject');
+        const doc = record(name);
+        doc.created_at = iso(T0 + n * 1000);
+        const res = await v1('post', name, doc);
+        res.status.should.equal(200);
+        const docs = await stored(name, doc.wc);
+        docs.length.should.equal(1);
+        docs[0].created_at.should.be.a.String();
+      });
+    });
+
+    it('an API v1 batch stores the other items; the refused one keeps its slot without _id', async ( ) => {
+      setMode('reject');
+      const good1 = record('devicestatus'), bad = record('devicestatus'), good2 = record('devicestatus');
+      bad.created_at = SHAPES.array(T0);
+      const res = await v1('post', 'devicestatus', [good1, bad, good2]);
+      res.status.should.equal(200);
+      res.body.length.should.equal(3);
+      res.body[0].should.have.property('_id');
+      res.body[2].should.have.property('_id');
+      res.body[1].should.not.have.property('_id');
+      res.body[1].refused.status.should.equal(400);
+      res.body[1].refused.message.should.equal('record: created_at must be an ISO 8601 date string');
+      res.body[1].refused.rules.should.eql([{ rule: 'clinical-field', field: 'created_at' }]);
+      (await stored('devicestatus', bad.wc)).length.should.equal(0);
+      (await stored('devicestatus', good1.wc)).length.should.equal(1);
+      (await stored('devicestatus', good2.wc)).length.should.equal(1);
+    });
+
+    ['treatments', 'profile', 'food'].forEach((name) => {
+      it('API v1 PUT ' + name + ' refuses an array created_at and leaves the record as it was', async ( ) => {
+        setMode('reject');
+        const doc = record(name);
+        (await v1('post', name, doc)).status.should.equal(200);
+        const before = (await stored(name, doc.wc))[0];
+        const edit = Object.assign({ }, doc, { _id: String(before._id), created_at: SHAPES.array(T0) });
+        const res = await v1('put', name, edit);
+        res.status.should.equal(400);
+        res.body.message.should.equal('record: created_at must be an ISO 8601 date string');
+        const after = await stored(name, doc.wc);
+        after.length.should.equal(1);
+        after[0].created_at.should.equal(before.created_at);
+      });
+    });
+
+    COLLECTIONS.forEach((name) => {
+      it('API v3 PATCH ' + name + ' refuses an object created_at and leaves the record as it was', async ( ) => {
+        setMode('reject');
+        const t = T0 + (++n) * 60000;
+        const wc = TAG + '-' + n;
+        const doc = Object.assign(record(name), { wc, date: t, utcOffset: 0, app: 'cashape' });
+        const created = await self.instance.post('/api/v3/' + name).set('Authorization', 'Bearer ' + self.jwt.all).send(doc);
+        created.status.should.equal(201);
+        const before = (await stored(name, wc))[0];
+        const res = await self.instance.patch('/api/v3/' + name + '/' + before.identifier)
+          .set('Authorization', 'Bearer ' + self.jwt.all).send({ created_at: SHAPES.object(t) });
+        res.status.should.equal(400);
+        res.body.message.should.equal('record: created_at must be an ISO 8601 date string');
+        (await stored(name, wc))[0].created_at.should.equal(before.created_at);
+        // A string is still accepted.
+        const ok = await self.instance.patch('/api/v3/' + name + '/' + before.identifier)
+          .set('Authorization', 'Bearer ' + self.jwt.all).send({ created_at: iso(t) });
+        ok.status.should.equal(200);
+      });
+    });
+
+    it('socket dbAdd refuses a number created_at in its slot and stores nothing', async ( ) => {
+      setMode('reject');
+      const doc = record('entries');
+      doc.created_at = SHAPES.number(T0);
+      const reply = await emit('dbAdd', { collection: 'entries', data: doc });
+      assert(Array.isArray(reply) && reply.length === 1, JSON.stringify(reply));
+      reply[0].should.not.have.property('_id');
+      reply[0].refused.status.should.equal(400);
+      reply[0].refused.message.should.equal('record: created_at must be an ISO 8601 date string');
+      (await stored('entries', doc.wc)).length.should.equal(0);
+    });
+
+    it('socket dbUpdate refuses a number created_at and leaves the record as it was', async ( ) => {
+      setMode('reject');
+      const doc = record('food');
+      const added = await emit('dbAdd', { collection: 'food', data: doc });
+      const before = (await stored('food', doc.wc))[0];
+      String(added[0]._id).should.equal(String(before._id));
+      const reply = await emit('dbUpdate', { collection: 'food', _id: String(before._id), data: { created_at: SHAPES.number(T0) } });
+      assert(Array.isArray(reply) && reply.length === 1, JSON.stringify(reply));
+      reply[0].refused.message.should.equal('record: created_at must be an ISO 8601 date string');
+      (await stored('food', doc.wc))[0].created_at.should.equal(before.created_at);
+    });
+  });
+
+  describe('a value already stored', function ( ) {
+    it('is read by API v1 and API v3 and can still be edited and deleted under reject', async ( ) => {
+      setMode('reject');
+      const t = T0 + (++n) * 60000;
+      const wc = TAG + '-' + n;
+      await col('treatments').insertOne({ eventType: 'Note', notes: 'legacy', created_at: [iso(t)], date: t, utcOffset: 0
+        , app: 'cashape', identifier: wc, srvCreated: t, srvModified: t, wc });
+      const list = await self.instance.get('/api/v1/treatments.json?count=100&find[wc]=' + wc).set('api-secret', HASH);
+      list.status.should.equal(200);
+      list.body.length.should.equal(1);
+      const read = await self.instance.get('/api/v3/treatments/' + wc).set('Authorization', 'Bearer ' + self.jwt.all);
+      read.status.should.equal(200);
+      const search = await self.instance.get('/api/v3/treatments?wc$eq=' + wc).set('Authorization', 'Bearer ' + self.jwt.all);
+      search.status.should.equal(200);
+      // An edit that does not send created_at is not judged by the stored one.
+      const patch = await self.instance.patch('/api/v3/treatments/' + wc)
+        .set('Authorization', 'Bearer ' + self.jwt.all).send({ notes: 'edited' });
+      patch.status.should.equal(200);
+      (await stored('treatments', wc))[0].notes.should.equal('edited');
+      const del = await self.instance.delete('/api/v3/treatments/' + wc).set('Authorization', 'Bearer ' + self.jwt.all);
+      del.status.should.equal(200);
+    });
+  });
+});

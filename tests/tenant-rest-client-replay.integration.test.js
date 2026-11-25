@@ -42,6 +42,32 @@ optInSuite(process.env.NS_REST_CLIENT_REPLAY_TEST === '1',
       assert.equal((await follower('entries', lab.B, 1)).status, 200, 'UNTOUCHED_TENANT_MUST_SERVE_AFTER_RESTART');
     });
 
+    it('persists Careportal decimals through v1 and v3 and returns numbers to both APIs', async function () {
+      const issued = await lab.exchange(worker, lab.A);
+      assert.equal(issued.status, 200);
+      const token = issued.body.token;
+      const normalize = require('../lib/client-core/careportal/normalize-treatment');
+      for (const version of [1, 3]) {
+        const now = new Date(patterns.BASE + version * 60000);
+        const doc = normalize({ eventType: 'BG Check', glucose: '110.50', enteredBy: 'careportal' },
+          { now, units: 'mg/dl' });
+        doc.identifier = 'clinical-decimal-' + version;
+        const reply = version === 1
+          ? await upload('treatments', doc)
+          : await lab.http(worker, lab.A, 'POST', '/api/v3/treatments', token, {
+              ...doc, app: 'careportal', date: Date.parse(doc.created_at), utcOffset: 0
+            });
+        assert.equal(reply.status, version === 1 ? 200 : 201, JSON.stringify(reply.body));
+        const v1 = await lab.http(worker, lab.A, 'GET', '/api/v1/treatments?find[identifier]=' + doc.identifier, token);
+        const v3 = await lab.http(worker, lab.A, 'GET', '/api/v3/treatments/' + doc.identifier, token);
+        const stored = (await lab.rows('treatments')).find(row => row.identifier === doc.identifier);
+        assert.equal(v1.status, 200);
+        assert.equal(v3.status, 200);
+        for (const row of [stored, v1.body[0], v3.body.result]) assert.equal(row.glucose, 110.5);
+      }
+      assert.deepEqual(await lab.rows('treatments', lab.B), []);
+    });
+
     it('requeues unchanged entry, treatment and device arrays after a simulated lost response without duplicate rows', async function () {
       const docs = await fill();
       for (const domain of domains.filter(value => value !== 'profile')) {

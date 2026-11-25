@@ -63,6 +63,22 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       return state;
     }
 
+    it('agrees on decimal conversion and date/scalar refusals without changing either stored row', async function () {
+      const doc = { _id: HEX, date: BASE, utcOffset: 330, type: 'sgv', sgv: 123,
+        app: 'synthetic', srvCreated: BASE, srvModified: BASE };
+      await lab.seed([doc]);
+      const dateString = '2026-11-03T13:30:00.123+05:30';
+      const normalized = await same('patch', HEX, 200, { sgv: ' 124.50 ', dateString,
+        extension: { values: ['4.0', { kept: true }] } });
+      assert.equal(normalized.pg[0].doc.sgv, 124.5);
+      assert.equal(normalized.pg[0].doc.dateString, dateString);
+      assert.deepEqual(normalized.pg[0].doc.extension, { values: ['4.0', { kept: true }] });
+      for (const body of [{ sgv: '1e2' }, { dateString: '2026-02-30T00:00:00Z' }, { device: [] }]) {
+        const refused = await same('patch', HEX, 400, body);
+        assert.deepEqual(refused, normalized);
+      }
+    });
+
     for (const [kind, makeID, shown, storedKind] of kinds) {
       for (const [label, identifier] of identifiers) {
         it('identity fallback ' + kind + ' with ' + label + ' identifier survives read, patch, replace and delete', async function () {

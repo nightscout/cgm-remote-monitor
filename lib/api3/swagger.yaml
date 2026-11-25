@@ -1450,8 +1450,8 @@ components:
             #              type: string
             #              description: The date of the event, might be set retroactively.
             glucose:
-              type: string
-              description: Current glucose.
+              type: number
+              description: Current glucose. A plain decimal string on write is converted to a number.
             glucoseType:
               type: string
               example: '"Sensor", "Finger", "Manual"'

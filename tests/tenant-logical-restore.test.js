@@ -120,14 +120,25 @@ describe('tenant logical restore forward history', function () {
       { change: tables => { tables['clock.tenant_write_clock'][0].last_stamp = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
       { change: tables => { tables['clock.tenant_write_clock'] = []; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
       { change: tables => { tables['entries.entries'].find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
-      { change: tables => { tables['entries.entries'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID' }
+      { change: tables => { tables['entries.entries'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
+      { change: tables => { tables['entries.entries'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
+      { change: tables => { tables['entries.entries'][0].doc.dateString = ['malformed']; }, code: 'LIFECYCLE_CLINICAL_DOCUMENTS_REFUSED', field: 'dateString' }
     ];
-    for (const { change, code } of cases) {
+    for (const { change, code, field } of cases) {
       const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables); let effects = 0; change(tables);
       f.artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: BASE + 60000,
         catalogues: f.artifact.manifest.catalogues.map(c => ({ ...c, tables: c.tables.map(t => ({ ...t, rows: tables[c.kind + '.' + t.table] })) })) });
       f.begin();
-      await assert.rejects(withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onCommitted: () => effects++ })), { code });
+      await assert.rejects(withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onCommitted: () => effects++ })), error => {
+        assert.equal(error.code, code);
+        if (field) {
+          assert.equal(error.documents.length, 1);
+          assert.equal(error.documents[0].collection, 'entries');
+          assert.equal(error.documents[0].index, 0);
+          assert.deepEqual(error.documents[0].problems.map(problem => problem.field), [field]);
+        }
+        return true;
+      });
       assert(!f.trace.some(item => /^(DELETE|INSERT|UPDATE)/.test(item.sql)), 'input refusal before row/counter/clock effects');
       assert.deepEqual(f.working, before, 'all A/B rows, authority, clocks and counters unchanged');
       f.rollback(); assert.deepEqual(f.durable, before); assert.equal(effects, 0);
