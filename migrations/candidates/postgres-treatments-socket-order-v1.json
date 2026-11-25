@@ -148,6 +148,13 @@
         "ALTER FUNCTION clinical_instant_ms(jsonb) PARALLEL UNSAFE"
       ],
       "checksum": "0c1440fd3085c3bd9ebe0d14d9a74f811815edcc6878b4fd6205cdce4f85814f"
+    },
+    {
+      "name": "0106_treatments_follower_exception",
+      "up": [
+        "CREATE INDEX treatments_tenant_follower_exception ON treatments (tenant_id, created_at) WHERE event_ms IS NULL OR doc ? 'mills'"
+      ],
+      "checksum": "6bbf9a7b15032b55f92adfca982970be01499d17ba28388eddce611c47662583"
     }
   ]
 }

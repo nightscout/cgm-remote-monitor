@@ -130,6 +130,7 @@ inventory before starting a resource.
 | `tests/role-vault-token-scope.integration.test.js` | `NS_ROLE_VAULT_TOKEN_SCOPE_DOCKER_TEST=1` | | PostgreSQL, Vault | registry-mode api role Vault token: reaches its key purposes on its mount, refused for other purposes, operations, key management and another mount |
 | `tests/tenant-rest-derived.integration.test.js` | `NS_REST_DERIVED_HTTP_TEST=1` | PostgreSQL, MongoDB | | |
 | `tests/tenant-rest-treatments.integration.test.js` | `NS_REST_TREATMENTS_HTTP_TEST=1` | PostgreSQL, MongoDB | | |
+| `tests/follower-window-http.integration.test.js` | `NS_FOLLOWER_WINDOW_HTTP_TEST=1` | PostgreSQL, MongoDB | | Checks that a header-authenticated count-only v1 treatments or device-status request answers as the read of the whole cache window and as MongoDB (equal times, timestamps and `mills` the event index cannot order, deleted records, an empty tenant, sealed days), and examines at most the count plus one rows. |
 | `tests/tenant-rest-context.integration.test.js` | `NS_REST_CONTEXT_HTTP_TEST=1` | PostgreSQL, MongoDB | Vault | |
 | `tests/tenant-rest-device-activity.integration.test.js` | `NS_REST_DEVICE_ACTIVITY_TEST=1` | PostgreSQL, MongoDB | | |
 | `tests/tenant-rest-profile-food.integration.test.js` | `NS_PROFILE_FOOD_HTTP_TEST=1` | PostgreSQL, MongoDB, Vault (`NS_PROFILE_FOOD_VAULT_ADDRESS`/`_TOKEN`) | | mounts transit at the fixed path `transit`: one run per Vault |

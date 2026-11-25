@@ -165,6 +165,13 @@
         "ALTER FUNCTION clinical_instant_ms(jsonb) PARALLEL UNSAFE"
       ],
       "checksum": "0c1440fd3085c3bd9ebe0d14d9a74f811815edcc6878b4fd6205cdce4f85814f"
+    },
+    {
+      "name": "0105_devicestatus_follower_exception",
+      "up": [
+        "CREATE INDEX devicestatus_tenant_follower_exception ON devicestatus_rows (tenant_id, created_at) WHERE event_ms IS NULL OR doc ? 'mills' OR created_at NOT LIKE '%Z'"
+      ],
+      "checksum": "989bb2dedda00d8b63fbad07a21ae1dd15b79074e25adae0ab597d1358404fec"
     }
   ]
 }

@@ -111,11 +111,11 @@ optInSuite(process.env.NS_TENANT_INSERTION_UPGRADE_TEST === '1' && !!process.env
       {kind:'identifier-array-index-v1',domain},{kind:'clinical-storage-size-v1',domain},{kind:'clinical-storage-size-removal-v1',domain},
       ...(['entries','treatments','devicestatus'].includes(domain)?['0101_'+domain+'_redundant_indexes']:[]),
       ...(domain==='profile'?['0101_profile_start_text','0102_profile_start_exception']:[]),
-      ...(domain==='devicestatus'?['0102_devicestatus_created_at_arrays',{kind:'devicestatus-sealed-days-v1',domain},'0104_devicestatus_clinical_instant_parallel']:[]),
+      ...(domain==='devicestatus'?['0102_devicestatus_created_at_arrays',{kind:'devicestatus-sealed-days-v1',domain},'0104_devicestatus_clinical_instant_parallel','0105_devicestatus_follower_exception']:[]),
       ...(domain==='treatments'?['0102_treatments_created_at_arrays']:[]),
       ...(domain==='entries'?['0102_entries_numeric_indexes_removed','0103_entries_follower_exceptions']:[]),
       ...(['entries','treatments'].includes(domain)?['0104_'+domain+'_clinical_time']:[]),
-      ...(domain==='treatments'?['0105_treatments_clinical_instant_parallel']:[]),
+      ...(domain==='treatments'?['0105_treatments_clinical_instant_parallel','0106_treatments_follower_exception']:[]),
       ...(domain==='entries'?['0105_entries_history_ms','0106_entries_history_page','0107_entries_clinical_instant_parallel']:[])
     ],'EXACT_REVIEWED_CONVERSION_AND_SHARED_TAILS');
     const old = {...catalogue,migrations:catalogue.migrations.slice(0,conversion)};

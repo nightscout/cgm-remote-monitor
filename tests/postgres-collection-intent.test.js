@@ -66,7 +66,7 @@ describe('trusted PostgreSQL collection translation', function () {
     for (const logical of ['treatments', 'devicestatus']) {
       const latest = catalogues[logical].migrations.filter(m => m.name >= '0102_');
       assert.deepEqual(latest.map(m => m.name), ['0102_' + logical + '_created_at_arrays',
-        ...(logical === 'treatments' ? ['0104_treatments_clinical_time', '0105_treatments_clinical_instant_parallel'] : [])]);
+        ...(logical === 'treatments' ? ['0104_treatments_clinical_time', '0105_treatments_clinical_instant_parallel', '0106_treatments_follower_exception'] : [])]);
       const tails = catalogues[logical].migrations.filter(m => m.name === '0098_'+logical+'_identifier_arrays' || m.name === '0099_'+logical+'_storage_bytes' || m.name === '0100_'+logical+'_storage_bytes_removed');
       assert.deepEqual(tails.map(m=>m.operation),[{kind:'identifier-array-index-v1',domain:logical},{kind:'clinical-storage-size-v1',domain:logical},{kind:'clinical-storage-size-removal-v1',domain:logical}]);
       const old = { migrations: catalogues[logical].migrations.filter(m => !tails.includes(m) && !latest.includes(m)) };
@@ -80,7 +80,7 @@ describe('trusted PostgreSQL collection translation', function () {
       assert.deepEqual(redundant.up, logical === 'devicestatus' ? ['DROP INDEX devicestatus_tenant_created_at', 'DROP INDEX devicestatus_tenant_insertion'] : ['DROP INDEX treatments_tenant_insertion']);
       const sharedEnd = firstNew + tails.length + 1 + latest.length;
       assert.deepEqual(next.migrations.slice(firstNew, sharedEnd), [...tails, redundant, ...latest], 'shared index and size migrations are identical in both variants');
-      const successorOnly = logical === 'devicestatus' ? ['0103_devicestatus_sealed_days', '0104_devicestatus_clinical_instant_parallel'] : [];
+      const successorOnly = logical === 'devicestatus' ? ['0103_devicestatus_sealed_days', '0104_devicestatus_clinical_instant_parallel', '0105_devicestatus_follower_exception'] : [];
       assert.deepEqual(next.migrations.slice(sharedEnd).map(m => m.name), successorOnly);
       const validated = validateCatalogue(next);
       assert.equal(validated.length, sharedEnd + successorOnly.length);

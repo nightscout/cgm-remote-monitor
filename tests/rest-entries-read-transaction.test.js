@@ -195,15 +195,17 @@ describe('private current-authority and raw entries read transaction', function 
         f.action(async (client, text) => {
           if (text.includes('s.subject_id AS found_subject')) return { rows: [{ anonymous_roles: ['denied'],
             found_subject: null, role_name: null, found_role: null, permissions: null }] };
-          if (text.startsWith('SELECT id_kind, doc')) return { rows: [{ id_kind: 'string', doc: {
+          // Treatments read a page of the newest rows; this catalogue's device status reads its window.
+          if (text.startsWith('SELECT id_kind, doc') || text.startsWith('WITH exception AS MATERIALIZED')) return { rows: [{ id_kind: 'string', doc: {
             _id: logical + '-synthetic', eventType: 'Note', created_at: new Date().toISOString(), device: 'synthetic'
-          } }] };
+          }, exception: false, sealed: false, generic: false }] };
         });
         f.calls.length = 0;
         const result = await request(app, '/api/v' + version + '/' + logical + '?count=1', { headers: { 'api-secret': 'synthetic' } });
         assert.equal(result.status, 200); assert.equal(result.body[0]._id, logical + '-synthetic');
         oneTransaction(f);
-        assert.equal(f.calls.filter(call => call.text.startsWith('SELECT id_kind, doc')).length, 1, 'ONE_DOMAIN_ACQUISITION');
+        assert.equal(f.calls.filter(call => call.text.startsWith('SELECT id_kind, doc') || call.text.startsWith('WITH exception AS MATERIALIZED')).length, 1, 'ONE_DOMAIN_ACQUISITION');
+        assert.equal(f.calls.some(call => call.text.startsWith('WITH exception AS MATERIALIZED')), logical === 'treatments', 'PAGE_FOR_TREATMENTS');
         assert.equal(f.calls.filter(call => call.text.includes('s.subject_id AS found_subject')).length, 1, 'FRESH_AUTHORITY_ON_EVERY_READ');
       }
     } finally { await f.close(); }

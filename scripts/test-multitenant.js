@@ -231,6 +231,8 @@ const INVENTORY = [
     note: 'registry-mode api role Vault token: reaches its key purposes on its mount, refused for other purposes, operations, key management and another mount' },
   { file: 'tests/tenant-rest-derived.integration.test.js', flags: { NS_REST_DERIVED_HTTP_TEST: '1' }, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
   { file: 'tests/tenant-rest-treatments.integration.test.js', flags: { NS_REST_TREATMENTS_HTTP_TEST: '1' }, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
+  { file: 'tests/follower-window-http.integration.test.js', flags: { NS_FOLLOWER_WINDOW_HTTP_TEST: '1' }, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
+    note: 'header count-only v1 treatments and device status read a page: same answer as the whole cache window and as MongoDB (ties, exceptional times, deletes, empty tenant, sealed days), rows examined bounded by the count' },
   { file: 'tests/tenant-rest-context.integration.test.js', flags: { NS_REST_CONTEXT_HTTP_TEST: '1' }, shared: ['postgres', 'mongo'], own: ['vault'], gate: PENDING },
   { file: 'tests/tenant-rest-device-activity.integration.test.js', flags: { NS_REST_DEVICE_ACTIVITY_TEST: '1' }, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
   { file: 'tests/copy-table-capture.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
