@@ -398,7 +398,10 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
       assert.deepEqual(read.body.result.store, { Alternate: { nested: { unknown: 'kept' } } });
       assert.deepEqual(read.body.result['extension-key'], doc['extension-key']);
       assert.equal(read.body.result.identifier, ID);
-      await same('put', '/api/v1/profile', { _id: ID, startDate: 'future', created_at: doc.created_at, extension: ['replacement'] });
+      const malformed = await same('put', '/api/v1/profile', { _id: ID, startDate: 'future', created_at: doc.created_at }, 400);
+      assert.match(malformed.body.message, /startDate must be an ISO 8601 date string/);
+      assert.deepEqual((await rows('profile'))[0].store, { Alternate: { nested: { unknown: 'kept' } } });
+      await same('put', '/api/v1/profile', { _id: ID, startDate: '2099-01-01', created_at: doc.created_at, extension: ['replacement'] });
       assert.equal((await rows('profile'))[0].store, undefined);
       await same('delete', '/api/v2/profile/' + ID);
       assert.deepEqual(await rows('profile'), []);
@@ -465,7 +468,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         assert.deepEqual(await rows(logical), []);
         await same('post', `/api/v3/${logical}`, {
           identifier: 'api3-new', created_at: doc.created_at, app: 'synthetic',
-          startDate: 'future', unknown: { extension: [1, null] }
+          startDate: '2099-01-01', unknown: { extension: [1, null] }
         }, 201);
         const legacy = await http('get', `/api/v2/${logical}`).expect(200);
         assert.equal(legacy.body[0].identifier, 'api3-new');

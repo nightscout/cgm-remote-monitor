@@ -400,22 +400,21 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       }
     });
 
-    it('uses shipping creation-time defaults and invalid-date handling rather than imposing entries normalization', async function () {
-      for (const domain of domains) for (const version of [1, 2]) for (const invalid of [false, true]) {
+    it('uses source creation-time defaults and refuses malformed submitted dates', async function () {
+      for (const domain of domains) for (const version of [1, 2]) {
         await seed(domain, []);
         const doc = { _id: ID, device: 'rig', extension: { future: true } };
-        if (invalid) doc.created_at = 'synthetic-invalid-date';
+        const path = `/api/v${version}/${domain}`;
+        const refused = await same('post', path, { ...doc, created_at: 'synthetic-invalid-date' }, 400);
+        assert.match(refused.body.message, /created_at must be an ISO 8601 date string/);
+        assert.deepEqual(await rows(domain), []);
+
         const before = Date.now();
-        const expected = await reference('post', `/api/v${version}/${domain}`).send(doc).expect(200);
-        const actual = await http('post', `/api/v${version}/${domain}`).send(doc).expect(200);
+        const expected = await reference('post', path).send(doc).expect(200);
+        const actual = await http('post', path).send(doc).expect(200);
         const expectedDoc = expected.body[0], actualDoc = actual.body[0];
-        if (domain === 'activity' && invalid) {
-          assert.equal(actualDoc.created_at, doc.created_at);
-          assert.equal(expectedDoc.created_at, doc.created_at);
-        } else {
-          for (const result of [actualDoc, expectedDoc]) {
-            assert.ok(Date.parse(result.created_at) >= before && Date.parse(result.created_at) <= Date.now());
-          }
+        for (const result of [actualDoc, expectedDoc]) {
+          assert.ok(Date.parse(result.created_at) >= before && Date.parse(result.created_at) <= Date.now());
         }
         assert.deepEqual(comparable({ ...actualDoc, created_at: undefined }),
           comparable({ ...expectedDoc, created_at: undefined }));
