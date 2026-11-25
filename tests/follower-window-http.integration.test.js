@@ -379,9 +379,12 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       const ns = `"${name}_devicestatus"`;
       const cutoff = Math.floor((now - 2 * DAY) / DAY) * DAY;
       const recent = Array.from({ length: 6 }, (_, i) => status('recent-' + i, -(i + 1) * 31 * MIN));
-      // Three closed UTC days, each row with mills of its own in the day body.
-      const old = Array.from({ length: 9 }, (_, i) => ({ _id: 'old-' + i, device: 'synthetic', uploaderBattery: 40,
-        created_at: new Date(cutoff - (i + 1) * 5 * HOUR).toISOString(), openaps: { iob: { iob: i } } }));
+      // Cover three closed UTC days. Keep the six newest sealed rows inside
+      // the handler's four-day query window even just before UTC midnight.
+      const old = [1, 2, 3, 4, 5, 6, 25, 26, 49].map((hoursBeforeCutoff, i) => ({
+        _id: 'old-' + i, device: 'synthetic', uploaderBattery: 40,
+        created_at: new Date(cutoff - hoursBeforeCutoff * HOUR).toISOString(), openaps: { iob: { iob: i } }
+      }));
       await seed('devicestatus', [...recent, ...old]);
       const sealAll = async () => withTenant(admin, A, async () => {
         let total = 0;
