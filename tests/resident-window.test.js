@@ -82,7 +82,7 @@ describe('resident window plan and merge', function () {
   const T = Date.UTC(2026, 10, 21, 6, 0);
   const none = [null, null, null, null, null, null];
   const row = (domain, id, time, extra = {}) => { const doc = { _id: id, ...(domain === 'entries' ? { type: 'sgv', sgv: 100, date: time } : { created_at: iso(time) }), ...extra };
-    return { domain, id_kind: 'string', doc, ordinal: null, wt: memory.windowTime(domain, doc), bytes: Buffer.byteLength(JSON.stringify(doc)) }; };
+    return { domain, id_kind: 'string', doc, wt: memory.windowTime(domain, doc), bytes: Buffer.byteLength(JSON.stringify(doc)) }; };
   const mark = (observed, completed, extra = {}) => ({ observed, completed, version: String(observed.reduce((t, v) => t + BigInt(v ?? 0), 0n)),
     full: false, profile: false, entries: null, devicestatus: null, treatments: null, ...extra });
   const resident = (rows, seen = ['5', null, null, null, null, '1'], at = T) => residentWindow.build({ rows, tenant: A, generation: '3', policy: policy(at),
@@ -162,7 +162,7 @@ describe('resident window: what a resident row computes once', function () {
       const doc = { _id: next(2) ? 'row-' + i : i.toString(16).padStart(24, '0'), note: 'caf\u00e9 \u2603 ' + i, nested: { b: [1, { c: i }], a: null },
         ...(domain === 'entries' ? { date: time } : { created_at: time }), ...(next(9) === 0 ? { isValid: false } : {}),
         ...(domain === 'treatments' ? { eventType: ['Temp Basal', 'Site Change', 'Profile Switch'][next(3)], duration: 0 } : {}) };
-      out.push({ domain, id_kind: doc._id.startsWith('row-') ? 'string' : 'objectid', doc, ordinal: next(3) ? i + 1 : null,
+      out.push({ domain, id_kind: doc._id.startsWith('row-') ? 'string' : 'objectid', doc,
         wt: memory.windowTime(domain, doc), bytes: Buffer.byteLength(JSON.stringify(doc)) });
     }
     return out;
@@ -190,7 +190,7 @@ describe('resident window: what a resident row computes once', function () {
       const visible = list.filter(row => row.doc.isValid !== false);
       const { encodeDocument, decodeDocument } = require('../lib/storage/postgres-identity');
       // As the evaluator builds its input rows from a window's rows.
-      const input = visible.map(row => ({ domain: row.domain, ...encodeDocument(decodeDocument(row)), ordinal: row.ordinal }));
+      const input = visible.map(row => ({ domain: row.domain, ...encodeDocument(decodeDocument(row)) }));
       assert.equal(residentWindow.textBytes(list), Buffer.byteLength(JSON.stringify(input)));
       assert.equal(residentWindow.textBytes(list), Buffer.byteLength(JSON.stringify(input)), 'from the cached lengths');
     }
@@ -339,7 +339,7 @@ describe('resident window: the level component through a resident equals the ful
       clock.pin(at);
       const recovered = await a.full.db.replay.window({ policy });
       const size = Buffer.byteLength(JSON.stringify({ checkpoint: recovered.checkpoint, progress: recovered.progress,
-        rows: recovered.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document), ordinal: row.ordinal })),
+        rows: recovered.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document) })),
         stats: {}, signature: recovered.signature, expiresAt: recovered.expiresAt, generation: recovered.generation }));
       const resident = (await a.resident.db.replay.window({ policy })).resident;
       for (const [maxBytes, admitted] of [[size - 1, false], [size, true]]) {

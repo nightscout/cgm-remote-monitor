@@ -23,7 +23,6 @@ function populatedRows ({ now = 1700000000000, profileSocketOrder = false } = {}
           extension: { flag: false, zero: 0, nullable: null, ordered: [3, 1, 2] } } });
     }
     add('tenant_write_clock', { tenant_id: tenant, last_stamp: '1000' });
-    add('tenant_insertion_ordinal', { tenant_id: tenant, last_ordinal: offset ? '900' : '17' });
     add('tenant_consumer_checkpoint', { tenant_id: tenant, consumer, contract_digest: digest, checkpoint: '1000', projection: offset ? [] : null });
     add('tenant_authorization_config', { tenant_id: tenant, anonymous_roles: ['denied'], owner_fence: false });
     add('tenant_authorization_roles', { tenant_id: tenant, name: 'viewer', permissions: ['api:entries:read'], owner_fence: false });
@@ -108,8 +107,8 @@ function populatedRows ({ now = 1700000000000, profileSocketOrder = false } = {}
       role_oid: 1, owner_pid: 2, owner_birth: '2026-11-07T00:00:04.123456Z', cleared_at: '2026-11-07T00:00:05.123456Z' });
   }
   // Explicit successor only: preserve non-ID insertion order, including gaps and
-  // both tenants, so recovery must retain ordinals rather than regenerate them.
-  if (profileSocketOrder) rows.profile.forEach((row, index) => { row.insertion_ordinal = ['11', '3', '29', '17'][index]; });
+  // both tenants, so deployment backup must retain the original sequence-backed values.
+  if (profileSocketOrder) rows.profile.forEach((row, index) => { row.resend_order = ['11', '3', '29', '17'][index]; });
   const { alarmInputs } = require('./tenant-deployment-alarm');
   const { notificationInputs } = require('./tenant-deployment-notifications');
   Object.assign(rows, alarmInputs({ tenants: [A, B], now, writerRole: 'alarm_writer', readerRole: 'alarm_reader' }).rows,

@@ -112,7 +112,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       return { docs: planned.docs, items: written.items };
     });
     const stored = async () => (await lab.admin.query(
-      `SELECT id_kind, doc FROM "${lab.namespaces.treatments}".treatments WHERE tenant_id=$1 ORDER BY insertion_ordinal`, [lab.A])).rows.map(r => r.doc);
+      `SELECT id_kind, doc FROM "${lab.namespaces.treatments}".treatments WHERE tenant_id=$1 ORDER BY resend_order`, [lab.A])).rows.map(r => r.doc);
 
     // An arm's observable outcome, with _ids and stamps replaced by what they
     // name, so two arms (different random ObjectIds) compare equal.
@@ -186,11 +186,11 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       }
       assert.deepEqual(refusals, [refusals[0], refusals[0], refusals[0]]);
       console.log('CASE3_REFUSAL ' + refusals[0]);
-      // Reversal: indexes, then the column; documents untouched.
+      // Dropping the indexes preserves the catalogue column and the documents.
       await keyIndex.drop(lab.admin, table());
       keyIndex.forget();
       assert.deepEqual(await keyIndex.existing(lab.admin, table()), Object.fromEntries(keyIndex.CLASSES.map(c => [c, 'absent'])));
-      assert.equal((await keyIndex.columnState(lab.admin, table())).exempt, false);
+      assert.equal((await keyIndex.columnState(lab.admin, table())).exempt, true);
       assert.deepEqual((await stored()).map(doc => JSON.stringify(doc)), docsBefore);
     });
 
@@ -417,7 +417,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
         const rows = await stored();
         outcomes.push({ replies, carbs: rows.map(row => row.carbs) });
         if (indexed) {
-          const exempt = (await lab.admin.query(`SELECT doc->>'_id' AS id FROM "${lab.namespaces.treatments}".treatments WHERE key_exempt ORDER BY insertion_ordinal`)).rows.map(r => r.id);
+          const exempt = (await lab.admin.query(`SELECT doc->>'_id' AS id FROM "${lab.namespaces.treatments}".treatments WHERE key_exempt ORDER BY resend_order`)).rows.map(r => r.id);
           assert.deepEqual(exempt, [String(first.docs[1]._id), String(first.docs[2]._id)], 'the edited rows were marked');
         }
       }

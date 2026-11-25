@@ -2,11 +2,15 @@
 
 const common = require('../../../lib/tenant-operations/common');
 const { refuse, qualified } = common;
+const resendOrder = require('../../../lib/tenant-lifecycle/resend-order');
 
 function validateAcl (acl, steps) {
   if (acl === null) return;
   if (!acl || typeof acl !== 'object') throw refuse('RESTORE_ACL_ROLE_INVALID');
   if (!Object.hasOwn(acl, 'grants')) {
+    if (steps?.some(step => resendOrder.selected({ migrations: step.files }, step.kind))) {
+      throw refuse('RESTORE_RESEND_ORDER_EXPLICIT_ACL_REQUIRED');
+    }
     if (steps?.some(step => step.files.some(migration => migration.operation?.kind === 'tenant-insertion-v1'))) {
       throw refuse('RESTORE_TENANT_COUNTER_EXPLICIT_ACL_REQUIRED');
     }
@@ -50,6 +54,9 @@ function validateAcl (acl, steps) {
         (grant.sequencePrivileges || []).some(value => !['USAGE', 'SELECT'].includes(value))) {
       throw refuse('RESTORE_ACL_PLAN_INVALID');
     }
+    if (grant.table === step.kind && resendOrder.selected({ migrations: step.files }, step.kind) &&
+        (grant.privileges.some(p => p === 'INSERT' || p === 'UPDATE') ||
+          ['INSERT', 'UPDATE'].some(p => columnPrivileges[p]?.includes('resend_order')))) throw refuse('RESTORE_RESEND_ORDER_BROAD_GRANT', key);
     seen.add(key);
     if (step.files.some(migration => migration.operation?.kind === 'tenant-insertion-v1') && grant.table !== 'schema_migrations') {
       if (!insertion.has(grant.role + '.' + grant.kind)) throw refuse('RESTORE_TENANT_COUNTER_ACL_REQUIRED', key);
@@ -88,6 +95,14 @@ async function prepareAcl (connection, steps, work, acl) {
         ['INSERT', 'UPDATE'].some(privilege => grant.privileges.includes(privilege) ||
           (grant.columnPrivileges?.[privilege] || []).length > 0)) {
       statements.push(...require('../../../lib/tenant-settings/function-privileges').writerGrants({namespace:step.namespace,role:grant.role}));
+    }
+    // These generated columns run with the writer's privileges during a clinical write.
+    if (grant.kind === 'entries' && grant.table === 'entries' && resendOrder.selected({ migrations: step.files }, 'entries') &&
+        ['INSERT', 'UPDATE'].some(p => grant.columnPrivileges?.[p]?.includes('doc'))) {
+      statements.push('GRANT EXECUTE ON FUNCTION "' + step.namespace + '".window_time_ms(jsonb) TO "' + grant.role + '"');
+      if (step.files.some(m => m.name === '0104_entries_clinical_time')) {
+        statements.push('GRANT EXECUTE ON FUNCTION "' + step.namespace + '".clinical_instant_ms(jsonb) TO "' + grant.role + '"');
+      }
     }
     const scopedPrivileges = grant.privileges.slice();
     for (const [privilege, columns] of Object.entries(grant.columnPrivileges || {})) {

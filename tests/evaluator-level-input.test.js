@@ -13,12 +13,12 @@
 // differ, which a level window never publishes.
 //
 // The windows are the synthetic views-equality scenarios (no record from a
-// person), with both typed identity kinds, insertion ordinals, documents
+// person), with both typed identity kinds, documents
 // whose keys are not in jsonb order, and readings that tie on time so the
-// ordinal tie-break decides their order. Each case runs an acquisition, a
+// tagged-ID tie-break decides their order. Each case runs an acquisition, a
 // time-only cycle and a second acquisition; a byte bound just under and just
 // over the input's size must refuse and admit on both paths alike. Controls:
-// deliberately wrong level preparations (ordinals lost, a row lost, the byte
+// deliberately wrong level preparations (typed identities flattened, a row lost, the byte
 // bound skipped) must each be detected here.
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
@@ -39,29 +39,27 @@ const ENVS = {
   defaults: () => environment({ settings: { thresholds: THRESHOLDS } })
 };
 
-// The rows a level window returns: { domain, document, ordinal }, each
+// The rows a level window returns: { domain, document }, each
 // document a JSON value as parsed from PostgreSQL's text, decoded to its typed
 // identity. A fresh copy per call (the evaluator owns what it is given).
 function windowOf (fx, extra = []) {
   const rows = [];
-  let ordinal = 0;
   for (const domain of DOMAINS) {
     for (const [i, doc] of fx[domain].entries()) {
       const hex = (domain.charCodeAt(0).toString(16) + i.toString(16)).padStart(24, '0');
       // Keys in reverse insertion order: jsonb order is not the source's.
       const reversed = Object.fromEntries(Object.entries(JSON.parse(JSON.stringify(doc))).reverse());
       const stored = { ...reversed, _id: i % 2 ? domain + '-' + i : hex };
-      rows.push({ domain, id_kind: i % 2 ? 'string' : 'objectid', doc: stored, ordinal: ++ordinal });
+      rows.push({ domain, id_kind: i % 2 ? 'string' : 'objectid', doc: stored });
     }
   }
-  // Two readings at the newest reading's instant: the higher ordinal has the
-  // lower _id, so only the ordinal tie-break orders them as stored.
+  // Insert readings at the same instant in descending ID order.
   const newest = fx.entries.reduce((a, b) => (b.date > a.date ? b : a));
   for (const [k, sgv] of [[1, 141], [2, 77]]) {
-    rows.push({ domain: 'entries', id_kind: 'string', doc: { ...JSON.parse(JSON.stringify(newest)), sgv, _id: 'tie-' + (3 - k) }, ordinal: ++ordinal });
+    rows.push({ domain: 'entries', id_kind: 'string', doc: { ...JSON.parse(JSON.stringify(newest)), sgv, _id: 'tie-' + (3 - k) } });
   }
-  for (const row of extra) rows.push({ ...row, ordinal: ++ordinal });
-  return () => rows.map(row => ({ domain: row.domain, document: decodeDocument({ id_kind: row.id_kind, doc: JSON.parse(JSON.stringify(row.doc)) }), ordinal: row.ordinal }));
+  rows.push(...extra);
+  return () => rows.map(row => ({ domain: row.domain, document: decodeDocument({ id_kind: row.id_kind, doc: JSON.parse(JSON.stringify(row.doc)) }) }));
 }
 
 function recoveredOf (rows, at, generation) {
@@ -86,7 +84,7 @@ function inputSize (state, at) {
   const { encodeDocument } = require('../lib/storage/postgres-identity');
   const recovered = recoveredOf(state.rows, at, state.generation);
   return Buffer.byteLength(JSON.stringify({ checkpoint: recovered.checkpoint, progress: recovered.progress,
-    rows: recovered.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document), ordinal: row.ordinal })),
+    rows: recovered.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document) })),
     // The loop plugin set has no dbsize, so no statistics are read: {}.
     stats: {}, signature: recovered.signature, expiresAt: recovered.expiresAt, generation: state.generation }));
 }
@@ -157,7 +155,7 @@ describe('evaluator level-window input preparation (differential)', function () 
   // Controls: each deliberately wrong level preparation must be detected.
   const LEVEL_GROUPING = 'for (const row of input.rows) groups[row.domain].push(row);';
   const controls = [
-    ['ordinals lost', LEVEL_GROUPING, 'for (const row of input.rows) groups[row.domain].push({ ...row, ordinal: null });', 'differs'],
+    ['typed identities flattened', LEVEL_GROUPING, "for (const row of input.rows) groups[row.domain].push({ ...row, id_kind: 'string' });", 'differs'],
     ['a row lost', LEVEL_GROUPING, 'for (const row of input.rows.slice(0, -1)) groups[row.domain].push(row);', 'differs'],
     ['byte bound skipped', "          if (inputBytes > maxBytes) throw new Error('Evaluator retained input byte bound exceeded');\n          const groups",
       '          const groups', 'bound']

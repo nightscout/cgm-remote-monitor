@@ -30,24 +30,7 @@ function layout(prefix = 'nsdemo') {
   return {prefix,owner:prefix+'_owner',namespaces:Object.fromEntries(Object.keys(catalogues()).map(name=>[name,prefix+'_'+name])),
     roles:Object.fromEntries(names.map(name=>[name,prefix+'_'+name])),mount:prefix+'_transit'};
 }
-function insertionGrants({namespace,domain,role,mode='serving'}) {
-  const table=quote(namespace)+'.'+quote(domain),who=quote(role);
-  if (!['serving','reader','restore'].includes(mode)) throw new TypeError('Explicit grant mode required');
-  const isOrdered=ordered.includes(domain);
-  if (mode==='reader') return ['GRANT SELECT ON '+table+' TO '+who,...(isOrdered?['GRANT SELECT ON '+quote(namespace)+'.tenant_insertion_ordinal TO '+who]:[])];
-  const windowFunction={entries:'window_time_ms',devicestatus:'window_time_text',treatments:'window_time_text'}[domain];
-  const base=['GRANT SELECT,INSERT,UPDATE,DELETE ON '+table+' TO '+who,
-    ...(windowFunction?['GRANT EXECUTE ON FUNCTION '+quote(namespace)+'.'+windowFunction+'(jsonb) TO '+who]:[])];
-  if (domain==='entries' || domain==='treatments') {
-    base.push('GRANT EXECUTE ON FUNCTION '+quote(namespace)+'.clinical_instant_ms(jsonb) TO '+who);
-  }
-  if (!isOrdered) return base;
-  const built=require('../../lib/tenant-lifecycle/tenant-insertion-sql').build({namespace,domain});
-  return [...base,...(mode==='restore'?built.restoreGrants(role):built.servingGrants(role)),
-    ...(mode==='restore' && (domain==='entries' || domain==='treatments') ? ['GRANT INSERT(received_ms) ON '+table+' TO '+who] : []),
-    ...(mode==='restore'?['GRANT DELETE ON '+quote(namespace)+'.tenant_insertion_ordinal TO '+who]:[])];
-}
-const { ownerGrants, lifetimeGrants } = require('../../lib/server/ordinary-deployment-grants');
+const { insertionGrants, ownerGrants, lifetimeGrants } = require('../../lib/server/ordinary-deployment-grants');
 function grants(l) {
   const ns=l.namespaces,r=l.roles,sql=[];
   const schema=(name,who)=>sql.push('GRANT USAGE ON SCHEMA '+quote(ns[name])+' TO '+quote(r[who]));
@@ -117,7 +100,7 @@ function grants(l) {
 }
 function lifecycle(l) {
   const aliases={rt_checkpoint:'checkpoint',eval_checkpoint:'evaluator_checkpoint',alarm:'alarm_suppression',outbox:'notification_outbox'};
-  const tables={...Object.fromEntries([...clinical,'settings'].map(name=>[name,[...(ordered.includes(name)?['tenant_insertion_ordinal']:[]),name]])),authorization:['tenant_authorization_config','tenant_authorization_roles','tenant_authorization_subjects','tenant_authorization_subject_roles','tenant_subject_admin_audit','tenant_owner_policy','tenant_owner_actors'],secrets:['secret_records','secret_audit'],legacy:['legacy_credential_config','legacy_credential_subjects'],access:['access_tenants','access_credentials','access_sessions','access_keys','management_session_requests'],clock:['tenant_write_clock'],rt_checkpoint:['tenant_consumer_checkpoint'],eval_checkpoint:['tenant_consumer_checkpoint'],alarm:['tenant_alarm_suppression'],outbox:['tenant_notification_state','tenant_notification_heads','tenant_notification_requests']};
+  const tables={...Object.fromEntries([...clinical,'settings'].map(name=>[name,[name]])),authorization:['tenant_authorization_config','tenant_authorization_roles','tenant_authorization_subjects','tenant_authorization_subject_roles','tenant_subject_admin_audit','tenant_owner_policy','tenant_owner_actors'],secrets:['secret_records','secret_audit'],legacy:['legacy_credential_config','legacy_credential_subjects'],access:['access_tenants','access_credentials','access_sessions','access_keys','management_session_requests'],clock:['tenant_write_clock'],rt_checkpoint:['tenant_consumer_checkpoint'],eval_checkpoint:['tenant_consumer_checkpoint'],alarm:['tenant_alarm_suppression'],outbox:['tenant_notification_state','tenant_notification_heads','tenant_notification_requests']};
   const selected=catalogues();
   return {namespaces:Object.fromEntries(Object.entries(l.namespaces).filter(([name])=>name!=='control').map(([name,namespace])=>[aliases[name]||name,namespace])),
     catalogues:Object.entries(tables).map(([name,tables])=>({kind:aliases[name]||name,candidate:selected[name],tables,secrets:name==='secrets'?['secret_records']:[]}))};

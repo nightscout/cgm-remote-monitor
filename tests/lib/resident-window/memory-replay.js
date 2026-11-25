@@ -46,7 +46,6 @@ module.exports = function memoryReplay ({ tenant, generation = '1', resident: re
     entries: null, devicestatus: null, treatments: null };
   const counters = { full: 0, tail: 0, unchanged: 0, rowsRead: 0, checks: 0, differences: 0, reasons: {} };
   const state = { generation, stamp: 0, calls: 0 };
-  let ordinal = 0;
   const sum = values => values.reduce((total, value) => total + (value === null ? 0n : BigInt(value)), 0n);
   const least = (domain, a, b) => a === null ? b : b === null ? a : (TIMED[domain].numeric ? (BigInt(b) < BigInt(a) ? b : a) : (compareC(b, a) < 0 ? b : a));
 
@@ -68,8 +67,7 @@ module.exports = function memoryReplay ({ tenant, generation = '1', resident: re
       if (old) note(change.domain, old.doc);
       if (change.remove) { rows.delete(k); continue; }
       const doc = JSON.parse(JSON.stringify(change.doc));
-      if (change.ordinal > ordinal) ordinal = change.ordinal;
-      rows.set(k, { domain: change.domain, id_kind: change.id_kind, doc, ordinal: change.ordinal ?? old?.ordinal ?? ++ordinal });
+      rows.set(k, { domain: change.domain, id_kind: change.id_kind, doc });
       note(change.domain, doc);
     }
     const fresh = sum(work.completed) === sum(work.observed), synchronized = work.version !== null && BigInt(work.version) === sum(work.observed);
@@ -87,7 +85,7 @@ module.exports = function memoryReplay ({ tenant, generation = '1', resident: re
   // The stored rows as a read returns them: fresh frozen values, in read order.
   function stored () {
     return [...rows.values()].map(row => { const text = JSON.stringify(row.doc);
-      return { domain: row.domain, id_kind: row.id_kind, id: row.doc._id, doc: deepFreeze(JSON.parse(text)), ordinal: row.ordinal,
+      return { domain: row.domain, id_kind: row.id_kind, id: row.doc._id, doc: deepFreeze(JSON.parse(text)),
         wt: windowTime(row.domain, row.doc), bytes: Buffer.byteLength(text) }; }).sort(residentWindow.compareRows);
   }
   function readRows (policy, selected) {
@@ -112,8 +110,8 @@ module.exports = function memoryReplay ({ tenant, generation = '1', resident: re
     const visible = list.filter(row => row.doc.isValid !== false);
     const base = shape ? shape({ rows: visible, policy, state }) : { checkpoint: state.stamp, progress: 'level-window', signature: { stamp: state.stamp, deleted: 0 },
       generation: state.generation, policy, expiresAt: residentOn ? residentWindow.nextExpiry(visible, policy) : windowPolicy.nextExpiry(visible, policy) };
-    return { ...base, rows: asStored === true && residentOn ? visible.map(row => ({ domain: row.domain, id_kind: row.id_kind, doc: row.doc, ordinal: row.ordinal }))
-      : visible.map(row => ({ domain: row.domain, document: decodeDocument(row), ordinal: row.ordinal })),
+    return { ...base, rows: asStored === true && residentOn ? visible.map(row => ({ domain: row.domain, id_kind: row.id_kind, doc: row.doc }))
+      : visible.map(row => ({ domain: row.domain, document: decodeDocument(row) })),
       ...(residentOn ? { rowTextBytes: residentWindow.textBytes(visible), resident: next, residentMode: mode } : {}) };
   }
   return { state, work, counters, write, begin, complete, windowTime,

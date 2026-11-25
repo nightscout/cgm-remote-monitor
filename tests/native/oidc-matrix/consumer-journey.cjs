@@ -301,11 +301,6 @@ async function create (ctx) {
       for (const domain of DOMAIN_NAMES) result.push({ domain, rows: (await admin.query(
         'SELECT * FROM ' + table(ns[domain], domain) + ' WHERE tenant_id=$1 ORDER BY id_kind,doc::text', [tenant])).rows });
       result.push({ domain: 'clock', rows: (await admin.query('SELECT last_stamp FROM ' + table(ns.clock, 'tenant_write_clock') + ' WHERE tenant_id=$1', [tenant])).rows });
-      for (const domain of DOMAIN_NAMES) {
-        const counter = ns[domain] + '.tenant_insertion_ordinal';
-        if ((await admin.query('SELECT to_regclass($1) AS present', [counter])).rows[0].present) result.push({ domain: domain + '-ordinal',
-          rows: (await admin.query('SELECT last_ordinal FROM ' + q(ns[domain]) + '.tenant_insertion_ordinal WHERE tenant_id=$1', [tenant])).rows });
-      }
       return result;
     }
     const compatibility = { nativePersistence: 'postgres', oidcOff: true, defaultOffModes: ['multi'],

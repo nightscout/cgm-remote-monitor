@@ -1,8 +1,8 @@
 'use strict';
 
 // Actual tenant-operations native fixture inputs, also exercised by recording
-// tests. Current counter schemas and the explicit old-binary rollback source
-// have different inventories; never substitute the old schema for current tests.
+// tests. The current resend rank and the explicit old-binary rollback source
+// have different columns; never substitute the old schema for current tests.
 const entries = require('../../migrations/candidates/postgres-entries-v1.json');
 const clock = require('../../migrations/candidates/postgres-write-clock-v1.json');
 const { createdTables } = require('../../lib/tenant-operations/catalogues');
@@ -42,11 +42,11 @@ function applicationAcl (role, old = false) {
   return {
     grants: [
       { role, kind: 'entries', table: 'schema_migrations', privileges: ['SELECT'] },
-      { role, kind: 'entries', table: 'entries', privileges: ['SELECT', 'UPDATE', 'DELETE'] },
+      { role, kind: 'entries', table: 'entries', privileges: ['SELECT', 'DELETE'],
+        columnPrivileges: { INSERT: ['tenant_id', 'id_kind', 'doc'], UPDATE: ['doc', 'id_kind'] } },
       { role, kind: 'clock', table: 'schema_migrations', privileges: ['SELECT'] },
       { role, kind: 'clock', table: 'tenant_write_clock', privileges: ['SELECT'] }
-    ],
-    tenantInsertion: [{ role, kind: 'entries', mode: 'serving' }]
+    ]
   };
 }
 
@@ -55,9 +55,8 @@ async function observe (connection, ns, old = false) {
   // Independent direct SQL, without artifact codecs or common.summarize.
   const rows = await connection.query('SELECT tenant_id,id_kind,doc FROM "' + ns.entries + '".entries ORDER BY tenant_id,id_kind,doc::text');
   const stamps = await connection.query('SELECT tenant_id,last_stamp FROM "' + ns.clock + '".tenant_write_clock ORDER BY tenant_id');
-  const counters = old ? [] : (await connection.query('SELECT tenant_id,last_ordinal FROM "' + ns.entries + '".tenant_insertion_ordinal ORDER BY tenant_id')).rows;
-  const ordinals = old ? [] : (await connection.query('SELECT tenant_id,id_kind,doc,insertion_ordinal FROM "' + ns.entries + '".entries ORDER BY tenant_id,insertion_ordinal')).rows;
-  return { rows: rows.rows, stamps: stamps.rows, counters, ordinals };
+  const order = old ? [] : (await connection.query('SELECT tenant_id,id_kind,doc,resend_order FROM "' + ns.entries + '".entries ORDER BY tenant_id,resend_order')).rows;
+  return { rows: rows.rows, stamps: stamps.rows, order };
 }
 
 module.exports = { upgradePlan, catalogues, seedEntries, applicationAcl, observe, older };

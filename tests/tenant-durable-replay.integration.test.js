@@ -63,7 +63,8 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
       const result = await catchUp(consumer);
       assert.equal(result.rows.length, 2);
       assert.equal(result.bootstrapped, true);
-      assert.equal(typeof result.rows[0].document._id.toHexString, 'function');
+      assert.equal(result.rows[0].document._id, id);
+      assert.equal(result.rows[1].document._id.toHexString(), id);
       await lab.persist([{ _id: id, sgv: 111, isValid: false }, { _id: new ObjectId(id), sgv: 112, isValid: false }]);
       const deleted = await catchUp(lab.makeConsumer());
       assert.deepEqual(deleted.rows, []);

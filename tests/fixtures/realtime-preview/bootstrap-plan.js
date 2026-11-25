@@ -31,7 +31,8 @@ function credentials (index,subject,token) {
 // Exact fixture-owned phase reset. Encrypted bootstrap roots must survive phase
 // resets; all other selected data/audit tables reset, never migration ledgers.
 function resetTables () {
-  return {entries:['tenant_insertion_ordinal','entries'],treatments:['tenant_insertion_ordinal','treatments'],devicestatus:['tenant_insertion_ordinal','devicestatus'],profile:['tenant_insertion_ordinal','profile'],food:['tenant_insertion_ordinal','food'],activity:['activity'],settings:['settings'],
+  return {entries:['entries'],treatments:['treatments'],devicestatus:['devicestatus_rows','devicestatus_day','tenant_seal_lock'],
+    profile:['profile'],food:['food'],activity:['activity'],settings:['settings'],
     authorization:['tenant_authorization_config','tenant_authorization_roles','tenant_authorization_subjects','tenant_authorization_subject_roles',
       'tenant_subject_admin_audit','tenant_owner_policy','tenant_owner_actors'],secrets:['secret_audit'],
     legacy:['legacy_data_keys','legacy_credential_subjects','legacy_credential_config'],access:['access_tenants','access_credentials','access_sessions','access_keys','management_session_requests'],
@@ -51,6 +52,12 @@ function resetPlan (layout, catalogues, reset=resetTables()) {
     for (const migration of catalogue.migrations) {
       if (migration.operation !== undefined) {
         const reviewed = operationTables(migration);
+        if (migration.operation.kind === 'devicestatus-sealed-days-v1') {
+          if (domain !== 'devicestatus' || !names.delete(domain)) refuse('JOINED_BOOTSTRAP_RESET_OPERATION');
+          for (const table of ['devicestatus_rows','devicestatus_day','tenant_seal_lock']) names.add(table);
+          foreignKeys.push({domain,from:'devicestatus_rows',to:'devicestatus_day'});
+          continue;
+        }
         if (!reviewed.length) continue;
         if (reviewed.length !== 2 || reviewed[1] !== domain || !names.has(domain) || names.has(reviewed[0])) refuse('JOINED_BOOTSTRAP_RESET_OPERATION');
         names.add(reviewed[0]);

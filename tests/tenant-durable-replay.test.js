@@ -31,8 +31,14 @@ describe('dormant durable replay source protocol', function () {
   function fixture (overrides = {}) {
     const calls = [];
     let saved, floor = 0, deletedFloor = 0, source = [], failUpdate = false, failCommit = false;
-    const compare = (a, b) => a.stamp - b.stamp || a.domain.localeCompare(b.domain) ||
-      a.id_kind.localeCompare(b.id_kind) || a.doc._id.localeCompare(b.doc._id);
+    const compareText = (a, b) => Buffer.from(a).compare(Buffer.from(b));
+    const compareIdentity = (a, b) => compareText(a.domain, b.domain) ||
+      Number(a.id_kind === 'objectid') - Number(b.id_kind === 'objectid') || compareText(a.doc._id, b.doc._id);
+    const compare = (a, b) => a.stamp - b.stamp || compareIdentity(a, b);
+    const cursor = (domain, isObjectId, id) => {
+      assert.equal(typeof isObjectId, 'boolean');
+      return { domain, id_kind: isObjectId ? 'objectid' : 'string', doc: { _id: id } };
+    };
     const connection = {
       async snapshotTransaction (fn) {
         calls.push('SNAPSHOT');
@@ -49,8 +55,6 @@ describe('dormant durable replay source protocol', function () {
         if (sql.startsWith('SELECT checkpoint') && sql.includes('projection IS NULL AS empty')) return { rows: saved
           ? [{ checkpoint: saved.checkpoint, contract_digest: saved.contract_digest, empty: saved.projection === null }] : [] };
         if (sql.startsWith('SELECT checkpoint')) return { rows: saved ? [structuredClone(saved)] : [] };
-        // Which snapshot tables carry an insertion ordinal (none in this fake).
-        if (sql.startsWith('SELECT table_schema')) return { rows: [] };
         if (sql.startsWith('SELECT projection')) return { rows: saved ? [{ projection: structuredClone(saved.projection) }] : [] };
         if (sql.startsWith('SELECT last_stamp')) return { rows: [{ last_stamp: String(floor) }] };
         if (sql.startsWith('SELECT 1')) return { rows: [] };
@@ -61,13 +65,12 @@ describe('dormant durable replay source protocol', function () {
         if (sql.startsWith('SELECT count(*)')) return { rows: [{ row_count: String(source.length),
           document_bytes: String(source.reduce((n, row) => n + Buffer.byteLength(JSON.stringify(row.doc)), 0)) }] };
         if (sql.startsWith('SELECT domain') && sql.includes('snapshot_source')) {
-          const compareIdentity = (a, b) => a.domain.localeCompare(b.domain) || a.id_kind.localeCompare(b.id_kind) || a.doc._id.localeCompare(b.doc._id);
-          const after = values.length === 4 ? { domain: values[0], id_kind: values[1], doc: { _id: values[2] } } : null;
+          const after = values.length === 4 ? cursor(...values.slice(0, 3)) : null;
           return { rows: source.filter(row => !after || compareIdentity(row, after) > 0).sort(compareIdentity)
             .slice(0, values.at(-1)).map(row => structuredClone(row)) };
         }
         if (sql.startsWith('SELECT domain')) {
-          const after = values.length === 7 ? { stamp: values[2], domain: values[3], id_kind: values[4], doc: { _id: values[5] } } : null;
+          const after = values.length === 7 ? { stamp: values[2], ...cursor(...values.slice(3, 6)) } : null;
           return { rows: source.filter(row => row.stamp > values[0] && row.stamp <= values[1] &&
             (!after || compare(row, after) > 0)).sort(compare).slice(0, values.at(-1)).map(row => structuredClone(row)) };
         }
@@ -142,8 +145,8 @@ describe('dormant durable replay source protocol', function () {
     const result = await f.run();
     assert.equal(result.bootstrapped, true);
     assert.equal(result.rows.length, 2, 'bootstrap must not resume advanced cursor into empty projection');
-    assert.equal(typeof result.rows[0].document._id.toHexString, 'function');
-    assert.equal(typeof result.rows[1].document._id, 'string');
+    assert.equal(typeof result.rows[1].document._id.toHexString, 'function');
+    assert.equal(typeof result.rows[0].document._id, 'string');
     assert.equal(result.checkpoint, 4);
     assert.equal(f.calls.at(-1), 'COMMIT');
   });
@@ -169,6 +172,20 @@ describe('dormant durable replay source protocol', function () {
     const result = await f.run();
     assert.equal(result.bootstrapped, true);
     assert.equal(result.rows[0].document.sgv, 111);
+    assert.equal(f.saved().contract_digest, f.consumer.digest);
+  });
+
+  it('rebuilds a saved ObjectId-first tied cohort after the read order changes', async function () {
+    const { createHash } = require('node:crypto');
+    const f = fixture();
+    const id = '0123456789abcdef01234567';
+    const old = [f.row(id, 'objectid', 3, 101), f.row(id, 'string', 3, 102)];
+    const digest = createHash('sha256').update(JSON.stringify([f.options.projectionVersion, Object.entries(f.options.domains)])).digest('hex');
+    f.provision(old, 3, digest);
+    f.setSource(old, 3);
+    const result = await f.run();
+    assert.equal(result.bootstrapped, true);
+    assert.deepEqual(result.rows.map(row => row.document.sgv), [102, 101]);
     assert.equal(f.saved().contract_digest, f.consumer.digest);
   });
 

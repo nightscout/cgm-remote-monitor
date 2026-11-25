@@ -65,7 +65,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
       assert.deepEqual((await admin.query(`SELECT id_kind,doc FROM "${o.namespace}"."${logical}"`)).rows, before.rows);
       assert.equal((await run('check', o)).current, true);
       const columns = await admin.query('SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND column_name=$2',
-        [o.namespace, 'insertion_ordinal']);
+        [o.namespace, 'resend_order']);
       assert.deepEqual(columns.rows, []);
       const guard = await admin.query('SELECT 1 FROM pg_constraint WHERE connamespace=$1::regnamespace AND conname=$2',
         [o.namespace, 'socket_order_requires_empty']);
@@ -95,28 +95,85 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
       const loading = await reads.list(v1, {}, { sort: { created_at: 1 }, count: 2 });
       const history = await v3.findMany({ filter: [], sort: { srvModified: 1 }, skip: 0, limit: 2,
         options: { normalize: false } });
-      assert.deepEqual(listing.map(row => row.notes), ['m-third', 'a-second']);
-      assert.deepEqual(loading.map(row => row.notes), ['edited first', 'a-second']);
-      assert.deepEqual(history.map(row => row.notes), ['edited first', 'a-second']);
+      assert.deepEqual(listing.map(row => row.notes), ['a-second', 'm-third']);
+      assert.deepEqual(loading.map(row => row.notes), ['a-second', 'm-third']);
+      assert.deepEqual(history.map(row => row.notes), ['a-second', 'm-third']);
     });
   });
 
-  it('retains generated fresh insertion order through edits and keeps unselected bounded-read refusal', async () => {
-    for (const logical of Object.keys(old)) {
-      const o = options(logical, true); await run('up', o);
-      await insert(o, logical, 'z-first'); await insert(o, logical, 'a-second');
-      const ordinals = await admin.query(`SELECT "_id",insertion_ordinal FROM "${o.namespace}"."${logical}" ORDER BY insertion_ordinal`);
-      assert.deepEqual(ordinals.rows.map(row => row._id), ['z-first', 'a-second']);
-      assert(BigInt(ordinals.rows[0].insertion_ordinal) < BigInt(ordinals.rows[1].insertion_ordinal));
-      await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-        admin.query(`UPDATE "${o.namespace}"."${logical}" SET doc=doc || '{"notes":"synthetic-edit"}'::jsonb WHERE "_id"='z-first'`));
-      assert.deepEqual((await admin.query(`SELECT "_id",insertion_ordinal FROM "${o.namespace}"."${logical}" ORDER BY insertion_ordinal`)).rows, ordinals.rows);
-      const port = await selected(o, logical);
-      assert.equal((await reads.findOne(port.storage, { eventType: 'Note' }))._id, 'z-first');
-      const unselected = createPort({ connection, table: o.namespace + '.' + logical, logical, source: 'socket' });
-      await assert.rejects(reads.findOne(unselected.storage, { eventType: 'Note' }), /without a sort/);
-      const explicit = await reads.find(unselected.storage, reads.toFilter({}), { sort: { _id: 1 } });
-      assert.deepEqual(explicit.map(row => row._id), ['a-second', 'z-first']);
+  describe('socket writes through the tenant clock', () => {
+    const lab = require('./fixtures/tenant-commit-clock-port')({ replicas: 1 });
+    Object.assign(lab.catalogues, createOrderPort.catalogues);
+    before(() => lab.open());
+    beforeEach(() => lab.reset());
+    after(() => lab.close());
+
+    it('acknowledges the treatment on the single-site fallback key in identifier, date and insertion order', async () => {
+      const namespace = lab.namespaces.treatments;
+      const scope = require('../lib/storage/tenant-scope');
+      await scope.withTenant(A, async () => {
+        const port = await createOrderPort({ namespace, logical: 'treatments', connection: lab.clocks[0] });
+        const cases = [
+          [{ identifier: 'z', date: 1000 }, { identifier: 'a', date: 2000 }],
+          [{ date: 2000 }, { date: 1000 }],
+          [{ date: 1000 }, { date: 1000 }]
+        ];
+        for (const [index, fields] of cases.entries()) {
+          for (const reverse of [false, true]) {
+            const input = { eventType: 'Note', created_at: '2026-11-06T00:00:00.000Z',
+              syncIdentifier: 'synthetic-' + index + '-' + reverse };
+            const docs = fields.map((field, n) => ({ ...input, ...field,
+              ...(field.identifier ? { identifier: input.syncIdentifier + field.identifier } : {}),
+              _id: input.syncIdentifier + (n ? '-a' : '-z') }));
+            const order = reverse ? [docs[1], docs[0]] : docs;
+            await lab.clocks[0].transaction(async () => {
+              for (const doc of order) await port.storage.insertOne({ ...doc });
+            });
+            const stored = () => reads.list(port.storage, { syncIdentifier: input.syncIdentifier }, { count: 2 });
+            const before = await stored();
+            assert.equal(before.length, 2);
+            const { items } = await port.write({ op: 'create', docs: [{ ...input }] });
+            assert.equal(items[0].outcome, 'unchanged');
+            assert.equal(items[0].record._id, (index === 2 ? order[0] : docs[0])._id);
+            assert.deepEqual(await stored(), before);
+          }
+        }
+      });
+    });
+
+    for (const logical of ['profile', 'treatments', 'devicestatus']) {
+      it('selects the earliest ' + logical + ' for socket dbAdd after a row edit', async () => {
+        const namespace = lab.namespaces[logical], table = namespace + '.' + logical;
+        const input = { created_at: '2026-11-06T00:00:00.000Z' };
+        if (logical === 'profile') Object.assign(input, { NSCLIENT_ID: 'synthetic', startDate: input.created_at });
+        if (logical === 'treatments') input.eventType = 'Note';
+        const scope = require('../lib/storage/tenant-scope');
+        await scope.withTenant(A, async () => {
+          const port = await createOrderPort({ namespace, logical, connection: lab.clocks[0] });
+          const step = port.intentFactory ? port.intentFactory() : port;
+          for (const [id, dia] of [['z-first', 3], ['a-second', 9]]) {
+            await lab.clocks[0].transaction(() => port.storage.insertOne({ ...input, _id: id, store: { Synthetic: { dia } } }));
+          }
+          await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, 'z-first']);
+          const ordinary = await reads.list(port.storage, {}, { count: 2 });
+          assert.deepEqual(ordinary.map(doc => doc._id), ['a-second', 'z-first']);
+          const full = await reads.findOne(port.storage, input);
+          assert.equal(full.store.Synthetic.dia, 3);
+          if (logical === 'devicestatus') {
+            const sealed = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
+              () => lab.admin.query('SELECT '+namespace+'.devicestatus_seal_day() AS members'));
+            assert.equal(sealed.rows[0].members, 2);
+          }
+          const { items } = await step.write({ op: 'create', docs: [{ ...input }] });
+          assert.equal(items[0].record._id, 'z-first');
+          if (logical === 'devicestatus') assert.equal(items[0].record.store.Synthetic.dia, 3);
+          const stored = (await lab.admin.query('SELECT doc FROM '+table+' ORDER BY resend_order')).rows.map(r => r.doc);
+          assert.deepEqual(stored.map(doc => doc._id), ['z-first', 'a-second']);
+          assert.deepEqual(stored[1], { ...input, _id: 'a-second', store: { Synthetic: { dia: 9 } } });
+          const base = createPort({ connection: lab.clocks[0], table, logical, source: 'socket' });
+          await assert.rejects(reads.findOne(base.storage, input), /without a sort/);
+        });
+      });
     }
   });
 });

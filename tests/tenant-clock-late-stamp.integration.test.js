@@ -88,9 +88,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
   'tenant write clock taken last (NS_CLOCK_LATE_STAMP)', function () {
     this.timeout(120000);
     const lab = createLab({ replicas: 2 });
-    // As served with socket forwarding (deployment-settings): treatments,
-    // device statuses and profiles carry the per-tenant insertion ordinal,
-    // whose counter row every insert holds until COMMIT.
+    // Use the catalogues selected by socket forwarding, including the sealed device-status view.
     Object.assign(lab.catalogues, require('../lib/server/tenant-socket-order-port').catalogues);
     let saved;
     before(() => lab.open());
@@ -99,7 +97,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     after(() => lab.close());
     const setSwitch = on => { process.env[lateStamp.SWITCH] = on ? '1' : '0'; };
     const tableOf = logical => lab.namespaces[logical] + '.' + logical;
-    const port = (connection, logical = 'treatments') => createLegacy({ connection, table: tableOf(logical), logical, source: 'v1/internal' });
+    const port = (connection, logical = 'treatments') => createLegacy({ connection, table: tableOf(logical), logical, source: 'v1/internal', catalogue: lab.catalogues[logical] });
     const writeBatch = (connection, docs, tenant = lab.A) => scope.withTenant(tenant, async () => {
       const p = port(connection);
       const planned = p.plan({ op: 'create', form: 'batch', docs });
@@ -107,7 +105,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       return { planned, written };
     });
     const stored = async (logical = 'treatments', tenant = lab.A) => (await lab.admin.query(
-      `SELECT id_kind, doc, insertion_ordinal FROM "${lab.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 ORDER BY insertion_ordinal`,
+      `SELECT id_kind, doc FROM "${lab.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 ORDER BY resend_order`,
       [tenant])).rows;
 
     for (const on of [false, true]) {
@@ -241,8 +239,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       assert.equal(rows.length, 40, 'the control detects duplicate identities');
     });
 
-    // The later writer re-sends stored treatments: a replace takes no
-    // insertion-ordinal lock, so only the clock orders it behind the held batch.
+    // The later writer replaces independent stored treatments under the same tenant clock.
     async function heldWriter (clockOf) {
       await writeBatch(lab.clocks[0], treatments(30, 'k'));
       const hooks = statementHooks(lab.role);

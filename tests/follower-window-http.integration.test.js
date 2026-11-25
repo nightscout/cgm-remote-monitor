@@ -276,18 +276,20 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
       it(logical + ': equal times inside the page and across its boundary', async () => {
         const tied = iso(-40 * MIN);
-        const docs = [make('newest', -10 * MIN), make('tie-a', 0, { created_at: tied }), make('tie-b', 0, { created_at: tied }),
-          make('tie-c', 0, { created_at: tied }), make('older', -90 * MIN), make('oldest', -120 * MIN)];
+        const docs = [make('newest', -10 * MIN), make('tie-c', 0, { created_at: tied }), make('tie-b', 0, { created_at: tied }),
+          make('tie-a', 0, { created_at: tied }), make('older', -90 * MIN), make('oldest', -120 * MIN)];
         await seed(logical, docs);
+        const ids = ['newest', 'tie-a', 'tie-b', 'tie-c', 'older', 'oldest'];
         for (const count of [1, 2, 3, 4, 5, 6]) {
-          // Device status has no stored order for equal times; MongoDB and
-          // PostgreSQL may list a tie differently, as they did before.
-          const complete = count === 1 || count >= 4;
-          if (logical === 'treatments' || complete) await same(path + '?count=' + count, { status: 200, tieOrder: logical === 'treatments' });
-          else {
-            const whole = await call(control, A, path + '?count=' + count), actual = await call(app, A, path + '?count=' + count);
-            assert.equal(actual.text, whole.text, 'tie as the whole-window read, count=' + count);
-          }
+          const address = path + '?count=' + count;
+          const whole = await call(control, A, address).expect(200);
+          seen = [];
+          const actual = await call(app, A, address).expect(200);
+          assert.equal(actual.text, whole.text);
+          assert.deepEqual(actual.body.map(row => row._id), ids.slice(0, count));
+          assert(usedPage(seen) && !usedWhole(seen, logical));
+          // Compare complete tied cohorts with the single-site records.
+          if (count === 1 || count >= 4) await same(address, { status: 200, tieOrder: false });
         }
         // The same instant written three ways orders by instant, then storage order.
         const instant = now - 40 * MIN - (now % 1000);
@@ -347,10 +349,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           }
         }
         console.log('FOLLOWER_WINDOW_WHOLE_READS ' + JSON.stringify({ logical, cases: Object.keys(cases).length, wholeWindow: fallbacks }));
-        // Only an equal time on device status, which has no stored order for
-        // it, leaves the page.
-        assert.deepEqual(fallbacks.filter(label =>
-          !(logical === 'devicestatus' && label === 'own mills equal to a plain row')), []);
+        assert.deepEqual(fallbacks, []);
         // More exceptions than the page: the whole window decides.
         await seed(logical, [...base, ...Array.from({ length: 4 }, (_, i) => make('own-' + i, -100 * MIN, { mills: now - (i + 1) * 7 * MIN }))]);
         assert(usedWhole((await same(path + '?count=2')).statements, logical));

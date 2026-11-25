@@ -21,7 +21,7 @@
 //   N1 a server-generated _id (any 24-hex value the corpus did not send) is
 //      replaced by a label given in order of first appearance: stored rows in
 //      insertion order (MongoDB natural order of a fresh collection;
-//      PostgreSQL insertion_ordinal), then the reply;
+//      PostgreSQL resend_order), then the reply;
 //   N2 srvCreated and srvModified are replaced by facts: srvCreated equal to
 //      the value first stored for that row (carried), srvModified at or after
 //      srvCreated, srvModified changed by this step;
@@ -239,7 +239,7 @@ function candidate (lab, { late, keyed }) {
     for (const logical of LOGICALS) {
       tables[logical] = ns[logical] + '.' + logical;
       ordered[logical] = (await lab.admin.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2
-        AND column_name = 'insertion_ordinal'`, [ns[logical], logical])).rowCount === 1;
+        AND column_name = 'resend_order'`, [ns[logical], logical])).rowCount === 1;
     }
     side.ordered = { ...ordered };
   };
@@ -262,7 +262,7 @@ function candidate (lab, { late, keyed }) {
     if (reply.status >= 500 && process.env.NS_PARITY_VERBOSE === '1') console.log('CANDIDATE_500 ' + side.name + ' ' + (worker.stdout + worker.stderr).slice(mark - 200).slice(-3000));
     return reply;
   };
-  side.rows = async logical => (await lab.admin.query(`SELECT id_kind, doc FROM ${tables[logical]} WHERE tenant_id = $1 ORDER BY ${ordered[logical] ? 'insertion_ordinal' : 'id_kind, "_id"'}`,
+  side.rows = async logical => (await lab.admin.query(`SELECT id_kind, doc FROM ${tables[logical]} WHERE tenant_id = $1 ORDER BY ${ordered[logical] ? 'resend_order' : 'id_kind, "_id"'}`,
     [lab.tenants[0]])).rows.map(row => ({ kind: row.id_kind, doc: row.doc }));
   side.close = async () => { if (worker) await lab.stop(worker); worker = null; };
   return side;

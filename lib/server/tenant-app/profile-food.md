@@ -18,7 +18,6 @@ Apply the reviewed `migrations/candidates/postgres-profile-v1.json` and
 in its own explicit namespace. Runtime construction performs no migrations.
 Pass the resulting qualified table names. The application role must be
 `NOSUPERUSER NOBYPASSRLS`, must not own these tables, and needs DML privileges.
-Food additionally needs sequence privileges for `insertion_ordinal`.
 Identity keys retain ObjectId versus string kind; neither table is tenant
 owner configuration.
 

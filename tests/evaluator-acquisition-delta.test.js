@@ -103,29 +103,29 @@ describe('acquisition delta switch (differential against the switch off)', funct
 
   it('hands over a prepared row only for the same frozen document and kind, and only from its own memo', function () {
     const known = projectionRead.memo();
-    const doc = Object.freeze({ _id: 'a', sgv: 100 });
-    const one = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc, ordinal: 1 }], maxRows: 10, maxBytes: 1000, known });
-    const two = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc, ordinal: 1 }], maxRows: 10, maxBytes: 1000, known });
+    const doc = Object.freeze({ _id: '0123456789abcdef01234567', sgv: 100 });
+    const one = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc }], maxRows: 10, maxBytes: 1000, known });
+    const two = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc }], maxRows: 10, maxBytes: 1000, known });
     assert.equal(two.memory[0], one.memory[0], 'the same frozen document: the same prepared row');
-    const moved = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc, ordinal: 2 }], maxRows: 10, maxBytes: 1000, known });
-    assert.ok(moved.memory[0] !== one.memory[0] && moved.memory[0].doc === one.memory[0].doc && moved.memory[0].ordinal === 2, 'another ordinal: a new row over the same document');
-    const equal = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: { _id: 'a', sgv: 100 }, ordinal: 1 }], maxRows: 10, maxBytes: 1000, known });
+    const moved = projectionRead.prepareEncoded({ rows: [{ id_kind: 'objectid', doc }], maxRows: 10, maxBytes: 1000, known });
+    assert.ok(moved.memory[0] !== one.memory[0] && moved.memory[0].id_kind === 'objectid', 'another ID kind keeps a distinct prepared row');
+    const equal = projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: { _id: '0123456789abcdef01234567', sgv: 100 } }], maxRows: 10, maxBytes: 1000, known });
     assert.ok(equal.memory[0] !== one.memory[0], 'an equal document that is not frozen is prepared, not handed over');
     const loose = { _id: 'b', sgv: 1 };
-    projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: loose, ordinal: 3 }], maxRows: 10, maxBytes: 1000, known });
+    projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: loose }], maxRows: 10, maxBytes: 1000, known });
     loose.sgv = 2;
-    assert.equal(projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: loose, ordinal: 3 }], maxRows: 10, maxBytes: 1000, known }).memory[0].doc.sgv, 2, 'a document that can change is read again');
+    assert.equal(projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc: loose }], maxRows: 10, maxBytes: 1000, known }).memory[0].doc.sgv, 2, 'a document that can change is read again');
     assert.throws(() => projectionRead.prepareEncoded({ rows: [], maxRows: 10, maxBytes: 1000, known: { prepared: new WeakMap() } }), /memo must be this module's/);
-    for (const rows of [[{ id_kind: 'string', doc, ordinal: 1 }, { id_kind: 'string', doc: Object.freeze({ _id: 'a' }), ordinal: 2 }], [{ id_kind: 'other', doc, ordinal: 1 }], [{ id_kind: 'string', doc, ordinal: 0 }]]) {
+    for (const rows of [[{ id_kind: 'string', doc }, { id_kind: 'string', doc: Object.freeze({ _id: '0123456789abcdef01234567' }) }], [{ id_kind: 'other', doc }], [{ id_kind: 'string', doc: {} }]]) {
       assert.throws(() => projectionRead.prepareEncoded({ rows, maxRows: 10, maxBytes: 1000, known }), TypeError, 'the refusals are the unswitched ones');
       assert.throws(() => projectionRead.prepareEncoded({ rows, maxRows: 10, maxBytes: 1000 }), TypeError);
     }
-    assert.equal(projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc, ordinal: 1 }, { id_kind: 'objectid', doc: Object.freeze({ _id: 'a' }), ordinal: 2 }], maxRows: 10, maxBytes: 1000, known }).rows, 2, 'one identity under two kinds is two rows');
+    assert.equal(projectionRead.prepareEncoded({ rows: [{ id_kind: 'string', doc }, { id_kind: 'objectid', doc: Object.freeze({ _id: '0123456789abcdef01234567' }) }], maxRows: 10, maxBytes: 1000, known }).rows, 2, 'one identity under two kinds is two rows');
   });
 
   it('fits a frozen status once, and a status that can change every time', function () {
     const at = 1800000000000, memo = projectionRead.memo();
-    const statuses = n => Array.from({ length: n }, (_, i) => ({ id_kind: 'string', ordinal: i + 1, doc: Object.freeze({ _id: 's' + i, device: 'd', created_at: iso(at - 30 * HOUR - i * MIN), pump: Object.freeze({ clock: 'c', reservoir: 5 }) }) }));
+    const statuses = n => Array.from({ length: n }, (_, i) => ({ id_kind: 'string', doc: Object.freeze({ _id: 's' + i, device: 'd', created_at: iso(at - 30 * HOUR - i * MIN), pump: Object.freeze({ clock: 'c', reservoir: 5 }) }) }));
     const rows = statuses(14);
     const plain = windowLevers.fitStatuses(rows, { at, env: ENVS.loop(), now: at });
     const first = windowLevers.fitStatuses(rows, { at, env: ENVS.loop(), now: at, memo });

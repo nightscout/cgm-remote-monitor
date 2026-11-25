@@ -18,7 +18,7 @@ const lifecycle = require('../../lib/tenant-lifecycle');
 const maintenance = require('../../lib/tenant-lifecycle/maintenance-window');
 const rules = require('../../lib/tenant-registry/rules');
 const clinical = require('../../lib/tenant-lifecycle/clinical-catalogue').CLINICAL;
-const ordered = ['entries', 'treatments', 'devicestatus', 'profile', 'food'];
+const ordered = ['entries', 'treatments', 'devicestatus', 'profile'];
 const { optInSuite } = require('../support/opt-in');
 // Token-signing keys are derived from the deployment signing secret (decision
 // deployment-signing-secret): Vault holds only each tenant's data key.
@@ -420,8 +420,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         assert.deepEqual((await admin(client=>client.query('SELECT * FROM '+table('alarm_suppression','tenant_alarm_suppression')+' WHERE tenant_id=$1',[A]))).rows,alarms.rows);
         const restored=await admin(client=>client.query('SELECT doc FROM '+table('entries','entries')+' WHERE tenant_id=$1 ORDER BY "_id"',[A]));
         assert(restored.rows.every(row=>row.doc.value!==555));
-        // Re-establish the original independent hole after logical restore's
-        // fresh insertion sequence; recommission must retain this exact floor.
+        // A deleted insert leaves an allocation gap. Recommission preserves the surviving order.
         await admin(async client=>{await client.query('BEGIN');try{
           await client.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
           for(const kind of ordered){const id='post-restore-hole-'+kind;
@@ -457,18 +456,13 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         assert.equal(commits,1);
         await admin(async client => {
           for (const kind of clinical) {
-            const actual = (await client.query('SELECT id_kind,doc' + (ordered.includes(kind) ? ',insertion_ordinal::text' : '') + ' FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY insertion_ordinal' : ' ORDER BY "_id"'), [A])).rows;
-            const expected = captured.tables[kind + '.' + kind].slice().sort((a, b) => ordered.includes(kind) ? Number(a.insertion_ordinal) - Number(b.insertion_ordinal) : a.doc._id.localeCompare(b.doc._id));
+            const actual = (await client.query('SELECT id_kind,doc' + (ordered.includes(kind) ? ',resend_order::text' : '') + ' FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
+            const expected = captured.tables[kind + '.' + kind].slice().sort((a, b) => ordered.includes(kind) ? Number(a.resend_order) - Number(b.resend_order) : a.doc._id.localeCompare(b.doc._id));
             assert.equal(actual.length, expected.length); assert(actual.length > 0);
             for (let index = 0; index < actual.length; index++) {
               const desired = { ...expected[index].doc }, restored = { ...actual[index].doc };
               if (kind !== 'activity') { assert(restored.srvModified > Number(captured.tables['clock.tenant_write_clock'][0].last_stamp)); delete desired.srvModified; delete restored.srvModified; }
               assert.deepEqual(restored, desired); assert.equal(actual[index].id_kind, expected[index].id_kind);
-            }
-            if (ordered.includes(kind)) {
-              const counter = (await client.query('SELECT last_ordinal::text AS floor FROM ' + table(kind, 'tenant_insertion_ordinal') + ' WHERE tenant_id=$1', [A])).rows[0].floor;
-              assert.equal(counter, captured.tables[kind + '.tenant_insertion_ordinal'][0].last_ordinal);
-              assert(BigInt(counter) > actual.reduce((maximum, row) => BigInt(row.insertion_ordinal) > maximum ? BigInt(row.insertion_ordinal) : maximum, 0n), 'captured floor beyond surviving MAX is retained');
             }
           }
           const secrets = (await client.query('SELECT id,ciphertext FROM ' + table('secrets', 'secret_records') + ' WHERE tenant_id=$1 ORDER BY id', [A])).rows;

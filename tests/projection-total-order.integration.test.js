@@ -1,16 +1,8 @@
 'use strict';
 
-// Decision view-reads-total-order: the evaluator's view reads come back in one
-// total order on both paths, the keys, then the per-tenant insertion ordinal
-// (nulls last), then the typed identity. This compares the SQL path
-// (postgres-projection-read on actual PostgreSQL, ORDER BY <keys>, ordinal,
-// id_kind, _id) with the in-process path (projection-memory-read) over random
-// projections built to tie: a sort field from a handful of values of every
-// JSON type (missing included), typed twins (an ObjectId _id and its
-// same-spelling string), ordinals in random order with some null, random
-// filters, one- and two-key sorts either way, _id included, LIMIT and OFFSET.
-// Equal means the same documents (typed _id, content, key order) in the same
-// order, or the same refusal.
+// Compare SQL and in-process projection reads across filters, sort directions
+// and page boundaries. Equal sort keys use the tagged identity, including
+// same-spelling ObjectId/string pairs.
 const assert = require('node:assert/strict');
 const util = require('node:util');
 const { ObjectId } = require('mongodb');
@@ -42,7 +34,7 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
       await scope.withTenant(TENANT, async () => {
         for (let c = 0; c < 600; c++) {
           const n = Math.floor(rand() * rand() * 160);
-          const docs = [], ordinals = [], seen = new Set();
+          const docs = [], seen = new Set();
           for (let i = 0; i < n; i++) {
             const hex = (1000 + Math.floor(rand() * n)).toString(16).padStart(24, '0');
             const doc = { _id: rand() < 0.3 ? new ObjectId(hex) : (rand() < 0.5 ? hex : 'd' + i), i, t: pick(['sgv', 'mbg', 'sgv']) };
@@ -52,13 +44,9 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
             const key = (typeof doc._id === 'string' ? 's' : 'o') + String(doc._id);
             if (seen.has(key)) continue;
             seen.add(key); docs.push(doc);
-            ordinals.push(rand() < 0.15 ? null : 1 + Math.floor(rand() * 1e6));
           }
-          // ordinals are unique per tenant where present
-          const used = new Set();
-          for (let i = 0; i < ordinals.length; i++) { while (ordinals[i] !== null && used.has(ordinals[i])) ordinals[i]++; if (ordinals[i] !== null) used.add(ordinals[i]); }
           const bounds = { maxRows: 10000, maxBytes: 1e8 };
-          const prepared = projectionRead.prepare({ documents: docs, ordinals, ...bounds, memory: true });
+          const prepared = projectionRead.prepare({ documents: docs, ...bounds, memory: true });
           const sql = projectionRead({ tenant: TENANT, connection, logical: 'entries', prepared, ...bounds, env, totalOrder: true });
           const memory = projectionRead({ tenant: TENANT, connection, logical: 'entries', prepared, ...bounds, env, memory: true, totalOrder: true });
           const sort = pick([{ k: 1 }, { k: -1 }, { k: 1, j: -1 }, { j: -1, k: 1 }, { k: -1, _id: 1 }, { _id: -1 }, { t: 1 }, { t: -1, k: -1 }]);

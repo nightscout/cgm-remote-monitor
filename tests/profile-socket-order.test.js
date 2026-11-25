@@ -9,7 +9,7 @@ function database (rows) {
   return { queries, transaction: fn => fn(), async query (sql, values) {
     queries.push({ sql, values });
     // SQL protocol only. Native PG/Mongo restoration is independently required.
-    const ordered = sql.includes('ORDER BY insertion_ordinal ASC') ? rows : [...rows].sort((a, b) => a.doc._id.localeCompare(b.doc._id));
+    const ordered = sql.includes('ORDER BY resend_order ASC') ? rows : [...rows].sort((a, b) => a.doc._id.localeCompare(b.doc._id));
     return { rows: ordered.slice(0, 1) };
   } };
 }
@@ -24,8 +24,8 @@ describe('explicit profile socket insertion-order source contract', function () 
     assert.deepEqual(successor.migrations.slice(0,prefix.length),prefix,'PROFILE_CATALOGUE_PREFIX pinned base is unchanged');
     assert.deepEqual(successor.migrations.slice(-(tails.length+indexes.length)),[...tails,...indexes],'PROFILE_CATALOGUE_COMMON_TAILS exact size, identity and start-time index migrations are unchanged');
     require('../lib/migrations/catalogue').validateCatalogue(successor);
-    assert.equal(successor.migrations.length, old.migrations.length + 3);
-    assert.deepEqual(successor.migrations.find(m=>m.name==='0003_profile_tenant_local_insertion').operation, { kind: 'tenant-insertion-v1', domain: 'profile' });
+    assert.equal(successor.migrations.length, old.migrations.length + 1);
+    assert.equal(successor.migrations[prefix.length].name, '0002_profile_resend_order');
   });
   it('selected full-record profile first match uses persistent arrival order, not existence or sorted identity', async function () {
     const first = { id_kind: 'string', doc: { _id: 'z-first', NSCLIENT_ID: 'synthetic', startDate: '2026-11-06', store: { Synthetic: { dia: 3 } } } };
@@ -35,7 +35,7 @@ describe('explicit profile socket insertion-order source contract', function () 
     const selected = await reads.findOne(port.storage, { NSCLIENT_ID: 'synthetic' });
     assert.equal(selected._id, 'z-first', 'PROFILE_FULL_RECORD_FIRST_MATCH selects arrival, not sorted id');
     assert.deepEqual(selected.store, first.doc.store, 'PROFILE_FULL_RECORD_FIRST_MATCH retains clinical profile, not existence projection');
-    assert(connection.queries[0].sql.includes('ORDER BY insertion_ordinal ASC'));
+    assert(connection.queries[0].sql.includes('ORDER BY resend_order ASC'));
   });
   it('selected empty profile lookup resolves absence while unselected default still refuses bounded unsorted lookup', async function () {
     const connection = database([]);

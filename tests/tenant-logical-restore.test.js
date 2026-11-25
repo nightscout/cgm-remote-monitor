@@ -35,7 +35,7 @@ describe('tenant logical restore forward history', function () {
     assert.equal(entries[3].doc.isValid, false); assert(entries.slice(1).every(row => row.doc.srvModified > Number(before.clock[A])));
     assert.deepEqual(f.durable.authority, before.authority); assert.equal(f.durable.clock[B], before.clock[B]);
     assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B), before.tables.entries.filter(row => row.tenant_id === B));
-    assert.equal(f.durable.counter.entries[B], before.counter.entries[B]); assert(BigInt(f.durable.counter.entries[A]) > BigInt(before.counter.entries[A]));
+    assert(entries.every(row => BigInt(row.resend_order) > 29n));
     assert.equal(result.historyScope, 'current-live-and-artifact-identities'); assert(result.preservedKinds.includes('access')); assert(f.admissionCalls >= 2);
   });
 
@@ -63,7 +63,7 @@ describe('tenant logical restore forward history', function () {
   it('rolls back all A history/counter changes, suppresses notifications and retains independently committed B', async function () {
     const f = fixture(), before = clone(f.durable); let notifications = 0; f.begin();
     await assert.rejects(withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onRow: () => { f.appendB(); throw new Error('INTERRUPTED'); }, onCommitted: () => notifications++ })), /INTERRUPTED/);
-    f.rollback(); assert.equal(notifications, 0); assert.equal(f.durable.clock[A], before.clock[A]); assert.equal(f.durable.counter.entries[A], before.counter.entries[A]);
+    f.rollback(); assert.equal(notifications, 0); assert.equal(f.durable.clock[A], before.clock[A]);
     assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === A), before.tables.entries.filter(row => row.tenant_id === A));
     assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B).slice(0, -1), before.tables.entries.filter(row => row.tenant_id === B));
     assert.equal(f.durable.tables.entries.at(-1).doc._id, 'B-during');
@@ -91,7 +91,6 @@ describe('tenant logical restore forward history', function () {
       assert.equal(effects, loseClaim ? 0 : 1);
       assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B).slice(0, -1), before.tables.entries.filter(row => row.tenant_id === B));
       assert.equal(f.durable.tables.entries.filter(row => row.tenant_id === B).at(-1).doc._id, 'B-during');
-      assert.equal(BigInt(f.durable.counter.entries[B]), BigInt(before.counter.entries[B]) + 1n);
       if (loseClaim) assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === A), before.tables.entries.filter(row => row.tenant_id === A));
     }
   });
@@ -107,7 +106,7 @@ describe('tenant logical restore forward history', function () {
 
   it('refuses ambiguous public identifiers and unavailable artifact ordering rather than picking a twin', function () {
     const f = fixture(), desired = clone(f.desired.entries);
-    desired[0].insertion_ordinal = undefined;
+    desired[0].resend_order = undefined;
     assert.throws(() => logical.planRows({ kind: 'entries', current: f.durable.tables.entries.filter(row => row.tenant_id === A), desired, ordered: true }), { code: 'LIFECYCLE_LOGICAL_ORDER_UNAVAILABLE' });
     const twin = clone(f.desired.entries[0]); twin.id_kind = 'objectid'; twin.doc._id = '0123456789abcdef01234567';
     assert.throws(() => logical.planRows({ kind: 'entries', current: [], desired: [...f.desired.entries, twin], ordered: true }), { code: 'LIFECYCLE_LOGICAL_IDENTITY_AMBIGUOUS' });

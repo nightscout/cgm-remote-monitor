@@ -95,20 +95,16 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
       });
     });
 
-    // Decision view-reads-total-order: the evaluator's snapshot carries each
-    // row's insertion ordinal from the tables whose catalogue has one.
-    it('EV_COST_A_ORDINALS the evaluator snapshot carries insertion ordinals in insertion order', async function () {
+    it('returns evaluator snapshot rows in tagged-ID order', async function () {
       const reading = (id, minutes) => ({ _id: id, type: 'sgv', sgv: 100, date: at - minutes * 60000, dateString: new Date(at - minutes * 60000).toISOString() });
       await lab.persistDomains({ entries: [reading('z-first', 2)] });
       await lab.persistDomains({ entries: [reading('a-second', 2)] });
       await lab.provisionView();
       const recovered = await scope.withTenant(lab.A, () => lab.consumer().reconcile({ maxRows: 100, maxBytes: 1e6, signature: true }));
       const entries = recovered.rows.filter(row => row.domain === 'entries');
-      const byId = Object.fromEntries(entries.map(row => [row.document._id, row.ordinal]));
-      assert.ok(Number.isSafeInteger(byId['z-first']) && Number.isSafeInteger(byId['a-second']), JSON.stringify(byId));
-      assert.ok(byId['z-first'] < byId['a-second'], 'insertion order, not identity order');
+      assert.deepEqual(entries.map(row => row.document._id), ['a-second', 'z-first']);
       const plain = await scope.withTenant(lab.A, () => lab.consumer().reconcile({ maxRows: 100, maxBytes: 1e6 }));
-      assert.equal(plain.rows.some(row => 'ordinal' in row), false, 'other consumers see the rows as before');
+      assert.deepEqual(recovered.rows, plain.rows);
     });
 
     // Candidate A: the views' reads are answered in process. A time-only

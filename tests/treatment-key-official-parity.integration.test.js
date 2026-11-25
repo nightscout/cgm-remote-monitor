@@ -18,7 +18,7 @@
 //   N1 a server-generated _id (any 24-hex value the corpus did not send) is
 //      replaced by a label given in order of first appearance: stored rows in
 //      insertion order (MongoDB natural order of a fresh collection;
-//      PostgreSQL insertion_ordinal), then the reply;
+//      PostgreSQL resend_order), then the reply;
 //   N2 srvCreated and srvModified are replaced by facts: srvCreated equal to
 //      the value first stored for that row (carried), srvModified at or after
 //      srvCreated, srvModified changed by this step;
@@ -307,7 +307,7 @@ function candidate (lab, { index, keyed, resend, late = true }) {
     await lab.admin.query(`DELETE FROM ${table} WHERE tenant_id = $1`, [lab.tenants[0]]);
     await keyIndex.drop(lab.admin, table);
     if (index && !scenario.some(step => step.build)) await keyIndex.ensure(lab.admin, table, 'require', { log: { warn () {} } });
-    ordinal = (await keyIndex.columnState(lab.admin, table)).ordinal;
+    ordinal = (await keyIndex.columnState(lab.admin, table)).resendOrder;
     await start();
   };
   side.build = async function () {
@@ -324,7 +324,7 @@ function candidate (lab, { index, keyed, resend, late = true }) {
     if (reply.status >= 500 && process.env.NS_PARITY_VERBOSE === '1') console.log('CANDIDATE_500 ' + side.name + ' ' + (worker.stdout + worker.stderr).slice(mark - 200).slice(-3000));
     return reply;
   };
-  side.rows = async () => (await lab.admin.query(`SELECT id_kind, doc FROM ${table} WHERE tenant_id = $1 ORDER BY ${ordinal ? 'insertion_ordinal' : 'id_kind, "_id"'}`,
+  side.rows = async () => (await lab.admin.query(`SELECT id_kind, doc FROM ${table} WHERE tenant_id = $1 ORDER BY ${ordinal ? 'resend_order' : 'id_kind, "_id"'}`,
     [lab.tenants[0]])).rows.map(row => ({ kind: row.id_kind, doc: row.doc }));
   side.exempt = async () => (await keyIndex.columnState(lab.admin, table)).exempt
     ? (await lab.admin.query(`SELECT doc->>'_id' AS id FROM ${table} WHERE tenant_id = $1 AND key_exempt`, [lab.tenants[0]])).rows.map(r => r.id) : [];

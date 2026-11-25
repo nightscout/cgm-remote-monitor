@@ -18,16 +18,19 @@ const ROOT = Buffer.from('synthetic-recommission-root');
 const signing = require('./fixtures/signing-secret').signing;
 const key = signing.key(A, 'data', 1), material = verifiers.prepare(ROOT, [{ subjectId: 'subject_a', tokenPrefix: 'a' }]);
 const clone = value => JSON.parse(JSON.stringify(value));
+const rankedCatalogues = {
+  entries: require('../migrations/candidates/postgres-entries-v1.json'),
+  ...require('../lib/server/tenant-socket-order-port').catalogues
+};
 const typed = (kind, n) => ({ tenant_id: A, id_kind: 'string',
   doc: { _id: kind + '-' + n, identifier: kind + '-' + n, srvCreated: 1000, srvModified: 1200,
-    nested: { flag: false, zero: 0, nullable: null, ordered: [3, 1] } }, ...(kind === 'activity' || kind === 'settings' ? {} : { insertion_ordinal: String(n) }) });
+    nested: { flag: false, zero: 0, nullable: null, ordered: [3, 1] } }, ...(rankedCatalogues[kind] ? { resend_order: n === 11 ? '2' : '1' } : {}) });
 
 function input () {
   const rows = {};
   for (const entry of require('../lib/tenant-lifecycle').admittedCatalogue()) for (const table of entry.tables) rows[entry.kind + '.' + table] = [];
   for (const kind of clinical) {
     rows[kind + '.' + kind] = [typed(kind, 11), typed(kind, 3)];
-    if (!['activity', 'settings'].includes(kind)) rows[kind + '.tenant_insertion_ordinal'] = [{ tenant_id: A, last_ordinal: '17' }];
   }
   rows['clock.tenant_write_clock'] = [{ tenant_id: A, last_stamp: '2000', last_delete_stamp: '1500' }];
   rows['legacy.legacy_credential_config'] = [{ tenant_id: A, root_reference_id: 'root_a', root_version: 7,
@@ -72,7 +75,10 @@ function capture (rows = input()) {
     kinds.get(kind).push({ table, columns, rows: clone(values), secrets: key === 'secrets.secret_records' });
   }
   return artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 3000,
-    catalogues: [...kinds].map(([kind, tables]) => ({ kind, namespace: 'synthetic_' + kind, ledger: [], tables })) });
+    catalogues: [...kinds].map(([kind, tables]) => ({
+      kind, namespace: 'synthetic_' + kind,
+      ledger: (rankedCatalogues[kind]?.migrations || []).map(({ name, checksum }) => ({ name, checksum })), tables
+    })) });
 }
 const plan = artifact => planner.plan(artifact, { tenant: A, artifactDigest: artifact.digest, signing });
 function altered (guard, replacement) {
@@ -97,11 +103,10 @@ describe('exact artifact recommission reconstruction plan', function () {
     const artifact = capture(), before = clone(artifact), result = plan(artifact);
     for (const kind of clinical) {
       const original = artifact.tables[kind + '.' + kind];
-      const expected = ['activity', 'settings'].includes(kind) ? original : original.slice().sort((a, b) => Number(a.insertion_ordinal) - Number(b.insertion_ordinal));
+      const expected = Object.hasOwn(original[0], 'resend_order') ? original.slice().sort((a, b) => Number(a.resend_order) - Number(b.resend_order)) : original;
       assert.deepEqual(result.tables[kind + '.' + kind], expected);
     }
     assert.deepEqual(result.floors.clock, { last_stamp: '2000', last_delete_stamp: '1500' });
-    assert.deepEqual(result.floors.insertion, { entries: '17', treatments: '17', devicestatus: '17', profile: '17', food: '17' });
     assert.deepEqual(result.tables['secrets.secret_records'], before.tables['secrets.secret_records']);
     assert.deepEqual(result.tables['alarm_suppression.tenant_alarm_suppression'], before.tables['alarm_suppression.tenant_alarm_suppression']);
     assert.deepEqual(artifact, before, 'planning does not alter retained original');
@@ -192,12 +197,12 @@ describe('exact artifact recommission reconstruction plan', function () {
     ]) { const rows = input(); change(rows); assert.throws(() => plan(capture(rows)), error => /^LIFECYCLE_RECOMMISSION_(CLOCK_|METADATA_)/.test(error.code)); }
   });
 
-  it('refuses missing/behind/duplicate/int8-overflow insertion floors and invalid or ambiguous public identities', function () {
+  it('refuses missing, duplicate or out-of-range resend ranks and invalid or ambiguous public identities', function () {
     for (const change of [
-      rows => { delete rows['entries.tenant_insertion_ordinal']; },
-      rows => { rows['entries.tenant_insertion_ordinal'][0].last_ordinal = '10'; },
-      rows => { rows['entries.tenant_insertion_ordinal'][0].last_ordinal = '9223372036854775808'; },
-      rows => { rows['entries.entries'][1].insertion_ordinal = '11'; },
+      rows => { delete rows['entries.entries'][0].resend_order; },
+      rows => { rows['entries.entries'][0].resend_order = '0'; },
+      rows => { rows['entries.entries'][0].resend_order = '3'; },
+      rows => { rows['entries.entries'][0].resend_order = '1'; },
       rows => { rows['entries.entries'][0].id_kind = 'arbitrary'; },
       rows => { rows['entries.entries'][1].doc.identifier = rows['entries.entries'][0].doc.identifier; }
     ]) { const rows = input(); change(rows); assert.throws(() => plan(capture(rows))); }

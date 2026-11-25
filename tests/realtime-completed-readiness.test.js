@@ -27,7 +27,6 @@ describe('completed-output realtime readiness scope', function () {
     const tables = f.calls.filter(call => call.sql.includes('c.relrowsecurity'));
     assert.deepEqual(tables.map(call => call.values[0]), ['rt_clock.tenant_write_clock', 'rt_delivery.tenant_consumer_checkpoint', 'ev_output.tenant_consumer_checkpoint']);
     assert.deepEqual(tables.find(call => call.values[0] === 'rt_delivery.tenant_consumer_checkpoint').values[1], []);
-    assert(!f.calls.some(call => /tenant_insertion_ordinal/.test(call.sql)));
   });
   it('refuses a retained delivery UPDATE, legacy checkpoint UPDATE, missing completed source SELECT and clinical grants', async function () {
     for (const reason of ['delivery-update', 'legacy-update', 'source-select', 'clinical-grant']) {
@@ -36,7 +35,7 @@ describe('completed-output realtime readiness scope', function () {
       await readiness.screen(fixture().connection, config());
     }
   });
-  it('provisions exact checkpoint and clock rows without clinical reads or insertion floors', async function () {
+  it('provisions exact checkpoint and clock rows without reading clinical rows', async function () {
     const calls = [], cfg = config(), tenant = [...cfg.tenants.keys()][0];
     const connection = { withTenant: async (bound, fn) => { assert.equal(bound, tenant); return fn(); }, query: async (sql, values) => { calls.push({ sql, values }); return { rows: [{ checkpoint: '0', last_stamp: '0' }] }; } };
     await readiness.provisionTenant(connection, cfg, tenant);

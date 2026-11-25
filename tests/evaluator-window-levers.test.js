@@ -104,12 +104,11 @@ function history (now) {
   return { entries, treatments, devicestatus, profile };
 }
 
-// Level-window rows: { domain, document, ordinal }, fresh JSON values per read.
+// Level-window rows: { domain, document }, fresh JSON values per read.
 function rowsOf (docs) {
   const rows = [];
-  let ordinal = 0;
   for (const domain of ['entries', 'treatments', 'devicestatus', 'profile']) {
-    docs[domain].forEach((doc, i) => rows.push({ domain, document: { ...doc, _id: doc._id || domain + '-' + String(i).padStart(5, '0') }, ordinal: ++ordinal }));
+    docs[domain].forEach((doc, i) => rows.push({ domain, document: { ...doc, _id: doc._id || domain + '-' + String(i).padStart(5, '0') } }));
   }
   return rows;
 }
@@ -177,7 +176,7 @@ function differs (subject, reference) {
 function narrowed (rule) {
   return (rows, at, env) => {
     const statuses = rows.filter(row => row.domain === 'devicestatus').map(row => ({ ...row, doc: row.document }));
-    const fitted = rule(statuses, at, env).map(row => ({ domain: 'devicestatus', document: row.doc, ordinal: row.ordinal }));
+    const fitted = rule(statuses, at, env).map(row => ({ domain: 'devicestatus', document: row.doc }));
     return [...rows.filter(row => row.domain !== 'devicestatus'), ...fitted];
   };
 }
@@ -222,7 +221,7 @@ describe('evaluator window levers', function () {
 
   describe('fitStatuses', function () {
     const env = ENVS.loop();
-    const row = (doc, i) => ({ domain: 'devicestatus', id_kind: 'string', doc: { _id: 'd' + i, ...doc }, ordinal: i + 1 });
+    const row = (doc, i) => ({ domain: 'devicestatus', id_kind: 'string', doc: { _id: 'd' + i, ...doc } });
     const status = (device, minutesAgo, extra = {}) => ({ device, created_at: iso(NOW - minutesAgo * MIN),
       uploader: { battery: 50, name: 'x' }, pump: { clock: iso(NOW - minutesAgo * MIN), reservoir: 10, iob: { bolusiob: 1 } },
       openaps: { iob: { iob: 1, activity: 0.1 }, suggested: { bg: 100 } }, loop: { iob: { iob: 2 }, predicted: { values: [1, 2] } }, extraField: 1, ...extra });
@@ -231,7 +230,7 @@ describe('evaluator window levers', function () {
       const rows = Array.from({ length: 200 }, (_, i) => row(status('openaps://a', i * 5), i));
       const out = levers.fitStatuses(rows, { at: NOW, env, now: NOW });
       assert.equal(out.length, rows.length);
-      out.forEach((r, i) => { assert.equal(r.doc._id, rows[i].doc._id); assert.equal(r.ordinal, rows[i].ordinal); });
+      out.forEach((r, i) => { assert.equal(r.doc._id, rows[i].doc._id); assert.equal(r.id_kind, rows[i].id_kind); });
       const cut = NOW - 7 * HOUR; // 6 h and the margin
       const wholeOld = [];
       out.forEach((r, i) => {
@@ -294,7 +293,7 @@ describe('evaluator window levers', function () {
 
   describe('shared read documents', function () {
     it('shares the retained children only with a caller that asked, and never the top level', function () {
-      const rows = memoryRead.rowsOf([{ id_kind: 'string', doc: { _id: 'a', created_at: iso(NOW), nested: { deep: [1, 2] } }, ordinal: 1 }]);
+      const rows = memoryRead.rowsOf([{ id_kind: 'string', doc: { _id: 'a', created_at: iso(NOW), nested: { deep: [1, 2] } } }]);
       const ast = require('../lib/storage/filter').fromMongo({});
       const read = async options => {
         const documentSources = new WeakMap();

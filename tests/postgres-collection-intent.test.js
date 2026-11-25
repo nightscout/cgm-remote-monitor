@@ -27,7 +27,7 @@ describe('trusted PostgreSQL collection translation', function () {
     assert.equal(calls[0].values.at(-1), 10);
   });
 
-  it('breaks sorted treatment page ties on the selected catalogue ordinal', async function () {
+  it('breaks sorted treatment page ties on tagged IDs on both catalogues', async function () {
     const treatments = require('../lib/server/tenant-app/treatments');
     const ordered = require('../lib/server/tenant-socket-order-port').catalogues.treatments;
     const plain = require('../migrations/candidates/postgres-treatments-v1.json');
@@ -40,13 +40,11 @@ describe('trusted PostgreSQL collection translation', function () {
       const v1 = treatments({ connection, catalogue, source: 'v1/internal', naturalOrder: catalogue === ordered }).storage;
       for (const direction of [-1, 1]) {
         await reads.list(v1, {}, { sort: { created_at: direction }, count: 10 });
-        if (catalogue === plain) assert.doesNotMatch(statement, /insertion_ordinal/);
-        else assert.match(statement, direction === -1 ? /, insertion_ordinal DESC LIMIT/ : /, insertion_ordinal ASC LIMIT/);
+        assert.match(statement, /CASE id_kind WHEN 'string' THEN 3 ELSE 7 END ASC, \"_id\" COLLATE \"C\" ASC LIMIT/);
       }
       const v3 = treatments({ connection, catalogue }).storage;
       await v3.findMany({ filter: [], sort: { srvModified: 1 }, skip: 0, limit: 10 });
-      if (catalogue === plain) assert.doesNotMatch(statement, /insertion_ordinal/);
-      else assert.match(statement, /, insertion_ordinal ASC LIMIT/);
+      assert.match(statement, /CASE id_kind WHEN 'string' THEN 3 ELSE 7 END ASC, \"_id\" COLLATE \"C\" ASC LIMIT/);
     }
   });
 
@@ -57,45 +55,22 @@ describe('trusted PostgreSQL collection translation', function () {
     assert.equal(calls.length, 0);
   });
 
-  it('keeps optional socket order successor histories append-only and refuses unsupported domains', async function () {
+  it('shares base migrations and confines the socket resend sequence to reviewed domains', async function () {
     const selected = require('../lib/server/tenant-socket-order-port');
-    const { validateCatalogue, INSERTION_NAMESPACE } = require('../lib/migrations/catalogue');
-    const insertion = require('../lib/tenant-lifecycle/tenant-insertion-sql');
-    const catalogues = { treatments: require('../migrations/candidates/postgres-treatments-v1.json'),
-      devicestatus: require('../migrations/candidates/postgres-devicestatus-v1.json') };
-    for (const logical of ['treatments', 'devicestatus']) {
-      const latest = catalogues[logical].migrations.filter(m => m.name >= '0102_');
-      assert.deepEqual(latest.map(m => m.name), ['0102_' + logical + '_created_at_arrays',
-        ...(logical === 'treatments' ? ['0104_treatments_clinical_time', '0105_treatments_clinical_instant_parallel', '0106_treatments_follower_exception'] : [])]);
-      const tails = catalogues[logical].migrations.filter(m => m.name === '0098_'+logical+'_identifier_arrays' || m.name === '0099_'+logical+'_storage_bytes' || m.name === '0100_'+logical+'_storage_bytes_removed');
-      assert.deepEqual(tails.map(m=>m.operation),[{kind:'identifier-array-index-v1',domain:logical},{kind:'clinical-storage-size-v1',domain:logical},{kind:'clinical-storage-size-removal-v1',domain:logical}]);
-      const old = { migrations: catalogues[logical].migrations.filter(m => !tails.includes(m) && !latest.includes(m)) };
-      const next = selected.catalogues[logical];
-      assert.deepEqual(next.migrations.slice(0, old.migrations.length), old.migrations);
-      // The socket-order successor alone drops the indexes its own 0002
-      // and 0001 made redundant.
-      const firstNew = old.migrations.length + 3;
-      const redundant = next.migrations[firstNew + tails.length];
-      assert.equal(redundant.name, '0101_' + logical + '_redundant_indexes');
-      assert.deepEqual(redundant.up, logical === 'devicestatus' ? ['DROP INDEX devicestatus_tenant_created_at', 'DROP INDEX devicestatus_tenant_insertion'] : ['DROP INDEX treatments_tenant_insertion']);
-      const sharedEnd = firstNew + tails.length + 1 + latest.length;
-      assert.deepEqual(next.migrations.slice(firstNew, sharedEnd), [...tails, redundant, ...latest], 'shared index and size migrations are identical in both variants');
-      const successorOnly = logical === 'devicestatus' ? ['0103_devicestatus_sealed_days', '0104_devicestatus_clinical_instant_parallel', '0105_devicestatus_follower_exception'] : [];
-      assert.deepEqual(next.migrations.slice(sharedEnd).map(m => m.name), successorOnly);
-      const validated = validateCatalogue(next);
-      assert.equal(validated.length, sharedEnd + successorOnly.length);
-      // The original socket ordering DDL stays at its immutable prefix position.
-      const sql = validated[old.migrations.length].up;
-      assert.match(sql[0], /CHECK \(false\) NOT VALID/);
-      assert.match(sql[1], /VALIDATE CONSTRAINT socket_order_requires_empty/);
-      assert.match(sql[3], /insertion_ordinal bigint GENERATED ALWAYS AS IDENTITY/);
-      const conversion = validated[old.migrations.length + 1];
-      assert.deepEqual(conversion.operation, { kind: 'tenant-insertion-v1', domain: logical });
-      assert.deepEqual(conversion.up, insertion.build({ namespace: INSERTION_NAMESPACE, domain: logical }).up);
-      const correction = validated[old.migrations.length + 2];
-      assert.deepEqual(correction.operation, { kind: 'tenant-insertion-binding-v1', domain: logical });
-      assert.deepEqual(correction.up, insertion.bindingCorrectionUp({ namespace: INSERTION_NAMESPACE, domain: logical }));
-      assert.match(correction.up[0], /ERRCODE='42501'/);
+    const { validateCatalogue } = require('../lib/migrations/catalogue');
+    for (const [logical, next] of Object.entries(selected.catalogues)) {
+      const plain = require('../migrations/candidates/postgres-' + logical + '-v1.json');
+      const shared = new Set(plain.migrations.map(m => m.name));
+      assert.deepEqual(next.migrations.filter(m => shared.has(m.name)), plain.migrations);
+      const added = validateCatalogue(next).filter(m => !shared.has(m.name));
+      assert.equal(added[0].name, '0002_' + logical + '_resend_order');
+      assert.match(added[0].up[0], /CHECK \(false\) NOT VALID/);
+      assert.match(added[0].up[1], /VALIDATE CONSTRAINT socket_order_requires_empty/);
+      assert.match(added[0].up[3], /resend_order bigint GENERATED BY DEFAULT AS IDENTITY/);
+      assert.deepEqual(added.slice(1).map(m => m.name), logical === 'devicestatus' ? [
+        '0101_devicestatus_redundant_indexes', '0103_devicestatus_sealed_days',
+        '0104_devicestatus_clinical_instant_parallel', '0105_devicestatus_follower_exception'
+      ] : []);
     }
     await assert.rejects(selected({ logical: 'entries' }), /reviewed DATA domain/);
   });

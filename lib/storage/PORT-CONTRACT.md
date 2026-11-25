@@ -87,11 +87,10 @@ The lower PostgreSQL port requires explicit integer limit/skip and sort; MongoDB
 retains legacy argument parsing. There is no promise of arbitrary Mongo query or
 aggregation emulation. A PostgreSQL sort over arrays/subdocuments is refused.
 
-Natural order is a separate capability. PostgreSQL `findNatural` requires
-`naturalOrder: true` and schema/import support for `insertion_ordinal`. A schema
-without it does not acquire an equivalent order from `_id` or generated columns.
-This corpus asserts refusal when the capability is disabled; import-order
-preservation is outside its fixture.
+Selected PostgreSQL ports use `findNatural` for ordinary tagged-ID order and
+for first-match writes. The latter retain relative insertion order using
+`resend_order`. Treatment fallback keys compare identifier and date descending
+before using insertion order. Logical restore preserves the relative order.
 
 ## Results, batches and failures
 

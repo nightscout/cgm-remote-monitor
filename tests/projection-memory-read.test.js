@@ -2,8 +2,7 @@
 
 // lib/storage/projection-memory-read.js (evaluator cost lane, A): the
 // in-process projection reads answer as postgres-filter.js and PostgreSQL do.
-// Sorted reads are in a total order: the keys, then the insertion ordinal
-// (nulls last), then the typed identity (decision view-reads-total-order).
+// Equal sort keys use tagged identity in ascending order.
 // tests/projection-total-order.integration.test.js compares the SQL path.
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
@@ -11,8 +10,8 @@ const memoryRead = require('../lib/storage/projection-memory-read');
 const { fromMongo } = require('../lib/storage/filter');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
 
-function reader (documents, ordinals) {
-  const rows = memoryRead.rowsOf(JSON.parse(JSON.stringify(documents.map((doc, i) => ({ ...encodeDocument(doc), ordinal: ordinals ? ordinals[i] : null })))));
+function reader (documents) {
+  const rows = memoryRead.rowsOf(JSON.parse(JSON.stringify(documents.map(encodeDocument))));
   return memoryRead({ rows, legacyPatterns: true });
 }
 const ids = docs => docs.map(d => typeof d._id === 'string' ? d._id : 'oid:' + d._id.toHexString());
@@ -35,7 +34,7 @@ describe('projection-memory-read: the SQL path\'s answers without SQL', function
       const child = Object.fromEntries(rotated.map((key, j) => [key, [null, j, { nested: i }]]));
       return Object.fromEntries(rotated.map(key => [key, child]));
     });
-    const input = documents.map((doc, i) => ({ id_kind: 'string', doc, ordinal: i + 1 }));
+    const input = documents.map(doc => ({ id_kind: 'string', doc }));
     const original = JSON.stringify(input);
     const rows = memoryRead.rowsOf(input);
     assert.equal(JSON.stringify(rows), JSON.stringify(input.map(row => ({ ...row, doc: expected(row.doc) }))));
@@ -55,14 +54,14 @@ describe('projection-memory-read: the SQL path\'s answers without SQL', function
     assert.deepEqual(memoryRead.rowsOf([]), []);
   });
 
-  it('breaks ties on the insertion ordinal (nulls last), then the typed identity', async function () {
+  it('breaks ties by tagged identity with strings before ObjectIds', async function () {
     const hex = '0123456789abcdef01234567';
     const docs = [{ _id: 'b', k: 1 }, { _id: 'a', k: 1 }, { _id: hex, k: 1 }, { _id: new ObjectId(hex), k: 1 }, { _id: 'c', k: 0 }, { _id: 'd', k: 1 }];
-    const r = reader(docs, [5, 2, null, null, 9, 3]);
-    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: 1 }, options: { normalize: false } })), ['c', 'a', 'd', 'b', 'oid:' + hex, hex]);
-    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: -1 }, options: { normalize: false } })), ['a', 'd', 'b', 'oid:' + hex, hex, 'c'],
+    const r = reader(docs);
+    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: 1 }, options: { normalize: false } })), ['c', hex, 'a', 'b', 'd', 'oid:' + hex]);
+    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: -1 }, options: { normalize: false } })), [hex, 'a', 'b', 'd', 'oid:' + hex, 'c'],
       'the tie-break stays ascending under a descending key');
-    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: -1 }, limit: 2, options: { normalize: false } })), ['a', 'd']);
+    assert.deepEqual(ids(await r.findFiltered(null, { sort: { k: -1 }, limit: 2, options: { normalize: false } })), [hex, 'a']);
   });
 
   it('compares strings in byte (code point) order, numbers and booleans within their own type', async function () {
@@ -84,7 +83,7 @@ describe('projection-memory-read: the SQL path\'s answers without SQL', function
     const before = memoryRead.rowsOf([row('objectid', 9, 80), row('string', 8, 75)]);
     const after = memoryRead.rowsOf([row('string', 12, 75), row('objectid', 7, 50)], before);
     assert.equal(after[0].doc, before[1].doc, 'the same typed document shares its immutable data');
-    assert.equal(after[0].ordinal, 12, 'the new snapshot supplies the ordinal');
+    assert.equal(after[0], before[1]);
     assert.notEqual(after[1].doc, before[0].doc, 'a nested change can leave both ID and stamp unchanged');
     assert.equal(after[1].doc.pump.battery, 50);
     const sources = new WeakMap();

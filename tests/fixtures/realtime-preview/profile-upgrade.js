@@ -46,12 +46,12 @@ module.exports = async function upgrade (input) {
     for (const id of ['z-first', 'a-second']) await require('../tenant-insertion-grants').withTenant(admin, config.tenant, () =>
       admin.query('INSERT INTO "' + empty + '".profile(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)',
         [config.tenant, 'string', JSON.stringify({ _id: id, NSCLIENT_ID: 'synthetic-match' })]));
-    const ordinals = (await admin.query('SELECT "_id",insertion_ordinal FROM "' + empty + '".profile ORDER BY insertion_ordinal')).rows;
+    const orders = (await admin.query('SELECT "_id",resend_order FROM "' + empty + '".profile ORDER BY resend_order')).rows;
     await require('../tenant-insertion-grants').withTenant(admin, config.tenant, () =>
       admin.query('UPDATE "' + empty + '".profile SET doc=doc || $1::jsonb WHERE "_id"=$2', [JSON.stringify({ marker: 'synthetic-edit' }), 'z-first']));
-    const retained = (await admin.query('SELECT "_id",insertion_ordinal FROM "' + empty + '".profile ORDER BY insertion_ordinal')).rows;
-    observations.push({ kind: 'empty', oldCode, ordinals, retained }); save();
-    assert.deepEqual(ordinals.map(row => row._id), ['z-first', 'a-second']); assert.deepEqual(retained, ordinals, 'PROFILE_ORDINAL_RETAINED edit cannot reorder insertion');
+    const retained = (await admin.query('SELECT "_id",resend_order FROM "' + empty + '".profile ORDER BY resend_order')).rows;
+    observations.push({ kind: 'empty', oldCode, orders, retained }); save();
+    assert.deepEqual(orders.map(row => row._id), ['z-first', 'a-second']); assert.deepEqual(retained, orders, 'PROFILE_RESEND_ORDER_RETAINED edit cannot reorder insertion');
   } finally {
     // Root owns schema lifecycle; reset only inserted synthetic tenant rows.
     const errors = [];

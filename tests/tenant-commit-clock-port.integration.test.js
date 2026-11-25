@@ -33,11 +33,9 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       port(worker).write({ op: 'create', docs: [document(identifier)], canUpdate: true }));
 
     async function insertionState () {
-      const ordinals = await lab.admin.query('SELECT id_kind,"_id",insertion_ordinal FROM "' +
+      const result = await lab.admin.query('SELECT id_kind,"_id",resend_order FROM "' +
         lab.namespaces.entries + '".entries WHERE tenant_id=$1 ORDER BY id_kind,"_id"', [lab.A]);
-      const counter = await lab.admin.query('SELECT last_ordinal FROM "' + lab.namespaces.entries +
-        '".tenant_insertion_ordinal WHERE tenant_id=$1', [lab.A]);
-      return { ordinals: ordinals.rows, counter: counter.rows };
+      return result.rows;
     }
     async function seedIndependentRows () {
       await write(0, 'lower-existing');
@@ -65,11 +63,8 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     it('characterizes a durable uniqueness-only counter losing a lower late replacement behind an observed higher cursor', async function () {
       const { stored, baseline, insertion } = await seedIndependentRows();
       const acquired = deferred(), release = deferred();
-      // The earlier INSERT control timed out because the tenant-local insertion
-      // counter serialized both creates. Use independent existing rows so this
-      // alternative tests history-clock commit order without that other lock.
-      // Commit the atomic stamp before the raw data transaction; shipping
-      // intent/adapter replacement must retain both insertion ordinals/floor.
+      // Commit the atomic stamp before the raw data transaction. Replacing two
+      // independent rows isolates history-clock ordering from clinical row locks.
       async function detached (worker, row, hold) {
         return scope.withTenant(lab.A, async () => {
           const allocated = await lab.raw[worker].query('UPDATE "' + lab.namespaces.clock +
@@ -102,7 +97,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
         cursor = visible[0].srvModified;
         assert.equal(cursor, baseline + 2);
         assert.equal((await lab.rows()).find(row => row.identifier === 'lower-existing').srvModified, stored[0].srvModified);
-        assert.deepEqual(await insertionState(), insertion, 'Replacement must not acquire a new insertion ordinal');
+        assert.deepEqual(await insertionState(), insertion, 'Replacement must preserve resend order');
       } finally {
         release.resolve();
         await Promise.allSettled([first]);
@@ -252,40 +247,27 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       assert.deepEqual(await lab.rows(), [stored]);
     });
 
-    it('queues an insert on the ordinal after acquiring history, then admits another writer after release', async function () {
-      await write(0, 'seed-ordinal');
+    it('commits a stamped insert while an independent insert holds an uncommitted resend order', async function () {
       const entered = deferred(), release = deferred();
-      // An uncommitted fixture insert isolates the ordinal contention in the
-      // trigger. Roll it back so it cannot create an unstamped public row.
       const blocker = scope.withTenant(lab.A, () => assert.rejects(lab.raw[0].transaction(async () => {
-        await port(0).storage.insertOne(document('ordinal-blocker'));
+        await port(0).storage.insertOne(document('uncommitted'));
         entered.resolve();
         await release.promise;
-        throw new Error('rollback ordinal fixture');
-      }), /rollback ordinal fixture/));
-      let first, second;
+        throw new Error('roll back uncommitted insert');
+      }), /roll back uncommitted insert/));
       try {
         await Promise.race([blocker, entered.promise]);
-        first = write(1, 'first-ordinal');
-        const until = Date.now() + 4000;
-        let blocked;
-        do {
-          blocked = (await lab.admin.query(`SELECT pg_blocking_pids(pid) AS blockers FROM pg_stat_activity
-            WHERE application_name=$1 AND wait_event_type='Lock' AND query LIKE 'INSERT INTO %entries%'`,
-          [lab.name + '_1'])).rows[0];
-          if (!blocked) await new Promise(done => setTimeout(done, 5));
-        } while (!blocked && Date.now() < until);
-        assert.ok(blocked && blocked.blockers.length, 'insertion trigger waits for the uncommitted ordinal');
-        second = write(0, 'second-ordinal');
-        const historyWait = await lab.waitForClockLock();
-        assert.ok(historyWait.blockers.length, 'the writer behind the ordinal holds the history fence');
+        await write(1, 'independent');
+        const rows = await lab.rows();
+        assert.deepEqual(rows.map(row => row.identifier), ['independent']);
+        assert.equal(await lab.floor(lab.A), rows[0].srvModified);
       } finally {
         release.resolve();
-        await Promise.allSettled([blocker, first, second]);
+        await blocker;
       }
-      await Promise.all([blocker, first, second]);
-      assert.deepEqual((await lab.rows()).map(row => row.identifier), ['seed-ordinal', 'first-ordinal', 'second-ordinal']);
-      assert.equal((await insertionState()).ordinals.length, 3);
+      const remaining = await insertionState();
+      assert.equal(remaining.length, 1);
+      assert.equal(remaining[0]._id, (await lab.rows())[0]._id);
     });
 
     it('finalizes an earlier legacy plan above an intervening committed v3 cursor without changing its identities or domain dates', async function () {

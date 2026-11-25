@@ -48,13 +48,12 @@ describe('tenant operations current native fixture contract (recording only)', f
   const restore = require('../tools/lab/tenant-whole-c/fixture-acl');
   const ns = { entries: 'fixture_entries', clock: 'fixture_clock' };
 
-  it('admits parent-first counter inventory while retaining the exact old source for upgrade', async function () {
+  it('admits the resend-order catalogue while retaining the exact old source for upgrade', async function () {
     const input = current.upgradePlan(ns);
     const target = common.plan(input.catalogues);
-    assert.deepEqual(target[0].tables, ['tenant_insertion_ordinal', 'entries']);
+    assert.deepEqual(target[0].tables, ['entries']);
+    assert(target[0].files.some(file => file.name === '0002_entries_resend_order'));
     assert.deepEqual(common.plan(input.sourceCatalogues)[0].tables, ['entries']);
-    const stale = input.catalogues.map(entry => entry.kind === 'entries' ? { ...entry, tables: ['entries'] } : entry);
-    assert.throws(() => common.plan(stale), { code: 'LIFECYCLE_COUNTER_INVENTORY_INCOMPLETE' });
   });
 
   it('binds every actual native seed insert transaction-locally and rolls back interrupted setup', async function () {
@@ -85,21 +84,27 @@ describe('tenant operations current native fixture contract (recording only)', f
     assert.deepEqual(broken.rows(), []); assert.equal(broken.binding(), null); assert.equal(broken.log.at(-1).sql, 'ROLLBACK');
   });
 
-  it('uses explicit serving ACL declarations and observes raw ordinals and floors independently', async function () {
+  it('uses explicit serving ACL declarations and observes raw resend order and history floors independently', async function () {
     const steps = common.plan(current.catalogues(ns));
     restore.validateAcl(current.applicationAcl('fixture_app'), steps);
-    assert.throws(() => restore.validateAcl({ role: 'fixture_app' }, steps), { code: 'RESTORE_TENANT_COUNTER_EXPLICIT_ACL_REQUIRED' });
+    assert.throws(() => restore.validateAcl({ role: 'fixture_app' }, steps), { code: 'RESTORE_RESEND_ORDER_EXPLICIT_ACL_REQUIRED' });
+    for (const privilege of ['INSERT', 'UPDATE']) {
+      const broad = current.applicationAcl('fixture_app');
+      const target = broad.grants.find(grant => grant.table === 'entries');
+      target.columnPrivileges[privilege].push('resend_order');
+      assert.throws(() => restore.validateAcl(broad, steps), { code: 'RESTORE_RESEND_ORDER_BROAD_GRANT' });
+    }
     const invalidAcl = current.applicationAcl('fixture_app'); invalidAcl.grants[0].role = 'bad-role';
     assert.throws(() => restore.validateAcl(invalidAcl, steps), { code: 'RESTORE_ACL_ROLE_INVALID' });
     const state = { rows: [{ tenant_id: A, id_kind: 'objectid', doc: { _id: HEX } }], stamps: [{ tenant_id: A, last_stamp: '9223372036854775806' }],
-      counters: [{ tenant_id: A, last_ordinal: '9007199254740993' }], ordinals: [{ tenant_id: A, id_kind: 'objectid', doc: { _id: HEX }, insertion_ordinal: '9007199254740993' }] };
+      order: [{ tenant_id: A, id_kind: 'objectid', doc: { _id: HEX }, resend_order: '9007199254740993' }] };
     const log = [];
     const connection = { query: async sql => {
       log.push(sql);
-      return { rows: sql.includes('last_ordinal') ? state.counters : sql.includes('insertion_ordinal') ? state.ordinals : sql.includes('last_stamp') ? state.stamps : state.rows };
+      return { rows: sql.includes('resend_order') ? state.order : sql.includes('last_stamp') ? state.stamps : state.rows };
     } };
     assert.deepEqual(await current.observe(connection, ns), state);
-    assert.equal(log.length, 4); assert(log.every(sql => sql.startsWith('SELECT')));
-    assert.deepEqual(await current.observe(connection, ns, true), { ...state, counters: [], ordinals: [] });
+    assert.equal(log.length, 3); assert(log.every(sql => sql.startsWith('SELECT')));
+    assert.deepEqual(await current.observe(connection, ns, true), { ...state, order: [] });
   });
 });

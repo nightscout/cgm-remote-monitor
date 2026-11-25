@@ -143,8 +143,8 @@ inventory before starting a resource.
 | `tests/tenant-recommission.integration.test.js` | `NS_TENANT_RECOMMISSION_PG_VAULT_TEST=1` | | PostgreSQL, Vault | exact artifact recovery; runner binds clean source HEAD through `NS_TENANT_RECOMMISSION_SOURCE_COMMIT` before resources start |
 | `tests/tenant-entries-http.integration.test.js` | `NS_TENANT_HTTP_DOCKER_TEST=1` | | PostgreSQL | |
 | `tests/tenant-socket-data-forwarding.integration.test.js` | `NS_SOCKET_DATA_FORWARDING_TEST=1` | PostgreSQL, MongoDB | | real sockets and canonical forwarded PG DATA writes; pinned AAPS pattern replay, not binary |
-| `tests/tenant-insertion-upgrade.integration.test.js` | `NS_TENANT_INSERTION_UPGRADE_TEST=1` | PostgreSQL | Populated five-domain runner upgrade, original ordinal preservation, tenant floors, old catalogue refusal and rollback |
-| `tests/tenant-insertion-readiness.integration.test.js` | `NS_TENANT_INSERTION_READINESS_TEST=1` | PostgreSQL | | all five selected tenant-local allocator schemas; exact trigger/function/RLS/effective-ACL/floor admission and physical red/restored controls |
+| `tests/tenant-insertion-upgrade.integration.test.js` | `NS_TENANT_INSERTION_UPGRADE_TEST=1` | PostgreSQL | Populated entries upgrade and empty-table guard for treatment, profile and device-status socket ordering |
+| `tests/tenant-insertion-readiness.integration.test.js` | `NS_TENANT_INSERTION_READINESS_TEST=1` | PostgreSQL | Four sequence-backed schemas, reader/writer/restore grants, inherited witness privileges and forced RLS on the seal lock |
 | `tests/tenant-socket-order-capability.integration.test.js` | `NS_SOCKET_ORDER_CAPABILITY_TEST=1` | PostgreSQL | | prototype optional successor: old/new ledger matrix, populated refusal, fresh insertion order |
 | `tests/tenant-credential-http.integration.test.js` | `NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST=1` | MongoDB | PostgreSQL | its differential cases open `CUSTOMCONNSTR_mongo` |
 | `tests/tenant-authorization-postgres.integration.test.js` | `NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST=1` | | PostgreSQL | |

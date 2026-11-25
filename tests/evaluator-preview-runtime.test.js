@@ -67,10 +67,9 @@ describe('evaluator preview readiness protocol', function () {
     const cfg = config.parse(document(), source);
     async function check (kind) {
       let count = 0;
-      const insertion = require('../lib/storage/postgres-insertion-readiness'), metadata = insertion.metadata;
-      // This recorder proves evaluator scope checks; insertion physical metadata
-      // is independently exercised by its own protocol/native suites.
-      insertion.metadata = async () => {};
+      const clinical = require('../lib/storage/postgres-clinical-readiness'), metadata = clinical.metadata;
+      // This recorder exercises evaluator scope. The native suite checks the selected schema and grants.
+      clinical.metadata = async (_client, opts) => { assert.equal(opts.mode, 'reader'); };
       try { await screen({ async query (sql,args) {
         count++;
         if (count === 1) return { rows: [{ rolsuper: false, rolbypassrls: false, rolcreaterole: false,
@@ -80,7 +79,7 @@ describe('evaluator preview readiness protocol', function () {
         if(checkpoint)assert.deepEqual(args[1],['checkpoint','projection','contract_digest',...require('../lib/pgstream/checkpoint').WORK_COLUMNS],'exact typed bookkeeping grant set');
         return { rows: [{ secured: kind !== 'rls', reads: kind !== 'select', forbidden: kind === 'insert',
           updates: !checkpoint && kind === 'update', bookkeeping: checkpoint && kind !== 'missing-owned-update', extra: kind === 'extra-update' }] };
-      } }, cfg); } finally { insertion.metadata = metadata; }
+      } }, cfg); } finally { clinical.metadata = metadata; }
     }
     await check(null);
     for (const kind of ['operator', 'schema', 'unrelated', 'rls', 'select', 'insert', 'update', 'missing-owned-update', 'extra-update']) {

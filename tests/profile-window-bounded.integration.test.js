@@ -26,8 +26,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('profile working set read from t
   // The statement postgres-durable-replay.js builds for the profile domain.
   function statement (bounded) {
     const params = new Params(), rule = policy.sql('profile', policy.create({ extendedSettings: {} }, AT), params);
-    return { text: "SELECT id_kind,doc," + rule.guard + ' AS unsortable FROM (SELECT *, NULL::bigint AS ordinal FROM ' +
-      (bounded ? rule.rows(table) : table) + ') window_rows WHERE ' + rule.branches[0] + rule.tail, values: params.values };
+    return { text: "SELECT id_kind,doc," + rule.guard + ' AS unsortable FROM ' +
+      (bounded ? rule.rows(table) : table) + ' WHERE ' + rule.branches[0] + rule.tail, values: params.values };
   }
   async function asTenant (tenant, fn) {
     await reader.query('BEGIN');

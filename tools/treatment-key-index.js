@@ -10,7 +10,7 @@
 //
 // ensure adds the column key_exempt (boolean, default false; metadata only),
 // marks all but the earliest live row of each equal-key group exempt and
-// builds the indexes. drop reverses it: the indexes, then the column. No
+// builds the indexes. drop removes the indexes and any column added to a plain catalogue. No
 // document is written by either.
 //
 // Connects with NS_POSTGRES_ADMIN_URI (an owner or superuser: the census reads
