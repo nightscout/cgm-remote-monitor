@@ -17,9 +17,12 @@ describe('explicit profile socket insertion-order source contract', function () 
   it('keeps exact reviewed base migration/checksum as the validated successor prefix', function () {
     const tails=old.migrations.filter(m=>m.name==='0098_profile_identifier_arrays'||m.name==='0099_profile_storage_bytes'||m.name==='0100_profile_storage_bytes_removed');
     assert.deepEqual(tails.map(m=>m.operation),[{kind:'identifier-array-index-v1',domain:'profile'},{kind:'clinical-storage-size-v1',domain:'profile'},{kind:'clinical-storage-size-removal-v1',domain:'profile'}]);
-    const prefix=old.migrations.filter(m=>!tails.includes(m));
+    // The start-time indexes of the working-set profile read follow the tails in both catalogues.
+    const indexes=old.migrations.filter(m=>m.name==='0101_profile_start_text'||m.name==='0102_profile_start_exception');
+    assert.equal(indexes.length,2);
+    const prefix=old.migrations.filter(m=>!tails.includes(m)&&!indexes.includes(m));
     assert.deepEqual(successor.migrations.slice(0,prefix.length),prefix,'PROFILE_CATALOGUE_PREFIX pinned base is unchanged');
-    assert.deepEqual(successor.migrations.slice(-tails.length),tails,'PROFILE_CATALOGUE_COMMON_TAILS exact size and identity operations are unchanged');
+    assert.deepEqual(successor.migrations.slice(-(tails.length+indexes.length)),[...tails,...indexes],'PROFILE_CATALOGUE_COMMON_TAILS exact size, identity and start-time index migrations are unchanged');
     require('../lib/migrations/catalogue').validateCatalogue(successor);
     assert.equal(successor.migrations.length, old.migrations.length + 3);
     assert.deepEqual(successor.migrations.find(m=>m.name==='0003_profile_tenant_local_insertion').operation, { kind: 'tenant-insertion-v1', domain: 'profile' });

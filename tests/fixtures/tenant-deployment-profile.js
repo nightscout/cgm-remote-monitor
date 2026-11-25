@@ -22,11 +22,12 @@ function profileInputs ({ writerRole, readerRole, realtimeRole, legacy = false }
   return {
     // The current shared identifier-array index and storage-size/backfill
     // tails are part of the exact reviewed successor (its storage identity
-    // tail is retired with pgstream, in place). Historical recovery input
+    // tail is retired with pgstream, in place), and so are the two start-time
+    // indexes of the working-set profile read. Historical recovery input
     // above stays frozen.
-    sourceCommit: 'abfb36dfb27288fb06c94b9bb1a30a9586f3f2bb',
-    sourceSha256: '1a497d60edf0276f7a0f78e43ba259c574d09327a638f91014afce55ac62cc30',
-    candidateDigest: 'bbb34a7bedb85eb5fcb68cb6c41f441ddd00b2bc7b5eb2bfd6005bf68b533fbb',
+    sourceCommit: 'a67a4db6962dd2a66428daa02fcabb7cb9c9c8a4',
+    sourceSha256: 'e718512683b20dbd23ad9d96347f6575afeffa222aea447dc2c435c2106d851e',
+    candidateDigest: 'c67f198e8aae1a6dc66019a45a8d265208f557c6badd77a10b65551c950d1c04',
     selection: { profile: FILE }, counter: 'tenant_insertion_ordinal',
     acl: {
       grants: [
