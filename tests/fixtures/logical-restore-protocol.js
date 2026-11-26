@@ -14,7 +14,7 @@ const candidates = {
   access: require('../../lib/tenant-authorization/access-candidate.json')
 };
 const row = (id, value, modified = 4000, ordinal = '1') => ({ tenant_id: A, id_kind: 'string',
-  doc: { _id: id, identifier: id, value, created_at: '2023-11-14T00:00:00Z', srvCreated: BASE + 10, srvModified: BASE + modified }, resend_order: ordinal });
+  doc: { _id: id, identifier: id, value, created_at: '2023-11-14T00:00:00.000Z', utcOffset: 0, srvCreated: BASE + 10, srvModified: BASE + modified }, resend_order: ordinal });
 function fixture () {
   const catalogues = Object.entries(candidates).map(([kind, candidate]) => ({ kind, candidate,
     tables: kind === 'clock' ? ['tenant_write_clock'] : kind === 'access' ? ['access_tenants', 'access_credentials', 'access_sessions', 'access_keys'] : kind === 'activity' ? ['activity'] : [kind] }));

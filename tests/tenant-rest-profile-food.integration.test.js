@@ -384,13 +384,14 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
     });
 
     it('uses legacy profile merge retries and whole-store semantics, retains unknown JSON, and v3 created_at fallback', async function () {
-      const doc = { _id: ID, startDate: '2026-11-04', created_at: '2026-10-01T00:00:00.000Z',
+      const doc = { _id: ID, startDate: '2026-11-04', mills: '1791072000000', created_at: '2026-10-01T00:00:00.000Z',
         store: { 'Profile 1.5': { basal: [{ time: '00:00', value: 1 }], unknown: [null, { retained: true }] } },
         'extension-key': { 'ユニコード': [null, false], 'literal.dot': { untouched: true } },
         extension: { original: true } };
       await same('post', '/api/v1/profile', doc);
       assert.equal((await rows('profile')).length, 1, 'a successful legacy create must persist its profile');
       const first = (await rows('profile'))[0];
+      assert.equal(first.mills, 1791072000000);
       await same('post', '/api/v2/profile', doc);
       assert.equal((await rows('profile'))[0].srvModified, first.srvModified);
       await same('post', '/api/v2/profile', { ...doc, store: { Alternate: { nested: { unknown: 'kept' } } } });
@@ -507,7 +508,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         assert.deepEqual(await rows(logical), []);
         assert.deepEqual(workers[0].events, []);
         await http('post', `/api/v3/${logical}`).send({
-          identifier: 'failure', created_at: '2026-01-01', app: 'synthetic'
+          identifier: 'failure', created_at: '2026-01-01T00:00:00Z', app: 'synthetic'
         }).expect(500);
         assert.deepEqual(await rows(logical), []);
         assert.deepEqual(workers[0].events, []);
@@ -548,7 +549,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         const kinds = await admin.query(`SELECT id_kind FROM "${schemas[logical]}".${logical} WHERE tenant_id = $1`, [A]);
         assert.deepEqual(kinds.rows.map(row => row.id_kind).sort(), ['objectid', 'string']);
         await same('put', `/api/v2/${logical}`, { _id: ID, type: 'food', name: 'replacement',
-          created_at: '2026-01-01', startDate: '2026-01-01' });
+          created_at: '2026-01-01T00:00:00Z', startDate: '2026-01-01' });
         assert.equal((await rows(logical)).length, 1);
         assert.equal((await rows(logical, B)).length, 2);
         await same('delete', `/api/v1/${logical}/${ID}`);
@@ -607,7 +608,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
     it('distinguishes submitted nonrepresentable documents, known outages and internal failures without write/events', async function () {
       for (const logical of ['profile', 'food']) {
         await http('post', `/api/v3/${logical}`).send({
-          identifier: 'nonrepresentable', created_at: '2026-01-01', app: 'synthetic', extra: '\ud800'
+          identifier: 'nonrepresentable', created_at: '2026-01-01T00:00:00Z', app: 'synthetic', extra: '\ud800'
         }).expect(400);
         assert.deepEqual(await rows(logical), []);
         assert.deepEqual(workers[0].events, []);

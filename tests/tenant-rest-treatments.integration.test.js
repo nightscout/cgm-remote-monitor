@@ -518,6 +518,17 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       }
     });
 
+    it('stores the Trio glucose string as a number through the legacy API', async function () {
+      await seed([]);
+      // trio-treatments-write: NightscoutTreatment.swift:22 declares glucose as String.
+      const doc = { eventType: 'BG Check', created_at: new Date(BASE).toISOString(),
+        id: 'trio-glucose', glucose: '110.50', units: 'mg/dL', enteredBy: 'synthetic' };
+      await same('post', '/api/v1/treatments', doc, 200);
+      const [row] = await rows();
+      assert.equal(row.glucose, 110.5);
+      assert.equal(row.id, doc.id);
+    });
+
     it('matches the token-based ten-treatment HTTP page and its conditional header', async function () {
       const docs = Array.from({ length: 14 }, (_, i) => treatment({
         _id: 'page-' + i, identifier: 'treatment-' + i, created_at: time.iso(i * 60000)

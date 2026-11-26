@@ -58,7 +58,7 @@ describe('one-time entries importer', function () {
       tenant: '11111111-1111-4111-8111-111111111111', pageSize: 1, now: () => 10000
     });
     assert.deepEqual(writes, [
-      { _id: 'good', date: 10001, dateString: '1970-01-01T00:00:10.001Z', sgv: 123.5 },
+      { _id: 'good', date: 10001, dateString: '1970-01-01T00:00:10.001Z', sgv: 123.5, utcOffset: 0 },
       { _id: 'good', srvModified: 10001 }
     ]);
     assert.deepEqual(result.refused.map(({ phase, index, problems }) => [phase, index, problems.map(p => p.field)]),

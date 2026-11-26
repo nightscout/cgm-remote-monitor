@@ -1745,8 +1745,8 @@ components:
             Date and time of the event in ISO 8601 format; the server uses the current time if it is
             missing.
         glucose:
-          type: string
-          description: Current glucose.
+          type: number
+          description: Current glucose. Plain decimal strings are accepted on writes.
         glucoseType:
           type: string
           description: Method used to obtain glucose, Finger or Sensor.

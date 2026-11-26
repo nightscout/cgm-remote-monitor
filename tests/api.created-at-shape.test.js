@@ -210,7 +210,7 @@ describe('clinical field write contract', function ( ) {
     const offsetDate = '2026-02-28T15:18:27+05:30';
     const auth = 'Bearer ' + self.jwt.all;
     for (const [wireDate, offset] of [[date, 0], [date / 1000, 0], [offsetDate, 330]]) {
-      const doc = record('entries', { date: wireDate, app: 'cashape', identifier: TAG + '-date-' + n,
+      const doc = record('entries', { date: wireDate, dateString: iso(date), app: 'cashape', identifier: TAG + '-date-' + n,
         ...(typeof wireDate === 'number' ? { utcOffset: 0 } : {}) });
       const create = await self.instance.post('/api/v3/entries').set('Authorization', auth).send(doc);
       assert.equal(create.status, 201, JSON.stringify(create.body));
@@ -224,7 +224,7 @@ describe('clinical field write contract', function ( ) {
       assert.deepEqual([replaced.date, replaced.utcOffset, replaced.sgv], [date, offset, 125]);
 
       const changed = await self.instance.put(route).set('Authorization', auth).send({
-        ...doc, date: date + 1000, utcOffset: offset
+        ...doc, date: date + 1000, dateString: iso(date + 1000), utcOffset: offset
       });
       assert.equal(changed.status, 400);
       assert.match(changed.body.message, /Field date cannot be modified/);
@@ -246,6 +246,96 @@ describe('clinical field write contract', function ( ) {
         assert.equal(refused.body.message, 'Bad or missing date field');
       }
     }
+  });
+
+  it('canonicalizes entry time text and requires a difference strictly under one second', async function () {
+    const instant = '2026-02-28T15:18:27.045+05:30';
+    const time = Date.parse(instant);
+    const doc = record('entries', { date: time - 999, dateString: instant });
+    const accepted = await v1('post', 'entries', doc);
+    assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+    const [row] = await stored('entries', doc.wc);
+    assert.deepEqual([row.date, row.dateString, row.sysTime, row.utcOffset],
+      [time - 999, iso(time), iso(time), 330]);
+
+    const mismatch = record('entries', { date: time + 1000, dateString: instant });
+    const refused = await v1('post', 'entries', mismatch);
+    assert.equal(refused.status, 400);
+    assert.match(refused.body.message, /dateString and date must differ by less than one second/);
+    assert.deepEqual(await stored('entries', mismatch.wc), []);
+
+    const noZone = record('entries', { date: time, dateString: instant.slice(0, -6) });
+    assert.equal((await v1('post', 'entries', noZone)).status, 400);
+    assert.deepEqual(await stored('entries', noZone.wc), []);
+
+    const textOnly = record('entries', { date: '', dateString: instant, device: 'socket-contract' });
+    await emit('dbAdd', { collection: 'entries', data: textOnly });
+    const [socketRow] = await stored('entries', textOnly.wc);
+    assert.deepEqual([socketRow.date, socketRow.dateString, socketRow.utcOffset],
+      [time, iso(time), 330]);
+  });
+
+  it('omits empty, false and null numbers on v1, v3 and socket writes and keeps stored amounts on merge', async function () {
+    const treatment = record('treatments', { carbs: '', duration: null, absolute: false, insulin: '1.25' });
+    assert.equal((await v1('post', 'treatments', treatment)).status, 200);
+    const [v1Row] = await stored('treatments', treatment.wc);
+    for (const field of ['carbs', 'duration', 'absolute']) assert.equal(Object.hasOwn(v1Row, field), false);
+    assert.equal(v1Row.insulin, 1.25);
+
+    const food = record('food', { carbs: 10, portion: '', date: T0, utcOffset: 0, app: 'cashape' });
+    const auth = 'Bearer ' + self.jwt.all;
+    const create = await self.instance.post('/api/v3/food').set('Authorization', auth).send(food);
+    assert.equal(create.status, 201, JSON.stringify(create.body));
+    const [v3Row] = await stored('food', food.wc);
+    assert.equal(Object.hasOwn(v3Row, 'portion'), false);
+    for (const value of ['', false, null]) {
+      const patch = await self.instance.patch('/api/v3/food/' + create.body.identifier)
+        .set('Authorization', auth).send({ carbs: value, name: 'updated' });
+      assert.equal(patch.status, 200, JSON.stringify(patch.body));
+      assert.equal((await stored('food', food.wc))[0].carbs, 10);
+
+      await emit('dbUpdate', { collection: 'food', _id: String(v3Row._id), data: { carbs: value, name: 'socket' } });
+      const [socketRow] = await stored('food', food.wc);
+      assert.equal(socketRow.carbs, 10);
+      assert.equal(socketRow.name, 'socket');
+    }
+  });
+
+  it('refuses declared scalar containers and accepts the corpus decimal witnesses', async function () {
+    const auth = 'Bearer ' + self.jwt.all;
+    const entry = record('entries', { date: T0, dateString: iso(T0), app: 'cashape' });
+    for (const [field, value] of [['isValid', [true]], ['direction', { value: 'Flat' }]]) {
+      const response = await self.instance.post('/api/v3/entries').set('Authorization', auth)
+        .send({ ...entry, [field]: value });
+      assert.equal(response.status, 400);
+      assert.match(response.body.message, new RegExp(field + ' must be a scalar value'));
+    }
+    assert.deepEqual(await stored('entries', entry.wc), []);
+
+    const activity = await v1('post', 'activity', { activityType: ['Walking'], created_at: iso(T0) });
+    assert.equal(activity.status, 400);
+    assert.match(activity.body.message, /activityType must be a scalar value/);
+
+    // trio-treatments-write: NightscoutTreatment.swift:22 declares glucose as String.
+    const treatment = record('treatments', { eventType: 'BG Check', glucose: '110.50', units: 'mg/dL' });
+    for (const field of ['syncIdentifier', 'id', 'uuid', 'NSCLIENT_ID']) {
+      const refused = await v1('post', 'treatments', { ...treatment, [field]: ['client-id'] });
+      assert.equal(refused.status, 400);
+      assert.match(refused.body.message, new RegExp(field + ' must be a scalar value'));
+    }
+    const socketRefusal = await emit('dbAdd', { collection: 'treatments',
+      data: { ...treatment, syncIdentifier: { value: 'client-id' } } });
+    assert.equal(socketRefusal[0].refused.status, 400);
+    assert.deepEqual(await stored('treatments', treatment.wc), []);
+    assert.equal((await v1('post', 'treatments', treatment)).status, 200);
+    assert.equal((await stored('treatments', treatment.wc))[0].glucose, 110.5);
+
+    // nightscoutkit-profile-write: ProfileSet.swift:153 serializes mills as text.
+    const profile = record('profile', { mills: String(T0) });
+    assert.equal((await v1('post', 'profile', profile)).status, 200);
+    const [profileRow] = await stored('profile', profile.wc);
+    assert.equal(profileRow.mills, T0);
+    assert.deepEqual(profileRow.store, profile.store);
   });
 
   describe('reject', function ( ) {
@@ -315,6 +405,7 @@ describe('clinical field write contract', function ( ) {
         const t = T0 + (++n) * 60000;
         const wc = TAG + '-' + n;
         const doc = Object.assign(record(name), { wc, date: t, utcOffset: 0, app: 'cashape' });
+        if (name === 'entries') doc.dateString = iso(t);
         const created = await self.instance.post('/api/v3/' + name).set('Authorization', 'Bearer ' + self.jwt.all).send(doc);
         created.status.should.equal(201);
         const before = (await stored(name, wc))[0];

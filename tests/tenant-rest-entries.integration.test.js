@@ -136,19 +136,19 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       assert.equal(actual.headers['last-modified'], expected.headers['last-modified']);
     });
 
-    it('keeps text range results for independent instants, offsets and fractional precision', async function () {
+    it('refuses independent instants and keeps text range results for stored offsets and fractional precision', async function () {
       const start = Date.UTC(2026, 0, 1);
       const device = 'synthetic-text-range';
       await lab.seed([]);
+      // canonical-date-text (J3): a dateString more than one second from date is refused in both modes.
       await same('post', '/api/v1/entries', { _id: ID, device, type: 'sgv', sgv: 120,
-        date: start, dateString: '2026-01-03T00:00:00.000Z' });
+        date: start, dateString: '2026-01-03T00:00:00.000Z' }, 400);
       async function matches(field, bound) {
         const params = new URLSearchParams({ 'find[device]': device, ['find['+field+'][$gte]']: String(bound) });
         const result = await same('get', '/api/v1/entries.json?' + params);
         return result.body.map(doc => doc._id).sort();
       }
-      assert.deepEqual(await matches('dateString', '2026-01-02T00:00:00.000Z'), [ID]);
-      assert.deepEqual(await matches('date', start + 86400000), []);
+      assert.deepEqual(await matches('dateString', '2026-01-02T00:00:00.000Z'), []);
       const spellings = ['2026-01-01T00:00:00.000Z', '2025-12-31T16:00:00.000-08:00', '2026-01-01T00:00:00.0Z'];
       await lab.seed(spellings.map((dateString, i) => record({ _id: 'spelling-'+i, device, date: start, dateString })));
       assert.deepEqual(await matches('dateString', spellings[0]), ['spelling-0', 'spelling-2']);
