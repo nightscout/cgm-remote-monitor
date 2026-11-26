@@ -304,7 +304,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     await admin.query('ANALYZE ' + table + '_rows');
     const worker = require('../lib/storage/clinical-working-set-policy'), { Params } = require('../lib/storage/postgres-filter');
     const policy = worker.create({ extendedSettings: {} }, at), params = new Params();
-    const rule = worker.sql('treatments', policy, params, { lean: true });
+    const rule = worker.sql('treatments', policy, params, { lean: true, namespace: ns, storageKeysNamespace: kn });
+    // Lean evaluator branches read typed columns and extras, never the rebuilt document.
+    for (const where of rule.branches) assert.doesNotMatch(where, /\bdoc\b/, where);
     const plans = [];
     async function explain (sql, values) {
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, values);
