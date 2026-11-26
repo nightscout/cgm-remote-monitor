@@ -51,8 +51,16 @@ existing history protocol: changed captured records receive forward `srvModified
 missing captured records receive normal new-record server dates, and current-only
 records become forward soft-deletion records. Existing changed records retain their
 live `srvCreated`; unchanged public documents retain live server metadata. Clinical
-fields come from the artifact. Private insertion numbers may change: rows are
-allocated in artifact relative order from A's retained current counter floor.
+fields come from the artifact. A catalogue with resend ordering exports each
+row's relative rank. Restore inserts in that order and the destination sequence
+allocates fresh values.
+
+For lean entries and treatments, configure the same `namespaces.storageKeys`
+for both domains. The tenant export carries the public UUID, typed identity,
+document, first-receipt time and relative rank. Restore resolves the UUID and
+label strings in the destination installation. A whole-database backup also
+includes the installation's physical key tables. Tenant erasure removes the
+tenant's private label strings and mapping after clearing both clinical domains.
 
 Activity has no v3 history protocol. It uses physical snapshot replacement/removal
 and the controller's actual cache/socket/evaluator invalidation, preserving its

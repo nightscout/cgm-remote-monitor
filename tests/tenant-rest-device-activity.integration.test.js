@@ -360,6 +360,20 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       }
     });
 
+    it('keeps numeric equality on dotted uploader battery and refuses a nested range at HTTP', async function () {
+      await seed('devicestatus', [42, '42', 7].map((battery, i) => ({
+        _id: 'battery-' + i, identifier: 'battery-' + i, created_at: time.iso(i * 1000),
+        uploader: { battery }
+      })));
+      const path = '/api/v1/devicestatus?find[uploader.battery]=42';
+      const pg = await http('get', path).expect(200);
+      const mongo = await reference('get', path).expect(200);
+      assert.deepEqual(pg.body, mongo.body);
+      assert.deepEqual(pg.body.map(d => d._id), ['battery-0']);
+      const refused = await http('get', '/api/v1/devicestatus?find[uploader.battery][$lt]=50').expect(400);
+      assert.match(refused.body.message, /nested filters/i);
+    });
+
     it('uses tenant-local actual runtime cache ordering and date denormalization without sharing arrays', async function () {
       const docs = [
         { _id: new ObjectId(ID), created_at: time.day() + 'T00:00:00.000Z', utcOffset: 120, device: 'earlier' },

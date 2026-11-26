@@ -22,6 +22,8 @@ const treatmentsOptions = require('../lib/server/tenant-app/treatments');
 const defaults = require('../lib/api3/const.json');
 const { optInSuite } = require('./support/opt-in');
 const writeClock = require('./fixtures/native-write-clock');
+const storageKeys = require('../lib/storage/lean-storage-keys');
+const grantsFixture = require('./fixtures/tenant-insertion-grants');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -50,12 +52,14 @@ const normalized = docs => docs.map(doc => clean(JSON.parse(JSON.stringify(doc))
 
 // Only deployment composition and provider I/O are fixtures. The domain
 // wrappers, v1/v2 inheritance, API3 operations and authority are shipping code.
-optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
+for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
   !!process.env.NS_TEST_POSTGRES_ADMIN_URI && !!process.env.CUSTOMCONNSTR_mongo,
 'NS_REST_TREATMENTS_HTTP_TEST=1 with disposable PostgreSQL and MongoDB')(
-  'Tenant treatments actual v1/v2/v3 HTTP differential', function () {
+  'Tenant treatments actual v1/v2/v3 HTTP differential (' + layout + ')', function () {
     this.timeout(30000);
     const name = 'treat_' + crypto.randomBytes(7).toString('hex');
+    const lean = layout === 'lean' ? { domain: 'treatments', namespace: name, storageKeysNamespace: name + '_keys' } : undefined;
+    const catalogue = lean ? storageKeys.domainCatalogue('treatments') : require('../migrations/candidates/postgres-treatments-v1.json');
     const auth = name + '_auth';
     const role = name + '_app';
     const workers = [];
@@ -155,12 +159,22 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
     }
 
     async function seed (docs = [treatment()]) {
-      await admin.query(`DELETE FROM "${name}".treatments`);
+      await admin.query(`DELETE FROM "${name}".${lean ? 'treatments_rows' : 'treatments'}`);
       await mongoCollection.deleteMany({});
-      for (const tenant of [A, B]) for (const doc of docs) {
-        const row = encodeDocument({ ...doc, ...(tenant === B ? { carbs: 902 } : {}) });
-        await admin.query(`INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
-          [tenant, row.id_kind, row.doc]);
+      for (const tenant of [A, B]) {
+        const stored = docs.map(doc => ({ ...doc, ...(tenant === B ? { carbs: 902 } : {}) }));
+        if (lean && stored.length) {
+          const connection = workers[0].connection;
+          const writer = require('../lib/storage/postgres-entries-write')({ connection, table: name + '.treatments', lean });
+          await scope.withTenant(tenant, () => connection.transaction(() => writer.insertMany(stored)));
+        } else {
+          for (const doc of stored) {
+            const row = encodeDocument(doc);
+            await grantsFixture.withTenant(admin, tenant, () => admin.query(
+              `INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
+              [tenant, row.id_kind, row.doc]));
+          }
+        }
       }
       if (docs.length) await mongoCollection.insertMany(docs.map(doc => ({ ...doc })));
       for (const tenant of [A, B]) await grants(GRANTS, tenant);
@@ -185,17 +199,16 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       scope.setTenancyMode('multi');
       admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
       await admin.connect();
-      for (const [namespace, catalogue] of [
-        [name, require('../migrations/candidates/postgres-treatments-v1.json')],
+      for (const [namespace, selected] of [
+        ...(lean ? [[lean.storageKeysNamespace, storageKeys.catalogue]] : []),
+        [name, catalogue],
         [auth, require('../lib/tenant-authorization/postgres-candidate.json')]
-      ]) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue });
+      ]) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue: selected, storageKeysNamespace: lean?.storageKeysNamespace });
       const password = crypto.randomBytes(24).toString('hex');
       await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
       await admin.query(`GRANT USAGE ON SCHEMA "${name}", "${auth}" TO "${role}"`);
-      await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON "${name}".treatments TO "${role}"`);
-      // created_at's generated column calls it; migration 0001 revokes it from PUBLIC.
-      await admin.query(`GRANT EXECUTE ON FUNCTION "${name}".window_time_text(jsonb) TO "${role}"`);
-      await admin.query(`GRANT EXECUTE ON FUNCTION "${name}".clinical_instant_ms(jsonb) TO "${role}"`);
+      await grantsFixture.grant(admin, { namespace: name, domain: 'treatments', role, catalogue,
+        storageKeysNamespace: lean?.storageKeysNamespace });
       await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
       await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: name + '_clock', role, tenants: [A, B] });
@@ -228,7 +241,7 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
             worker.visible.push(rows(tenant));
           });
           const options = Object.fromEntries(['v3', 'v1/internal'].map(source => [
-            source, treatmentsOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: name + '.treatments', env, bus, source })
+            source, treatmentsOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: name + '.treatments', lean, env, bus, source })
           ]));
           worker.ports.set(tenant, options);
           const ctx = graph(env, bus, require('../lib/server/tenant-app/legacy-authorization')(), undefined, {
@@ -312,12 +325,158 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
         if (mongo) { await mongo.db().collection(name).drop(); await mongo.close(); }
         if (admin) {
           await admin.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
+          if (lean) await admin.query(`DROP SCHEMA IF EXISTS "${lean.storageKeysNamespace}" CASCADE`);
           await admin.query(`DROP SCHEMA IF EXISTS "${auth}" CASCADE`);
           await admin.query(`DROP SCHEMA IF EXISTS "${name}_clock" CASCADE`);
           await admin.query(`DROP ROLE IF EXISTS "${role}"`);
           await admin.end();
         }
       } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
+    });
+
+    if (lean) it('bounds canonical treatment pages and preserves time spellings on the Profile Switch HTTP query', async function () {
+      await seed([]);
+      const keys = storageKeys.functions(lean.storageKeysNamespace);
+      for (const tenant of [A, B]) await grantsFixture.withTenant(admin, tenant, async () => {
+        const result = await admin.query('SELECT ' + keys.ensureTenantKey + '() AS tenant, ' +
+          keys.internLabel + "('eventType','Profile Switch') AS profile, " + keys.internLabel + "('eventType','Note') AS note");
+        const { tenant: id, profile, note } = result.rows[0];
+        await admin.query('INSERT INTO ' + name +
+          ".treatments_rows (tenant, tagged_id, event_type, created_ms, flags) SELECT $1, decode('00','hex') || " +
+          "convert_to('profile-' || i,'UTF8'), CASE WHEN i % 100 = 0 THEN $2::int ELSE $3::int END, $4::bigint+i, 1 " +
+          'FROM generate_series(1,1800) i', [id, profile, note, BASE]);
+      });
+      await admin.query('ANALYZE ' + name + '.treatments_rows');
+      const { explain } = require('./fixtures/lean-clinical-plan');
+      const params = new URLSearchParams({ 'find[eventType]': 'Profile Switch',
+        'find[created_at][$gte]': new Date(BASE + 801).toISOString(), count: 10 });
+      const found = await explain(workers[0].connection, A, 'treatments', () =>
+        http('get', '/api/v1/treatments.json?' + params).expect(200));
+      assert.equal(found.reply.body.length, 10);
+      assert(found.reply.body.every(doc => doc.eventType === 'Profile Switch'));
+      assert(found.indexes.some(([index, cond]) => index === 'treatments_tenant_event_time' && cond?.includes('event_type =')));
+      const reportDoc = { _id: 'profile-1700', boluscalc: { foods: [{ _id: 'report-food' }] } };
+      await scope.withTenant(A, () => workers[0].connection.transaction(() => workers[0].connection.query(
+        'UPDATE ' + name + '.treatments_rows SET extras=$1 WHERE tagged_id=$2',
+        [{ boluscalc: reportDoc.boluscalc }, require('../lib/storage/lean-clinical-codec').encodeId(reportDoc._id)])));
+      const reportQuery = new URLSearchParams({ 'find[boluscalc.foods._id]': 'report-food',
+        'find[created_at][$gte]': new Date(BASE + 1695).toISOString(), 'find[created_at][$lt]': new Date(BASE + 1705).toISOString() });
+      const reportPlan = await explain(workers[0].connection, A, 'treatments', () =>
+        http('get', '/api/v1/treatments.json?' + reportQuery).expect(200));
+      assert.deepEqual(reportPlan.reply.body.map(d => d._id), [reportDoc._id]);
+      assert(reportPlan.indexes.some(([i, cond]) => i === 'treatments_tenant_time' &&
+        cond?.includes('created_ms >=') && cond.includes('created_ms <')));
+      assert(reportPlan.examined <= 10);
+      const newest = await explain(workers[0].connection, A, 'treatments', () =>
+        http('get', '/api/v1/treatments.json?count=10').expect(200));
+      assert.equal(newest.reply.body.length, 10);
+      assert(newest.examined <= 11, 'ten-item treatment page examined ' + newest.examined + ' physical rows');
+      assert(newest.indexes.some(([index, cond]) => index === 'treatments_tenant_time' && cond?.includes('created_ms >=')));
+
+      const day = new Date(BASE).toISOString().slice(0, 10);
+      const historical = [
+        ['old-extended', '-000001-01-01T00:00:00.000Z'], ['future-extended', '+012345-01-01T00:00:00.000Z'],
+        ['offset', day + 'T23:00:00.000-11:00'], ['precision', day + 'T23:00:00.000000Z'],
+        ['tie-a', day + 'T23:00:00+00:00'], ['tie-b', day + 'T23:00:00+00:00']
+      ].map(([_id, created_at]) => ({ _id, created_at, eventType: 'Profile Switch' }));
+      const connection = workers[0].connection;
+      const writer = require('../lib/storage/postgres-entries-write')({ connection, table: name + '.treatments', lean });
+      await scope.withTenant(A, () => connection.transaction(() => writer.insertMany(historical)));
+      await mongoCollection.insertMany(Array.from({ length: 1800 }, (_, i) => ({
+        _id: 'profile-' + (i + 1), created_at: new Date(BASE + i + 1).toISOString(),
+        eventType: (i + 1) % 100 ? 'Note' : 'Profile Switch'
+      })).concat(historical));
+      for (const extra of [{}, { 'find[created_at][$lt]': '0000-01-01T00:00:00.000Z' },
+        { 'find[created_at][$gte]': day + 'T23:00:00+00:00', 'find[eventType]': 'Profile Switch' }]) {
+        const path = '/api/v1/treatments.json?' + new URLSearchParams({ count: 10, ...extra });
+        const page = await explain(connection, A, 'treatments', () => http('get', path).expect(200));
+        const reference = await request(referenceApp).get(path).set('Accept', 'application/json').expect(200);
+        assert.deepEqual(page.reply.body.map(d => d.created_at), reference.body.map(d => d.created_at));
+        assert.deepEqual(page.reply.body.map(d => d._id).sort(), reference.body.map(d => d._id).sort());
+        // Ordinary read ties in the selected catalogue use tagged ID order.
+        const ties = page.reply.body.filter(d => d._id.startsWith('tie-')).map(d => d._id);
+        if (ties.length) assert.deepEqual(ties, ['tie-a', 'tie-b']);
+        assert(page.examined <= 11 + historical.length, 'examined ' + page.examined + ' physical treatment rows');
+        if (extra['find[created_at][$lt]']) {
+          assert.deepEqual(page.reply.body.map(d => d._id), ['old-extended', 'future-extended']);
+        }
+      }
+    });
+
+    it('returns the food report time range and round-trips its nested client payload', async function () {
+      await seed([]);
+      const boluscalc = { foods: [{ _id: 'other', carbs: 0 }, { _id: 'sample', name: 'Example', detail: { scale: null } }] };
+      await same('post', '/api/v1/treatments', submitted({ identifier: 'report-entry', boluscalc }), 200);
+      assert.deepEqual((await rows())[0].boluscalc, boluscalc);
+      const params = new URLSearchParams({
+        'find[boluscalc.foods._id]': 'sample', 'find[created_at][$gte]': new Date(BASE - 1000).toISOString(),
+        'find[created_at][$lt]': new Date(BASE + 1000).toISOString(), count: 10
+      });
+      const route = '/api/v1/treatments.json?';
+      const match = await same('get', route + params, undefined, 200);
+      assert.deepEqual(match.body.map(d => d.boluscalc), [boluscalc]);
+      const explicit = new URLSearchParams(params);
+      explicit.delete('find[boluscalc.foods._id]');
+      explicit.set('find[boluscalc.foods._id][$eq]', 'sample');
+      assert.deepEqual((await same('get', route + explicit, undefined, 200)).body, match.body);
+      params.set('find[boluscalc.foods._id]', 'absent');
+      assert.deepEqual((await same('get', route + params, undefined, 200)).body, []);
+      params.set('find[boluscalc.foods._id]', 'sample');
+      params.set('find[created_at][$lt]', CREATED);
+      assert.deepEqual((await same('get', route + params, undefined, 200)).body, []);
+      for (const operand of ['find[boluscalc.foods._id][$ne]=other', 'find[boluscalc.0]=sample',
+        'find[identifier.invalid]=sample', 'find[boluscalc.foods._id][$exists]=true']) {
+        const refused = await http('get', route + operand);
+        assert.equal(refused.status, 400, operand + ' ' + JSON.stringify(refused.body));
+        assert.match(refused.body.message, /nested filters|invalid field path/i);
+      }
+    });
+
+    it('matches scalar, array, missing and null nested values across the actual SQL and memory readers', async function () {
+      const fromMongo = require('../lib/storage/filter').fromMongo;
+      const projected = require('../lib/storage/postgres-projection-read');
+      const variants = [undefined, null, {}, { foods: [] }, { foods: [3, false] }, { foods: [{}] },
+        { foods: [{ _id: null }] }, { foods: [{ _id: 'sample' }, {}] }, { foods: [{ _id: ['sample', 7] }] },
+        { foods: [[{ _id: 'sample' }]] }, [{ foods: { _id: true } }], { foods: { _id: '7' } }];
+      const docs = variants.map((value, i) => treatment({ _id: 'food-' + i, identifier: 'food-' + i,
+        ...(value === undefined ? {} : { boluscalc: value }), extra: { other: { nested: i } } }));
+      await seed(docs);
+      const limits = { maxRows: 30, maxBytes: 100000 };
+      const prepared = projected.prepare({ documents: docs, ...limits, memory: true });
+      const ports = [workers[0].ports.get(A)['v1/internal'].storage, ...[false, true].map(memory =>
+        projected({ tenant: A, connection: workers[0].connection, logical: 'treatments', prepared,
+          ...limits, memory, totalOrder: true }))];
+      for (const filter of [null, false, true, 7, '7', 'sample', 'absent'].map(value =>
+        ({ 'boluscalc.foods._id': value })).concat([{ 'extra.other.nested': 4 }])) {
+        const expected = (await mongoCollection.find(filter).sort({ _id: 1 }).toArray()).map(d => d._id);
+        for (const port of ports) {
+          const doc = await scope.withTenant(A, () => port.findFiltered(fromMongo(filter, { v1: true }),
+            { v1: true, sort: { _id: 1 }, options: { normalize: false } }));
+          assert.deepEqual(doc.map(d => d._id), expected, JSON.stringify(filter));
+        }
+      }
+    });
+
+    if (layout === 'lean') it('uses the profile query parser and both projection ports for numeric nested equality', async function () {
+      const projected = require('../lib/storage/postgres-projection-read');
+      const limits = { maxRows: 10, maxBytes: 10000 };
+      const docs = [2.5, '2.5', 4].map((value, i) => ({ _id: 'profile-' + i, loopSettings: { maximumBolus: value } }));
+      const prepared = projected.prepare({ documents: docs, memory: true, ...limits });
+      const query = require('../lib/server/query')({ find: { 'loopSettings.maximumBolus': '2.5' } },
+        { collection: 'profile', dateField: 'startDate', noDateFilter: true });
+      assert.equal(query['loopSettings.maximumBolus'], 2.5);
+      await mongoCollection.deleteMany({});
+      await mongoCollection.insertMany(docs);
+      const reference = (await mongoCollection.find(query).toArray()).map(d => d._id);
+      assert.deepEqual(reference, ['profile-0']);
+      const ast = require('../lib/storage/filter').fromMongo(query, { v1: true });
+      for (const memory of [false, true]) {
+        const port = projected({ tenant: A, connection: workers[0].connection, logical: 'profile',
+          prepared, memory, totalOrder: true, ...limits });
+        const found = await scope.withTenant(A, () => port.findFiltered(ast,
+          { v1: true, sort: { _id: 1 }, options: { normalize: false } }));
+        assert.deepEqual(found.map(d => d._id), reference);
+      }
     });
 
     it('matches the token-based ten-treatment HTTP page and its conditional header', async function () {
@@ -632,9 +791,18 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       const excluded = await scope.withTenant(A, () => workers[0].connection.query(
         `SELECT doc FROM "${name}".treatments WHERE tenant_id = $1`, [B]));
       assert.equal(excluded.rowCount, 0);
-      await assert.rejects(scope.withTenant(A, () => workers[0].connection.query(
-        `INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, 'string', $2)`,
-        [B, { _id: 'foreign-write', eventType: 'Note' }])), error => error.code === '42501');
+      const conn = workers[0].connection;
+      let sql, params;
+      if (lean) {
+        const { tenantKey } = storageKeys.functions(lean.storageKeysNamespace);
+        const binding = await scope.withTenant(B, () => conn.query('SELECT ' + tenantKey + '() AS id'));
+        sql = `INSERT INTO "${name}".treatments_rows (tenant, tagged_id) VALUES ($1, $2)`;
+        params = [binding.rows[0].id, require('../lib/storage/lean-clinical-codec').encodeId('foreign-write')];
+      } else {
+        sql = `INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, 'string', $2)`;
+        params = [B, { _id: 'foreign-write', eventType: 'Note' }];
+      }
+      await assert.rejects(scope.withTenant(A, () => conn.query(sql, params)), error => error.code === '42501');
     });
 
     it('consults current persisted grants and exact subject names after JWT issuance, never anonymous writes', async function () {

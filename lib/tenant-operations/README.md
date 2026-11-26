@@ -23,8 +23,13 @@ omitted/extra table, unsupported DDL, shared namespace or unknown selection.
 A deployment-operational catalogue with no tenant data (`lib/pool-membership`, `lib/change-stamps`)
 is censused with disposition `operational, no tenant data`, pinned by digest in
 `OPERATIONAL`, and never enters a tenant artifact; a changed one refuses.
-Current assembled whole-C selection: **23 candidate files, 21 physical instances, 37 tables**; the three
+Historical assembled whole-C selection: **23 candidate files, 21 physical instances, 37 tables**; the three
 socket-order successors are explicit alternative selections, not additional domains.
+
+Set `namespaces.storageKeys` to the explicitly installed key schema to select lean entries and treatments together.
+The deployment plan visits `storage_keys` first and includes `storage_tenant_keys`, `storage_labels`,
+`entries_rows` and `treatments_rows` in the PostgreSQL backup inventory. The clinical schemas remain separate.
+Tenant exports select the logical clinical rows with UUIDs and label values. Restore allocates installation-local keys.
 
 The lifecycle list owns tenant export/import/delete order. It now includes A74's
 `tenant_owner_configuration_authority`. The deployment plan additionally includes

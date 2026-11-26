@@ -14,6 +14,16 @@ const args = ['up', '--backend', 'postgres', '--namespace', 'reviewed', '--catal
   '--connection-env', 'OPERATOR_DATABASE', '--direct'];
 
 describe('operator migration foundation', function () {
+  it('binds the reviewed lean operation name and exact SQL before rendering', function () {
+    const source = require('../lib/storage/lean-storage-keys').domainCatalogue('entries');
+    const entry = source.migrations[0];
+    const up = [...entry.up, 'CREATE TABLE extra (id integer)'];
+    assert.throws(() => validateCatalogue({ ...source, migrations: [{ ...entry, up, checksum: checksum(up) }] }),
+      { code: 'MIG_OPERATION_SQL' });
+    assert.throws(() => validateCatalogue({ ...source, migrations: [{ ...entry, name: '0001_other' }] }),
+      { code: 'MIG_OPERATION' });
+  });
+
   it('requires a nonempty ordered catalogue with exact SQL checksums', function () {
     assert.equal(validateCatalogue(catalogue())[0].name, '0001_sample');
     for (const bad of [null, {}, { version: 1, migrations: [] },

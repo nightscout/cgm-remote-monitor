@@ -192,8 +192,8 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admission = admit({ namespaces: namespaces() });
     assert.deepEqual(admission.census.selected.map(entry => entry.kind), KINDS);
     assert.equal(admission.census.tables, 53);
-    assert.equal(admission.census.candidates.length, 29);
-    assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 5);
+    assert.equal(admission.census.candidates.length, 32);
+    assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 8);
     // Pool membership and registry metadata are deployment-operational:
     // censused, digest-pinned and never part of a tenant artifact.
     assert.deepEqual(admission.census.candidates.filter(entry => entry.disposition === 'operational, no tenant data').map(entry => entry.file),
@@ -203,6 +203,88 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('tenant_owner_configuration_authority')));
     assert.ok(!admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('tenant_lifecycle_requests')));
     assert.deepEqual(admission.catalogues.find(entry => entry.kind === 'lifecycle').tables, ['tenant_lifecycle_requests', 'tenant_lifecycle_ceremony', 'tenant_lifecycle_windows', 'tenant_lifecycle_operations', 'tenant_lifecycle_restore_authority', 'tenant_lifecycle_restore_audit', 'tenant_lifecycle_key_retention', 'tenant_activity', 'tenant_activity_audit', 'tenant_lifecycle_restore_resume', 'tenant_lifecycle_operation_clearance']);
+  });
+
+  it('selects both lean domains and their physical key map while exporting logical tenant rows', function () {
+    const ns = { ...namespaces(), storageKeys: 'installation_dictionary' };
+    const { catalogues, census, lifecycle } = admit({ namespaces: ns });
+    assert.equal(catalogues[0].kind, 'storage_keys');
+    assert.deepEqual(catalogues[0].tables, ['storage_tenant_keys', 'storage_labels']);
+    assert.equal(census.candidates.find(c => c.file === catalogues[0].candidatePath).disposition, 'selected');
+    assert.ok(!lifecycle.CATALOGUE.some(c => c.kind === 'storage_keys'));
+    for (const domain of ['entries', 'treatments']) {
+      const physical = census.selected.find(row => row.kind === domain), logical = lifecycle.CATALOGUE.find(row => row.kind === domain);
+      assert.equal(physical.storageKeysNamespace, ns.storageKeys);
+      assert.deepEqual(physical.tables, [domain + '_rows']);
+      assert.deepEqual(logical.tables, [domain]);
+      assert.equal(logical.candidate.migrations[0].operation.kind, 'lean-clinical-v1');
+      const unbound = { [domain]: physical.candidatePath };
+      assert.throws(() => admit({ namespaces: namespaces(), selection: unbound }), { code: 'OPERATIONS_STORAGE_KEYS_REQUIRED' });
+      assert.throws(() => admit({ namespaces: ns, selection: { [domain]: 'migrations/candidates/postgres-' + domain + '-v1.json' } }),
+        { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
+    }
+    assert.throws(() => admit({ namespaces: { ...ns, storageKeys: ns.entries } }), { code: 'OPERATIONS_NAMESPACE_SHARED' });
+  });
+
+  it('grants ordinary restore against the deployed lean relations and referenced helpers', function () {
+    const plan = require('./fixtures/multitenant-plan'), base = plan.layout('synthetic');
+    const storageKeys = 'installation_dictionary';
+    const deployed = require('../lib/server/serve/deployment-settings').layout({ NS_PG_PREFIX: base.prefix, NS_STORAGE_KEYS_NAMESPACE: storageKeys });
+    const roles = Object.fromEntries(plan.roleNames(base).map(role => [role, base.prefix + '_' + role]));
+    const layout = { ...base, namespaces: deployed.namespaces, roles };
+    const sql = require('../lib/server/ordinary-deployment-grants').grants(layout);
+    const operator = sql.filter(statement => statement.endsWith(' TO "' + layout.roles.operator + '"'));
+    assert(!operator.some(statement => statement.includes('.window_time_ms(')));
+    assert(!operator.some(statement => statement.includes('ALL TABLES IN SCHEMA "' + storageKeys + '"')));
+    for (const domain of ['entries','treatments']) {
+      const helper = domain + '_lean_window_time(jsonb)';
+      assert(operator.some(statement => statement.includes(helper)));
+      assert(operator.some(statement => statement.includes('received_ms') && statement.includes(domain + '_rows')));
+    }
+  });
+
+  it('builds private recommission grants from the deployed lean inventory and the logical lifecycle catalogue', function () {
+    const ns = { ...namespaces(), storageKeys: 'installation_dictionary' };
+    const nativeSelection = require('../lib/tenant-lifecycle/native-selection').create({
+      namespace: ns.checkpoint, lifecycleNamespace: ns.lifecycle, consumer: 'evaluator-native'
+    });
+    const deployed = admit({ namespaces: ns, nativeSelection,
+      selection: { checkpoint: 'migrations/candidates/postgres-evaluator-work-v2.json' },
+      notificationBindings: [{ namespace: ns.notification_outbox, consumer: 'synthetic_receiver' }] });
+    const options = { namespaces: ns, nativeSelection, registryNamespace: 'synthetic_registry', role: 'synthetic_maintenance' };
+    const build = catalogues => require('../lib/tenant-lifecycle/recommission-grants').build({ ...options, catalogues });
+    const physical = build(deployed.catalogues);
+    assert.deepEqual(physical, build(deployed.lifecycle.CATALOGUE));
+    for (const statement of require('../lib/storage/lean-storage-keys').erasureGrants({ namespace: ns.storageKeys, role: options.role })) {
+      assert(physical.includes(statement));
+    }
+    for (const domain of ['entries','treatments']) {
+      const grants = physical.filter(sql => sql.includes('ON "' + ns[domain] + '"."' + domain + '_rows"'));
+      assert(grants.some(sql => sql.includes('received_ms') && sql.includes('DELETE')));
+      assert(!grants.some(sql => sql.includes('resend_order')));
+    }
+    const crossed = deployed.catalogues.map(entry => entry.kind === 'storage_keys' ? { ...entry, namespace: 'other_installation' } : entry);
+    assert.throws(() => build(crossed), /storage-key catalogue/);
+  });
+
+  it('admits an older source without lean files and pins the shared tenant-data catalogue even when unselected', async function () {
+    const keyPath = 'migrations/candidates/postgres-lean-storage-keys-v1.json';
+    for (const { file, candidate } of operations.discoverCatalogues()) {
+      if (file === keyPath || /postgres-(entries|treatments)-lean-v1\.json$/.test(file)) continue;
+      const dest = path.join(scratch, file);
+      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
+      await fs.promises.writeFile(dest, JSON.stringify(candidate));
+    }
+    const old = admit({ namespaces: namespaces(), root: scratch });
+    assert.equal(old.census.candidates.length, 29);
+    assert.equal(old.census.tables, 53);
+    assert.throws(() => admit({ namespaces: { ...namespaces(), storageKeys: 'storage_dictionary' }, root: scratch }),
+      { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
+    const input = structuredClone(require('../migrations/candidates/postgres-lean-storage-keys-v1.json'));
+    input.migrations[0].up.push('CREATE TABLE other (tenant_id uuid)');
+    input.migrations[0].checksum = checksum(input.migrations[0].up);
+    await fs.promises.writeFile(path.join(scratch, keyPath), JSON.stringify(input));
+    assert.throws(() => admit({ namespaces: namespaces(), root: scratch }), { code: 'OPERATIONS_CENSUS_ALTERNATIVE_CHANGED', detail: keyPath });
   });
 
   it('has an explicit two-tenant populated seed for every selected table; no empty-domain acceptance', function () {
@@ -292,7 +374,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admission = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
     assert.equal(admission.census.selected.length, 22);
     assert.equal(admission.census.tables, 54);
-    assert.equal(admission.census.candidates.length, 29);
+    assert.equal(admission.census.candidates.length, 32);
     assert.deepEqual(admission.census.selected.filter(entry => entry.kind.includes('checkpoint')).map(entry => [entry.kind, entry.namespace, entry.instanceOf]),
       [['checkpoint', input.realtime.namespace, null], ['evaluator_checkpoint', input.evaluator.namespace, 'checkpoint']]);
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint'));

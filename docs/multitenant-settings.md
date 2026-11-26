@@ -12,7 +12,7 @@ administered by owners under policy (D15, D22); they are not settings.
 
 ## Names derived from one prefix
 
-Every PostgreSQL schema a role uses is `<NS_PG_PREFIX>_<kind>`:
+Ordinary PostgreSQL schemas use `<NS_PG_PREFIX>_<kind>`:
 
 | kind | used by |
 |---|---|
@@ -36,6 +36,7 @@ their contract digests are keyed by them.
 | setting | roles | default | meaning |
 |---|---|---|---|
 | `NS_PG_PREFIX` | all | `nsdemo` | schema prefix, a lower-case SQL name of at most 24 characters |
+| `NS_STORAGE_KEYS_NAMESPACE` | API, evaluator, installation | unset | selects lean entries and treatments and names their shared storage-key schema |
 | `NS_SECRETS_DIR` | all | `/run/ns-config` | directory of mounted secret files (below) |
 | `NS_VAULT_ADDR` | api, tenant-admin, admin, vcpool | none (required) | Vault origin |
 | `NS_VAULT_ALLOW_INSECURE_LOOPBACK` | same | `false` | `true` admits `http://` to a loopback Vault (tests, labs) |

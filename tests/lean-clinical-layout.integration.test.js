@@ -1,0 +1,304 @@
+'use strict';
+// covers: lib/storage/lean-clinical-layout.js
+// covers: lib/storage/lean-clinical-read.js
+
+const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
+const { Client } = require('pg');
+const { ObjectId } = require('mongodb');
+const codec = require('../lib/storage/lean-clinical-codec');
+const layout = require('../lib/storage/lean-clinical-layout');
+const keys = require('../lib/storage/lean-storage-keys');
+const { run } = require('../lib/migrations/postgres');
+const { optInSuite } = require('./support/opt-in');
+
+const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
+const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
+
+optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physical layout', function () {
+  this.timeout(30000);
+  const ns = 'lean_' + randomBytes(8).toString('hex'), kn = ns + '_keys', role = ns + '_writer';
+  const opts = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
+  const f = keys.functions(kn);
+  let admin, connection;
+
+  before(async function () {
+    assert.match(new URL(uri).pathname, /test/i);
+    admin = new Client({ connectionString: uri });
+    await admin.connect();
+    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
+    await admin.query('CREATE SCHEMA ' + ns);
+    for (const domain of ['entries', 'treatments']) {
+      for (const sql of layout.build(opts(domain))) await admin.query(sql);
+    }
+    const password = randomBytes(24).toString('hex');
+    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
+    for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
+    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
+    await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
+    await admin.query('GRANT INSERT,UPDATE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
+    const url = new URL(uri); url.username = role; url.password = password;
+    connection = new Client({ connectionString: url.toString() });
+    await connection.connect();
+  });
+  after(async function () {
+    if (connection) await connection.end();
+    if (admin) {
+      try {
+        for (const suffix of ['', '_entries', '_treatments']) await admin.query('DROP SCHEMA IF EXISTS ' + ns + suffix + ' CASCADE');
+        await admin.query('DROP SCHEMA IF EXISTS ' + kn + ' CASCADE');
+        await admin.query('DROP ROLE IF EXISTS ' + role);
+      } finally { await admin.end(); }
+    }
+  });
+
+  async function bound (tenant, work) {
+    await connection.query('BEGIN');
+    try {
+      await connection.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenant]);
+      const value = await work();
+      await connection.query('COMMIT');
+      return value;
+    } catch (error) { await connection.query('ROLLBACK'); throw error; }
+  }
+  async function insert (domain, doc) {
+    const row = codec.encode(domain, doc);
+    const cols = codec.columns[domain], labels = layout.labels[domain];
+    const names = cols.map(c => c === '_id' ? 'tagged_id' : c);
+    const values = cols.map((col, i) => Object.hasOwn(labels, col)
+      ? f.internLabel + "('" + labels[col] + "',$" + (i + 1) + ')' : '$' + (i + 1));
+    await connection.query('SELECT ' + f.ensureTenantKey + '()');
+    await connection.query('INSERT INTO ' + ns + '.' + domain + '_rows (' + names.join(',') + ') VALUES (' + values.join(',') + ')',
+      cols.map(col => row[col]));
+  }
+
+  for (const domain of ['entries', 'treatments']) {
+    it('reconstructs exact ' + domain + ' JSON and typed Node rows under the bound tenant, including a locked physical row', async function () {
+      const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
+      const id = '010000000000000000000001';
+      const docs = [
+        { _id: new ObjectId(id), identifier: 'free-text', srvModified: ms + 10, srvCreated: ms + 10,
+          ...(domain === 'entries' ? { date: ms, sysTime: iso, dateString: iso, type: 'sgv', sgv: 113, device: 'A' }
+            : { created_at: iso, date: ms, timestamp: iso, eventType: 'Note', enteredBy: 'A', duration: 0, insulin: null }) },
+        { _id: id, srvModified: null, srvCreated: ms, isValid: false, extension: { keep: [null, false, 0] },
+          ...(domain === 'entries' ? { date: ms, dateString: '2026-01-02T12:15:00-06:00', type: false, sgv: 11.25 }
+            : { created_at: '2026-01-02T12:15:00-06:00', date: ms, timestamp: null, insulin: false }) }
+      ];
+      const view = ns + '.' + domain, table = view + '_rows';
+      await bound(A, async () => {
+        for (const doc of docs) await insert(domain, doc);
+        for (const doc of docs) {
+          const id = codec.encodeId(doc._id);
+          const source = await connection.query('SELECT * FROM (' + layout.nodeProjection(opts(domain)) + ') native WHERE "_id"=$1', [id]);
+          assert.deepEqual(codec.decode(domain, source.rows[0]), doc);
+          const logical = (await connection.query('SELECT * FROM ' + view + ' WHERE lean_tagged_id=$1', [id])).rows[0];
+          assert.deepEqual(logical.doc, { ...doc, _id: String(doc._id) });
+          assert.equal(logical.tenant_id, A);
+          const key = domain === 'entries' ? 'lean_type_key' : 'lean_event_type_key';
+          assert.equal(logical[key], source.rows[0][key]);
+          if (doc._id instanceof ObjectId) assert(Number.isInteger(logical[key]));
+          assert.ok(logical.received_ms !== null && logical.resend_order !== null);
+          const projected = Object.fromEntries(codec.columns[domain].map(col =>
+            [col, logical[col === '_id' ? 'lean_tagged_id' : 'lean_' + col]]));
+          assert.deepEqual(codec.decode(domain, projected), doc);
+          const one = layout.logicalProjection({ ...opts(domain), rowAlias: 'target' });
+          const locked = await connection.query('SELECT located.doc FROM ' + table + ' target CROSS JOIN LATERAL (' + one +
+            ') located WHERE target.tagged_id=$1 FOR UPDATE OF target', [id]);
+          assert.deepEqual(locked.rows, [{ doc: logical.doc }]);
+        }
+        // PostgreSQL JSONB can represent a nested number beyond JavaScript precision.
+        const precise = '{"v":9007199254740993.076543210976543210,"nested":[null,false]}';
+        await connection.query("UPDATE " + table + " SET extras=jsonb_set(coalesce(extras,'{}'::jsonb),'{precise}',$2::jsonb) WHERE tagged_id=$1",
+          [codec.encodeId(id), precise]);
+        assert.equal((await connection.query("SELECT (doc->'precise')=$2::jsonb AS equal FROM " + view + ' WHERE lean_tagged_id=$1',
+          [codec.encodeId(id), precise])).rows[0].equal, true);
+      });
+      // The same public ID and identifier are independent under another UUID.
+      const other = { _id: new ObjectId(id), identifier: 'free-text', ...(domain === 'entries' ? { device: 'B' } : { enteredBy: 'B' }) };
+      await bound(B, async () => {
+        assert.equal((await connection.query('SELECT count(*)::int n FROM ' + view)).rows[0].n, 0);
+        await insert(domain, other);
+        assert.deepEqual((await connection.query('SELECT tenant_id,doc FROM ' + view)).rows,
+          [{ tenant_id: B, doc: { ...other, _id: id } }]);
+      });
+      const { tenant, label_key } = await bound(A, async () => (await connection.query(
+        'SELECT tenant,' + (domain === 'entries' ? 'device' : 'entered_by') + ' AS label_key FROM ' + table + ' WHERE tagged_id=$1',
+        [codec.encodeId(new ObjectId(id))])).rows[0]);
+      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(tenant,tagged_id) VALUES($1,$2)',
+        [tenant, codec.encodeId('forged-tenant')])), /row-level security/);
+      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(tagged_id,' +
+        (domain === 'entries' ? 'device' : 'entered_by') + ') VALUES($1,$2)', [codec.encodeId('forged-label'), label_key])), /row-level security/);
+      assert.equal((await connection.query('SELECT count(*)::int n FROM ' + view)).rows[0].n, 0);
+    });
+  }
+
+  it('matches document-backed replay, exact window byte admission and follower pages across mixed layouts', async function () {
+    const tenant = '33333333-3333-4333-8333-333333333333';
+    const scope = require('../lib/storage/tenant-scope');
+    const replay = require('../lib/storage/postgres-durable-replay');
+    const policy = require('../lib/storage/clinical-working-set-policy').create({ extendedSettings: {} }, Date.UTC(2026, 0, 2));
+    const at = policy.at, iso = n => new Date(at + n).toISOString();
+    const oid = new ObjectId('111111111111111111111111');
+    const examples = {
+      entries: [{ _id: oid, type: 'sgv', date: at, dateString: iso(0), sysTime: iso(0), sgv: 103, srvModified: 7 },
+        { _id: String(oid), type: 'sgv', date: at - 1, sgv: 100, srvModified: 7 }],
+      treatments: [{ _id: oid, eventType: 'Note', created_at: iso(0), timestamp: iso(0), srvModified: 7, insulin: false },
+        { _id: String(oid), eventType: 'Note', created_at: '2026-01-01T00:00:00-04:00', srvModified: 7, note: { state: null } }]
+    };
+    const domains = Object.fromEntries(Object.keys(examples).map(domain => [domain, ns + '.' + domain]));
+    const original = {};
+    const identity = require('../lib/storage/postgres-identity');
+    for (const [domain, docs] of Object.entries(examples)) {
+      const namespace = ns + '_' + domain;
+      original[domain] = namespace + '.' + domain;
+      await run('up', { direct: true, connectionString: uri, namespace,
+        catalogue: domain === 'entries' ? require('../migrations/candidates/postgres-entries-v1.json')
+          : require('../migrations/candidates/postgres-treatments-v1.json') });
+      await admin.query('GRANT USAGE ON SCHEMA ' + namespace + ' TO ' + role);
+      await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + namespace + ' TO ' + role);
+      for (const value of docs) {
+        const { id_kind, doc } = identity.encodeDocument(value);
+        await admin.query('INSERT INTO ' + original[domain] + '(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)', [tenant, id_kind, doc]);
+      }
+    }
+    const precise = '{"precise":9007199254740993.125000000000000000}';
+    await admin.query('UPDATE ' + original.entries + ' SET doc=doc||$1::jsonb WHERE id_kind=$2', [precise, 'objectid']);
+    const clockTable = ns + '.clock', checkpointTable = ns + '.checkpoint', lifecycleTable = ns + '.generation';
+    await admin.query('CREATE TABLE ' + clockTable + '(tenant_id uuid, last_stamp bigint, last_delete_stamp bigint)');
+    await admin.query('CREATE TABLE ' + lifecycleTable + '(tenant_id uuid, generation bigint)');
+    await admin.query('CREATE TABLE ' + checkpointTable + '(tenant_id uuid, consumer text, checkpoint bigint, projection jsonb, contract_digest text)');
+    const workTable = ns + '.work';
+    await admin.query('CREATE TABLE ' + workTable + '(tenant_id uuid, consumer text, work_version int, ' +
+      'work_observed bigint[], work_completed bigint[], window_mark_version bigint, window_mark_full boolean, ' +
+      'window_mark_profile boolean, window_mark_entries bigint, window_mark_devicestatus text, window_mark_treatments text)');
+    await admin.query('INSERT INTO ' + clockTable + ' VALUES($1,7,0)', [tenant]);
+    await admin.query('INSERT INTO ' + lifecycleTable + ' VALUES($1,1)', [tenant]);
+    await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
+    await admin.query('GRANT UPDATE ON ' + checkpointTable + ' TO ' + role);
+    await bound(tenant, async () => {
+      for (const [domain, docs] of Object.entries(examples)) for (const doc of docs) await insert(domain, doc);
+      await connection.query("UPDATE " + domains.entries + "_rows SET extras=$2::jsonb WHERE tagged_id=$1",
+        [codec.encodeId(oid), precise]);
+    });
+    let refusedRawRows, nativeRows = 0;
+    const transport = {
+      snapshotTransaction: fn => bound(tenant, fn), readOnlyTransaction: fn => bound(tenant, fn),
+      async query (sql, values) {
+        const result = await connection.query(sql, values);
+        for (const row of result.rows) if (Buffer.isBuffer(row.lean_tagged_id)) {
+          assert.equal(row.doc ?? null, null);
+          assert.equal(row.doc_text ?? null, null);
+          ++nativeRows;
+        }
+        if (typeof sql === 'object' && sql.text.includes('level-window-read')) refusedRawRows = result.rows;
+        return result;
+      }
+    };
+    const bytes = await bound(tenant, async () => {
+      let total = 0;
+      for (const name of Object.values(domains)) total += (await connection.query('SELECT sum(octet_length(doc::text))::int n FROM ' + name)).rows[0].n;
+      return total;
+    });
+    const page = { from: at - 2 * 86400000, to: at + 1, type: 'sgv', count: 2, includeHeader: true };
+    const range = { from: iso(-2 * 86400000), to: iso(1), count: 2 };
+    const fromEntries = require('../lib/storage/postgres-follower-entries').followerEntries;
+    const fromTreatments = require('../lib/storage/postgres-follower-window').followerWindow;
+    const snapshot = lean => scope.withTenant(tenant, async () => {
+      const consumer = 'reader-' + (lean.join('-') || 'document');
+      const selected = Object.fromEntries(Object.keys(domains).map(d => [d, lean.includes(d) ? domains[d] : original[d]]));
+      const config = { connection: transport, domains: selected, leanDomains: lean, clockTable, checkpointTable, projectionVersion: 'test',
+        pageSize: 1, maxRows: 8, level: { lifecycleTable } };
+      for (const suffix of ['', '-catch']) await admin.query('INSERT INTO ' + checkpointTable + ' VALUES($1,$2,0,NULL,NULL)', [tenant, consumer + suffix]);
+      const handle = replay({ ...config, consumer });
+      const initialNativeRows = nativeRows;
+      await assert.rejects(handle.window({ maxRows: 8, maxBytes: bytes - 1, policy }), /REPLAY_SNAPSHOT_BYTE_BOUND/);
+      assert.equal(refusedRawRows.length, 1);
+      assert.equal(refusedRawRows[0].domain, null);
+      assert.equal(refusedRawRows[0].lean_tagged_id ?? null, null);
+      const window = await handle.window({ maxRows: 8, maxBytes: bytes, policy });
+      assert.equal(window.rows.length, 4);
+      assert.equal(nativeRows - initialNativeRows, 2 * lean.length);
+      const resident = replay({ ...config, consumer, level: { lifecycleTable, work: { table: workTable, consumer: 'evaluator-completed' },
+        resident: true } });
+      const stored = await resident.window({ maxRows: 8, maxBytes: bytes, policy, stored: true });
+      assert.equal(stored.residentMode, 'full');
+      assert.equal(stored.rowTextBytes, Buffer.byteLength(JSON.stringify(stored.rows)));
+
+      const entriesPage = await fromEntries(transport, selected.entries, lean.includes('entries'))(page);
+      assert.equal(entriesPage.docs.length, 2);
+      const treatmentsPage = await fromTreatments(transport, selected.treatments, lean.includes('treatments'))(range);
+      assert.equal(treatmentsPage.docs.length, 2);
+      const component = require('../lib/data/tenant-projection-evaluator')({
+        tenant, replay: handle, env: require('../lib/server/tenant-app/environment')({ settings: { enable: ['bgnow', 'delta', 'direction'] } }),
+        language: require('../lib/language')(), includeFrame: true, connection: transport, dbstats: async () => ({}),
+        maxRows: 8, maxBytes: 100000
+      });
+      let clinical;
+      try { clinical = JSON.stringify(await component.evaluate({ at })); }
+      finally { component.close(); }
+      return { window, clinical, stored: stored.rows, rowTextBytes: stored.rowTextBytes, reconciled: await handle.reconcile({ maxRows: 8, maxBytes: 100000 }),
+        caught: await replay({ ...config, consumer: consumer + '-catch' }).catchUp(), entriesPage, treatmentsPage };
+    });
+    const mode = scope.getTenancyMode();
+    const wall = require('./lib/views-replay/clock');
+    wall.install(); wall.pin(at);
+    scope.setTenancyMode('multi');
+    try {
+      const reference = await snapshot([]);
+      assert.deepEqual(await snapshot(['entries']), reference);
+      assert.deepEqual(await snapshot(['entries', 'treatments']), reference);
+    } finally { wall.uninstall(); scope.setTenancyMode(mode); }
+  });
+
+  it('uses the treatment time index for canonical evaluator and follower ranges under RLS', async function () {
+    const tenant = '44444444-4444-4444-8444-444444444444';
+    const at = Date.UTC(2026, 0, 2), hour = 3600000;
+    const table = ns + '.treatments';
+    await bound(tenant, async () => {
+      await connection.query('SELECT ' + f.ensureTenantKey + '()');
+      await connection.query('INSERT INTO ' + table + "_rows (tagged_id,created_ms,flags) SELECT decode('00','hex') || " +
+        "convert_to('history-' || n::text,'UTF8'),$1::bigint - n::bigint * 7200000,1 FROM generate_series(0,16000) n", [at]);
+      await insert('treatments', { _id: 'offset', created_at: '2026-01-01T17:55:00-06:00', eventType: 'Note' });
+      await insert('treatments', { _id: 'unparsed', created_at: [new Date(at - 120000).toISOString()] });
+    });
+    await admin.query('ANALYZE ' + table + '_rows');
+    const worker = require('../lib/storage/clinical-working-set-policy'), { Params } = require('../lib/storage/postgres-filter');
+    const policy = worker.create({ extendedSettings: {} }, at), params = new Params();
+    const rule = worker.sql('treatments', policy, params, { lean: true });
+    const plans = [];
+    async function explain (sql, values) {
+      const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, values);
+      const scans = [];
+      function visit (plan) {
+        if (plan['Index Name'] === 'treatments_tenant_time') scans.push(plan['Index Cond'] || '');
+        for (const child of plan.Plans || []) visit(child);
+      }
+      visit(result.rows[0]['QUERY PLAN'][0].Plan);
+      plans.push(scans);
+    }
+    await bound(tenant, async () => {
+      const data = rule.branches.map(where => 'SELECT "_id" FROM ' + table + ' WHERE ' + where).join(' UNION ALL ');
+      await explain(data, params.values);
+      const found = (await connection.query(data, params.values)).rows.map(row => row._id);
+      assert(found.includes('offset') && found.includes('unparsed') && found.includes('history-0'));
+      assert(!found.includes('history-16000'));
+    });
+    const follower = require('../lib/storage/postgres-follower-window').followerWindow({
+      readOnlyTransaction: fn => bound(tenant, fn),
+      async query (sql, values) { await explain(sql, values); return connection.query(sql, values); }
+    }, table, opts('treatments'));
+    // An array timestamp requires the existing follower fallback.
+    assert.equal(await follower({ from: new Date(at - hour).toISOString(), to: new Date(at).toISOString(), count: 2 }), null);
+    assert.equal(plans.length, 2);
+    for (const conditions of plans) {
+      assert(conditions.some(cond => /created_ms >=/.test(cond)), 'typed time range: ' + JSON.stringify(conditions));
+      assert(conditions.some(cond => /created_at_text IS NOT NULL/.test(cond)), 'exception group: ' + JSON.stringify(conditions));
+    }
+  });
+
+  it('reproduces ECMAScript ISO years and milliseconds over the admitted date range', async function () {
+    const values = [-8640000000000000, -62167219200001, -62167219200000, -1, 0, 951782400999, 253402300800000, 8640000000000000];
+    const result = await connection.query('SELECT ' + ns + '.entries_lean_iso_ms(ms) AS iso FROM unnest($1::bigint[]) ms', [values]);
+    assert.deepEqual(result.rows.map(row => row.iso), values.map(ms => new Date(ms).toISOString()));
+  });
+});

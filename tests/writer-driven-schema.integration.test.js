@@ -29,6 +29,24 @@ optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('writer-driven evaluator start sch
     for (const namespace of Object.keys(catalogues)) await admin.query('DROP SCHEMA IF EXISTS "' + namespace + '" CASCADE');
     await admin.end();
   });
+  it('admits lean clinical ledgers only with their configured installation key binding', async function () {
+    const keys = require('../lib/storage/lean-storage-keys');
+    const namespaces = { entries: 'synthetic_se_' + suffix, treatments: 'synthetic_st_' + suffix, storageKeys: 'synthetic_sk_' + suffix };
+    const config = { namespaces, connectionString: uri };
+    try {
+      await run('up', { direct: true, connectionString: uri, namespace: namespaces.storageKeys, catalogue: keys.catalogue });
+      for (const d of ['entries','treatments']) await run('up', { direct: true, connectionString: uri, namespace: namespaces[d],
+        storageKeysNamespace: namespaces.storageKeys, catalogue: keys.domainCatalogue(d) });
+      const ledgers = require('../lib/server/serve/role-readiness').ledgers(config, 'evaluator')
+        .filter(row => Object.values(namespaces).includes(row.namespace));
+      assert.equal(ledgers.length, 3);
+      await schema.check(ledgers);
+      await assert.rejects(schema.check(ledgers.map(row => ({ ...row, storageKeysNamespace: 'synthetic_other_' + suffix }))),
+        error => error.code === schema.CODE);
+    } finally {
+      for (const namespace of Object.values(namespaces)) await admin.query('DROP SCHEMA IF EXISTS "' + namespace + '" CASCADE');
+    }
+  });
   const refused = async (label, mutate, restore) => {
     await mutate();
     try { await assert.rejects(schema.check(ledgers()), error => error.code === schema.CODE, label); }

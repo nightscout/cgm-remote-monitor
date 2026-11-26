@@ -24,6 +24,13 @@ repeatable-read transaction; they never create a namespace, ledger or lock.
 Serving identities can be given only schema `USAGE` and ledger `SELECT` for
 compatibility checking. No serving-role boot hook is installed by this slice.
 
+The multitenant lean entries and treatments catalogues share one operator-installed key schema.
+Install `postgres-lean-storage-keys-v1.json` in that schema first. Supply its name with
+`--storage-keys-namespace NAME` on each `up`, `check` and `status` for
+`postgres-entries-lean-v1.json` or `postgres-treatments-lean-v1.json`. Each clinical domain has
+its own schema. API and evaluator processes use `NS_STORAGE_KEYS_NAMESPACE` for the same binding.
+The runner checks the installed foreign key, view and policy dependencies against that schema.
+
 The connection URL must explicitly contain host, username, password and
 database. Port defaults to 5432. The only supported query parameter is
 `sslmode=verify-full` (TLS with certificate validation) or `sslmode=disable`.

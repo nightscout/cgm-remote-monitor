@@ -16,12 +16,12 @@ function comparable (value) {
     !['srvCreated', 'srvModified'].includes(key)).map(([key, item]) => [key, comparable(item)]));
 }
 
-optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
+for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
   !!process.env.NS_TEST_POSTGRES_ADMIN_URI && !!process.env.CUSTOMCONNSTR_mongo,
 'NS_ENTRIES_CRUD_HTTP_TEST=1 with disposable PostgreSQL and MongoDB')(
-  'legacy entries actual shipping HTTP differential', function () {
+  'legacy entries actual shipping HTTP differential (' + layout + ')', function () {
     this.timeout(30000);
-    const lab = crudHTTP({ legacy: true });
+    const lab = crudHTTP({ legacy: true, leanClinical: layout === 'lean' });
     before(() => lab.open());
     beforeEach(() => lab.seed([record()]));
     after(() => lab.close());
@@ -62,6 +62,62 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       }
     });
 
+    if (layout === 'lean') it('reads both ID types from the physical rows and resolves their device label at HTTP', async function () {
+      const { ObjectId } = require('mongodb');
+      const ids = [new ObjectId(ID), ID];
+      await lab.seed(ids.map((_id, index) => record({ _id, identifier: 'external-label-' + index, sgv: 110 + index })));
+      const response = await lab.legacyHttp('get', '/api/v1/entries.json?count=2').expect(200);
+      assert.deepEqual(response.body.map(d => [d.identifier, d.device]), [
+        ['external-label-1', 'synthetic'], ['external-label-0', 'synthetic']
+      ]);
+      const physical = await lab.admin.query('SELECT get_byte(r.tagged_id,0) AS tag,r.identifier,l.value FROM ' +
+        lab.name + '.entries_rows r JOIN ' + lab.name + '_keys.storage_labels l ON l.label_key=r.device JOIN ' +
+        lab.name + '_keys.storage_tenant_keys t ON t.tenant_key=r.tenant WHERE t.tenant_id=$1 ORDER BY tag', [lab.A]);
+      assert.deepEqual(physical.rows, [
+        { tag: 0, identifier: 'external-label-1', value: 'synthetic' },
+        { tag: 1, identifier: 'external-label-0', value: 'synthetic' }
+      ]);
+    });
+
+    if (layout === 'lean') it('seeks the physical date, identifier and history indexes on actual HTTP pages', async function () {
+      const { explain } = require('./fixtures/lean-clinical-plan');
+      const { withTenant } = require('./fixtures/tenant-insertion-grants');
+      const connection = lab.workers[0].connection;
+      const keys = require('../lib/storage/lean-storage-keys').functions(lab.name + '_keys');
+      await lab.seed([]);
+      for (const [first, last] of [[1, 597], [-1151, 0]]) {
+        for (const tenant of [lab.A, lab.B]) await withTenant(lab.admin, tenant, async () => {
+          const binding = await lab.admin.query('SELECT ' + keys.ensureTenantKey + '() AS tenant, ' +
+            keys.internLabel + "('type','sgv') AS type");
+          const { tenant: id, type } = binding.rows[0];
+          await lab.admin.query('INSERT INTO ' + lab.name +
+            ".entries_rows (tenant, tagged_id, identifier, date, type, srv_modified) SELECT $1, decode('00','hex') || " +
+            "convert_to('sample-' || i,'UTF8'), 'sample-' || i, $2::bigint+i, $3, $2::bigint+i " +
+            'FROM generate_series($4::int,$5::int) i', [id, BASE, type, first, last]);
+        });
+        await lab.admin.query('ANALYZE ' + lab.name + '.entries_rows');
+        const history = await explain(connection, lab.A, 'entries', () =>
+          lab.http('get', '/entries/history/' + (BASE + 580) + '?limit=10&fields=identifier').expect(200));
+        assert.deepEqual(history.reply.body.result.map(d => d.identifier), Array.from({ length: 10 }, (_, i) => 'sample-' + (581 + i)));
+        assert(history.examined <= 11, 'ten-item history page examined ' + history.examined + ' clinical rows');
+        assert(history.indexes.some(([index, cond]) => index === 'entries_tenant_history' && cond?.includes('srv_modified >')));
+        assert(history.indexes.some(([index, cond]) => index === 'entries_tenant_history' && cond?.includes('srv_modified IS NULL')));
+        const byDate = await explain(connection, lab.A, 'entries', () => lab.legacyHttp('get',
+          '/api/v1/entries.json?find[date][$gte]=' + (BASE + 586) + '&find[type]=sgv&count=10').expect(200));
+        assert.equal(byDate.reply.body.length, 10);
+        assert(byDate.indexes.some(([index, cond]) => index === 'entries_tenant_time' && cond?.includes('date >=')));
+        const search = await explain(connection, lab.A, 'entries', () =>
+          lab.http('get', '/entries?sort$desc=date&limit=10&fields=identifier').expect(200));
+        assert.deepEqual(search.reply.body.result.map(d => d.identifier),
+          Array.from({ length: 10 }, (_, i) => 'sample-' + (597 - i)));
+        assert(search.examined <= 11, 'ten-item date search examined ' + search.examined + ' clinical rows');
+        const byIdentifier = await explain(connection, lab.A, 'entries', () =>
+          lab.http('get', '/entries/sample-590').expect(200));
+        assert.equal(byIdentifier.reply.body.result.identifier, 'sample-590');
+        assert(byIdentifier.indexes.some(([index, cond]) => index === 'entries_identifier_unique' && cond?.includes('identifier =')));
+      }
+    });
+
     it('preserves stored UTC and offset spellings and independent server stamps in v1 and v3 reads', async function () {
       const utc = '2024-02-29T17:00:00.000Z', offset = '2024-02-29T09:00:00.000-08:00';
       const date = Date.parse(utc), receipt = date + 7200000;
@@ -78,6 +134,26 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         docs.map(d => [d.dateString, date, receipt, d.srvModified]));
       assert.equal(actual.headers.etag, expected.headers.etag);
       assert.equal(actual.headers['last-modified'], expected.headers['last-modified']);
+    });
+
+    it('keeps text range results for independent instants, offsets and fractional precision', async function () {
+      const start = Date.UTC(2026, 0, 1);
+      const device = 'synthetic-text-range';
+      await lab.seed([]);
+      await same('post', '/api/v1/entries', { _id: ID, device, type: 'sgv', sgv: 120,
+        date: start, dateString: '2026-01-03T00:00:00.000Z' });
+      async function matches(field, bound) {
+        const params = new URLSearchParams({ 'find[device]': device, ['find['+field+'][$gte]']: String(bound) });
+        const result = await same('get', '/api/v1/entries.json?' + params);
+        return result.body.map(doc => doc._id).sort();
+      }
+      assert.deepEqual(await matches('dateString', '2026-01-02T00:00:00.000Z'), [ID]);
+      assert.deepEqual(await matches('date', start + 86400000), []);
+      const spellings = ['2026-01-01T00:00:00.000Z', '2025-12-31T16:00:00.000-08:00', '2026-01-01T00:00:00.0Z'];
+      await lab.seed(spellings.map((dateString, i) => record({ _id: 'spelling-'+i, device, date: start, dateString })));
+      assert.deepEqual(await matches('dateString', spellings[0]), ['spelling-0', 'spelling-2']);
+      assert.deepEqual(await matches('dateString', spellings[2]), ['spelling-2']);
+      assert.deepEqual(await matches('date', start), ['spelling-0', 'spelling-1', 'spelling-2']);
     });
 
     it('calibrates the real default date window with independently stored recent and stale rows', async function () {

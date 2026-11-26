@@ -46,7 +46,7 @@ describe('durable completion lag: bucket and counter math', function () {
     for (const column of lag.COLUMNS) assert.ok(work.includes(column), column);
     // The deployment's grants (deploy bootstrap applies them after migrate up, on a fresh and on a
     // restored database), over a synthetic layout that names every namespace and role it asks for.
-    const names = prefix => new Proxy({}, { get: (_, key) => typeof key === 'string' ? prefix + key : undefined, has: () => true,
+    const names = prefix => new Proxy({}, { get: (_, key) => typeof key === 'string' && key !== 'storageKeys' ? prefix + key : undefined, has: () => true,
       getOwnPropertyDescriptor: (_, key) => ({ value: prefix + String(key), configurable: true, enumerable: true, writable: true }) });
     const l = { prefix: 'nslag', owner: 'nslag_owner', namespaces: names('nslag_'), roles: names('nslag_r_') };
     const sql = require('../lib/server/ordinary-deployment-grants').grants(l);

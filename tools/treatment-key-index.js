@@ -34,12 +34,22 @@ function args (argv) {
 }
 
 async function tables (client, only) {
-  if (only) return [only];
-  const { rows } = await client.query(`SELECT n.nspname AS schema FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relname = 'treatments' AND c.relkind = 'r'
-      AND EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'tenant_id' AND NOT a.attisdropped)
-    ORDER BY 1`);
-  return rows.map(row => row.schema + '.treatments');
+  const found = await client.query(`SELECT n.nspname AS schema, c.relname AS table FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE c.relkind='r' AND ((c.relname='treatments' AND EXISTS(SELECT FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attname='tenant_id' AND NOT a.attisdropped))
+      OR (c.relname='treatments_rows' AND EXISTS(SELECT FROM pg_class v JOIN pg_rewrite r ON r.ev_class=v.oid
+        JOIN pg_depend d ON d.classid='pg_rewrite'::regclass AND d.objid=r.oid AND d.refclassid='pg_class'::regclass
+        WHERE v.relnamespace=n.oid AND v.relname='treatments' AND v.relkind='v' AND d.refobjid=c.oid)))
+    ORDER BY 1, 2`);
+  if (!only) return found.rows.map(r => r.schema + '.' + r.table);
+  const requested = keyIndex.qualified(only);
+  if (requested.table === 'treatments' || requested.table === 'treatments_rows') {
+    const schema = requested.schema || (await client.query(
+      'SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE c.oid=to_regclass($1)',
+      [only])).rows[0]?.nspname;
+    const lean = found.rows.find(r => r.schema === schema && r.table === 'treatments_rows');
+    if (lean) return [lean.schema + '.' + lean.table];
+  }
+  return [only];
 }
 
 async function main () {

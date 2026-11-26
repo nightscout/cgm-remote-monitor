@@ -19,6 +19,21 @@ const env = { NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_EVALUATOR_PG:
   NS_PROVISIONER_PG: url('provisioner'), NS_OWNERSHIP_PG: url('ownership_operator'), NS_CONNECTOR_SOURCES_PG: url('connector_writer'), NS_MANAGEMENT_SESSIONS_PG: url('management_issuer') };
 
 describe('deployment settings: the environment builds the deployment\'s documents', function () {
+  it('binds lean API and evaluator catalogues to one explicitly named installation', function () {
+    for (const role of ['api','evaluator']) {
+      const bare = settings.configuration(role, env);
+      assert.equal(bare.postgres.namespaces.storageKeys, undefined);
+      const selected = settings.configuration(role, { ...env, NS_STORAGE_KEYS_NAMESPACE: 'private_clinical_keys' });
+      assert.equal(selected.postgres.namespaces.storageKeys, 'private_clinical_keys');
+      assert.equal(settings.layout({ ...env, NS_STORAGE_KEYS_NAMESPACE: 'private_clinical_keys' }).namespaces.storageKeys, 'private_clinical_keys');
+      assert.throws(() => settings.configuration(role, { ...env, NS_STORAGE_KEYS_NAMESPACE: bare.postgres.namespaces.entries }));
+      const config = { ...selected, namespaces: selected.postgres.namespaces };
+      const source = role === 'api' ? require('../lib/server/serve/postgres-domains') : require('../lib/server/serve/evaluator-readiness');
+      const catalogues = source.cataloguesFor(config);
+      assert.equal(catalogues.storageKeys, require('../lib/storage/lean-storage-keys').catalogue);
+      for (const domain of ['entries','treatments']) assert.equal(catalogues[domain].migrations[0].operation.kind, 'lean-clinical-v1');
+    }
+  });
   it('DS_LAYOUT: every role configuration equals the deployment document for the default prefix', function () {
     const expected = structuredClone(golden.configs);
     // Writer-driven input is the only transport (lib/writer-driven): the evaluator
@@ -42,6 +57,9 @@ describe('deployment settings: the environment builds the deployment\'s document
     const completed = expected.provisioning.checkpoints.find(row => row.consumer.endsWith('-completed'));
     // The deployment replaced this digest with the native selection's when it
     // attached the selection at bootstrap; the role now computes it itself.
+    // The stamped replay contract moved to v2 with tagged-ID ordering.
+    expected.provisioning.checkpoints.find(row => row.consumer === 'evaluator-compose-demo').digest =
+      '98d421b88ca2f9ce144988fc234223acc7a00f9b06c561b1073d1ecf77dc749d';
     completed.digest = settings.nativeSelection(settings.layout(env)).contractDigest;
     // Bootstrap writes the owner's configure authority (one-call-usable-provisioning).
     expected.provisioning.namespaces.ownerConfiguration = settings.layout(env).namespaces.owner_configuration;
