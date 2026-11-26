@@ -237,8 +237,8 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert(!operator.some(statement => statement.includes('.window_time_ms(')));
     assert(!operator.some(statement => statement.includes('ALL TABLES IN SCHEMA "' + storageKeys + '"')));
     for (const domain of ['entries','treatments']) {
-      const helper = domain + '_lean_window_time(jsonb)';
-      assert(operator.some(statement => statement.includes(helper)));
+      assert(operator.some(statement => statement.includes(domain + '_lean_iso_ms(bigint)')));
+      assert(!operator.some(statement => statement.includes(domain + '_lean_window_time(')));
       assert(operator.some(statement => statement.includes('received_ms') && statement.includes(domain + '_rows')));
     }
   });

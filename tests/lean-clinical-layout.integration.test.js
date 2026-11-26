@@ -259,7 +259,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       await connection.query('INSERT INTO ' + table + "_rows (tagged_id,created_ms,flags) SELECT decode('00','hex') || " +
         "convert_to('history-' || n::text,'UTF8'),$1::bigint - n::bigint * 7200000,1 FROM generate_series(0,16000) n", [at]);
       await insert('treatments', { _id: 'offset', created_at: '2026-01-01T17:55:00-06:00', eventType: 'Note' });
-      await insert('treatments', { _id: 'unparsed', created_at: [new Date(at - 120000).toISOString()] });
+      await insert('treatments', { _id: 'own-mills', created_at: new Date(at - 120000).toISOString(), mills: at - 60000 });
     });
     await admin.query('ANALYZE ' + table + '_rows');
     const worker = require('../lib/storage/clinical-working-set-policy'), { Params } = require('../lib/storage/postgres-filter');
@@ -280,15 +280,15 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       const data = rule.branches.map(where => 'SELECT "_id" FROM ' + table + ' WHERE ' + where).join(' UNION ALL ');
       await explain(data, params.values);
       const found = (await connection.query(data, params.values)).rows.map(row => row._id);
-      assert(found.includes('offset') && found.includes('unparsed') && found.includes('history-0'));
+      assert(found.includes('offset') && found.includes('own-mills') && found.includes('history-0'));
       assert(!found.includes('history-16000'));
     });
     const follower = require('../lib/storage/postgres-follower-window').followerWindow({
       readOnlyTransaction: fn => bound(tenant, fn),
       async query (sql, values) { await explain(sql, values); return connection.query(sql, values); }
     }, table, opts('treatments'));
-    // An array timestamp requires the existing follower fallback.
-    assert.equal(await follower({ from: new Date(at - hour).toISOString(), to: new Date(at).toISOString(), count: 2 }), null);
+    const page = await follower({ from: new Date(at - hour).toISOString(), to: new Date(at).toISOString(), count: 2 });
+    assert.deepEqual(page.docs.map(doc => doc._id).sort(), ['history-0', 'own-mills']);
     assert.equal(plans.length, 2);
     for (const conditions of plans) {
       assert(conditions.some(cond => /created_ms >=/.test(cond)), 'typed time range: ' + JSON.stringify(conditions));
