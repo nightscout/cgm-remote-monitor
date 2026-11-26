@@ -26,7 +26,7 @@ describe('evaluator preview trusted configuration', function () {
   it('refuses unbounded, unknown, unsafe or misspelled configuration without authority fallback', function () {
     for (const change of [d=>{delete d.maxBytes;},d=>{d.maxRows=0;},d=>{d.timeIntervalMs=2147483648;},d=>{d.consumer='realtime-shared';},d=>{d.postgres.namespaces.entries='public';}]){const d=document();change(d);assert.throws(()=>config.parse(d,source),/explicit evaluator/);}
     const overlap=document();overlap.tenants=[{id:A,revision:'same',settings:{}}];assert.throws(()=>config.parse(overlap,source),error=>error.message===require('../lib/server/serve/registry-config').REFUSAL);
-    assert.throws(()=>effective({API_SECRET:'x'}),/SETTINGS_UNSUPPORTED/);assert.throws(()=>effective({enable:['INVALID!']}),/SETTINGS_VALUE/);assert.throws(()=>config.load({}),/explicit evaluator/);
+    assert.throws(()=>effective({API_SECRET:'x'}),/SETTINGS_UNSUPPORTED/);assert.throws(()=>effective({enable:['INVALID!']}),/SETTINGS_VALUE/);assert.throws(()=>config.load({}),{code:'DEPLOYMENT_STORAGE_KEYS_REQUIRED'});
   });
   it('reads current committed settings through admitted registry metadata and refuses removed tenants', async function () {
     const d=document(),access=metadataAccess(d),loaded=config.loadMetadata(source),read=tenant=>loaded.readCurrent(tenant,access.reader,access.admission);

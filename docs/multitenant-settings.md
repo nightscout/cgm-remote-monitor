@@ -36,7 +36,7 @@ their contract digests are keyed by them.
 | setting | roles | default | meaning |
 |---|---|---|---|
 | `NS_PG_PREFIX` | all | `nsdemo` | schema prefix, a lower-case SQL name of at most 24 characters |
-| `NS_STORAGE_KEYS_NAMESPACE` | API, evaluator, installation | unset | selects lean entries and treatments and names their shared storage-key schema |
+| `NS_STORAGE_KEYS_NAMESPACE` | API, evaluator, installation | none (required) | names the shared storage-key schema of lean entries and treatments; the API and evaluator refuse to start without it (`DEPLOYMENT_STORAGE_KEYS_REQUIRED`) and never select the document layout |
 | `NS_SECRETS_DIR` | all | `/run/ns-config` | directory of mounted secret files (below) |
 | `NS_VAULT_ADDR` | api, tenant-admin, admin, vcpool | none (required) | Vault origin |
 | `NS_VAULT_ALLOW_INSECURE_LOOPBACK` | same | `false` | `true` admits `http://` to a loopback Vault (tests, labs) |

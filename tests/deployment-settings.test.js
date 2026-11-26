@@ -15,14 +15,24 @@ const settings = require('../lib/server/serve/deployment-settings');
 const golden = require('./fixtures/deployment-documents-8d4475e.json');
 
 const url = name => 'postgres://nsdemo_' + name + ':synthetic@postgres:5432/nightscout';
-const env = { NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_EVALUATOR_PG: url('evaluator'), NS_ALARM_PG: url('alarm'), NS_LIFETIME_PG: url('lifetime_api'),
+const env = { NS_STORAGE_KEYS_NAMESPACE: 'nsdemo_storage_keys', NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_EVALUATOR_PG: url('evaluator'), NS_ALARM_PG: url('alarm'), NS_LIFETIME_PG: url('lifetime_api'),
   NS_PROVISIONER_PG: url('provisioner'), NS_OWNERSHIP_PG: url('ownership_operator'), NS_CONNECTOR_SOURCES_PG: url('connector_writer'), NS_MANAGEMENT_SESSIONS_PG: url('management_issuer') };
 
 describe('deployment settings: the environment builds the deployment\'s documents', function () {
+  it('DS_STORAGE_KEYS_REQUIRED: the api and the evaluator refuse a deployment without the storage keys namespace and select no layout', function () {
+    const { NS_STORAGE_KEYS_NAMESPACE, ...unset } = env; // eslint-disable-line no-unused-vars
+    const refused = { code: 'DEPLOYMENT_STORAGE_KEYS_REQUIRED', message: 'deployment settings: NS_STORAGE_KEYS_NAMESPACE is required; it names the storage keys schema of the lean clinical layout' };
+    for (const source of [unset, { ...unset, NS_STORAGE_KEYS_NAMESPACE: '' }, { ...unset, NS_STORAGE_KEYS_NAMESPACE: '  ' }]) {
+      for (const role of ['api', 'evaluator']) assert.throws(() => settings.configuration(role, source), refused, role);
+      assert.throws(() => settings.evaluator(source, { metadata: true }), refused);
+      assert.throws(() => require('../lib/server/serve/preview-config').load(source), refused);
+      assert.throws(() => require('../lib/server/serve/evaluator-config').load(source), refused);
+    }
+  });
   it('binds lean API and evaluator catalogues to one explicitly named installation', function () {
     for (const role of ['api','evaluator']) {
       const bare = settings.configuration(role, env);
-      assert.equal(bare.postgres.namespaces.storageKeys, undefined);
+      assert.equal(bare.postgres.namespaces.storageKeys, 'nsdemo_storage_keys');
       const selected = settings.configuration(role, { ...env, NS_STORAGE_KEYS_NAMESPACE: 'private_clinical_keys' });
       assert.equal(selected.postgres.namespaces.storageKeys, 'private_clinical_keys');
       assert.equal(settings.layout({ ...env, NS_STORAGE_KEYS_NAMESPACE: 'private_clinical_keys' }).namespaces.storageKeys, 'private_clinical_keys');
@@ -46,6 +56,8 @@ describe('deployment settings: the environment builds the deployment\'s document
     expected.api.socketForwarding.consumerState = {};
     // The api has no `access` namespace (deployment-signing-secret, amendment 4).
     delete expected.api.postgres.namespaces.access;
+    // The storage keys namespace is required (lean clinical layout only).
+    expected.api.postgres.namespaces.storageKeys = expected.evaluator.postgres.namespaces.storageKeys = env.NS_STORAGE_KEYS_NAMESPACE;
     for (const role of ['api', 'realtime', 'evaluator', 'tenant-admin']) {
       assert.deepStrictEqual(settings.configuration(role, env), expected[role], role);
     }
@@ -74,7 +86,7 @@ describe('deployment settings: the environment builds the deployment\'s document
     const { nativeSelection, ...connectorSources } = built.connectorSources; // eslint-disable-line no-unused-vars
     assert.deepStrictEqual({ ...built, connectorSources }, expected);
     // Each admin service is composed when the process has its connection secret.
-    assert.deepStrictEqual(Object.keys(settings.configuration('admin', { NS_OWNERSHIP_PG: env.NS_OWNERSHIP_PG })), ['version', 'maxBytes', 'timeoutMs', 'ownership']);
+    assert.deepStrictEqual(Object.keys(settings.configuration('admin', { NS_STORAGE_KEYS_NAMESPACE: env.NS_STORAGE_KEYS_NAMESPACE, NS_OWNERSHIP_PG: env.NS_OWNERSHIP_PG })), ['version', 'maxBytes', 'timeoutMs', 'ownership']);
   });
 
   it('DS_OPERATION: the operation lease names the same control namespace, registry and identity, and no database identity', function () {

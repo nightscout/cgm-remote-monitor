@@ -29,7 +29,7 @@ const env={SETTINGS_PG:'postgres://metadata-settings:synthetic@127.0.0.1:5432/sy
 // The api's view of the evaluator, built from its own environment (decision
 // config-few-dozen-env): the prefix names every namespace; the api's alarm
 // identity names the datastore; its display reader reads committed settings.
-const apiEnv=(extra={})=>({NS_PG_PREFIX:'metadata',NS_ALARM_PG:env.SUPPRESSION_PG,NS_DISPLAY_PG:env.SETTINGS_PG,...extra});
+const apiEnv=(extra={})=>({NS_PG_PREFIX:'metadata',NS_STORAGE_KEYS_NAMESPACE:'metadata_storage_keys',NS_ALARM_PG:env.SUPPRESSION_PG,NS_DISPLAY_PG:env.SETTINGS_PG,...extra});
 describe('selected API evaluator metadata without worker credentials',function(){
   let dir,file;
   beforeEach(function(){dir=fs.mkdtempSync(path.join(os.tmpdir(),'metadata-'));file=path.join(dir,'evaluator.json');fs.writeFileSync(file,JSON.stringify(config()));});

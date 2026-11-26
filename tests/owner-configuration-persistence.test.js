@@ -359,7 +359,7 @@ describe('explicit owner settings evaluator configuration read composition', fun
     } };
     let worker;
     {
-      worker = loaded.exports.load(source);const metadata = loaded.exports.loadMetadata({ NS_PG_PREFIX: layout.prefix, NS_DISPLAY_PG: settingsReader });
+      worker = loaded.exports.load(source);const metadata = loaded.exports.loadMetadata({ NS_PG_PREFIX: layout.prefix, NS_STORAGE_KEYS_NAMESPACE: source.NS_STORAGE_KEYS_NAMESPACE, NS_DISPLAY_PG: settingsReader });
       assert.equal(await worker.readCurrent(A), null, 'configuration alone cannot admit a registry tenant');
       assert.equal(await metadata.readCurrent(A), null, 'metadata requires explicit registry admission');assert.equal(opened, 0);
       const first = await loaded.exports.withSettings(worker, loaded.exports.registryEntry(A), A, committed);
