@@ -189,7 +189,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     assert.equal(repeat.unchanged, 1);
     assert.equal(repeat.liveFloorAfter, result.liveFloorAfter);
   });
-  it('reconciles a captured treatment with a historical array syncIdentifier', async function () {
+  it('reports a captured treatment with a historical array syncIdentifier and restores the rest', async function () {
     const [from, to] = namespaces;
     const target = require('../lib/tenant-lifecycle').createLifecycle({ catalogues: [
       catalogues.find(entry => entry.kind === 'treatments'),
@@ -203,14 +203,17 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
       const lean = { namespace: from.treatments, storageKeysNamespace: from.storageKeys, domain: 'treatments' };
       const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: table(from), lean });
       await writer.insertOne({ _id: id, eventType: 'Note', syncIdentifier, srvCreated: 12, srvModified: 25 });
+      await writer.insertOne({ _id: 'scalar-sync', eventType: 'Note', syncIdentifier: 'kept', srvCreated: 13, srvModified: 26 });
     }));
     const artifact = await target.exportTenant(db, { tenant: A, namespaces: from, sourceCommit: '1234567890123456789012345678901234567890' });
-    await window.withRestore(A, { artifactDigest: artifact.digest }, ({ connection, maintenanceClaim }) =>
-      target.importArtifact(connection, artifact, { tenant: A, namespaces: to, ledgerNamespace: control, maintenanceClaim }));
+    // declared-types-trusted: the non-conforming document is reported, not stored.
+    let result;
+    await window.withRestore(A, { artifactDigest: artifact.digest }, async ({ connection, maintenanceClaim }) => {
+      result = await target.importArtifact(connection, artifact, { tenant: A, namespaces: to, ledgerNamespace: control, maintenanceClaim });
+    });
+    assert.deepEqual(result.refused.map(doc => [doc.collection, doc.problems.map(p => p.field)]), [['treatments', ['syncIdentifier']]]);
     const rows = await scope.withTenant(A, () => db.transaction(() => db.query('SELECT doc FROM ' + table(to))));
-    assert.equal(rows.rowCount, 1);
-    assert.equal(rows.rows[0].doc._id, id);
-    assert.deepEqual(rows.rows[0].doc.syncIdentifier, syncIdentifier);
+    assert.deepEqual(rows.rows.map(row => [row.doc._id, row.doc.syncIdentifier]), [['scalar-sync', 'kept']]);
   });
 
   it('refuses an unreviewed shared-key relation at export and before an import writes', async function () {

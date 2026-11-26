@@ -409,7 +409,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const route = '/api/v1/treatments';
       const single = submitted({ identifier: 'loop-scalar', syncIdentifier: 'loop-scalar' });
       const invalid = submitted({ identifier: 'never-stored', syncIdentifier: ['left', 'right'] });
-      const message = 'record: syncIdentifier must be a single value';
+      const message = 'record: syncIdentifier must be a scalar value';
       const read = await same('get', '/api/v3/treatments/' + legacy.identifier, undefined, 200);
       assert.deepEqual(read.body.result.syncIdentifier, legacy.syncIdentifier);
       const first = await same('post', route, [invalid, single], 200);

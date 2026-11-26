@@ -120,8 +120,7 @@ describe('tenant logical restore forward history', function () {
       { change: tables => { tables['clock.tenant_write_clock'] = []; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
       { change: tables => { tables['entries.entries'].find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
       { change: tables => { tables['entries.entries'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
-      { change: tables => { tables['entries.entries'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
-      { change: tables => { tables['entries.entries'][0].doc.dateString = ['malformed']; }, code: 'LIFECYCLE_CLINICAL_DOCUMENTS_REFUSED', field: 'dateString' }
+      { change: tables => { tables['entries.entries'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' }
     ];
     for (const { change, code, field } of cases) {
       const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables); let effects = 0; change(tables);
@@ -144,6 +143,22 @@ describe('tenant logical restore forward history', function () {
     }
     const fresh = fixture(); fresh.begin(); await withAdmission(fresh, () => logical.restore(fresh.connection, fresh.artifact, args(fresh))); await fresh.commit();
     assert.equal(fresh.durable.tables.entries.find(row => row.doc._id === 'changed').doc.value, 'old');
+  });
+
+  it('reports a refused captured document, keeps its live row and restores the rest', async function () {
+    const artifacts = require('../lib/tenant-lifecycle/artifact');
+    const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables);
+    const refusedId = tables['entries.entries'][0].doc._id;
+    tables['entries.entries'][0].doc.dateString = ['malformed'];
+    f.artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: BASE + 60000,
+      catalogues: f.artifact.manifest.catalogues.map(c => ({ ...c, tables: c.tables.map(t => ({ ...t, rows: tables[c.kind + '.' + t.table] })) })) });
+    f.begin();
+    const result = await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f)));
+    await f.commit();
+    assert.deepEqual(result.refused.map(doc => [doc.collection, doc.index, doc.problems.map(p => p.field)]), [['entries', 0, ['dateString']]]);
+    const kept = row => row.tenant_id === A && row.doc._id === refusedId;
+    assert.deepEqual(f.durable.tables.entries.filter(kept).map(row => row.doc), before.tables.entries.filter(kept).map(row => row.doc));
+    assert.equal(f.durable.tables.entries.find(row => row.doc._id === 'changed').doc.value, 'old');
   });
 
   it('default clock-bearing import selects logical reconciliation instead of stale raw metadata replay', async function () {

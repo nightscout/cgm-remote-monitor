@@ -213,7 +213,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       const before = await rows(), floor = await lab.floor(lab.A), committed = events.length;
       assert.equal(before.length, 1);
       const invalid = { syncIdentifier: ['left', 'right'] };
-      const refusal = { status: 400, message: 'record: syncIdentifier must be a single value',
+      const refusal = { status: 400, message: 'record: syncIdentifier must be a scalar value',
         rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] };
       for (const [event, body] of [['dbAdd', { collection: 'treatments', data: { ...pattern.addTreatment().data, ...invalid } }],
         ['dbUpdate', { collection: 'treatments', _id: 'scalar-sync', data: invalid }]]) {

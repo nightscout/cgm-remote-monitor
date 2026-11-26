@@ -95,7 +95,7 @@ describe('clinical field write contract', function ( ) {
     setMode('off');
     const bad = record('treatments', { syncIdentifier: ['loop', 'second'] });
     const good = record('treatments', { syncIdentifier: TAG + '-scalar' });
-    const message = 'record: syncIdentifier must be a single value';
+    const message = 'record: syncIdentifier must be a scalar value';
     const refusal = { status: 400, message, rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] };
     const batch = await v1('post', 'treatments', [bad, good]);
     assert.equal(batch.status, 200);
@@ -122,14 +122,24 @@ describe('clinical field write contract', function ( ) {
     assert.deepEqual(await stored('treatments', bad.wc), []);
   });
 
-  it('limits the array rule to fresh treatment syncIdentifier values', function () {
+  it('refuses containers in every declared single-value field, including transfers', function () {
     const normalize = require('../lib/server/clinical-fields').normalize;
-    for (const value of [undefined, null, false, 0, '', 'loop', { legacy: true }]) {
+    for (const value of [undefined, null, false, 0, '', 'loop']) {
       assert.deepEqual(normalize({ syncIdentifier: value }, 'treatments'), []);
     }
-    for (const field of ['id', 'NSCLIENT_ID', 'uuid']) assert.deepEqual(normalize({ [field]: ['loop'] }, 'treatments'), []);
-    assert.deepEqual(normalize({ syncIdentifier: ['loop'] }, 'entries'), []);
+    const refused = (field, value, collection = 'treatments', opts) =>
+      assert.deepEqual(normalize({ [field]: value }, collection, opts).map(p => p.message), [field + ' must be a scalar value']);
+    for (const field of ['syncIdentifier', 'id', 'NSCLIENT_ID', 'uuid', 'isValid']) {
+      refused(field, ['loop']);
+      refused(field, { legacy: true });
+      refused(field, ['loop'], 'treatments', { transfer: true });
+    }
+    refused('syncIdentifier', ['loop'], 'entries');
     assert.deepEqual(normalize({ extension: { syncIdentifier: ['loop'] } }, 'treatments'), []);
+    for (const value of [0, false, 12]) {
+      assert.deepEqual(normalize({ identifier: value }, 'entries', { transfer: true }).map(p => p.message), ['identifier must be a string']);
+    }
+    for (const value of [null, '', '0', 'false']) assert.deepEqual(normalize({ identifier: value }, 'entries', { transfer: true }), []);
     assert.deepEqual(normalize({ syncIdentifier: null }, 'treatments', { patch: true }), []);
   });
 
