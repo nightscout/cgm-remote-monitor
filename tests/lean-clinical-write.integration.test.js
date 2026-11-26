@@ -4,7 +4,6 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
-const execFile = require('node:util').promisify(require('node:child_process').execFile);
 const { ObjectId } = require('mongodb');
 const createWrite = require('../lib/storage/postgres-entries-write');
 const connect = require('../lib/storage/postgres-connection');
@@ -47,9 +46,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     for (const domain of ['entries', 'treatments']) {
       for (const sql of layout.build({ domain, ...lean })) await admin.query(sql);
       const cols = require('../lib/storage/lean-clinical-codec').columns[domain].filter(c => c !== '_id');
-      const updates = domain === 'treatments' ? [...cols, 'key_exempt'] : cols;
       await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ' TO ' + role);
-      await admin.query(`GRANT SELECT, DELETE, INSERT(tenant,tagged_id,${cols}), UPDATE(${updates}) ON ${ns}.${domain}_rows TO ${role}`);
+      await admin.query(`GRANT SELECT, DELETE, INSERT(tenant,tagged_id,${cols}), UPDATE(${cols}) ON ${ns}.${domain}_rows TO ${role}`);
     }
     const u = new URL(uri);
     u.username = role;
@@ -133,69 +131,6 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.deepEqual((await stored(A))[0], sibling);
     assert.equal((await stored(A)).length, 2);
     assert.equal((await stored(B))[0].notes, 'other tenant');
-  });
-
-  it('builds the optional physical arbiters and resends through the late-stamp bulk path', async function () {
-    const index = require('../lib/storage/treatment-key-index');
-    const late = require('../lib/storage/late-stamp');
-    const previous = [process.env[index.SWITCH], process.env[late.SWITCH]];
-    const table = ns + '.treatments_rows';
-    const logical = ns + '.treatments';
-    const same = { created_at: '2026-01-01T00:00:00.000Z', eventType: 'Note', syncIdentifier: 'pair' };
-    const port = write('treatments');
-    await tx(A, () => port.insertMany([{ ...same, _id: 'z-pair' }, { ...same, _id: 'a-pair' },
-      { ...same, _id: 'alternate-zone', created_at: '2025-12-31T16:00:00.000-08:00' }]));
-    try {
-      const census = await index.census(admin, table);
-      assert.equal(census.totals.syncIdentifier.groups, 1);
-      assert.equal(census.totals.syncIdentifier.rows, 2);
-      const { stdout } = await execFile(process.execPath, ['tools/treatment-key-index.js', 'census', '--table', 'treatments', '--json'], {
-        cwd: require('node:path').resolve(__dirname, '..'),
-        env: { ...process.env, NS_POSTGRES_ADMIN_URI: uri, PGOPTIONS: '-c search_path=' + ns }
-      });
-      const report = JSON.parse(stdout).tables[0];
-      assert.equal(report.table, table);
-      assert.deepEqual(report.collisions, census.totals);
-      const build = await index.ensure(admin, table, 'require', { log: { info() {}, warn() {} } });
-      assert.deepEqual(build.errors, []);
-      const exempt = async () => tx(A, async () => (await conn.query('SELECT "_id" FROM ' + logical +
-        " WHERE key_exempt AND doc->>'syncIdentifier'=$1 ORDER BY \"_id\"", ['pair'])).rows.map(r => r._id));
-      assert.deepEqual(await exempt(), ['a-pair']);
-      index.forget(table);
-      await tx(A, () => port.insertOne({ ...same, _id: 'new-binding' }));
-      assert.deepEqual(await exempt(), ['a-pair', 'z-pair']);
-      process.env[late.SWITCH] = '1';
-      process.env[index.SWITCH] = '1';
-      const seen = [];
-      const clock = require('../lib/storage/postgres-write-clock')(conn, clockNs);
-      const traced = Object.create(clock);
-      traced.query = async (...args) => {
-        seen.push(args[0]);
-        return clock.query(...args);
-      };
-      const p = require('../lib/storage/postgres-collection-intent')({ connection: traced, logical: 'treatments', table: logical,
-        catalogue: require('../migrations/candidates/postgres-treatments-lean-v1.json'), source: 'v1/internal', naturalOrder: true, lean: { ...lean, domain: 'treatments' } });
-      const submit = value => scope.withTenant(A, () => p.write({ op: 'create', form: 'batch', docs: [
-        { created_at: '2026-02-01T00:00:00.000Z', eventType: 'Note', syncIdentifier: 'batch', notes: value },
-        { created_at: '2026-02-01T01:00:00.000Z', eventType: 'Note', syncIdentifier: 'other', notes: value }
-      ] }));
-      await submit('first');
-      const before = await tx(A, async () => (await conn.query("SELECT doc FROM " + logical + " WHERE doc->>'notes'='first' ORDER BY resend_order")).rows);
-      await submit('second');
-      const after = await tx(A, async () => (await conn.query("SELECT doc FROM " + logical + " WHERE doc->>'notes'='second' ORDER BY resend_order")).rows);
-      assert.equal(after.length, 2);
-      assert.deepEqual(after.map(r => r.doc._id), before.map(r => r.doc._id));
-      assert.deepEqual(after.map(r => r.doc.srvCreated), before.map(r => r.doc.srvCreated));
-      assert(after.every((row, i) => row.doc.srvModified > before[i].doc.srvModified));
-      assert(seen.some(sql => sql.includes(' ON CONFLICT ') && sql.includes('treatments_rows')), 'physical arbiter executed');
-    } finally {
-      [index.SWITCH, late.SWITCH].forEach((key, i) => {
-        if (previous[i] === undefined) delete process.env[key];
-        else process.env[key] = previous[i];
-      });
-      await index.drop(admin, table, { concurrently: false });
-      index.forget(table);
-    }
   });
 
 });

@@ -505,8 +505,6 @@
         "tests/resident-window.integration.test.js",
         "tests/writer-driven-pending.integration.test.js",
         "tests/tenant-clock-late-stamp.integration.test.js",
-        "tests/treatment-key-index.integration.test.js",
-        "tests/treatment-key-official-parity.integration.test.js",
         "tests/v1-resend-official-parity.integration.test.js",
         "tests/read-statement-read-only.integration.test.js",
         "tests/writer-driven-schema.integration.test.js",

@@ -292,9 +292,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
         const restore = { namespace: clinical, domain, role: who, mode: 'restore', storageKeysNamespace: namespace, catalogue: install.catalogue };
         for (const sql of ordinary(restore)) await admin.query(sql);
         await access(writer, restore);
-        // Restore inserts the same columns as serving except the treatment key exemption.
-        if (domain === 'treatments') await assert.rejects(access(writer, { ...restore, mode: 'serving' }), /Unsafe lean clinical/);
-        else await access(writer, { ...restore, mode: 'serving' });
+        // Restore and serving grant the same lean columns.
+        await access(writer, { ...restore, mode: 'serving' });
         const maintenance = { ...restore, maintenanceErasure: true };
         await assert.rejects(access(writer, maintenance), /Unsafe lean storage-key/);
         await admin.query('GRANT DELETE ON ' + namespace + '.storage_labels TO ' + who);

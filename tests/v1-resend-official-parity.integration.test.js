@@ -1,18 +1,15 @@
 'use strict';
 
 // INC-P2: v1 entries, device status and profile re-sends are outcome-identical
-// to single-tenant official/dev (the sibling of
-// tests/treatment-key-official-parity.integration.test.js, which covers v1
-// treatments). One request corpus runs against
+// to single-tenant official/dev. One request corpus runs against
 //   official  shipping single-tenant official/dev: `node lib/server/server.js`
 //             from a scratch tree of that commit (NS_OFFICIAL_DEV_TREE), on a
 //             disposable MongoDB (NS_PARITY_MONGO_URI, a database of its own),
 //             every WRITE_* setting at its default (decision
 //             multitenant-write-settings-at-defaults);
 //   candidate the multitenant api role of this tree (the preview replica
-//             fixture: owned PostgreSQL and Vault containers), in three arms:
-//             late stamp off and keyed upsert off (the defaults); late stamp
-//             on; late stamp and NS_TREATMENT_KEY_UPSERT on.
+//             fixture: owned PostgreSQL and Vault containers), in two arms:
+//             late stamp off (the default) and late stamp on.
 // Compared per step: reply status and body, stored rows of the three
 // collections (count, which _ids, every stored field, in insertion order),
 // srvCreated carry, and the v1 reads clients make.
@@ -229,8 +226,8 @@ function official () {
 }
 
 // The candidate: this tree's multitenant api role on PostgreSQL.
-function candidate (lab, { late, keyed }) {
-  const side = { name: 'candidate/late-stamp-' + (late ? 'on' : 'off') + '/keyed-' + (keyed ? 'on' : 'off') };
+function candidate (lab, { late }) {
+  const side = { name: 'candidate/late-stamp-' + (late ? 'on' : 'off') };
   let worker, token;
   const tables = {}, ordered = {};
   side.open = async function () {
@@ -246,7 +243,7 @@ function candidate (lab, { late, keyed }) {
   async function start () {
     if (worker) await lab.stop(worker);
     const fresh = (await lab.operatorVault('auth/token/create', { policies: ['preview-api'], no_default_policy: true, ttl: '15m', renewable: false })).auth.client_token;
-    worker = lab.start(undefined, { NS_VAULT_TOKEN: fresh, NS_CLOCK_LATE_STAMP: late ? '1' : '0', NS_TREATMENT_KEY_UPSERT: keyed ? '1' : '0' });
+    worker = lab.start(undefined, { NS_VAULT_TOKEN: fresh, NS_CLOCK_LATE_STAMP: late ? '1' : '0' });
     await lab.ready(worker);
     token = (await lab.exchange(worker, lab.tenants[0])).body.token;
     assert.ok(token, 'candidate v3 token');
@@ -355,7 +352,7 @@ optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
     const report = { official: TREE && fs.existsSync(path.join(TREE, 'SOURCE_COMMIT')) ? fs.readFileSync(path.join(TREE, 'SOURCE_COMMIT'), 'utf8').trim() : null,
       scenarios: {} };
     const sides = {};
-    const ARMS = ['candidateDefault', 'lateOn', 'lateKeyedOn'];
+    const ARMS = ['candidateDefault', 'lateOn'];
     before(async function () {
       await lab.setup();
       const { layout } = require('../lib/server/serve/deployment-settings');
@@ -366,9 +363,8 @@ optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
       report.postgres = (await lab.admin.query('SHOW server_version')).rows[0].server_version;
       for (const [name, side] of Object.entries({
         official: official(),
-        candidateDefault: candidate(lab, { late: false, keyed: false }),
-        lateOn: candidate(lab, { late: true, keyed: false }),
-        lateKeyedOn: candidate(lab, { late: true, keyed: true })
+        candidateDefault: candidate(lab, { late: false }),
+        lateOn: candidate(lab, { late: true })
       })) { sides[name] = side; await side.open(); }
       report.insertionOrdered = sides.candidateDefault.ordered;
       const probe = new MongoClient(MONGO);
