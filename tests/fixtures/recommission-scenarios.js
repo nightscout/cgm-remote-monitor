@@ -18,7 +18,10 @@ const lifecycle = require('../../lib/tenant-lifecycle');
 const maintenance = require('../../lib/tenant-lifecycle/maintenance-window');
 const rules = require('../../lib/tenant-registry/rules');
 const clinical = require('../../lib/tenant-lifecycle/clinical-catalogue').CLINICAL;
-const ordered = ['entries', 'treatments', 'devicestatus', 'profile'];
+// Lean entries carry no resend order; lean treatments keep theirs.
+const ordered = ['treatments', 'devicestatus', 'profile'];
+// Lean entries and treatments are written through the storage port, not as documents.
+const LEAN = ['entries', 'treatments'];
 const { optInSuite } = require('../support/opt-in');
 // Token-signing keys are derived from the deployment signing secret (decision
 // deployment-signing-secret): Vault holds only each tenant's data key.
@@ -55,6 +58,19 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
     const table = (kind, name) => q(ns[kind]) + '.' + q(name);
     const keysOf = tenant => Object.keys(rules.PURPOSES).map(purpose => ({ mount: 'transit', name: rules.vaultKey(tenant, purpose) }));
     const locks = [A, B].map(tenant => ({ tenant, key: rules.lockKey(tenant) }));
+    // Lean domains: inserts and deletes through the lean storage port on the maintenance role
+    // (an application connection: no superuser).
+    async function writeLean (tenant, kind, docs, removed = []) {
+      const db = await require('../../lib/storage/postgres-connection')({ connectionString: roleURI, max: 1 });
+      try {
+        await scope.withTenant(tenant, () => db.transaction(async () => {
+          const writer = require('../../lib/storage/postgres-entries-write')({ connection: db, table: ns[kind] + '.' + kind,
+            lean: { namespace: ns[kind], domain: kind, storageKeysNamespace: ns.storageKeys } });
+          for (const doc of docs) await writer.insertOne({ ...doc });
+          for (const id of removed) await writer.deleteOne(id);
+        }));
+      } finally { await db.end(); }
+    }
     async function admin (fn) {
       const client = new Client({ connectionString: adminURI }); await client.connect();
       try { return await fn(client); } finally { await client.end(); }
@@ -111,7 +127,9 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       return admin(async client => {
         const rows = {};
         for (const entry of admission.catalogues) for (const name of entry.tables) {
-          rows[entry.kind + '.' + name] = artifacts.digestRows((await client.query('SELECT * FROM ' + q(entry.namespace) + '.' + q(name) + ' WHERE tenant_id=$1', [tenant])).rows);
+          // Lean rows carry the installation's integer tenant key, not the tenant ID.
+          const where = name === entry.kind + '_rows' ? 'tenant=(SELECT tenant_key FROM ' + q(ns.storageKeys) + '.storage_tenant_keys WHERE tenant_id=$1)' : 'tenant_id=$1';
+          rows[entry.kind + '.' + name] = artifacts.digestRows((await client.query('SELECT * FROM ' + q(entry.namespace) + '.' + q(name) + ' WHERE ' + where, [tenant])).rows);
         }
         for (const name of ['tenant_registry', 'tenant_registry_hosts', 'tenant_registry_keys']) rows['registry.' + name] = artifacts.digestRows((await client.query('SELECT * FROM ' + q(registryNamespace) + '.' + q(name) + ' WHERE tenant_id=$1', [tenant])).rows);
         return rows;
@@ -126,7 +144,8 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           await client.query('GRANT SELECT ON '+q(entry.namespace)+'.schema_migrations TO '+q(logicalRole));
           for(const name of entry.tables)await client.query('GRANT SELECT ON '+q(entry.namespace)+'.'+q(name)+' TO '+q(logicalRole));
         }
-        for(const kind of clinical)for(const sql of require('../../lib/server/ordinary-deployment-grants').insertionGrants({namespace:ns[kind],domain:kind,role:logicalRole,mode:'restore'}))await client.query(sql);
+        for(const kind of clinical){const entry=admission.catalogues.find(value=>value.kind===kind);
+          for(const sql of require('../../lib/server/ordinary-deployment-grants').insertionGrants({namespace:ns[kind],domain:kind,role:logicalRole,mode:'restore',catalogue:entry.catalogue,storageKeysNamespace:entry.storageKeysNamespace}))await client.query(sql);}
         await client.query('GRANT UPDATE(last_stamp) ON '+table('clock','tenant_write_clock')+' TO '+q(logicalRole));
         for(const sql of maintenance.operatorGrants({namespace:ns.lifecycle,role:logicalRole,nativeSelection:profile}))await client.query(sql);
         await client.query('GRANT UPDATE(phase,restored_at) ON '+table('lifecycle','tenant_lifecycle_key_retention')+' TO '+q(logicalRole));
@@ -209,7 +228,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       vault = { address: 'http://127.0.0.1:' + docker(['port', containers[1], '8200/tcp']).split(':').pop() + '/', token: vaultToken };
       await ready(() => admin(async () => {})); await ready(() => vaultRequest('sys/health'));
       const kinds = [...lifecycle.admittedCatalogue().map(entry => entry.kind), 'lifecycle', 'alarm_suppression', 'notification_outbox',...(native?['evaluator_checkpoint']:[])];
-      ns = Object.fromEntries(kinds.map(kind => [kind, prefix + '_' + kind]));
+      ns = { ...Object.fromEntries(kinds.map(kind => [kind, prefix + '_' + kind])), storageKeys: prefix + '_storage_keys' };
       // The native selection names no database identity (decision stream-source-identity-in-data).
       profile = native ? require('../../lib/tenant-lifecycle/native-selection').create({namespace:ns.evaluator_checkpoint,lifecycleNamespace:ns.lifecycle,consumer:'evaluator-native-recommission'}) : require('../../lib/pgstream/pool-intake-profile').create({ namespace: ns.checkpoint, membershipNamespace: prefix + '_membership',
         lifecycleNamespace: ns.lifecycle, role: intakeRole, operatorRole: assignmentRole, consumer: 'evaluator-native-recommission',
@@ -221,12 +240,13 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       const outbox = require('./tenant-deployment-notifications').notificationInputs({ tenants: [A, B], now: BASE,
         outboxRole: prefix + '_outbox', checkpointWriterRole: prefix + '_checkpoint_writer', ackReaderRole: prefix + '_ack_reader' });
       const admissionOptions={ namespaces: ns, ...selectionOptions(), notificationBindings: bindings,
-        selection: {...Object.fromEntries(['treatments', 'devicestatus', 'profile'].map(kind => [kind, 'migrations/candidates/postgres-' + kind + '-socket-order-v1.json'])),...(native?{checkpoint:'migrations/candidates/postgres-realtime-output-v2.json',evaluator_checkpoint:'migrations/candidates/postgres-evaluator-work-v2.json'}:{})}, extensions: [alarm.extension, outbox.extension],...(native?{instances:[{kind:'evaluator_checkpoint',of:'checkpoint'}]}:{}) };
+        selection: {...Object.fromEntries(['devicestatus', 'profile'].map(kind => [kind, 'migrations/candidates/postgres-' + kind + '-socket-order-v1.json'])),...(native?{checkpoint:'migrations/candidates/postgres-realtime-output-v2.json',evaluator_checkpoint:'migrations/candidates/postgres-evaluator-work-v2.json'}:{})}, extensions: [alarm.extension, outbox.extension],...(native?{instances:[{kind:'evaluator_checkpoint',of:'checkpoint'}]}:{}) };
       admission=require('../../lib/tenant-operations/catalogues').deploymentAdmission(admissionOptions);
       if(native)assert.throws(()=>require('../../lib/tenant-operations/catalogues').deploymentAdmission({...admissionOptions,selection:{...admissionOptions.selection,evaluator_checkpoint:'migrations/candidates/postgres-realtime-output-v2.json'}}),{message:'LIFECYCLE_NATIVE_SELECTION_INVALID'});
       const rolePassword = crypto.randomBytes(24).toString('hex'), peerPassword = crypto.randomBytes(24).toString('hex');
       const url = new URL(adminURI); url.username = role; url.password = rolePassword; roleURI = url.toString();
       let peerURI;
+      const leanSeed = [];
       await admin(async client => {
         await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC'); await client.query('REVOKE CREATE ON DATABASE nightscout_recommission_test FROM PUBLIC');
         await client.query('CREATE ROLE ' + q(owner) + ' NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION');
@@ -236,9 +256,10 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           ...admission.catalogues.slice().sort((a, b) => Number(b.kind === 'lifecycle') - Number(a.kind === 'lifecycle'))];
         for (const entry of migrations) {
           await client.query('CREATE SCHEMA ' + q(entry.namespace));
-          await require('../../lib/migrations/postgres').run('up', { direct: true, connectionString: adminURI, namespace: entry.namespace, catalogue: entry.catalogue });
+          await require('../../lib/migrations/postgres').run('up', { direct: true, connectionString: adminURI, namespace: entry.namespace, catalogue: entry.catalogue,
+            ...(entry.storageKeysNamespace ? { storageKeysNamespace: entry.storageKeysNamespace } : {}) });
           for (const row of (await client.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [entry.namespace])).rows) await client.query('ALTER TABLE ' + q(entry.namespace) + '.' + q(row.tablename) + ' OWNER TO ' + q(owner));
-          if (require('../../lib/storage/devicestatus-sealing').selected(entry.catalogue)) await client.query('ALTER VIEW '+q(entry.namespace)+'.devicestatus OWNER TO '+q(owner));
+          for (const row of (await client.query('SELECT viewname FROM pg_views WHERE schemaname=$1', [entry.namespace])).rows) await client.query('ALTER VIEW ' + q(entry.namespace) + '.' + q(row.viewname) + ' OWNER TO ' + q(owner));
           for (const row of (await client.query('SELECT p.oid::regprocedure::text AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1', [entry.namespace])).rows) await client.query('ALTER FUNCTION ' + row.signature + ' OWNER TO ' + q(owner));
           await client.query('ALTER SCHEMA ' + q(entry.namespace) + ' OWNER TO ' + q(owner));
         }
@@ -294,12 +315,17 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           for (const kind of clinical) for (const number of ordered.includes(kind) ? [2, 1, 99] : [2, 1]) {
             const doc = { _id: kind + '-' + number, identifier: kind + '-' + number, value: number, type: kind === 'entries' ? 'sgv' : kind, created_at: '2027-01-15T08:00:00.000Z', nested: { preserve: [0, false, null] },
               ...(kind === 'activity' ? {} : { srvCreated: BASE - 500, srvModified: BASE - 100 }) };
+            if (LEAN.includes(kind)) { leanSeed.push([tenant, kind, doc, number === 99]); continue; }
             await client.query('INSERT INTO ' + table(kind, kind) + '(tenant_id,id_kind,doc) VALUES($1,\'string\',$2)', [tenant, JSON.stringify(doc)]);
             if (number === 99) await client.query('DELETE FROM ' + table(kind, kind) + ' WHERE tenant_id=$1 AND "_id"=$2', [tenant, kind + '-99']);
           }
         }
         for (const row of alarm.rows.tenant_alarm_suppression) await client.query('INSERT INTO ' + table('alarm_suppression', 'tenant_alarm_suppression') + '(tenant_id,alarm_group,alarm_level,acked_at,expires_at) VALUES($1,$2,$3,$4,$5)', Object.values(row));
       });
+      for (const tenant of [A, B]) for (const kind of LEAN) {
+        const seeded = leanSeed.filter(row => row[0] === tenant && row[1] === kind);
+        await writeLean(tenant, kind, seeded.map(row => row[2]), seeded.filter(row => row[3]).map(row => row[2]._id));
+      }
       // The current serving token cannot create, rotate or destroy provider keys.
       await vaultRequest('sys/policies/acl/native-recommission-runtime', { policy: [A, B].flatMap(tenant => [
         ...['encrypt', 'decrypt'].map(verb => 'path "transit/' + verb + '/' + rules.vaultKey(tenant, 'data') + '" { capabilities=["update"] }')
@@ -408,11 +434,11 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       try{
         const artifact=await life.exportTenant(port,{tenant:A,namespaces:ns,sourceCommit}),before=await queues();
         const receipts = async () => (await admin(client => client.query(
-          'SELECT "_id", received_ms FROM '+table('entries','entries')+' WHERE tenant_id=$1 ORDER BY "_id"', [A]))).rows;
+          'SELECT "_id" FROM '+table('entries','entries')+' WHERE tenant_id=$1 ORDER BY "_id"', [A]))).rows;
         const firstReceipts = await receipts();
-        assert(firstReceipts.length && firstReceipts.every(row => row.received_ms !== null));
+        assert(firstReceipts.length);
         const alarms=await admin(client=>client.query('SELECT * FROM '+table('alarm_suppression','tenant_alarm_suppression')+' WHERE tenant_id=$1',[A]));
-        await admin(async client=>{await client.query('BEGIN');try{await client.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);await client.query('UPDATE '+table('entries','entries')+" SET doc=jsonb_set(doc,'{value}','555'::jsonb) WHERE tenant_id=$1",[A]);await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}});
+        await admin(async client=>{await client.query('BEGIN');try{await client.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);await client.query('UPDATE '+table('entries','entries_rows')+" SET extras=jsonb_set(extras,'{value}','555'::jsonb) WHERE tenant=(SELECT tenant_key FROM "+q(ns.storageKeys)+'.storage_tenant_keys WHERE tenant_id=$1)',[A]);await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}});
         const result=await logicalController.withRestore(A,{artifactDigest:artifact.digest},({connection,maintenanceClaim})=>life.restoreLogical(connection,artifact,{tenant:A,namespaces:ns,ledgerNamespace:ns.lifecycle,maintenanceClaim}));
         assert.equal(result.result.tables,7);assert(result.result.replaced>0);
         assert.deepEqual(await receipts(), firstReceipts);
@@ -423,11 +449,12 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         // A deleted insert leaves an allocation gap. Recommission preserves the surviving order.
         await admin(async client=>{await client.query('BEGIN');try{
           await client.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
-          for(const kind of ordered){const id='post-restore-hole-'+kind;
+          for(const kind of ordered.filter(kind=>!LEAN.includes(kind))){const id='post-restore-hole-'+kind;
             await client.query('INSERT INTO '+table(kind,kind)+' (tenant_id,id_kind,doc) VALUES($1,\'string\',$2)',[A,JSON.stringify({_id:id,identifier:id,value:99})]);
             await client.query('DELETE FROM '+table(kind,kind)+' WHERE tenant_id=$1 AND "_id"=$2',[A,id]);
           }
           await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}});
+        for(const kind of ordered.filter(kind=>LEAN.includes(kind))){const id='post-restore-hole-'+kind;await writeLean(A,kind,[{_id:id,identifier:id,value:99}],[id]);}
         assert.deepEqual(await snapshot(B),beforeB);
       }finally{await logicalController.close();await logicalPool.end();}
     });
