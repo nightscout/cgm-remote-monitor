@@ -83,6 +83,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
         { date: ms, dateString: '2026-01-01T01:00:00+01:00', sysTime: '2026-01-01T00:00:00.5Z', mbg: 7.5 },
         { date: ms + 0.5, dateString: iso, sgv: 1000000, created_at: iso, isValid: true },
         { dateString: iso, sysTime: 'not a date', srvModified: 1.5 }, { date: 'text', sgv: 'x', mbg: 'y' }, {},
+        { date: ms, dateString: new Date(ms + 999).toISOString(), sysTime: new Date(ms - 250).toISOString(), sgv: 99 },
+        { date: ms + 1000, type: 'sgv', sysTime: new Date(ms + 1500).toISOString() },
         { date: ms, type: 'sgv', device: 'caf\u00e9 \u2603', direction: 'Flat', srvCreated: ms, srvModified: ms, utcOffset: -300,
           notes: 'q"\n\u0001', nested: { b: [1, { c: null }], a: null }, empty: {}, n: -0.000001 }],
       treatments: [{ created_at: iso, date: ms, timestamp: iso, duration: 30, isValid: false },
@@ -126,7 +128,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       { date: -5, type: 'sgv' }, { date: ms, type: 'sgv', mills: ms }, { date: ms, type: 'sgv', mills: ms + 1 },
       { date: ms, type: 'sgv', created_at: iso }, { date: ms, type: 'sgv', created_at: '2026-01-01T13:00:00+01:00' },
       { date: ms, type: 'sgv', created_at: 5 }, { date: ms, type: 'sgv', sysTime: iso }, { date: ms, type: 'sgv', sysTime: 'x' },
-      { date: ms, type: 'sgv', created_at: iso, sysTime: 'x' }, { date: ms, type: 'cal' }, { date: ms, sgv: null }];
+      { date: ms, type: 'sgv', created_at: iso, sysTime: 'x' }, { date: ms, type: 'cal' }, { date: ms, sgv: null },
+      { date: ms, type: 'sgv', sysTime: new Date(ms + 400).toISOString() }, { date: ms, type: 'sgv', dateString: new Date(ms + 400).toISOString() }];
     await bound(D, async () => {
       for (const [i, doc] of shapes.entries()) await insert('entries', { _id: 'exception-' + i, ...doc });
       const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, (' + LEAN_EXCEPTION + ') AS lean FROM ' +
