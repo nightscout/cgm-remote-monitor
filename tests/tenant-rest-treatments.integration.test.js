@@ -403,6 +403,32 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       }
     });
 
+    it('refuses new syncIdentifier arrays, preserves historical arrays and accepts scalar resends', async function () {
+      const legacy = treatment({ syncIdentifier: ['legacy', 'value'] });
+      await seed([legacy]);
+      const route = '/api/v1/treatments';
+      const single = submitted({ identifier: 'loop-scalar', syncIdentifier: 'loop-scalar' });
+      const invalid = submitted({ identifier: 'never-stored', syncIdentifier: ['left', 'right'] });
+      const message = 'record: syncIdentifier must be a single value';
+      const read = await same('get', '/api/v3/treatments/' + legacy.identifier, undefined, 200);
+      assert.deepEqual(read.body.result.syncIdentifier, legacy.syncIdentifier);
+      const first = await same('post', route, [invalid, single], 200);
+      assert.deepEqual(first.body[0].refused, { status: 400, message, rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] });
+      const second = await same('post', route, [single], 200);
+      assert.equal(second.body[0]._id, first.body[1]._id);
+      const before = await rows();
+      assert.equal(before.length, 2);
+      for (const [method, path, doc] of [
+        ['post', route, invalid], ['put', route, { ...invalid, _id: String(legacy._id) }],
+        ['post', '/api/v3/treatments', invalid], ['put', '/api/v3/treatments/' + legacy.identifier, invalid],
+        ['patch', '/api/v3/treatments/' + legacy.identifier, { syncIdentifier: invalid.syncIdentifier }]
+      ]) {
+        const refused = await same(method, path, doc, 400);
+        assert.equal(refused.body.message, message);
+      }
+      assert.deepEqual(await rows(), before);
+    });
+
     it('returns the food report time range and round-trips its nested client payload', async function () {
       await seed([]);
       const boluscalc = { foods: [{ _id: 'other', carbs: 0 }, { _id: 'sample', name: 'Example', detail: { scale: null } }] };

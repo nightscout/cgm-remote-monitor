@@ -95,7 +95,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
           const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: ns[domain] + '.' + domain, lean });
           for (const [index, _id] of ids.entries()) {
             await writer.insertOne({ _id, identifier: 'client-' + index, extension: { label },
-              ...(domain === 'entries' ? { device: label, type: 'sgv', date: 123, sgv: 100 } : { eventType: label, carbs: 2 }) });
+              ...(domain === 'entries' ? { device: label, type: 'sgv', date: 123, sgv: 100 } : { eventType: label, carbs: 2, syncIdentifier: ['historical', index] }) });
           }
         }
       }));
@@ -188,6 +188,30 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     assert.equal(repeat.unchanged, 1);
     assert.equal(repeat.liveFloorAfter, result.liveFloorAfter);
   });
+  it('reconciles a captured treatment with a historical array syncIdentifier', async function () {
+    const [from, to] = namespaces;
+    const target = require('../lib/tenant-lifecycle').createLifecycle({ catalogues: [
+      catalogues.find(entry => entry.kind === 'treatments'),
+      { kind: 'clock', candidate: require('../migrations/candidates/postgres-write-clock-v1.json'), tables: ['tenant_write_clock'] }
+    ] });
+    const table = ns => ns.treatments + '.treatments';
+    const id = 'historical-array-sync';
+    const syncIdentifier = ['original', null, 'value'];
+    await scope.withTenant(A, () => db.transaction(async () => {
+      for (const ns of namespaces) await db.query('DELETE FROM ' + table(ns) + '_rows WHERE tenant=' + keys.functions(ns.storageKeys).tenantKey + '()');
+      const lean = { namespace: from.treatments, storageKeysNamespace: from.storageKeys, domain: 'treatments' };
+      const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: table(from), lean });
+      await writer.insertOne({ _id: id, eventType: 'Note', syncIdentifier, srvCreated: 12, srvModified: 25 });
+    }));
+    const artifact = await target.exportTenant(db, { tenant: A, namespaces: from, sourceCommit: '1234567890123456789012345678901234567890' });
+    await window.withRestore(A, { artifactDigest: artifact.digest }, ({ connection, maintenanceClaim }) =>
+      target.importArtifact(connection, artifact, { tenant: A, namespaces: to, ledgerNamespace: control, maintenanceClaim }));
+    const rows = await scope.withTenant(A, () => db.transaction(() => db.query('SELECT doc FROM ' + table(to))));
+    assert.equal(rows.rowCount, 1);
+    assert.equal(rows.rows[0].doc._id, id);
+    assert.deepEqual(rows.rows[0].doc.syncIdentifier, syncIdentifier);
+  });
+
   it('refuses an unreviewed shared-key relation at export and before an import writes', async function () {
     const [from, to] = namespaces;
     const snapshot = () => lifecycle.exportTenant(db, { tenant: A, namespaces: from, sourceCommit: '1234567890123456789012345678901234567890' });

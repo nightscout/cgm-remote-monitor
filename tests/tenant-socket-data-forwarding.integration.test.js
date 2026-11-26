@@ -204,6 +204,29 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       }
 
     });
+    it('refuses array syncIdentifier adds and updates before changing tenant state', async function () {
+      const scalar = pattern.addTreatment();
+      Object.assign(scalar.data, { _id: 'scalar-sync', syncIdentifier: 'loop-scalar' });
+      for (const socket of [reference, forwarded]) {
+        for (let i = 0; i < 2; i++) assert.equal(pattern.addedId(await send(socket, 'dbAdd', scalar)), 'scalar-sync');
+      }
+      const before = await rows(), floor = await lab.floor(lab.A), committed = events.length;
+      assert.equal(before.length, 1);
+      const invalid = { syncIdentifier: ['left', 'right'] };
+      const refusal = { status: 400, message: 'record: syncIdentifier must be a single value',
+        rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] };
+      for (const [event, body] of [['dbAdd', { collection: 'treatments', data: { ...pattern.addTreatment().data, ...invalid } }],
+        ['dbUpdate', { collection: 'treatments', _id: 'scalar-sync', data: invalid }]]) {
+        const expected = await send(reference, event, body);
+        const actual = await send(forwarded, event, body);
+        assert.deepEqual(actual, expected);
+        assert.deepEqual(actual[0][0].refused, refusal);
+      }
+      assert.deepEqual(await rows(), before);
+      assert.deepEqual(norm(before), norm(await mongo.db(database).collection('treatments').find({}).toArray()));
+      assert.equal(await lab.floor(lab.A), floor);
+      assert.equal(events.length, committed);
+    });
     it('refuses a substituted foreign role credential at current API subject authority without effects or callback', async function () {
       substitute = true;
       let acknowledged = false;

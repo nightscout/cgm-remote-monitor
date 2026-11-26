@@ -1,7 +1,8 @@
 'use strict';
 
 // INC-U2: the treatments fallback-key indexes (lib/storage/treatment-key-index.js)
-// are outcome-identical to single-tenant official/dev. One request corpus runs
+// preserve outcomes across index configurations. A strict-field case checks
+// its documented public refusal alongside the original Mongo outcome. One request corpus runs
 // against
 //   official  shipping single-tenant official/dev: `node lib/server/server.js`
 //             from a scratch tree of that commit (NS_OFFICIAL_DEV_TREE), on a
@@ -176,7 +177,10 @@ const SCENARIOS = {
   'array key parts': [
     post([Object.assign(C.nsclient(3), { eventType: ['Note'] }), Object.assign(C.loop(3), { syncIdentifier: ['loop-sync-3', 'x'] })]),
     post([C.nsclient(3), C.loop(3)]),
-    read
+    post([C.nsclient(3), C.loop(3)]),
+    read,
+    post([{ ...C.loop(9), syncIdentifier: ['array-key-9', 'second'] }]),
+    post([{ ...C.loop(10), syncIdentifier: ['array-key-10', 'second'] }, C.xdrip(11)])
   ],
   'resend after soft delete, one class each': [
     post([C.careportal(2)]),
@@ -398,6 +402,37 @@ function differences (a, b, at = '', out = []) {
   return out;
 }
 
+// The pinned server fails the original two-item batch on eventType before writing
+// either row. It accepts an array-valued syncIdentifier submitted on its own.
+// All successful scalar writes, the resend and read keep the full official oracle.
+function strictArrayKeyOutcomes (official) {
+  const [mixed, created, resent, readBack, standalone, withSibling] = official;
+  assert.deepEqual(mixed, { step: 'POST v1', rows: [], reply: {
+    status: 500, body: { description: {}, message: 'Mongo Error', status: 500 }
+  } });
+  const ids = ['server#0', 'server#1'];
+  for (const step of [created, resent]) {
+    assert.equal(step.reply.status, 200);
+    assert.deepEqual(step.reply.body.map(doc => doc._id), ids);
+    assert.deepEqual(step.rows.map(row => row.doc._id), ids);
+  }
+  assert.equal(readBack.reply.status, 200);
+  const doc = { ...C.loop(9), syncIdentifier: ['array-key-9', 'second'], utcOffset: 0, _id: 'server#2' };
+  assert.deepEqual(standalone, { step: 'POST v1', reply: { status: 200, body: [doc] },
+    rows: [...readBack.rows, { kind: 'objectid', doc, carried: true, ordered: true, changed: 'new' }] });
+  const bad = { ...C.loop(10), syncIdentifier: ['array-key-10', 'second'] };
+  const acceptedBad = { ...bad, utcOffset: 0, _id: 'server#3' };
+  const sibling = { ...C.xdrip(11), utcOffset: 0 };
+  const newRow = doc => ({ kind: 'objectid', doc, carried: true, ordered: true, changed: 'new' });
+  assert.deepEqual(withSibling, { step: 'POST v1', reply: { status: 200, body: [acceptedBad, sibling] },
+    rows: [...standalone.rows.map(row => ({ ...row, changed: false })), newRow(acceptedBad), newRow(sibling)] });
+  const refused = (message, rows) => ({ step: 'POST v1', reply: { status: 400, body: { status: 400, message } }, rows });
+  const sync = 'record: syncIdentifier must be a single value';
+  const mixedSlots = [{ ...bad, refused: { status: 400, message: sync, rules: [{ field: 'syncIdentifier', rule: 'clinical-field' }] } }, sibling];
+  return [refused('record: eventType must be a scalar value; ' + sync, []), created, resent, readBack, refused(sync, readBack.rows),
+    { step: 'POST v1', reply: { status: 200, body: mixedSlots }, rows: [...readBack.rows, newRow(sibling)] }];
+}
+
 // Formerly named exceptions, now asserted parity (INC-P). Each was a step at
 // which official/dev answers 200 and the candidate 500; a failure names the
 // shape it returns to, for the reader of the report:
@@ -482,6 +517,8 @@ optInSuite(process.env.NS_TREATMENT_KEY_PARITY_TEST === '1' && !!TREE && !!MONGO
             const officialRevive = await run(sides.officialRevive, scenario);
             entry.officialRevive = { sameAsStay: !differences(reference, officialRevive).length, observed: officialRevive };
           }
+          const strictExpected = title === 'array key parts' ? strictArrayKeyOutcomes(reference) : null;
+          if (strictExpected) entry.contract = 'strict treatment eventType and syncIdentifier';
           const observedBy = {};
           for (const arm of arms(revive)) {
             const observed = observedBy[arm] = await run(sides[arm], scenario);
@@ -493,12 +530,13 @@ optInSuite(process.env.NS_TREATMENT_KEY_PARITY_TEST === '1' && !!TREE && !!MONGO
           }
           const control = revive ? 'noIndexRevive' : 'noIndex';
           for (const arm of arms(revive)) entry.arms[arm].sameAsNoIndex = JSON.stringify(observedBy[arm]) === JSON.stringify(observedBy[control]);
-          console.log('PARITY ' + JSON.stringify({ name, ...(revive ? { officialReviveSameAsStay: entry.officialRevive.sameAsStay } : {}), arms: Object.fromEntries(Object.entries(entry.arms).map(([k, v]) =>
+          console.log('PARITY ' + JSON.stringify({ name, contract: entry.contract, ...(revive ? { officialReviveSameAsStay: entry.officialRevive.sameAsStay } : {}), arms: Object.fromEntries(Object.entries(entry.arms).map(([k, v]) =>
             [k, { official: v.equal ? 'equal' : (v.diverged.name || 'differs') + ' from step ' + v.diverged.step,
               sameAsNoIndex: v.sameAsNoIndex, exempt: v.exempt.length }])) }));
           for (const arm of arms(revive)) {
             const d = entry.arms[arm].diverged;
-            assert.ok(entry.arms[arm].equal, arm + ' differs from official/dev' + (d ? ' (' + (d.name || 'first') + ' at step ' + d.step + ')' : '') +
+            if (strictExpected) assert.deepEqual(observedBy[arm], strictExpected, arm + ' strict receipts and stored rows');
+            else assert.ok(entry.arms[arm].equal, arm + ' differs from official/dev' + (d ? ' (' + (d.name || 'first') + ' at step ' + d.step + ')' : '') +
               ': ' + JSON.stringify(entry.arms[arm].differences));
             if (arm.startsWith('index')) assert.ok(entry.arms[arm].sameAsNoIndex, arm + ' differs from the candidate without the index');
           }

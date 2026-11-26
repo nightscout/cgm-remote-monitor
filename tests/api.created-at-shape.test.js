@@ -91,6 +91,48 @@ describe('clinical field write contract', function ( ) {
     });
   }
 
+  it('refuses treatment syncIdentifier arrays before v1, v3 and socket writes', async function () {
+    setMode('off');
+    const bad = record('treatments', { syncIdentifier: ['loop', 'second'] });
+    const good = record('treatments', { syncIdentifier: TAG + '-scalar' });
+    const message = 'record: syncIdentifier must be a single value';
+    const refusal = { status: 400, message, rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] };
+    const batch = await v1('post', 'treatments', [bad, good]);
+    assert.equal(batch.status, 200);
+    assert.deepEqual(batch.body[0].refused, refusal);
+    const id = batch.body[1]._id;
+    assert.equal((await v1('post', 'treatments', good)).body[0]._id, id);
+    const before = await stored('treatments', good.wc);
+    assert.equal(before.length, 1);
+    const auth = 'Bearer ' + self.jwt.all;
+    for (const reply of [
+      await v1('post', 'treatments', bad), await v1('put', 'treatments', { ...bad, _id: id }),
+      await self.instance.post('/api/v3/treatments').set('Authorization', auth).send(bad),
+      await self.instance.put('/api/v3/treatments/' + id).set('Authorization', auth).send(bad),
+      await self.instance.patch('/api/v3/treatments/' + id).set('Authorization', auth).send({ syncIdentifier: bad.syncIdentifier })
+    ]) {
+      assert.equal(reply.status, 400);
+      assert.equal(reply.body.message, message);
+    }
+    const added = await emit('dbAdd', { collection: 'treatments', data: bad });
+    assert.deepEqual(added[0].refused, refusal);
+    const updated = await emit('dbUpdate', { collection: 'treatments', _id: id, data: { syncIdentifier: bad.syncIdentifier } });
+    assert.deepEqual(updated[0].refused, refusal);
+    assert.deepEqual(await stored('treatments', good.wc), before);
+    assert.deepEqual(await stored('treatments', bad.wc), []);
+  });
+
+  it('limits the array rule to fresh treatment syncIdentifier values', function () {
+    const normalize = require('../lib/server/clinical-fields').normalize;
+    for (const value of [undefined, null, false, 0, '', 'loop', { legacy: true }]) {
+      assert.deepEqual(normalize({ syncIdentifier: value }, 'treatments'), []);
+    }
+    for (const field of ['id', 'NSCLIENT_ID', 'uuid']) assert.deepEqual(normalize({ [field]: ['loop'] }, 'treatments'), []);
+    assert.deepEqual(normalize({ syncIdentifier: ['loop'] }, 'entries'), []);
+    assert.deepEqual(normalize({ extension: { syncIdentifier: ['loop'] } }, 'treatments'), []);
+    assert.deepEqual(normalize({ syncIdentifier: null }, 'treatments', { patch: true }), []);
+  });
+
   it('checks v3 POST, PUT and PATCH before parsing or resolving the record', async function () {
     for (const [method, path, body, message] of [
       ['post', 'treatments', { date: T0, created_at: '2026-02-30T00:00:00Z' }, 'record: created_at must be an ISO 8601 date string'],
