@@ -71,19 +71,21 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     const hex = '123456789012345678901234';
     const doc = domain === 'entries' ? { date: 1000, type: 'sgv', device: 'synthetic', sgv: 123 } :
       { created_at: '2020-01-01T01:30:00+01:30', eventType: 'Note', insulin: 0.125 };
-    const rows = tenant => tx(tenant, async () => (await conn.query('SELECT id_kind,doc,resend_order FROM ' + ns + '.' + domain + ' ORDER BY resend_order')).rows);
+    // Treatments keep a resend rank; lean entries are identified by their tagged id alone.
+    const [rank, physical] = domain === 'treatments' ? ['resend_order', 'resend_order'] : ['lean_tagged_id', 'tagged_id'];
+    const rows = tenant => tx(tenant, async () => (await conn.query('SELECT id_kind,doc,' + rank + ' AS rank FROM ' + ns + '.' + domain + ' ORDER BY id_kind')).rows);
     await tx(A, () => port.insertMany([{ ...doc, _id: new ObjectId(hex) }, { ...doc, _id: hex }]));
     await tx(B, () => port.insertOne({ ...doc, _id: hex, marker: 'B' }));
     const before = await rows(A);
     assert.equal(before.length, 2);
     assert.equal(before[0].id_kind, 'objectid');
-    await admin.query('UPDATE ' + ns + '.' + domain + '_rows SET extras=\'{"unseen":{"raw":9007199254740993.12345}}\'::jsonb WHERE resend_order=$1', [before[0].resend_order]);
+    await admin.query('UPDATE ' + ns + '.' + domain + '_rows SET extras=\'{"unseen":{"raw":9007199254740993.12345}}\'::jsonb WHERE ' + physical + '=$1', [before[0].rank]);
     const changed = await tx(A, () => port.updateMany(fromMongo({ _id: new ObjectId(hex) }), { set: { note: 'edited' } }));
     assert.equal(changed.modifiedCount, 1);
-    assert.equal((await admin.query('SELECT extras#>>\'{unseen,raw}\' AS n FROM ' + ns + '.' + domain + '_rows WHERE resend_order=$1', [before[0].resend_order])).rows[0].n, '9007199254740993.12345');
+    assert.equal((await admin.query('SELECT extras#>>\'{unseen,raw}\' AS n FROM ' + ns + '.' + domain + '_rows WHERE ' + physical + '=$1', [before[0].rank])).rows[0].n, '9007199254740993.12345');
     await tx(A, () => port.replaceFiltered(fromMongo({ _id: hex }), { ...doc, _id: hex, revision: 1 }));
     const after = await rows(A);
-    assert.deepEqual(after.map(r => [r.id_kind, r.resend_order]), before.map(r => [r.id_kind, r.resend_order]));
+    assert.deepEqual(after.map(r => [r.id_kind, r.rank]), before.map(r => [r.id_kind, r.rank]));
     assert.equal(after[1].doc.revision, 1);
     assert.equal(after[0].doc.note, 'edited');
     assert.equal((await tx(A, () => port.deleteMany(fromMongo({ _id: hex })))).deletedCount, 1);

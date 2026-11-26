@@ -97,6 +97,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
           const key = domain === 'entries' ? 'lean_type_key' : 'lean_event_type_key';
           assert.equal(logical[key], source.rows[0][key]);
           if (doc._id instanceof ObjectId) assert(Number.isInteger(logical[key]));
+          assert.equal('resend_order' in logical, domain === 'treatments');
           assert.ok(logical.resend_order !== null && !('received_ms' in logical));
           const projected = Object.fromEntries(codec.columns[domain].map(col =>
             [col, logical[col === '_id' ? 'lean_tagged_id' : 'lean_' + col]]));
