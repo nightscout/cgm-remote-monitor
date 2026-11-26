@@ -668,6 +668,7 @@
         "tests/lean-clinical-restore.integration.test.js",
         "tests/lean-clinical-write.integration.test.js",
         "tests/lean-storage-keys.integration.test.js",
+        "tests/lean-helper-grants.integration.test.js",
         "tests/devicestatus-sealing.integration.test.js",
         "tests/postgres-latest-devicestatus.integration.test.js",
         "tests/postgres-latest-treatments.integration.test.js",

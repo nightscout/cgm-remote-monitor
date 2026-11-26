@@ -36,6 +36,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
     await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
     await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
+    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role); // lean helpers are not PUBLIC
     await admin.query('GRANT INSERT,UPDATE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
     const url = new URL(uri); url.username = role; url.password = password;
     connection = new Client({ connectionString: url.toString() });

@@ -49,6 +49,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ' TO ' + role);
       await admin.query(`GRANT SELECT, DELETE, INSERT(tenant,tagged_id,${cols}), UPDATE(${cols}) ON ${ns}.${domain}_rows TO ${role}`);
     }
+    // The lean helpers are not executable by PUBLIC; this suite's writer is granted them.
+    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
     const u = new URL(uri);
     u.username = role;
     u.password = pw;

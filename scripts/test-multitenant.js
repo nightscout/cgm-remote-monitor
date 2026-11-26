@@ -92,6 +92,8 @@ const INVENTORY = [
     note: 'typed clinical inserts, exact extras on patch, clocked changes and treatment key indexes' },
   { file: 'tests/lean-storage-keys.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'actual tenant key and private label allocation, read-only/serving roles, transactional rollback and concurrent first-use' },
+  { file: 'tests/lean-helper-grants.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'lean clinical, sealed device-status and storage-key helpers: no PUBLIC EXECUTE, only the owner and granted roles' },
   { file: 'tests/devicestatus-sealing.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'tenant-day sealing: one verified compressed row per (tenant, day) keyed by the storage tenant key, unchanged reads across the seal, edits, deletes and late arrivals of a sealed day under the seal lock, tenant identity' },
   { file: 'tests/postgres-latest-devicestatus.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,

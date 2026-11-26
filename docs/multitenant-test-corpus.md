@@ -75,6 +75,7 @@ inventory before starting a resource.
 | `tests/lean-clinical-restore.integration.test.js` | | PostgreSQL | | cross-installation export and restore of tenant UUIDs, typed IDs, labels, receipts and exact extras. |
 | `tests/lean-clinical-write.integration.test.js` | | PostgreSQL | | typed clinical inserts, exact extras on patch, clocked changes and treatment key indexes. |
 | `tests/lean-storage-keys.integration.test.js` | | PostgreSQL | | RLS-bound integer tenant mapping and shared clinical label dictionary, including concurrent first-use and rollback. |
+| `tests/lean-helper-grants.integration.test.js` | | PostgreSQL | | Lean clinical, sealed device-status and storage-key helper functions: no PUBLIC EXECUTE; only the owner and the granted roles execute them. |
 | `tests/migrations-concurrent-index.integration.test.js` | | PostgreSQL | | Checks that a migration holding one index builds it concurrently on a populated table: a writer inserts during the build, an invalid leftover is replaced, the ledger row follows the valid index, and the build has its own time bound. |
 | `tests/postgres-latest-devicestatus.integration.test.js` | | PostgreSQL | | Checks the v1 latest device-status result under tenant isolation, including ties, unsupported timestamps and an indexed read of ordinary history. |
 | `tests/native-operation-control-readiness.integration.test.js` | `NS_PGSTREAM_ROLE_TEST=1` | PostgreSQL | | source-selected native control reads, exact consumer-port operational re-admission, refreshed grants and held-backend controls |
