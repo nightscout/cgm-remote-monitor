@@ -456,7 +456,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         assert.equal(commits,1);
         await admin(async client => {
           for (const kind of clinical) {
-            const actual = (await client.query('SELECT id_kind,doc' + (ordered.includes(kind) ? ',resend_order::text' : '') + ' FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
+            const actual = (await client.query('SELECT id_kind,doc FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
             const expected = captured.tables[kind + '.' + kind].slice().sort((a, b) => ordered.includes(kind) ? Number(a.resend_order) - Number(b.resend_order) : a.doc._id.localeCompare(b.doc._id));
             assert.equal(actual.length, expected.length); assert(actual.length > 0);
             for (let index = 0; index < actual.length; index++) {
