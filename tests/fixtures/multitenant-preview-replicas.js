@@ -71,7 +71,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
     function environment (extra = {}) {
       const env = {
         PATH: process.env.PATH, HOME: process.env.HOME, TZ: 'UTC', NODE_ENV: 'test',
-        NS_PG_PREFIX: 'preview', NS_VAULT_ADDR: address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true',
+        NS_PG_PREFIX: 'preview', NS_STORAGE_KEYS_NAMESPACE: 'preview_storage_keys', NS_VAULT_ADDR: address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true',
         NS_VAULT_TOKEN: roleToken, NS_SECRETS_DIR: fixtureDirectory,
         API_HOSTNAME: '127.0.0.1', API_PORT: '0',
         NS_API_PG: appURI, NS_READINESS_PG: checkURI, NS_DISPLAY_PG: settingsURI,

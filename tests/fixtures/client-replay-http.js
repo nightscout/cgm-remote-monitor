@@ -26,7 +26,8 @@ module.exports = function clientReplayHTTP () {
     assert.equal(result.rowCount, 1, 'changed the registered synthetic subject role');
   }
   async function reset () {
-    for (const domain of domains) await lab.admin.query(`DELETE FROM ${namespaces[domain]}.${domain}`);
+    // Lean entries and treatments keep their rows in <domain>_rows behind a read view.
+    for (const domain of domains) await lab.admin.query(`DELETE FROM ${namespaces[domain]}.${domain}${['entries', 'treatments'].includes(domain) ? '_rows' : ''}`);
     for (const tenant of lab.tenants) await grants(permissions, tenant);
   }
   return { A, B, open, close: lab.cleanup, start: lab.start, ready: lab.ready, stop: lab.stop, http: lab.http, exchange: lab.exchange,

@@ -7,7 +7,7 @@ Module._load = function (request, parent, isMain) {
   const result = original.call(this, request, parent, isMain);
   const filename = Module._resolveFilename(request, parent);
   if (process.env.NS_PREVIEW_COMPOSITION_FAULT === 'catalogue' &&
-      filename.endsWith('/migrations/candidates/postgres-entries-v1.json')) {
+      filename.endsWith('/migrations/candidates/postgres-entries-lean-v1.json')) {
     return original.call(this, require.resolve('../../migrations/candidates/postgres-food-v1.json'), parent, isMain);
   }
   if (filename.endsWith('/lib/server/serve/postgres-domains.js')) {

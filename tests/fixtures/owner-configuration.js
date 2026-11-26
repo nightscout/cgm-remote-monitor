@@ -24,7 +24,7 @@ module.exports = function ownerConfigurationFixture () {
   const hash = text => crypto.createHash('sha1').update(text).digest('hex');
   function spawnRole (role, env) {
     const child = spawn(process.execPath, [path.resolve(__dirname, '../../bin/nightscout.js'), 'multitenant', role], {
-      env: { PATH: process.env.PATH, NS_PG_PREFIX: lab.prefix, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: lab.vault.address,
+      env: { PATH: process.env.PATH, NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: lab.vault.address,
         NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_REGISTRY_REFRESH_MS: '250',
         // The issuing roles derive tenant signing keys from the deployment secret (decision deployment-signing-secret).
         ...require('./signing-secret').env(), ...env },

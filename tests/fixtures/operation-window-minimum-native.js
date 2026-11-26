@@ -70,7 +70,7 @@ function create ({ receiptPrefix = '' } = {}) {
       }
       for (const [kind, catalogue] of Object.entries(plan.catalogues())) {
         const namespace = ns[kind]; await admin.query('CREATE SCHEMA ' + q(namespace));
-        await run('up', { direct: true, connectionString: bootstrapURI, namespace, catalogue, statementTimeoutMs: 10000 });
+        await run('up', { direct: true, connectionString: bootstrapURI, namespace, catalogue, statementTimeoutMs: 10000, ...plan.migration(l, kind) });
         for (const row of (await admin.query('SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname=$1', [namespace])).rows) {
           await admin.query('ALTER TABLE ' + q(namespace) + '.' + q(row.tablename) + ' OWNER TO ' + q(l.owner));
         }

@@ -243,14 +243,14 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
       const token = await f.localToken(A);
       await seed(first, token, 'commit-clock-before-constraint');
       const before = await f.floor(A), foreign = await f.foreignRows(B);
-      await f.admin.query("ALTER TABLE preview_entries.entries ADD CONSTRAINT clock_http_reject CHECK (doc->>'identifier'<>'commit-clock-constraint-fail')");
+      await f.admin.query("ALTER TABLE preview_entries.entries_rows ADD CONSTRAINT clock_http_reject CHECK (identifier<>'commit-clock-constraint-fail')");
       try {
         const rejected = await call(first, A, 'POST', '/api/v3/entries', token, entry('commit-clock-constraint-fail'));
         assert.ok(rejected.status >= 400 && rejected.status < 600, 'actual constraint failure must refuse HTTP success');
         assert.equal((await f.rows(A, 'commit-clock-constraint-fail')).length, 0);
         assert.equal(await f.floor(A), before, 'failed data insert must not commit a clock allocation');
         console.log('TENANT_COMMIT_CLOCK_CONSTRAINT ' + JSON.stringify({ status: rejected.status, floorUnchanged: true }));
-      } finally { await f.admin.query('ALTER TABLE preview_entries.entries DROP CONSTRAINT clock_http_reject'); }
+      } finally { await f.admin.query('ALTER TABLE preview_entries.entries_rows DROP CONSTRAINT clock_http_reject'); }
       const next = await seed(first, token, 'commit-clock-after-constraint');
       assert.equal(next.srvModified, before + 1);
       assert.deepEqual(await f.foreignRows(B), foreign);

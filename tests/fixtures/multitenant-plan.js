@@ -14,7 +14,7 @@
 //                        each role's loader builds from it (`configs`, for
 //                        suites that parse a changed value directly)
 //   syntheticUrls(l)     a connection address for every identity
-const { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, insertionGrants, grants, lifecycle } = require('./multitenant-registry-layout');
+const { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, migration, insertionGrants, grants, lifecycle } = require('./multitenant-registry-layout');
 
 const CONFIG_DIRECTORY = '/run/ns-config', SOCKET_DIRECTORY = '/run/ns-ipc';
 // Identities a registry-mode deployment adds to the layout's.
@@ -69,4 +69,4 @@ function syntheticUrls (l) {
     [kind, 'postgres://' + (l.roles[kind] || l.prefix + '_' + kind) + ':synthetic@postgres.example.test:5432/nightscout_test_plan']));
 }
 
-module.exports = { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, insertionGrants, grants, lifecycle, documents, syntheticUrls, roleNames };
+module.exports = { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, migration, insertionGrants, grants, lifecycle, documents, syntheticUrls, roleNames };

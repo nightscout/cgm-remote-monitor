@@ -56,7 +56,8 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
   // so a role process started with NS_PG_PREFIX=prefix reads this lab's schemas.
   const prefix = deploymentPrefix || 'trl_' + id;
   const deployment = require('../../lib/server/serve/deployment-settings');
-  const defaults = deployment.layout({ NS_PG_PREFIX: prefix });
+  // Every deployment names its storage keys schema (DEPLOYMENT_STORAGE_KEYS_REQUIRED).
+  const defaults = deployment.layout({ NS_PG_PREFIX: prefix, NS_STORAGE_KEYS_NAMESPACE: prefix + '_storage_keys' });
   const namespaces = Object.fromEntries(Object.keys(CATALOGUES).map(kind => [kind, prefix + '_' + (LAYOUT_KIND[kind] || kind)]));
   const owner = 'trl_owner_' + id;
   const roles = deploymentPrefix ? { provisioner: prefix + '_provisioner', api: prefix + '_api', realtime: prefix + '_realtime' }
@@ -67,7 +68,11 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
   let layout;
   if (servingApi) {
     const plan = require('./multitenant-plan');
-    const catalogues = { ...require('./realtime-preview/bootstrap-grants').catalogues(),
+    // The storage keys schema is installed first; entries and treatments use the lean
+    // layout the api selects with it, and sealed device-status days are keyed by it.
+    const keys = require('../../lib/storage/lean-storage-keys');
+    const { storageKeys, ...rest } = require('./realtime-preview/bootstrap-grants').catalogues();
+    const catalogues = { storageKeys, ...rest, entries: keys.domainCatalogue('entries'), treatments: keys.domainCatalogue('treatments'),
       owner_configuration: require('../../lib/tenant-settings/owner-authority-candidate.json') };
     const native = deployment.nativeSelection(defaults);
     catalogues.control = require('../../lib/tenant-lifecycle/native-selection').catalogue(native);
@@ -102,7 +107,8 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
   }
   for (const [namespace, migration] of Object.entries(migrations)) {
     await q(`CREATE SCHEMA "${namespace}"`);
-    await run('up', { direct: true, connectionString: ADMIN, namespace, catalogue: migration });
+    const bound = migration.migrations.some(m => ['lean-clinical-v1', require('../../lib/storage/devicestatus-sealing').KIND].includes(m.operation?.kind));
+    await run('up', { direct: true, connectionString: ADMIN, namespace, catalogue: migration, ...(bound ? { storageKeysNamespace: defaults.namespaces.storageKeys } : {}) });
     for (const row of (await q('SELECT tablename FROM pg_tables WHERE schemaname = $1', [namespace])).rows) await q(`ALTER TABLE "${namespace}"."${row.tablename}" OWNER TO "${owner}"`);
     for (const row of (await q('SELECT p.oid::regprocedure::text AS fn FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = $1', [namespace])).rows) {
       await q(`ALTER FUNCTION ${row.fn} OWNER TO "${owner}"`);
@@ -133,6 +139,8 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
   const provisionToken = (await vaultRequest('auth/token/create', { policies: [mount + '_provision'], no_default_policy: true, ttl: '1h' })).auth.client_token;
   return {
     id, prefix, namespaces, roles, urls, owner, admin, mount, consumers, layout,
+    // The storage keys schema a role started on this lab names (installed with servingApi).
+    storageKeys: defaults.namespaces.storageKeys,
     // The environment of an admin process that provisions into this lab:
     // adds the evaluator checkpoint schema and grants the provisioner the
     // checkpoint rows the admin role derives. The Vault token goes in dir.
@@ -145,7 +153,7 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
       }
       const { writeFileSync } = require('node:fs');
       writeFileSync(require('node:path').join(dir, 'vault-token'), provisionToken, { mode: 0o600 });
-      return { NS_PG_PREFIX: prefix, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_PROVISIONER_PG: urls.provisioner,
+      return { NS_PG_PREFIX: prefix, NS_STORAGE_KEYS_NAMESPACE: defaults.namespaces.storageKeys, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_PROVISIONER_PG: urls.provisioner,
         ...require('./signing-secret').env(dir) };
     },
     vault: { address: vault.address, mount, allowInsecureLoopback: true, timeoutMs: 5000, getToken: async () => provisionToken },

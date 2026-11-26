@@ -95,8 +95,11 @@ module.exports = function createClockHttpFixture () {
     const connection = await client();
     await connection.query('BEGIN');
     locked.add(connection);
+    // Lean entries: lock the physical row behind the read view.
     const found = await connection.query(
-      "SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2 FOR UPDATE", [tenant, identifier]);
+      "SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2", [tenant, identifier]);
+    await connection.query('SELECT FROM preview_entries.entries_rows WHERE identifier=$2 AND tenant=' +
+      '(SELECT tenant_key FROM preview_storage_keys.storage_tenant_keys WHERE tenant_id=$1) FOR UPDATE', [tenant, identifier]);
     assert.equal(found.rows.length, 1, 'barrier requires one existing actual data row');
     const pid = Number((await connection.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
     let released = false;
@@ -204,7 +207,9 @@ module.exports = function createClockHttpFixture () {
         WHERE usename='preview_api' AND state='active' AND wait_event_type='Lock'
           AND $1::int=ANY(pg_blocking_pids(pid))`, [blockerPid]);
       for (const row of state.rows) {
-        const isData = /\bUPDATE\b/i.test(row.query) && /preview_entries/.test(row.query) && /entries/.test(row.query);
+        // The lean row lock (WITH locked AS ... FOR UPDATE OF row_source) is longer than
+        // track_activity_query_size, so its text may end before the UPDATE keyword.
+        const isData = (/\bUPDATE\b/i.test(row.query) || /^WITH locked AS \(SELECT /.test(row.query)) && /preview_entries/.test(row.query) && /entries/.test(row.query);
         const isClock = /tenant_write_clock/.test(row.query) &&
           (/^SELECT last_stamp .*FOR UPDATE/i.test(row.query) || /^UPDATE .*SET last_stamp = GREATEST/i.test(row.query));
         if ((kind === 'data-update' && isData) || (kind === 'clock-row' && isClock)) {

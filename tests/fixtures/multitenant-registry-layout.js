@@ -15,7 +15,9 @@ function quote(name) {
 function catalogues() {
   const domains = require('../../lib/server/serve/postgres-domains');
   const successors = require('../../lib/server/tenant-socket-order-port').catalogues;
-  return {...Object.fromEntries([...clinical,'settings'].map(name => [name,successors[name] || domains.get(name).catalogue])),
+  // The storage keys schema comes first: sealed device-status days are keyed by it.
+  return {storageKeys:require('../../lib/storage/lean-storage-keys').catalogue,
+    ...Object.fromEntries([...clinical,'settings'].map(name => [name,successors[name] || domains.get(name).catalogue])),
     authorization:require('../../lib/tenant-authorization/postgres-candidate.json'), secrets:require('../../lib/secrets/postgres-candidate.json'),
     legacy:require('../../lib/secrets/legacy-credentials-candidate.json'), access:require('../../lib/tenant-authorization/access-candidate.json'),
     clock:require('../../migrations/candidates/postgres-write-clock-v1.json'), rt_checkpoint:require('../../migrations/candidates/postgres-consumer-checkpoint-v1.json'),
@@ -27,24 +29,27 @@ function layout(prefix = 'nsdemo') {
   if (prefix.length > 24) throw new TypeError('Deployment prefix too long');
   const names = ['api','readiness','realtime','evaluator','alarm','suppression','outbox','owner_writer','owner_reader','root_writer','operator','ownership_operator',
     ...serviceRoles.map(name=>'lifetime_'+name.replace('-','_'))];
-  return {prefix,owner:prefix+'_owner',namespaces:Object.fromEntries(Object.keys(catalogues()).map(name=>[name,prefix+'_'+name])),
+  const namespaces=Object.fromEntries(Object.keys(catalogues()).map(name=>[name,prefix+'_'+(name==='storageKeys'?'storage_keys':name)]));
+  return {prefix,owner:prefix+'_owner',namespaces,
     roles:Object.fromEntries(names.map(name=>[name,prefix+'_'+name])),mount:prefix+'_transit'};
 }
 const { insertionGrants, ownerGrants, lifetimeGrants } = require('../../lib/server/ordinary-deployment-grants');
+// The migration options of one namespace: sealed device status binds the storage keys schema.
+const migration=(l,kind)=>kind==='devicestatus'?{storageKeysNamespace:l.namespaces.storageKeys}:{};
 function grants(l) {
   const ns=l.namespaces,r=l.roles,sql=[];
   const schema=(name,who)=>sql.push('GRANT USAGE ON SCHEMA '+quote(ns[name])+' TO '+quote(r[who]));
   const table=(name,logical=name)=>quote(ns[name])+'.'+quote(logical);
   const grant=(privilege,name,who)=>sql.push('GRANT '+privilege+' ON '+name+' TO '+quote(r[who]));
   for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock'])schema(name,'api');
-  for(const name of [...clinical,'settings'])sql.push(...insertionGrants({namespace:ns[name],domain:name,role:r.api}));
+  for(const name of [...clinical,'settings'])sql.push(...insertionGrants({namespace:ns[name],domain:name,role:r.api,...migration(l,name)}));
   for(const name of ['authorization','legacy','access'])grant('SELECT','ALL TABLES IN SCHEMA '+quote(ns[name]),'api');
   grant('SELECT,INSERT',table('secrets','secret_records'),'api');grant('INSERT',table('secrets','secret_audit'),'api');
   grant('SELECT,UPDATE(last_stamp,last_delete_stamp)',table('clock','tenant_write_clock'),'api');
-  for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock','alarm']){schema(name,'readiness');grant('SELECT',table(name,'schema_migrations'),'readiness');}
+  for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock','alarm','storageKeys']){schema(name,'readiness');grant('SELECT',table(name,'schema_migrations'),'readiness');}
   for(const [who,checkpoint]of [['realtime','rt_checkpoint'],['evaluator','eval_checkpoint']]){
     for(const name of [...clinical,'clock',checkpoint]){schema(name,who);grant('SELECT',table(name,'schema_migrations'),who);}
-    for(const domain of clinical)sql.push(...insertionGrants({namespace:ns[domain],domain,role:r[who],mode:'reader'}));
+    for(const domain of clinical)sql.push(...insertionGrants({namespace:ns[domain],domain,role:r[who],mode:'reader',...migration(l,domain)}));
     grant('SELECT',table('clock','tenant_write_clock'),who);grant('SELECT,UPDATE(checkpoint,projection,contract_digest)',table(checkpoint,'tenant_consumer_checkpoint'),who);
   }
   schema('alarm','suppression');for(const name of ['tenant_alarm_suppression','schema_migrations'])grant('SELECT',table('alarm',name),'suppression');
@@ -90,9 +95,9 @@ function grants(l) {
   // SELECT request_id,phase,retained_at,retain_until ... WHERE tenant_id=$1 FOR UPDATE, then
   // UPDATE ... SET phase,restored_at WHERE request_id,tenant_id,phase. Nothing else in that table.
   grant('SELECT(request_id,tenant_id,phase,retained_at,retain_until),UPDATE(phase,restored_at)',table('control','tenant_lifecycle_key_retention'),'operator');
-  for(const name of Object.keys(ns).filter(name=>name!=='control')){
+  for(const name of Object.keys(ns).filter(name=>name!=='control'&&name!=='storageKeys')){
     schema(name,'operator');grant('SELECT','ALL TABLES IN SCHEMA '+quote(ns[name]),'operator');
-    if([...clinical,'settings'].includes(name))sql.push(...insertionGrants({namespace:ns[name],domain:name,role:r.operator,mode:'restore'}));
+    if([...clinical,'settings'].includes(name))sql.push(...insertionGrants({namespace:ns[name],domain:name,role:r.operator,mode:'restore',...migration(l,name)}));
   }
   grant('UPDATE(last_stamp)',table('clock','tenant_write_clock'),'operator');
   grant('UPDATE('+require('../../lib/pgstream/work-state').COLUMNS.join(',')+')',table('eval_checkpoint','tenant_consumer_checkpoint'),'evaluator');
@@ -106,4 +111,4 @@ function lifecycle(l) {
     catalogues:Object.entries(tables).map(([name,tables])=>({kind:aliases[name]||name,candidate:selected[name],tables,secrets:name==='secrets'?['secret_records']:[]}))};
 }
 
-module.exports = { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, insertionGrants, ownerGrants, lifetimeGrants, grants, lifecycle };
+module.exports = { A, B, subject, clinical, ordered, serviceRoles, quote, catalogues, layout, migration, insertionGrants, ownerGrants, lifetimeGrants, grants, lifecycle };

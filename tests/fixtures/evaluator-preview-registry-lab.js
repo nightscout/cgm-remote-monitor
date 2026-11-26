@@ -47,7 +47,7 @@ module.exports = function evaluatorPreviewRegistryLab () {
     }
     for (const domain of Object.keys(lab.tables)) await require('./tenant-insertion-grants').grant(lab.admin, {
       namespace: namespaces[domain], domain, role: lab.previewRole,
-      catalogue: lab.catalogues[domain], mode: 'reader' });
+      catalogue: lab.catalogues[domain], mode: 'reader', ...(domain === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {}) });
     await lab.admin.query('GRANT UPDATE(checkpoint,projection,contract_digest,' + require('../../lib/pgstream/checkpoint').WORK_COLUMNS.join(',') + ') ON "' + lab.replayNamespace +
       '".tenant_consumer_checkpoint TO "' + lab.previewRole + '"');
     // The deployment's evaluator work-row policy (nightscout-deploy output-grants.js
@@ -197,7 +197,7 @@ module.exports = function evaluatorPreviewRegistryLab () {
   lab.tracePreview = (phase, data) => { const value = lab.encode({ phase, ...data }); console.log('M5_EVALUATOR_OBSERVATION ' + JSON.stringify(value)); return data; };
   function env (config) {
     return { PATH: process.env.PATH, HOME: process.env.HOME, NODE_PATH: process.env.NODE_PATH,
-      NODE_ENV: 'test', TZ: 'UTC', NS_PG_PREFIX: lab.name, NS_SECRETS_DIR: directory,
+      NODE_ENV: 'test', TZ: 'UTC', NS_PG_PREFIX: lab.name, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_SECRETS_DIR: directory,
       NS_REGISTRY_MAX_TENANTS: '2', NS_REGISTRY_REFRESH_MS: '250',
       // The evaluator's own sweep over pending rows shortens to the fixture's cadence.
       NS_EVALUATOR_SWEEP_MS: String(lab.sweepMs),
