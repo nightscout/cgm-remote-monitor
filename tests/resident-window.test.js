@@ -178,7 +178,7 @@ describe('resident window: what a resident row computes once', function () {
     for (const at of [T - 500 * DAY, T - 372 * DAY, T - 62 * DAY, T - 60 * HOUR, T - 2 * DAY, T - DAY, T - 1, T, T + 1, T + DAY, T + 400 * DAY]) {
       for (const devicestatusMs of [86400000, 172800000]) {
         const policy = { ...policyAt(at), devicestatusMs }, visible = list.filter(row => row.doc.isValid !== false);
-        for (const row of list) { row.ms = undefined; row.exp = null; } // the cache belongs to one device-status window
+        for (const row of list) { row.ms = undefined; } // the cache belongs to one device-status window
         assert.equal(residentWindow.nextExpiry(list, policy), windowPolicy.nextExpiry(visible, policy), 'at ' + iso(at) + ' with ' + devicestatusMs);
         assert.equal(residentWindow.nextExpiry(list, policy), windowPolicy.nextExpiry(visible, policy), 'from the cached instants');
       }
