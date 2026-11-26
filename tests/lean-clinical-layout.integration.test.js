@@ -72,6 +72,45 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       cols.map(col => row[col]));
   }
 
+  // The view computes these columns from the typed columns and extras. Each must
+  // equal its definition over the rebuilt document, so filters keep their meaning.
+  it('computes the view columns from typed columns and extras exactly as from the rebuilt document', async function () {
+    const instant = (domain, key) => ns + '.' + domain + "_lean_instant_ms(doc->'" + key + "')";
+    const value = (key, type, sql) => `CASE WHEN jsonb_typeof(doc->'${key}')='${type}' THEN (doc->>'${key}')::${sql} END`;
+    const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
+    const shapes = {
+      entries: [{ date: ms, dateString: iso, sysTime: iso, sgv: 100, srvModified: ms, isValid: false },
+        { date: ms, dateString: '2026-01-01T01:00:00+01:00', sysTime: '2026-01-01T00:00:00.5Z', mbg: 7.5 },
+        { date: ms + 0.5, dateString: iso, sgv: 1000000, created_at: iso, isValid: true },
+        { dateString: iso, sysTime: 'not a date', srvModified: 1.5 }, { date: 'text', sgv: 'x', mbg: 'y' }, {}],
+      treatments: [{ created_at: iso, date: ms, timestamp: iso, duration: 30, isValid: false },
+        { created_at: '2026-01-01T01:00:00+01:00', date: ms + 1, duration: 'x' },
+        { created_at: '2026-01-01T00:00:00', date: 12.5 }, { created_at: ms }, { created_at: '+275760-09-13T00:00:00.000Z' },
+        { created_at: 'unparsed', isValid: true, srvModified: 2.5 }, {}]
+    };
+    const expected = {
+      entries: [['"srvModified"', `coalesce(${value('srvModified', 'number', 'numeric')},NULL)`], ['"isValid"', value('isValid', 'boolean', 'boolean')],
+        ['sgv', value('sgv', 'number', 'numeric')], ['mbg', value('mbg', 'number', 'numeric')],
+        ['created_at', value('created_at', 'string', 'text') + ' COLLATE "C"'],
+        ...['dateString', 'sysTime'].map(f => ['"' + f + '"', `CASE WHEN jsonb_typeof(doc->'${f}')='string' AND (${instant('entries', 'date')} = ${instant('entries', f)}
+          AND jsonb_typeof(doc->'date')='number') IS NOT TRUE THEN doc->>'${f}' END`]),
+        ['event_ms', `coalesce(${instant('entries', 'date')},${instant('entries', 'dateString')},${instant('entries', 'sysTime')})`]],
+      treatments: [['"srvModified"', value('srvModified', 'number', 'numeric')], ['"isValid"', value('isValid', 'boolean', 'boolean')],
+        ['duration', value('duration', 'number', 'numeric')], ['date', value('date', 'number', 'numeric')],
+        ['event_ms', instant('treatments', 'created_at')]]
+    };
+    const C = '55555555-5555-4555-8555-555555555555';
+    for (const domain of ['entries', 'treatments']) {
+      await bound(C, async () => {
+        for (const [i, doc] of shapes[domain].entries()) await insert(domain, { _id: 'view-shape-' + i, ...doc });
+        const cols = expected[domain].map(([col, def], i) => `${col} IS NOT DISTINCT FROM (${def}) AS c${i}, ${col}::text AS v${i}, (${def})::text AS d${i}`);
+        const { rows } = await connection.query('SELECT "_id", ' + cols.join(', ') + ' FROM ' + ns + '.' + domain + " WHERE \"_id\" LIKE 'view-shape-%'");
+        assert.equal(rows.length, shapes[domain].length);
+        for (const row of rows) expected[domain].forEach(([col], i) => assert.ok(row['c' + i], domain + ' ' + row._id + ' ' + col + ': ' + row['v' + i] + ' vs ' + row['d' + i]));
+      });
+    }
+  });
+
   for (const domain of ['entries', 'treatments']) {
     it('reconstructs exact ' + domain + ' JSON and typed Node rows under the bound tenant, including a locked physical row', async function () {
       const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
