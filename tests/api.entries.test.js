@@ -446,7 +446,7 @@ describe('Entries REST api', function ( ) {
       .set('api-secret', known || '')
       .send({
         "type": "sgv", "sgv": "199", "dateString": "2014-07-20T00:44:15.000-07:00"
-        , "date": 1405791855000, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255000, "device": "dexcom", "direction": "NOT COMPUTABLE"
       })
       .expect(200)
       .end(function (err) {
@@ -504,10 +504,10 @@ describe('Entries REST api', function ( ) {
       .set('api-secret', known || '')
       .send([{
         "type": "sgv", "sgv": "199", "dateString": "2014-07-20T00:44:15.000-07:00"
-        , "date": 1405791855000, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255000, "device": "dexcom", "direction": "NOT COMPUTABLE"
       }, {
         "type": "sgv", "sgv": "200", "dateString": "2014-07-20T00:44:15.001-07:00"
-        , "date": 1405791855001, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255001, "device": "dexcom", "direction": "NOT COMPUTABLE"
       }])
       .expect(200)
       .end(function (err) {

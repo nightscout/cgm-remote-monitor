@@ -260,7 +260,7 @@ describe('websocket: dbUpdate, dbUpdateUnset and dbRemove addressed by identifie
       var result = await send('dbUpdate', { collection: 'treatments', identifier: ID, data: { created_at: a.created_at, notes: 'edited' } });
       result.reply.should.eql({ result: 'success' });
       var after = await stored('treatments');
-      withoutServerTime(after[0]).should.eql(withoutServerTime(Object.assign({}, a, { notes: 'edited', utcOffset: 0 })));
+      withoutServerTime(after[0]).should.eql(withoutServerTime(Object.assign({}, a, { notes: 'edited' })));
       plain(after[1]).should.eql(plain(b));
     });
 

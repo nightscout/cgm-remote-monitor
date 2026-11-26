@@ -55,7 +55,7 @@ describe('Food API', function ( ) {
         const owned = response.body.filter(row => ids.some(id => id.toHexString() === row._id));
         const expected = cycle === 0 ? [ids[1], ids[0]] : ids;
         assert.deepEqual(owned.map(row => row._id), expected.map(id => id.toHexString()));
-        assert.deepEqual(owned.map(row => row.position), ['0', '1']);
+        assert.deepEqual(owned.map(row => row.position), [0, 1]);
         for (let index = 0; index < ids.length; index++) {
           const row = owned.find(row => row._id === ids[index].toHexString());
           const raw = stored.find(row => row._id.equals(ids[index]));

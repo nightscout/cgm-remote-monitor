@@ -2495,7 +2495,8 @@
             "description": "Server time the record was last changed (epoch milliseconds)."
           },
           "refused": {
-            "type": "string",
+            "type": "object",
+            "readOnly": true,
             "description": "Present only in a POST answer, on a treatment `WRITE_VALIDATION=reject` refused; gives the reason. Such a treatment has no `_id`."
           }
         }

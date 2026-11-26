@@ -230,8 +230,8 @@ const SCENARIOS = {
     , drive: (impl, h) => impl.replace(h.opCtx(), { identifier: 'wi-v3-stored', name: 'pear', date: 1761732000000
       , app: 'wi-test', utcOffset: 0, device: 'wi-test' }, storedRecord('food')) },
 
-  'PATCH a treatment: a field set and a null removed': { col: 'treatments', stored: storedRecord('treatments', { carbs: 10 })
-    , drive: (impl, h) => impl.patch(h.ctx, h.env, { }, h.col)(h.req({ notes: 'patched', carbs: null }, 'wi-v3-stored'), h.res) },
+  'PATCH a treatment: a field set and a null removed': { col: 'treatments', stored: storedRecord('treatments', { reason: 'remove this' })
+    , drive: (impl, h) => impl.patch(h.ctx, h.env, { }, h.col)(h.req({ notes: 'patched', reason: null }, 'wi-v3-stored'), h.res) },
   'PATCH a duration, WRITE_VALIDATION off (endmills derived)': { col: 'treatments', stored: storedRecord('treatments')
     , drive: (impl, h) => impl.patch(h.ctx, h.env, { }, h.col)(h.req({ duration: 45 }, 'wi-v3-stored'), h.res) },
   'PATCH notes only, WRITE_VALIDATION=reject (no duration derived)': { col: 'treatments'
@@ -459,13 +459,13 @@ describe('write(intent): API v3 writes by identifier, so the cache hears only th
     const outcome = await run(NOW, SCENARIOS['PATCH a treatment: a field set and a null removed']);
     assert.deepStrictEqual(outcome.calls.map(function (c) { return c[0]; }), ['findOneFilter', 'resolveOne', 'updateOne', 'findByIds']);
     assert.equal(outcome.calls[2][1], 'wi-v3-stored');
-    assert.deepStrictEqual(outcome.calls[2][3], { carbs: '' });
+    assert.deepStrictEqual(outcome.calls[2][3], { reason: '' });
     assert.equal(String(outcome.calls[2][4]), String(STORED_ID));
     const updates = dataUpdates(outcome);
     assert.equal(updates.length, 1);
     assert.equal(updates[0].op, 'update');
     assert.equal(updates[0].changes[0].notes, 'patched');
-    assert.equal(Object.prototype.hasOwnProperty.call(updates[0].changes[0], 'carbs'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(updates[0].changes[0], 'reason'), false);
   });
 
   it('DELETE: marked invalid by every form, then data-update remove with the record\'s _id', async function ( ) {
