@@ -25,10 +25,10 @@ const cases = {
     { _id: hex, created_at: iso, date: ms, timestamp: iso, srvCreated: ms + 1, srvModified: ms + 1,
       eventType: 'Temp Basal', enteredBy: 'μ-device', identifier: 'public-id', carbs: 0, absolute: 0.75, rate: 1.25,
       insulin: 2, duration: 90, extension },
-    { _id: new ObjectId(hex), created_at: '2026-01-03T18:04:56.789123+05:30', date: ms - 60000,
+    { _id: new ObjectId(hex), created_at: iso, date: ms - 60000,
       timestamp: '2026-01-03T12:34:56.789123Z', srvModified: ms, srvCreated: null, insulin: false,
       carbs: null, duration: 0, eventType: 'Note', enteredBy: '', identifier: true },
-    { _id: 'date-only', created_at: '2026-01-03', date: 0, dateString: iso, sysTime: null,
+    { _id: 'date-only', created_at: new Date(Date.UTC(2026, 0, 3)).toISOString(), date: 0, dateString: iso, sysTime: null,
       eventType: null, srvCreated: ms - 1, srvModified: ms },
     { _id: 'missing', created_at: null, date: null, timestamp: null, identifier: null, srvCreated: null },
     { _id: 'no-fields' },
@@ -71,7 +71,10 @@ describe('lean clinical document codec', function () {
     assert.equal(treatment.flags, 1 | 2 | 4 | 8);
     const offset = encode('treatments', cases.treatments[1]);
     assert.equal(offset.created_ms, ms);
-    assert.equal(offset.created_at_text, cases.treatments[1].created_at);
+    // canonical-date-text: a non-canonical created_at never reaches lean storage.
+    for (const created_at of ['2026-01-03T18:04:56.789123+05:30', '2026-01-03', '2026-01-03T12:34:56Z']) {
+      assert.throws(() => encode('treatments', { _id: 'x', created_at }), /canonical created_at/);
+    }
     assert.equal(offset.extras.date, ms - 60000);
     assert.deepEqual([offset.extras.carbs, offset.extras.insulin], [null, false]);
     assert.equal(encode('treatments', cases.treatments[2]).created_ms, Date.UTC(2026, 0, 3));
@@ -85,7 +88,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical rows read back fr
   const labelFields = { entries: ['device', 'type', 'direction'], treatments: ['event_type', 'entered_by'] };
   const types = {
     _id: 'bytea', flags: 'smallint', extras: 'jsonb', identifier: 'text', utc_offset: 'smallint',
-    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'bigint', created_ms: 'bigint', created_at_text: 'text',
+    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'bigint', created_ms: 'bigint',
     insulin: 'double precision', carbs: 'double precision', rate: 'double precision', absolute: 'double precision', duration: 'double precision'
   };
   let pg;

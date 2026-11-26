@@ -334,7 +334,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
     });
 
-    if (lean) it('bounds canonical treatment pages and preserves time spellings on the Profile Switch HTTP query', async function () {
+    if (lean) it('bounds canonical treatment pages and their ties on the Profile Switch HTTP query', async function () {
       await seed([]);
       const keys = storageKeys.functions(lean.storageKeysNamespace);
       for (const tenant of [A, B]) await grantsFixture.withTenant(admin, tenant, async () => {
@@ -374,10 +374,9 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       assert(newest.indexes.some(([index, cond]) => index === 'treatments_tenant_time' && cond?.includes('created_ms >=')));
 
       const day = new Date(BASE).toISOString().slice(0, 10);
+      // canonical-date-text: stored created_at is the instant's ISO text.
       const historical = [
-        ['old-extended', '-000001-01-01T00:00:00.000Z'], ['future-extended', '+012345-01-01T00:00:00.000Z'],
-        ['offset', day + 'T23:00:00.000-11:00'], ['precision', day + 'T23:00:00.000000Z'],
-        ['tie-a', day + 'T23:00:00+00:00'], ['tie-b', day + 'T23:00:00+00:00']
+        ['earlier', day + 'T22:59:59.999Z'], ['tie-a', day + 'T23:00:00.000Z'], ['tie-b', day + 'T23:00:00.000Z']
       ].map(([_id, created_at]) => ({ _id, created_at, eventType: 'Profile Switch' }));
       const connection = workers[0].connection;
       const writer = require('../lib/storage/postgres-entries-write')({ connection, table: name + '.treatments', lean });
@@ -386,7 +385,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
         _id: 'profile-' + (i + 1), created_at: new Date(BASE + i + 1).toISOString(),
         eventType: (i + 1) % 100 ? 'Note' : 'Profile Switch'
       })).concat(historical));
-      for (const extra of [{}, { 'find[created_at][$lt]': '0000-01-01T00:00:00.000Z' },
+      for (const extra of [{}, { 'find[created_at][$lt]': day + 'T23:00:00Z' },
         { 'find[created_at][$gte]': day + 'T23:00:00+00:00', 'find[eventType]': 'Profile Switch' }]) {
         const path = '/api/v1/treatments.json?' + new URLSearchParams({ count: 10, ...extra });
         const page = await explain(connection, A, 'treatments', () => http('get', path).expect(200));
@@ -397,9 +396,6 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
         const ties = page.reply.body.filter(d => d._id.startsWith('tie-')).map(d => d._id);
         if (ties.length) assert.deepEqual(ties, ['tie-a', 'tie-b']);
         assert(page.examined <= 11 + historical.length, 'examined ' + page.examined + ' physical treatment rows');
-        if (extra['find[created_at][$lt]']) {
-          assert.deepEqual(page.reply.body.map(d => d._id), ['old-extended', 'future-extended']);
-        }
       }
     });
 
@@ -614,8 +610,9 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       }
     });
 
-    it('keeps offset spelling, strict history continuation and inclusive header on tied server stamps', async function () {
-      const utc = '2024-02-29T17:00:00.000Z', offset = '2024-02-29T09:00:00.000-08:00';
+    it('keeps strict history continuation and inclusive header on tied server stamps', async function () {
+      // canonical-date-text: an offset created_at is stored as its UTC instant.
+      const utc = '2024-02-29T17:00:00.000Z', offset = utc;
       const receipt = Date.parse(utc) + 7200000, stamp = receipt + 1000;
       const docs = [offset, utc, utc].map((created_at, i) => treatment({
         _id: 'time-' + i, identifier: 'time-' + i, date: Date.parse(utc), created_at,

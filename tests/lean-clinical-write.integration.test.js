@@ -70,7 +70,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     const port = write(domain);
     const hex = '123456789012345678901234';
     const doc = domain === 'entries' ? { date: 1000, type: 'sgv', device: 'synthetic', sgv: 123 } :
-      { created_at: '2020-01-01T01:30:00+01:30', eventType: 'Note', insulin: 0.125 };
+      { created_at: '2020-01-01T00:00:00.000Z', eventType: 'Note', insulin: 0.125 };
     // Treatments keep a resend rank; lean entries are identified by their tagged id alone.
     const [rank, physical] = domain === 'treatments' ? ['resend_order', 'resend_order'] : ['lean_tagged_id', 'tagged_id'];
     const rows = tenant => tx(tenant, async () => (await conn.query('SELECT id_kind,doc,' + rank + ' AS rank FROM ' + ns + '.' + domain + ' ORDER BY id_kind')).rows);
