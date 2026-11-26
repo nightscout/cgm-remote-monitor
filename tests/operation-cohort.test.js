@@ -30,7 +30,7 @@ describe('Selected evaluator control-table read admission', function () {
   it('allows only the verified control reads and retains unrelated-write refusal', async function () {
     const f = fixture();
     const {screen} = load('../lib/server/serve/evaluator-readiness.js', {
-      '../../storage/postgres-insertion-readiness':{isOrderedCatalogue:() => false}
+      '../../storage/postgres-clinical-readiness':{selected:() => false}
     });
     const domains = require('../lib/data/tenant-projection-evaluator').domains;
     const config = {namespaces:Object.fromEntries([...domains,'clock','checkpoint'].map(d => [d,'clinical_'+d]))};
