@@ -30,8 +30,11 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
       assert.throws(() => compileFilter(fromMongo({ enteredBy: unsupported }), new Params(), { legacyPatterns: true }),
         /outside the literal\/time-helper subset/);
     }
-    assert.throws(() => compileFilter(fromMongo({ enteredBy: /openaps/i }), new Params(), { legacyPatterns: true }),
-      /regular expression dialect/);
+    assert.match(compileFilter(fromMongo({ enteredBy: /openaps/i }), new Params(), { legacyPatterns: true }), /'pi'\)/);
+    for (const flags of ['m', 'im']) {
+      assert.throws(() => compileFilter(fromMongo({ enteredBy: new RegExp('openaps', flags) }), new Params(), { legacyPatterns: true }),
+        /regular expression dialect/);
+    }
   });
 
   async function refused (promise, pattern) {

@@ -429,6 +429,19 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       assert.deepEqual(await rows(), before);
     });
 
+    it('answers the reports page case-insensitive notes regex as single site does', async function () {
+      // Client corpus: reportclient sends find[notes]=/<text>/i (endstate brief section 9).
+      await seed([]);
+      for (const [identifier, notes] of [['meal-upper', 'Big MEAL today'], ['meal-lower', 'meal'], ['other-note', 'snack']]) {
+        await same('post', '/api/v1/treatments', submitted({ identifier, notes }), 200);
+      }
+      const route = '/api/v1/treatments.json?count=10&find[created_at][$gte]=' + encodeURIComponent(new Date(BASE - 1000).toISOString()) + '&';
+      const hit = await same('get', route + 'find[notes]=' + encodeURIComponent('/meal/i'), undefined, 200);
+      assert.deepEqual(hit.body.map(d => d.notes).sort(), ['Big MEAL today', 'meal']);
+      assert.deepEqual((await same('get', route + 'find[notes]=' + encodeURIComponent('/MEAL/'), undefined, 200)).body.map(d => d.notes), ['Big MEAL today']);
+      assert.deepEqual((await same('get', route + 'find[notes]=' + encodeURIComponent('/absent/i'), undefined, 200)).body, []);
+    });
+
     it('returns the food report time range and round-trips its nested client payload', async function () {
       await seed([]);
       const boluscalc = { foods: [{ _id: 'other', carbs: 0 }, { _id: 'sample', name: 'Example', detail: { scale: null } }] };
