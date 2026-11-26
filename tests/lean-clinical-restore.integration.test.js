@@ -85,7 +85,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     } finally { if (admin) await admin.end(); scope.setTenancyMode(mode); }
   });
 
-  it('allocates fresh installation keys and retains both ID types, exact extras, receipts and resend ranks', async function () {
+  it('allocates fresh installation keys and retains both ID types, exact extras and resend ranks', async function () {
     const [from, to] = namespaces;
     const hex = 'abcdef0123456789abcdef01';
     async function seed (tenant, ns, ids, label) {
@@ -133,7 +133,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     for (const domain of domains) {
       const rows = before.tables[domain + '.' + domain];
       assert.deepEqual(rows.map(r => [r.id_kind, r.resend_order]).sort(), [['objectid', '1'], ['string', '2']]);
-      assert(rows.every(row => row.tenant_id === A && Number(row.received_ms) > 0));
+      assert(rows.every(row => row.tenant_id === A));
       assert(!Object.keys(rows[0]).some(k => k.startsWith('lean_') || k === 'tenant_key'));
     }
     const options = { tenant: A, namespaces: to, ledgerNamespace: control };

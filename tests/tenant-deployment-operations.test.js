@@ -239,7 +239,8 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     for (const domain of ['entries','treatments']) {
       assert(operator.some(statement => statement.includes(domain + '_lean_iso_ms(bigint)')));
       assert(!operator.some(statement => statement.includes(domain + '_lean_window_time(')));
-      assert(operator.some(statement => statement.includes('received_ms') && statement.includes(domain + '_rows')));
+      assert(operator.some(statement => statement.includes('INSERT(') && statement.includes(domain + '_rows')));
+      assert(!operator.some(statement => statement.includes('received_ms') && statement.includes(domain + '_rows')));
     }
   });
 
@@ -260,7 +261,8 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     }
     for (const domain of ['entries','treatments']) {
       const grants = physical.filter(sql => sql.includes('ON "' + ns[domain] + '"."' + domain + '_rows"'));
-      assert(grants.some(sql => sql.includes('received_ms') && sql.includes('DELETE')));
+      assert(grants.some(sql => sql.includes('DELETE')));
+      assert(!grants.some(sql => sql.includes('received_ms')));
       assert(!grants.some(sql => sql.includes('resend_order')));
     }
     const crossed = deployed.catalogues.map(entry => entry.kind === 'storage_keys' ? { ...entry, namespace: 'other_installation' } : entry);

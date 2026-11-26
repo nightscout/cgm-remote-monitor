@@ -30,12 +30,11 @@ services. No external connection settings are consumed.
 
 ### Clinical time on PostgreSQL
 
-Entries and treatments keep the public document and three independent time values.
+Entries and treatments keep the public document and two or three independent time values. The lean multitenant layout records no receipt time; `srvCreated` records first storage (alignment decision `unjustified-storage-columns-dropped`). The document layouts below keep `received_ms` until they are deleted.
 
 | Storage field | Meaning |
 |---|---|
 | `event_ms` | Clinical instant in Unix milliseconds. Entries take the first convertible value in `date`, `dateString`, `sysTime` order. Treatments use `created_at`. |
-| `received_ms` | Database wall time at the start of the first successful INSERT statement. Corrections keep it. Rows predating this field have an unknown receipt. Logical restore preserves the live identity's receipt or uses the captured receipt when recreating an identity. |
 | `srvModified` | Public modification stamp from the tenant write clock. The public creation stamp `srvCreated` also follows the write clock. |
 
 The [shared conversion](clinical-instant.sql) accepts integral Unix milliseconds in the JavaScript Date range and Gregorian ISO strings with an explicit zone, seconds and at most three fraction digits. Unsupported values have a NULL instant. Public reads retain their field types, spellings, array comparisons, lexical ranges and history cursors. Positive string equality can use the instant to locate candidates before evaluating the original filter.
