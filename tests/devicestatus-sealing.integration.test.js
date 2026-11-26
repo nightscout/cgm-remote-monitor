@@ -113,12 +113,15 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       range: await read(A, r => r.findFiltered(fromMongo({ created_at: { $gte: iso(today - 8.5 * DAY), $lte: iso(today - 5 * DAY) } }), { sort: { created_at: 1 }, ...raw })),
       byIdentifier: await read(A, r => r.findOne('aid60', undefined, { normalize: false })),
       history: await read(A, r => r.findMany({ filter: [{ field: 'srvModified', operator: 'gt', value: today - 8.2 * DAY }], sort: { srvModified: 1 }, limit: 7, skip: 0, options: { normalize: false } })),
+      // A v3 history page that spans the last sealed day and the hot days.
+      historySpan: await read(A, r => r.findMany({ filter: [{ field: 'srvModified', operator: 'gt', value: today - 6.5 * DAY }], sort: { srvModified: 1 }, limit: 10, skip: 0, options: { normalize: false } })),
       count: await read(A, r => r.count(fromMongo({ device: 'loop://synthetic' }))),
       projected: await read(A, r => r.findFiltered(fromMongo({ device: 'loop://synthetic' }), { sort: { created_at: 1 }, limit: 2, projection: { created_at: 1 }, ...raw })),
       other: await all(B)
     });
     const before = await reads();
     assert.equal(before.all.length, 30);
+    assert.deepEqual(before.historySpan.map(d => d.created_at.slice(0, 10)), [...Array(6).fill(oldDay(6)), ...Array(4).fill(oldDay(1))]);
     assert.equal(await sealTenant(A), 18);
     for (const age of [9, 8, 6]) { assert.equal(await hotCount(A, oldDay(age)), 0); assert.equal(await hotCount(B, oldDay(age)), 6); }
     assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days'), 3);
@@ -195,6 +198,17 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     await assert.rejects(mutate(A, w => w.insertOne({ _id: docs[29]._id, created_at: iso(today - 9 * DAY) })), { code: 11000 });
     // The same ids remain free for another tenant.
     await mutate(B, w => w.insertOne({ _id: sealedId, identifier: 'aid90', created_at: iso(today) }));
+    // Control: without the trigger's sealed-id probe a duplicate identity is stored.
+    const fn = ns + '.devicestatus_write()';
+    const definition = (await admin.query('SELECT pg_get_functiondef($1::regprocedure) AS d', [fn])).rows[0].d;
+    const probe = /\s+OR EXISTS \(SELECT FROM [^)]*devicestatus_days WHERE tenant=\(SELECT [^)]*\(\)\) AND ids @> ARRAY\[[^\]]*\]\)/;
+    assert.match(definition, probe);
+    await admin.query(definition.replace(probe, ''));
+    try {
+      await mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) }));
+      assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows WHERE tenant_id=$1 AND "_id"=$2', [A, sealedId]), 1);
+      assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days WHERE ids @> ARRAY[$1::bytea]', [days.taggedId('string', sealedId)]), 1);
+    } finally { await admin.query(definition); }
   });
 
   it('rewrites a sealed tenant-day for an edit, a delete and a late arrival', async function () {
