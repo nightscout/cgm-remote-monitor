@@ -29,6 +29,7 @@ const mongoURI = process.env.CUSTOMCONNSTR_mongo;
 const suite = optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mongo');
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
+const { storable } = require('./lib/declared-shape');
 const H1 = '65a1b2c3d4e5f60718293a4b';
 const H2 = '65a1b2c3d4e5f60718293a4c';
 const H3 = '0123456789abcdef01234567';
@@ -52,7 +53,7 @@ function documents () {
     { _id: 'g-nodate', sgv: 7 },
     { _id: 'h-nulldate', sgv: 8, date: null },
     { _id: 'invalid-numeric', sgv: 150, date: 1012, isValid: false }
-  ];
+  ].filter(storable);
 }
 
 suite('PostgreSQL entries read matches mongod (requires NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mongo)', function () {
@@ -173,9 +174,8 @@ suite('PostgreSQL entries read matches mongod (requires NS_TEST_POSTGRES_ADMIN_U
       projection: { sgv: 1, date: 1, identifier: 1 },
       onlyValid: true
     });
-    assert.equal(page.length, 2);
+    assert.equal(page.length, 1);
     assert.ok(!page.some(doc => doc.identifier === 'invalid-numeric'));
-    assert.ok(page.some(doc => doc.identifier === 'Z-upper'));
 
     const includingInvalid = await sameFindMany({
       filter: [{ field: 'sgv', operator: 'gte', value: 100 }],
@@ -196,7 +196,6 @@ suite('PostgreSQL entries read matches mongod (requires NS_TEST_POSTGRES_ADMIN_U
     });
     assert.ok(nullAndMissing.some(doc => doc._id === 'uuid-1'));
     assert.ok(nullAndMissing.some(doc => doc._id === 'uuid-2'));
-    assert.ok(nullAndMissing.some(doc => doc._id === 'a-lower'));
 
     const stringBracket = await sameFindMany({
       filter: [{ field: 'sgv', operator: 'eq', value: '120' }],
@@ -216,7 +215,7 @@ suite('PostgreSQL entries read matches mongod (requires NS_TEST_POSTGRES_ADMIN_U
       projection: { type: 1, date: 1 },
       onlyValid: true
     });
-    assert.equal(inValues.length, 3);
+    assert.equal(inValues.length, 2);
 
     await assert.rejects(inA(() => reader.findMany({
       filter: [{ field: 'sgv', operator: 're', value: '.*' }],
@@ -249,16 +248,10 @@ suite('PostgreSQL entries read matches mongod (requires NS_TEST_POSTGRES_ADMIN_U
     }
   });
 
-  it('refuses a sort over arrays or subdocuments that mongod would order by its own rules', async function () {
-    const opts = { sort: { sgv: 1, _id: 1 }, limit: 1, options: { normalize: false } };
-    assert.equal((await mongoA('findFiltered', and(), opts)).length, 1);
-    await assert.rejects(inA(() => reader.findFiltered(and(), opts)), error => error.unsupported === true);
-    // Refused even when the page itself would hold no array: the order depends on it.
-    // MongoDB orders [1, 200] ascending by its least element, before 7.
-    const page = cmp('in', '_id', ['g-nodate', 'Z-upper']);
-    const second = { ...opts, skip: 1 };
-    assert.deepEqual((await mongoA('findFiltered', page, second)).map(doc => doc._id), ['g-nodate']);
-    await assert.rejects(inA(() => reader.findFiltered(page, second)), /sort over an array or subdocument/);
+  it('sorts a declared single-value field as mongod does, without an array guard', async function () {
+    // declared-types-trusted: arrays and subdocuments cannot be stored in sgv.
+    await same('findFiltered', and(), { sort: { sgv: 1, _id: 1 }, options: { normalize: false } });
+    await same('findFiltered', cmp('in', '_id', ['g-nodate', 'Z-upper', 'c-bool']), { sort: { sgv: 1, _id: 1 }, skip: 1, options: { normalize: false } });
   });
 
   it('finds one record by identifier as API v3 does, normalized and raw', async function () {

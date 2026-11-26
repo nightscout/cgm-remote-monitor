@@ -121,7 +121,8 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     const where = compileFilter(or(cmp('eq', 'type', hostile), and(cmp('exists', 'sgv', true),
       cmp('in', 'dateString', [hostile, 5])), cmp('eq', '_id', new ObjectId('1234567890abcdef12345678'))), params);
     const order = compileSort({ date: -1, _id: 1 }, params);
-    for (const text of [where, order.orderBy, order.unsortable]) {
+    assert.equal(order.unsortable, null, 'declared single-value sort keys need no array guard');
+    for (const text of [where, order.orderBy]) {
       assert.ok(!text.includes(hostile) && !/\b(type|sgv|dateString|date)\b/.test(text.replace(/jsonb_typeof/g, '')), text);
     }
     assert.ok(params.values.includes(hostile));

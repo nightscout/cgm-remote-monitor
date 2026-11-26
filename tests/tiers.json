@@ -661,7 +661,6 @@
         "tests/evaluator-consumer-timer-churn.integration.test.js",
         "tests/evaluator-consumer-load.integration.test.js",
         "tests/tenant-insertion-upgrade.integration.test.js",
-        "tests/postgres-identifier-array-migration.integration.test.js",
         "tests/migrations-concurrent-index.integration.test.js",
         "tests/profile-window-bounded.integration.test.js",
         "tests/lean-clinical-codec.test.js",

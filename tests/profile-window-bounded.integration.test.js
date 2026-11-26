@@ -106,11 +106,6 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('profile working set read from t
     }
     await seed([{ _id: 'only', startDate: 5 }]);
     assert.equal((await same())[0].doc._id, 'only');
-    // An array or subdocument start time refuses the working set (CLINICAL_WINDOW_UNSORTABLE_PROFILE) in both.
-    for (const startDate of [['2026-01-01T00:00:00.000Z'], { at: 1 }]) {
-      await seed([...base, { _id: 'x', startDate }]);
-      assert.equal((await same())[0].unsortable, true);
-    }
   });
 
   it('examines the winner and its ties, not every profile; control: the replaced read examines them all', async function () {

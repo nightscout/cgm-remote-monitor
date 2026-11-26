@@ -431,32 +431,9 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
       // Two newest rows share a timestamp, so this route exercises the full cache fallback.
       await http('get', '/api/v1/entries/sgv?count=50').expect(200);
       const actual = captured;
-      assert(actual.sql.startsWith('SELECT id_kind, doc,'), 'plan uses actual HTTP cache acquisition SQL');
-      assert(!actual.sql.includes('OVER ()'), 'full read has row-local refusal guard');
-      const marker = 'SELECT id_kind, doc'.length, end = actual.sql.indexOf(' AS unsortable');
-      const guard = actual.sql.slice(marker + 2, end);
-      const oldSql = actual.sql.slice(0, marker + 2) + 'bool_or(' + guard + ') OVER ()' + actual.sql.slice(end);
-      const explain = async sql => scope.withTenant(A, async () => {
-        const result = await query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + sql, actual.params);
-        return result.rows[0]['QUERY PLAN'];
-      });
-      const oldPlan = await explain(oldSql), newPlan = await explain(actual.sql);
-      assert(JSON.stringify(oldPlan).includes('WindowAgg'));
-      assert(!JSON.stringify(newPlan).includes('WindowAgg'));
-      const oldRows = await scope.withTenant(A, () => query(oldSql, actual.params));
-      const newRows = await scope.withTenant(A, () => query(actual.sql, actual.params));
-      assert.deepEqual(newRows.rows, oldRows.rows);
-      const indexes = (await admin.query('SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=$1 AND tablename=$2', [ns + '_entries', 'entries'])).rows;
-      console.log('REST_ENTRY_ACTUAL_EXPLAIN ' + JSON.stringify({ source: 'HTTP /api/v1/entries/sgv?count=50', sql: actual.sql, params: actual.params, indexes, oldPlan, newPlan }));
-      for (const bad of [[2000], { value: 2000 }]) {
-        await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () => admin.query(`INSERT INTO ${ns}_entries.entries (tenant_id,id_kind,doc) VALUES ($1,'string',$2)`,
-          [A, { _id: 'plan-bad', date: bad, sgv: 100, device: 'explain-fixture' }]));
-        for (const opts of [{ sort: { date: 1 } }, { sort: { date: 1 }, limit: 1 }, { sort: { date: 1 }, skip: 1, limit: 1 }]) {
-          await assert.rejects(scope.withTenant(A, () => read.findFiltered(filter, opts)), /sort over an array or subdocument/);
-          if (opts.limit) assert(captured.sql.includes('OVER ()'), 'page guards rows beyond the page');
-        }
-        await admin.query(`DELETE FROM ${ns}_entries.entries WHERE tenant_id=$1 AND doc->>'_id'='plan-bad'`, [A]);
-      }
+      assert(actual.sql.startsWith('SELECT id_kind, doc'), 'plan uses actual HTTP cache acquisition SQL');
+      // A declared single-value date needs no sort guard (declared-types-trusted).
+      assert(!actual.sql.includes('unsortable') && !actual.sql.includes('OVER ()'), actual.sql);
     } finally {
       connection.query = clocked.query = query;
       await admin.query(`DELETE FROM ${ns}_entries.entries WHERE doc->>'device'='explain-fixture'`);

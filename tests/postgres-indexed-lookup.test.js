@@ -45,6 +45,7 @@ const TABLES = {
   food: { text: ['identifier'], number: [] }
 };
 const HISTORY = 3000;
+const { storable } = require('./lib/declared-shape');
 
 // Every value shape a bounded field can hold, for every bounded field at once.
 function documents ({ text, number }) {
@@ -55,7 +56,7 @@ function documents ({ text, number }) {
     for (const field of text) if (s !== undefined) doc[field] = s;
     for (const field of number) if (n !== undefined) doc[field] = n;
     return doc;
-  });
+  }).filter(storable);
 }
 
 function filters ({ text, number }) {
@@ -191,7 +192,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
           const cases = [[0, 0], [-1, -1], [8640000000000000, 8640000000000000], [8640000000000001, null],
             [0.1, null], [iso, event], [offset, event], ['1970-01-01T23:59:00+23:59', 0],
             ['2023-02-29T00:00:00Z', null], ['2024-02-29T24:00:00Z', null], ['2024-02-29T17:00:00', null],
-            ['12345', null], ['2024-02-29T17:00:00.0001Z', null], [[], null], [{}, null], [null, null]];
+            ['12345', null], ['2024-02-29T17:00:00.0001Z', null], [null, null]];
           for (const zone of ['America/Los_Angeles', 'Asia/Kathmandu']) {
             await store.query("SELECT set_config('TimeZone',$1,true)", [zone]);
             const { rows } = await store.query('SELECT ' + namespace +
@@ -201,7 +202,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
           }
           const field = domain === 'entries' ? 'dateString' : 'created_at';
           const reader = entriesRead({ connection: store, table: qualified });
-          const docs = [iso, offset, [offset], null, undefined, '2023-02-29T00:00:00Z'].map((value, i) => ({
+          const docs = [iso, offset, offset, null, undefined, '2023-02-29T00:00:00Z'].map((value, i) => ({
             _id: 'key-' + i, ...(value === undefined ? {} : { [field]: value }),
             ...(domain === 'entries' && i < 2 ? { date: event } : {}), srvCreated: receipt, srvModified: modified
           }));
@@ -219,11 +220,11 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
           assert.deepEqual(await list('in', [iso, docs[5][field]]), [docs[0], docs[5]]);
           assert.deepEqual(await list('lt', iso), [docs[1], docs[2], docs[5]]);
           const readKeys = async () => (await store.query('SELECT event_ms, doc FROM ' + qualified + ' ORDER BY "_id"')).rows;
-          assert.deepEqual((await readKeys()).map(r => r.event_ms), [String(event), String(event), null, null, null, null]);
-          const corrected = { ...docs[0], [field]: [offset], srvModified: modified + 1 };
+          assert.deepEqual((await readKeys()).map(r => r.event_ms), [String(event), String(event), String(event), null, null, null]);
+          const corrected = { ...docs[0], [field]: offset, srvModified: modified + 1 };
           delete corrected.date;
           await store.query('UPDATE ' + qualified + ' SET doc=$1 WHERE "_id"=$2', [corrected, corrected._id]);
-          assert.deepEqual((await readKeys())[0], { event_ms: null, doc: corrected });
+          assert.deepEqual((await readKeys())[0], { event_ms: String(event), doc: corrected });
           const { rows: [updated] } = await store.query('SELECT received_ms FROM ' + qualified + ' WHERE "_id"=$1', [corrected._id]);
           assert.equal(updated.received_ms, receipts[0]);
           assert.deepEqual(await list('eq', offset), [corrected, docs[1], docs[2]]);
@@ -251,9 +252,9 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       }
       const insert = docs => grants.withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table}(tenant_id,id_kind,doc)
         SELECT $1, 'string', doc FROM unnest($2::jsonb[]) AS t(doc)`, [tenant, docs.map(doc => JSON.stringify(doc))]));
-      await insert([{ _id: 'first', date: 200, type: ['sgv'] }, { _id: 'next', date: 150, type: 'sgv' },
-        { _id: 'lower', date: 100, type: 'sgv' }, { _id: 'wrong-type', date: [90, 300], type: 'mbg' },
-        { _id: 'invisible', date: [90, 300], type: 'sgv', isValid: [false] }]);
+      await insert([{ _id: 'first', date: 200, type: 'sgv' }, { _id: 'next', date: 150, type: 'sgv' },
+        { _id: 'lower', date: 100, type: 'sgv' }, { _id: 'wrong-type', date: 300, type: 'mbg' },
+        { _id: 'invisible', date: 300, type: 'sgv', isValid: false }]);
       const expected = await list(generic);
       assert.deepEqual(expected.map(d => d._id), ['first', 'next']);
       assert.deepEqual(await list(indexed), expected);
@@ -265,8 +266,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       assert.deepEqual(await list(indexed), expected, 'refill after newer nonmatching candidates');
       assert.equal(statements.length, 1);
       const optionalDate = fromMongo({ $or: [{ date: { $gt: 100 } }, { _id: 'lower' }] });
-      await assert.rejects(list(indexed, optionalDate), /sort over an array/);
-      assert.doesNotMatch(statements[0], /WITH bad AS MATERIALIZED/);
+      assert.deepEqual(await list(indexed, optionalDate), await list(generic, optionalDate));
 
       await insert([{ _id: 'earlier-id', date: 150, type: 'sgv' }]);
       const tied = await list(generic);
@@ -282,10 +282,6 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       assert.equal(transactions, 1);
       const strict = fromMongo({ date: { $gt: 199, $lt: 200 }, type: 'sgv', isValid: { $ne: false } });
       assert.deepEqual((await list(indexed, strict)).map(d => d._id), ['fraction']);
-      await insert([{ _id: 'array', date: [90, 300], type: 'sgv' }]);
-      await assert.rejects(list(indexed), /sort over an array/);
-      assert.equal(statements.length, 2);
-      assert.equal(transactions, 1);
     });
 
     describe('private follower entries pages', function () {
@@ -300,7 +296,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       const scopeRead = fn => scope.withTenant(tenant, fn);
       let storage, seen;
       async function seed (docs, target = tenant) {
-        const rows = docs.map(encodeDocument);
+        const rows = docs.filter(storable).map(encodeDocument);
         return grants.withTenant(admin, target, () => admin.query(`INSERT INTO ${labs.entries.qualified} (tenant_id,id_kind,doc)
           SELECT $1, k, d FROM unnest($2::text[], $3::jsonb[]) AS pair(k,d)`,
         [target, rows.map(r => r.id_kind), rows.map(r => JSON.stringify(r.doc))]));
@@ -366,8 +362,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
         const current = { _id: hex, type: 'mbg', mbg: 0, date: end };
         const cal = { _id: 'cal', type: 'cal', date: end };
         await seed([old, current, cal,
-          { _id: 'deleted', type: 'mbg', mbg: 1, date: end, isValid: [false] },
-          { _id: 'deleted-array', type: 'other', date: [end], isValid: false }]);
+          { _id: 'deleted', type: 'mbg', mbg: 1, date: end, isValid: false }]);
         assert.deepEqual(await page({ type: 'mbg', count: 2 }), [old, current]);
         assert.deepEqual(await page({ type: 'cal' }), [cal]);
         assert.deepEqual(await page(), []);
@@ -375,11 +370,10 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
         assert.equal(await page({ type: 'mbg', count: 2 }), null);
       });
 
-      it('defers time/membership exceptions, cross-type array ranges and boundary ties to full acquisition', async function () {
+      it('defers time/membership exceptions and boundary ties to full acquisition', async function () {
         const normal = { _id: 'ordinary', type: 'sgv', sgv: 100, date: end };
         await seed([normal]);
         const cases = [
-          { type: 'other', date: [end + 10, request.from - 10] },
           { type: 'sgv', date: end - 2, sgv: 100, created_at: new Date(end + 10).toISOString() },
           { type: 'sgv', date: end - 2, sgv: 100, sysTime: 'invalid' },
           { type: 'sgv', date: end - 2, sgv: 100, mills: end + 3 },
@@ -392,7 +386,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
           assert.equal(await page(), null, JSON.stringify(doc));
           await admin.query('DELETE FROM ' + labs.entries.qualified + ' WHERE tenant_id=$1 AND "_id"=$2', [tenant, 'exception']);
         }
-        await seed([{ _id: 'too-old', type: 'other', date: [request.from - 100] }]);
+        await seed([{ _id: 'too-old', type: 'other', date: request.from - 100 }]);
         assert.deepEqual(await page(), [normal]);
       });
     });

@@ -231,17 +231,6 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
     await same('deleteOne', 'null');
   });
 
-  it('refuses data-dependent identifier sorting before changing any matching record', async function () {
-    await admin.query(`UPDATE "${name}".entries SET doc = doc || '{"identifier":["ambiguous"]}'::jsonb` +
-      ' WHERE tenant_id = $1 AND "_id" = $2', [A, 'custom']);
-    const before = await inA(() => reader.findFiltered(and(), raw));
-    await assert.rejects(inA(() => writer.updateOne('ambiguous', { sgv: 1 })), /identifier sort/);
-    await assert.rejects(inA(() => writer.deleteOne('ambiguous')), /identifier sort/);
-    assert.deepEqual(await inA(() => reader.findFiltered(and(), raw)), before);
-    await mongo.db().collection(name).updateOne({ _id: 'custom' }, { $set: { identifier: ['ambiguous'] } });
-    await same('updateOne', 'ambiguous', { sgv: 105 }, undefined, 'custom');
-  });
-
   it('rolls back failed operations, refuses unbound writes and identifies only known duplicate keys', async function () {
     await assert.rejects(writer.insertOne({ _id: 'unbound' }), /tenant/i);
     await assert.rejects(writer.updateOne('named', { sgv: 1 }), /tenant/i);

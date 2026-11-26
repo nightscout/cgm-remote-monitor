@@ -199,7 +199,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     await same('get', '/entries/history/not-a-date', undefined, 400);
   });
 
-  it('keeps history tie membership, legacy stamp types and off-page array refusals', async function () {
+  it('keeps history tie membership and legacy stamp types', async function () {
     const other = lab.workers[1];
     const storage = other.collections.get(lab.A).storage;
     const original = storage.findMany;
@@ -218,8 +218,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       const stamp = BASE + 1000;
       const docs = [
         { _id: 'old', date: stamp }, { _id: 'null', srvModified: null, date: stamp },
-        { _id: 'string', srvModified: String(stamp) }, { _id: 'object', srvModified: { date: stamp } },
-        { _id: 'old-array', srvModified: [BASE] },
+        { _id: 'string', srvModified: String(stamp) },
         { _id: 'deleted', srvModified: stamp, isValid: false },
         { _id: 'tie-a', srvModified: stamp + 1 }, { _id: 'tie-b', srvModified: stamp + 1 },
         { _id: 'later', srvModified: stamp + 2 }
@@ -232,8 +231,6 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       assert.equal((await page(BASE, 4)).length, 4);
       await lab.seed([...docs, { _id: 'fraction', srvModified: stamp + 0.5 }]);
       assert.equal((await page(stamp, 1))[0].identifier, 'fraction');
-      await lab.seed([...docs, { _id: 'off-page', srvModified: [stamp + 1000] }]);
-      await page(BASE, 1, 500);
     } finally { storage.findMany = original; }
   });
 
@@ -328,30 +325,8 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         { _id: 'x', date: BASE + 3.5, sgv: 120, type: 'sgv' }, { _id: 'x', date: 1e300, sgv: 120, type: 'sgv' }]) {
         await compare([...base, { srvCreated: BASE, srvModified: BASE, ...exception }], { pages: [[3, 0], [3, 2], [50, 0]] });
       }
-      // The unbounded reader refuses these wherever they sort; so does the page.
-      const refused = async (doc, path) => {
-        await lab.seed([...base, doc]);
-        const expected = await lab.http('get', path, { worker: 1 }).expect(500);
-        assert.deepEqual(response(await lab.http('get', path).expect(500)), response(expected));
-      };
-      await refused({ _id: 'x', date: [-9], sgv: 120 }, '/entries?sort$desc=date&limit=1');
-      await refused({ _id: 'x', date: { at: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=1');
-      await refused({ _id: 'x', date: -9, identifier: ['i'], sgv: 120 }, '/entries?sort$desc=date&limit=1');
-      // An excluded exception is not a refusal.
-      await compare([...base, { _id: 'x', date: [-9], sgv: 120, isValid: false }], { pages: [[3, 0]] });
-      // A subdocument identifier or an array or subdocument created_at decides
-      // only a date tie. Among the rows read it is refused as before.
-      await refused({ _id: 'x', date: BASE + 3, created_at: ['2026'], sgv: 120 }, '/entries?sort$desc=date&limit=3');
-      await refused({ _id: 'x', date: BASE + 5, identifier: { a: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=1');
-      await refused({ _id: 'x', date: -9, created_at: { a: 1 }, sgv: 120 }, '/entries?sort$desc=date&limit=50');
-      // CHANGED RESPONSE: beyond the page and its ties the unbounded reader
-      // refuses, and the page now answers as MongoDB does.
-      for (const doc of [{ _id: 'x', date: -9, created_at: ['2026'], sgv: 120 }, { _id: 'x', date: -9, identifier: { a: 1 }, sgv: 120 }]) {
-        await lab.seed([...base, doc]);
-        const path = '/entries?sort$desc=date&limit=3&skip=2';
-        await lab.http('get', path, { worker: 1 }).expect(500);
-        assert.deepEqual((await lab.http('get', path).expect(200)).body.result, (await lab.reference('get', path).expect(200)).body.result);
-      }
+      // An excluded exception does not decide the page.
+      await compare([...base, { _id: 'x', date: -9.5, sgv: 120, isValid: false }], { pages: [[3, 0]] });
     } finally { storage.findMany = original; }
   });
 

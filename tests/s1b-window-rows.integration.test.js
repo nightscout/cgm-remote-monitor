@@ -1,4 +1,5 @@
 'use strict';
+const { storable } = require('./lib/declared-shape');
 
 // Spike S1b: the level window read returns exactly the rows single-tenant
 // Nightscout's MongoDB queries return for the same window. The reference is
@@ -101,7 +102,9 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   });
 
   it('returns exactly the single-tenant MongoDB rows, and nothing of another tenant', async () => {
-    const at = Date.now(), [tenant, other] = lab.tenants, data = rows(at);
+    const at = Date.now(), [tenant, other] = lab.tenants;
+    const data = Object.fromEntries(Object.entries(rows(at)).map(([domain, docs]) =>
+      [domain, Object.fromEntries(Object.entries(docs).filter(([, doc]) => storable(doc)))]));
     for (const [owner, prefix] of [[tenant, ''], [other, 'other-']]) {
       await lab.admin.query('BEGIN');
       await lab.admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [owner]);
