@@ -188,27 +188,63 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert.equal((await windowRows()).length, before.length - 6);
   });
 
-  it('keeps identity unique across partitions and sealed days', async function () {
+  it('keeps identity unique across partitions and the sealed day a duplicate names', async function () {
     const docs = await load(A);
+    // An ObjectId created on its created_at day, and one created on another day.
+    const sameDay = ObjectId.createFromTime(Math.floor((today - 8 * DAY + 600000) / 1000));
+    await insertHot(A, [{ _id: sameDay, created_at: iso(today - 8 * DAY + 600000) }]);
     await sealTenant(A);
-    const sealedId = docs[0]._id, sealedOid = docs[1]._id;
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) })), { code: 11000 });
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedOid, created_at: iso(today) })), { code: 11000 });
+    const sealedId = docs[0]._id, otherDayOid = docs[1]._id, sealedAt = docs[0].created_at;
+    // The created_at day of a resend names the sealed day.
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: sealedAt })), { code: 11000 });
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: otherDayOid, created_at: docs[1].created_at })), { code: 11000 });
+    // An ObjectId's creation day names it whatever the new created_at.
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sameDay, created_at: iso(today) })), { code: 11000 });
     await assert.rejects(mutate(A, w => w.insertOne({ _id: 'fresh', identifier: 'aid90', created_at: iso(today) })), { code: 11000 });
     await assert.rejects(mutate(A, w => w.insertOne({ _id: docs[29]._id, created_at: iso(today - 9 * DAY) })), { code: 11000 });
     // The same ids remain free for another tenant.
     await mutate(B, w => w.insertOne({ _id: sealedId, identifier: 'aid90', created_at: iso(today) }));
-    // Control: without the trigger's sealed-id probe a duplicate identity is stored.
+    // Accepted by the amendment: a string id resent on another day is not
+    // looked for in its sealed day; readers show the identity once.
+    await mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) }));
+    assert.equal((await read(A, r => r.findFiltered(fromMongo({ _id: sealedId }), raw))).length, 1);
+    // Control: without the trigger's sealed-id probe the duplicate is not a
+    // client-visible duplicate-key refusal (11000); the row reaches the hot
+    // table and only the fold's member check stops the transaction.
+    const duplicate = () => mutate(A, w => w.insertOne({ _id: docs[2]._id, created_at: docs[2].created_at }));
+    await assert.rejects(duplicate(), { code: 11000 });
     const fn = ns + '.devicestatus_write()';
     const definition = (await admin.query('SELECT pg_get_functiondef($1::regprocedure) AS d', [fn])).rows[0].d;
-    const probe = /\s+OR EXISTS \(SELECT FROM [^)]*devicestatus_days WHERE tenant=\(SELECT [^)]*\(\)\) AND ids @> ARRAY\[[^\]]*\]\)/;
-    assert.match(definition, probe);
-    await admin.query(definition.replace(probe, ''));
+    assert.equal(definition.split('AND ids @> ARRAY[').length, 2);
+    await admin.query(definition.replace('AND ids @> ARRAY[', 'AND false AND ids @> ARRAY['));
     try {
-      await mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) }));
-      assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows WHERE tenant_id=$1 AND "_id"=$2', [A, sealedId]), 1);
-      assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days WHERE ids @> ARRAY[$1::bytea]', [days.taggedId('string', sealedId)]), 1);
+      await assert.rejects(duplicate(), error => error.code !== 11000 && error.message === 'DEVICE_STATUS_SEAL_DUPLICATE_MEMBER');
     } finally { await admin.query(definition); }
+    await assert.rejects(duplicate(), { code: 11000 });
+  });
+
+  it('finds sealed _ids by the ObjectId day first and by a scan of the tenant\'s days otherwise', async function () {
+    const docs = await load(A);
+    const sameDay = ObjectId.createFromTime(Math.floor((today - 6 * DAY + 600000) / 1000));
+    await insertHot(A, [{ _id: sameDay, created_at: iso(today - 6 * DAY + 600000), identifier: 'hinted' }]);
+    const lookups = [sameDay, docs[1]._id, docs[0]._id, docs[13]._id]; // same-day oid, other-day oid, string ids
+    const byId = () => Promise.all(lookups.map(id => read(A, r => r.findFiltered(fromMongo({ _id: id }), raw))));
+    const one = () => Promise.all(lookups.map(id => read(A, r => r.findOne(typeof id === 'string' ? id : id.toHexString(), undefined, { normalize: false }))));
+    const before = { byId: await byId(), one: await one() };
+    assert(before.byId.every(found => found.length === 1));
+    await sealTenant(A);
+    const queries = [];
+    const original = conn.query.bind(conn);
+    conn.query = (text, values) => { if (/devicestatus-sealed-read/.test(text)) queries.push(/hinted/.test(text) ? 'hinted' : 'scan'); return original(text, values); };
+    try {
+      assert.deepEqual({ byId: await byId(), one: await one() }, before);
+      queries.length = 0;
+      await read(A, r => r.findFiltered(fromMongo({ _id: sameDay }), raw));
+      assert.deepEqual(queries, ['hinted']);
+      queries.length = 0;
+      await read(A, r => r.findFiltered(fromMongo({ _id: docs[1]._id }), raw));
+      assert.deepEqual(queries, ['hinted', 'scan']);
+    } finally { conn.query = original; }
   });
 
   it('rewrites a sealed tenant-day for an edit, a delete and a late arrival', async function () {
