@@ -133,13 +133,16 @@ describe('parent-owned realtime bootstrap source contract',function(){
     assert.deepEqual(reset.preserved,[{domain:'secrets',namespace:layout.namespaces.secrets,table:'secret_records'}]);
     // The local-data signer migration adds one child table and one FK edge;
     // the registry change stamps add one table.
-    assert.equal(reset.reset.length,53);assert.equal(reset.foreignKeys.length,26);
+    // Tenant-day sealing drops the devicestatus_rows -> devicestatus_day edge and
+    // adds the storage keys namespace (two tables, one edge).
+    assert.equal(reset.reset.length,55);assert.equal(reset.foreignKeys.length,26);
     assert.deepEqual(reset.reset.filter(row=>row.domain==='legacy').map(row=>row.table),['legacy_data_keys','legacy_credential_subjects','legacy_credential_config']);
     assert(reset.reset.some(row=>row.domain==='registry'&&row.table==='tenant_registry_keys'));
     assert(reset.reset.some(row=>row.domain==='control'&&row.table==='tenant_lifecycle_key_retention'));
     assert(reset.reset.some(row=>row.domain==='access'&&row.table==='management_session_requests'));
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='devicestatus').map(row=>row.table).sort(), ['devicestatus_day','devicestatus_rows','tenant_seal_lock']);
-    assert(reset.foreignKeys.some(row=>row.domain==='devicestatus'&&row.from==='devicestatus_rows'&&row.to==='devicestatus_day'));
+    assert.deepEqual(reset.reset.filter(row=>row.domain==='devicestatus').map(row=>row.table).sort(), ['devicestatus_days','devicestatus_rows','tenant_seal_lock']);
+    assert.deepEqual(reset.reset.filter(row=>row.domain==='storageKeys').map(row=>row.table).sort(), ['storage_labels','storage_tenant_keys']);
+    assert(reset.foreignKeys.some(row=>row.domain==='storageKeys'&&row.from==='storage_labels'&&row.to==='storage_tenant_keys'));
     assert(reset.foreignKeys.some(row=>row.from==='tenant_owner_actors'&&row.to==='tenant_owner_policy'));
     assert(reset.foreignKeys.some(row=>row.from==='tenant_owner_policy'&&row.to==='tenant_authorization_config'));
     assert(reset.reset.every(row=>row.namespace===layout.namespaces[row.domain]&&row.table!=='schema_migrations'));

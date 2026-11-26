@@ -9,18 +9,20 @@ function grants (layout) {
   const schema=(name,who)=>sql.push('GRANT USAGE ON SCHEMA '+quote(ns[name])+' TO '+quote(roles[who]));
   const table=(name,logical=name)=>quote(ns[name])+'.'+quote(logical);
   const clinical=['entries','treatments','devicestatus','profile','food','activity'];
+  // Sealed device-status days are keyed by the installation's storage tenant keys.
+  const keysFor=name=>name==='devicestatus'?{storageKeysNamespace:ns.storageKeys}:{};
   for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock'])schema(name,'api');
   for(const name of [...clinical,'settings']) {
-    sql.push(...require('../tenant-insertion-grants').statements({namespace:ns[name],domain:name,role:roles.api,catalogue:catalogues()[name]}));
+    sql.push(...require('../tenant-insertion-grants').statements({namespace:ns[name],domain:name,role:roles.api,catalogue:catalogues()[name],...keysFor(name)}));
   }
   for(const name of ['authorization','legacy','access'])sql.push('GRANT SELECT ON ALL TABLES IN SCHEMA '+quote(ns[name])+' TO '+quote(roles.api));
   grant('SELECT,INSERT',table('secrets','secret_records'),'api');grant('INSERT',table('secrets','secret_audit'),'api');
   grant('SELECT,UPDATE(last_stamp,last_delete_stamp)',table('clock','tenant_write_clock'),'api');
-  for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock','alarm']) {
+  for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock','alarm','storageKeys']) {
     schema(name,'readiness');grant('SELECT',table(name,'schema_migrations'),'readiness');
   }
   for(const name of [...clinical,'clock','eval_checkpoint']) {schema(name,'evaluator');grant('SELECT',table(name,'schema_migrations'),'evaluator');}
-  for(const name of clinical)sql.push(...require('../tenant-insertion-grants').statements({namespace:ns[name],domain:name,role:roles.evaluator,catalogue:catalogues()[name],mode:'reader'}));
+  for(const name of clinical)sql.push(...require('../tenant-insertion-grants').statements({namespace:ns[name],domain:name,role:roles.evaluator,catalogue:catalogues()[name],mode:'reader',...keysFor(name)}));
   grant('SELECT',table('clock','tenant_write_clock'),'evaluator');
   grant('SELECT,UPDATE(checkpoint,projection,contract_digest)',table('eval_checkpoint','tenant_consumer_checkpoint'),'evaluator');
   sql.push(...require('../../../lib/server/ordinary-deployment-grants').realtimeGrants(layout));
@@ -51,7 +53,7 @@ function catalogues () {
   return {...Object.fromEntries(['entries','treatments','devicestatus','profile','food','activity','settings'].map(name=>[name,successors[name]||domains.get(name).catalogue])),
     authorization:require('../../../lib/tenant-authorization/postgres-candidate.json'),secrets:require('../../../lib/secrets/postgres-candidate.json'),
     legacy:require('../../../lib/secrets/legacy-credentials-candidate.json'),access:require('../../../lib/tenant-authorization/access-candidate.json'),
-    clock:require('../../../migrations/candidates/postgres-write-clock-v1.json'),
+    clock:require('../../../migrations/candidates/postgres-write-clock-v1.json'),storageKeys:require('../../../lib/storage/lean-storage-keys').catalogue,
     rt_checkpoint:require('../../../migrations/candidates/postgres-realtime-output-v2.json'),
     eval_checkpoint:require('../../../migrations/candidates/postgres-evaluator-work-v2.json'),
     alarm:require('../../../migrations/candidates/postgres-alarm-suppression-v1.json'),outbox:require('../../../lib/tenant-notifications/postgres-candidate.json'),

@@ -67,6 +67,8 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
     const role = name + '_app';
     const schemas = Object.fromEntries(domains.map(domain => [domain, name + '_' + domain]));
     const tables = Object.fromEntries(domains.map(domain => [domain, schemas[domain] + '.' + domain]));
+    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
+    const keys = name + '_keys';
     const roots = [random(), random()];
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
     const local = require('./fixtures/local-data-credentials').memory();
@@ -171,8 +173,15 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         : call.set('api-secret', credentials[0]);
     }
     async function rows (domain, tenant = A) {
-      return (await admin.query(`SELECT doc FROM "${schemas[domain]}".${domain}
-        WHERE tenant_id=$1 ORDER BY "_id", id_kind`, [tenant])).rows.map(row => row.doc);
+      const hot = (await admin.query(`SELECT id_kind, doc FROM "${schemas[domain]}".${domain}
+        WHERE tenant_id=$1 ORDER BY "_id", id_kind`, [tenant])).rows;
+      if (!sealed || domain !== 'devicestatus') return hot.map(row => row.doc);
+      // Sealed tenant-days are not SQL-visible rows: decode them and merge.
+      const days = await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
+        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).candidates(null));
+      const key = row => [String(row.doc._id), row.id_kind];
+      return [...hot, ...days].sort((a, b) => { const [x, i] = key(a), [y, j] = key(b); return x < y ? -1 : x > y ? 1 : i < j ? -1 : i > j ? 1 : 0; })
+        .map(row => row.doc);
     }
     async function grants (permissions) {
       await admin.query(`UPDATE "${auth}".tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`, [permissions, A]);
@@ -180,6 +189,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
     }
     async function seed (domain, docs) {
       await admin.query(`DELETE FROM "${schemas[domain]}".${domain}`);
+      if (sealed && domain === 'devicestatus') await admin.query(`DELETE FROM "${schemas[domain]}".devicestatus_days`);
       await mongoCollections[domain].deleteMany({});
       for (const tenant of [A, B]) for (const doc of docs) {
         const row = encodeDocument({ ...doc, ...(tenant === B ? { tenantMarker: 'two' } : {}) });
@@ -213,9 +223,11 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       scope.setTenancyMode('multi');
       admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
       await admin.connect();
+      if (sealed) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
+        namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
       for (const domain of domains) {
         await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-          namespace: schemas[domain], catalogue: catalogues[domain] });
+          namespace: schemas[domain], catalogue: catalogues[domain], ...(sealed && domain === 'devicestatus' ? { storageKeysNamespace: keys } : {}) });
       }
       await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
@@ -229,7 +241,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         // A windowed created_at column calls it; migration 0001 revokes it from PUBLIC.
         if (domain === 'devicestatus') {
           if (sealed) await require('./fixtures/tenant-insertion-grants').grant(admin, {
-            namespace: schemas.devicestatus, domain, role, catalogue: catalogues.devicestatus
+            namespace: schemas.devicestatus, domain, role, catalogue: catalogues.devicestatus, storageKeysNamespace: keys
           });
           await admin.query(`GRANT EXECUTE ON FUNCTION "${schemas[domain]}".window_time_text(jsonb) TO "${role}"`);
         }
@@ -317,7 +329,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
           await mongo.close();
         }
         if (admin) {
-          for (const namespace of [...Object.values(schemas), auth, secretNamespace, name + '_clock']) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
+          for (const namespace of [...Object.values(schemas), auth, secretNamespace, name + '_clock', keys]) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
           await admin.query(`DROP ROLE IF EXISTS "${role}"`);
           await admin.end();
         }
@@ -540,14 +552,20 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         '/api/v3/devicestatus/history/' + at];
       const before = [];
       for (const url of routes) before.push((await same('get', url)).body);
+      // The seal job's tenant step: one verified row per old tenant-day.
       const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-        admin.query('SELECT "'+schemas.devicestatus+'".devicestatus_seal_day() AS n').then(r=>r.rows[0].n));
+        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+      const sealedDays = async () => (await admin.query('SELECT day::text AS day, count FROM "'+schemas.devicestatus+'".devicestatus_days ORDER BY tenant, day')).rows;
       assert.equal(await seal(),docs.length);
+      assert.deepEqual(await sealedDays(), [{ day, count: docs.length }]);
       for (const [i,url] of routes.entries()) assert.deepEqual((await same('get',url)).body,before[i]);
       assert.equal(before[0].length,docs.length);
       assert.equal(before[3].result.length,docs.length);
+      // An edit of a sealed day rewrites that tenant-day row in place; no hot
+      // row is left for the next seal.
       await same('patch','/api/v3/devicestatus/sealed-5',{ arbitrary:{corrected:true} });
-      assert.equal(await seal(),1);
+      assert.equal(await seal(),0);
+      assert.deepEqual(await sealedDays(), [{ day, count: docs.length }]);
       await same('delete','/api/v3/devicestatus/sealed-5');
       await same('get','/api/v3/devicestatus/sealed-5',undefined,410);
       await same('get','/api/v3/devicestatus/history/'+(at+86400000+11));
@@ -808,7 +826,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await unbound.connect();
       try {
         for (const domain of domains) {
-          const physical = sealed && domain === 'devicestatus' ? [tables[domain]+'_rows', schemas[domain]+'.devicestatus_day'] : [tables[domain]];
+          const physical = sealed && domain === 'devicestatus' ? [tables[domain]+'_rows', schemas[domain]+'.devicestatus_days'] : [tables[domain]];
           for (const name of physical) {
             const state = await admin.query('SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid=$1::regclass', [name]);
             assert.deepEqual(state.rows[0], {relrowsecurity:true, relforcerowsecurity:true});

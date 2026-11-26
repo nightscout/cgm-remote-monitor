@@ -53,18 +53,23 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
       const client = observe(new Client({ connectionString: url.toString(), statement_timeout: 10000 }), mode); await client.connect();
       clients.push(client); selected[mode] = { client, role };
     }
+    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
+    const keys = prefix + '_keys';
+    await admin.query('CREATE SCHEMA ' + q(keys)); schemas.push(keys);
+    await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
     for (const domain of domains) {
       const namespace = prefix + '_' + domain;
+      const bound = domain === 'devicestatus' ? { storageKeysNamespace: keys } : {};
       await admin.query('CREATE SCHEMA ' + q(namespace)); schemas.push(namespace);
       const catalogue = ['treatments', 'devicestatus', 'profile'].includes(domain)
         ? require('../lib/server/tenant-socket-order-port').catalogues[domain]
         : require('../lib/server/serve/postgres-domains').get(domain).catalogue;
       assert(admission.selected(catalogue, domain));
-      await run('up', { direct: true, connectionString: uri, namespace, catalogue });
+      await run('up', { direct: true, connectionString: uri, namespace, catalogue, ...bound });
       for (const mode of ['reader','serving','restore']) {
         const role = selected[mode].role;
         await admin.query('GRANT USAGE ON SCHEMA ' + q(namespace) + ' TO ' + q(role));
-        await grant(admin, { namespace, domain, role, mode, catalogue });
+        await grant(admin, { namespace, domain, role, mode, catalogue, ...bound });
       }
       selected[domain] = { namespace, catalogue, ...Object.fromEntries(['serving', 'reader', 'restore'].map(mode => [mode, selected[mode].client])) };
       await admin.query('BEGIN');

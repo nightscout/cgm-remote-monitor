@@ -25,6 +25,7 @@ const authentication = require('../lib/api3/tenant-authentication');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
 const { grant, withTenant } = require('./fixtures/tenant-insertion-grants');
 const writeClock = require('./fixtures/native-write-clock');
+const days = require('../lib/storage/devicestatus-days');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222',
@@ -47,9 +48,11 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     const auth = name + '_auth', role = name + '_app';
     const namespaces = Object.fromEntries(domains.map(d => [d, name + '_' + d]));
     const table = { treatments: `"${name}_treatments".treatments`, devicestatus: `"${name}_devicestatus".devicestatus` };
+    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
+    const keys = name + '_keys';
     const local = require('./fixtures/local-data-credentials').memory();
     const roots = Object.fromEntries(TENANTS.map(t => [t, crypto.randomBytes(24).toString('hex')]));
-    // Two days of device status is the only window a sealed row can reach.
+    // Two days of device status: the window ends after every sealed day (72 h hot horizon).
     const tenantEnvironment = () => environment({ extendedSettings: { devicestatus: { days: 2 } } });
     const environments = new Map(TENANTS.map(t => [t, tenantEnvironment()]));
     let mode, admin, connection, authority, mongo, app, control, reference, emptyReference, versions;
@@ -132,7 +135,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
     async function seed (logical, docs, { tenant = A, other = [] } = {}) {
       await admin.query(`DELETE FROM ${table[logical]}`);
-      if (logical === 'devicestatus') await admin.query(`TRUNCATE "${name}_devicestatus".devicestatus_day CASCADE`).catch(() => {});
+      if (logical === 'devicestatus') await admin.query(`TRUNCATE "${name}_devicestatus".devicestatus_days`);
       for (const [target, list] of [[tenant, docs], [B, other]]) {
         await withTenant(admin, target, async () => {
           for (const doc of list) {
@@ -152,7 +155,9 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     async function examined (read, relation) {
       const result = await scope.withTenant(A, () => connection.withTenant(A, () =>
         connection.rawQuery('EXPLAIN (ANALYZE, FORMAT JSON) ' + read.text, read.params)));
-      const nodes = walk(result.rows[0]['QUERY PLAN'][0].Plan).filter(node => relation.includes(node['Relation Name']));
+      // Hot device-status rows are read through their day partitions.
+      const nodes = walk(result.rows[0]['QUERY PLAN'][0].Plan).filter(node => relation.some(name => node['Relation Name'] === name ||
+        (name === 'devicestatus_rows' && node['Relation Name']?.startsWith('devicestatus_rows_'))));
       assert(nodes.length, 'the plan reads ' + relation);
       return { rows: nodes.reduce((sum, node) => sum + node['Actual Loops'] *
         (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0),
@@ -170,13 +175,15 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       const config = { domains, legacyEnabled: true, contextEnabled: true, socketForwarding: {},
         bindings: new Map(TENANTS.map(t => [t, {}])), environments, namespaces };
       const catalogues = postgresDomains.cataloguesFor(config);
-      for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: namespaces[d], catalogue: catalogues[d] });
+      await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
+      const bound = d => d === 'devicestatus' ? { storageKeysNamespace: keys } : {};
+      for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: namespaces[d], catalogue: catalogues[d], ...bound(d) });
       await run('up', { direct: true, connectionString: uri, namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
       const secret = crypto.randomBytes(24).toString('hex');
       await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${secret}'`);
       for (const d of domains) {
         await admin.query(`GRANT USAGE ON SCHEMA "${namespaces[d]}" TO "${role}"`);
-        await grant(admin, { namespace: namespaces[d], role, domain: d, catalogue: catalogues[d] });
+        await grant(admin, { namespace: namespaces[d], role, domain: d, catalogue: catalogues[d], ...bound(d) });
       }
       await admin.query(`GRANT USAGE ON SCHEMA "${auth}" TO "${role}"`);
       await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
@@ -235,7 +242,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           await mongo.close();
         }
         if (admin) {
-          for (const schema of [...Object.values(namespaces), auth, name + '_clock']) await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+          for (const schema of [...Object.values(namespaces), auth, name + '_clock', keys]) await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
           await admin.query(`DROP ROLE IF EXISTS "${role}"`);
           await admin.end();
         }
@@ -376,21 +383,19 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
     it('device status: sealed days stay with the whole-window read', async function () {
       const ns = `"${name}_devicestatus"`;
-      const cutoff = Math.floor((now - 2 * DAY) / DAY) * DAY;
+      // Tenant days seal UTC days before the day that holds (now - 72 h).
+      const cutoff = Math.floor((now - require('../lib/storage/devicestatus-sealing').HOT_MS) / DAY) * DAY;
       const recent = Array.from({ length: 6 }, (_, i) => status('recent-' + i, -(i + 1) * 31 * MIN));
-      // Cover three closed UTC days. Keep the six newest sealed rows inside
-      // the handler's four-day query window even just before UTC midnight.
-      const old = [1, 2, 3, 4, 5, 6, 25, 26, 49].map((hoursBeforeCutoff, i) => ({
+      // Cover three closed UTC days, the six newest sealed rows in the last
+      // hour before the cutoff.
+      const old = [1, 2, 3, 4, 5, 6, 25 * 6, 26 * 6, 49 * 6].map((tensBeforeCutoff, i) => ({
         _id: 'old-' + i, device: 'synthetic', uploaderBattery: 40,
-        created_at: new Date(cutoff - hoursBeforeCutoff * HOUR).toISOString(), openaps: { iob: { iob: i } }
+        created_at: new Date(cutoff - tensBeforeCutoff * 10 * MIN).toISOString(), openaps: { iob: { iob: i } }
       }));
       await seed('devicestatus', [...recent, ...old]);
-      const sealAll = async () => withTenant(admin, A, async () => {
-        let total = 0;
-        for (;;) { const n = (await admin.query(`SELECT ${ns}.devicestatus_seal_day() AS n`)).rows[0].n; if (!n) return total; total += n; }
-      });
+      const sealAll = () => withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
       assert.equal(await sealAll(), 9);
-      const sealed = async () => (await admin.query(`SELECT count(*)::int AS n FROM ${ns}.devicestatus_rows WHERE block_id IS NOT NULL`)).rows[0].n;
+      const sealed = async () => (await admin.query(`SELECT COALESCE(sum(count),0)::int AS n FROM ${ns}.devicestatus_days`)).rows[0].n;
       assert.equal(await sealed(), 9);
       // Inside the window: one statement, unsealed rows only.
       for (const count of [1, 6]) {
@@ -398,49 +403,44 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         assert(usedPage(statements) && !usedWhole(statements, 'devicestatus'));
       }
       // A page longer than the window crosses into sealed days: the handler's
-      // own storage read answers through the sealed view, as before.
-      const crossing = await same('/api/v1/devicestatus.json?count=12', { status: 200 });
-      assert.deepEqual(crossing.actual.body.map(doc => doc._id), [...recent, ...old.slice(0, 6)].map(doc => doc._id));
-      assert.deepEqual(crossing.actual.body[8].openaps, { iob: { iob: 2 } });
+      // own storage read unions the sealed days, as before. The handler's
+      // four-day query reaches them only when the cutoff is less than
+      // four days back, i.e. before the last hour of a UTC day.
+      if (cutoff - HOUR > now - 4 * DAY) {
+        const crossing = await same('/api/v1/devicestatus.json?count=12', { status: 200 });
+        assert.deepEqual(crossing.actual.body.map(doc => doc._id), [...recent, ...old.slice(0, 6)].map(doc => doc._id));
+        assert.deepEqual(crossing.actual.body[8].openaps, { iob: { iob: 2 } });
+      }
 
-      // A sealed row whose offset puts its text inside the two-day window, and
-      // whose own mills, now only in the day body, makes it the newest.
-      const minutes = Math.ceil((now - 2 * DAY - cutoff) / MIN) + 3;
       // A window that starts before the newest day sealing may have closed is not paged.
       const port = require('../lib/server/tenant-app/devicestatus')({ connection, source: 'v1/internal', table: name + '_devicestatus.devicestatus',
         catalogue: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'), bus: new EventEmitter(), env: environments.get(A) });
       const read = from => scope.withTenant(A, () => connection.withTenant(A, () => port.storage.readFollowerWindow({ from, to: iso(0), count: 3 })));
       assert.equal(await read(new Date(cutoff - 1).toISOString()), null);
       assert.equal((await read(new Date(cutoff).toISOString())).docs.length, 3);
-      // No offset below 24 h reaches the window in the last minutes of a UTC day.
-      if (minutes >= 24 * 60) return this.skip();
-      const offset = String(Math.floor(minutes / 60)).padStart(2, '0') + ':' + String(minutes % 60).padStart(2, '0');
-      const local = new Date(cutoff - MIN + minutes * MIN).toISOString().replace('Z', '+' + offset);
-      await seed('devicestatus', [...recent, { _id: 'sealed-offset', device: 'synthetic', created_at: local, mills: now - MIN, uploaderBattery: 7 }]);
-      assert.equal(await sealAll(), 1);
-      const stored = (await admin.query(`SELECT doc, block_id FROM ${ns}.devicestatus_rows WHERE "_id"='sealed-offset'`)).rows[0];
-      assert(stored.block_id !== null && !Object.hasOwn(stored.doc, 'mills'), 'mills left the row for the day body');
-      for (const count of [1, 3]) {
-        const { actual, statements } = await same('/api/v1/devicestatus.json?count=' + count, { status: 200 });
-        assert.equal(actual.body[0]._id, 'sealed-offset');
-        assert.equal(actual.body[0].uploaderBattery, 7);
-        assert(usedPage(statements) && usedWhole(statements, 'devicestatus'), 'the sealed exception sends the read to the whole window');
-      }
+      // A created_at with an offset is never sealed (its day is 'infinity'):
+      // on a closed day it stays a hot row with its own mills, and the page
+      // reads it as an exception.
+      const local = new Date(cutoff - HOUR + 2 * HOUR).toISOString().replace('Z', '+02:00');
+      await seed('devicestatus', [...recent, { _id: 'hot-offset', device: 'synthetic', created_at: local, mills: now - MIN, uploaderBattery: 7 }]);
+      assert.equal(await sealAll(), 0);
+      assert.equal(await sealed(), 0);
+      const stored = (await admin.query(`SELECT doc, day::text AS day FROM ${ns}.devicestatus_rows WHERE "_id"='hot-offset'`)).rows[0];
+      assert.equal(stored.day, 'infinity');
+      assert.equal(stored.doc.mills, now - MIN);
     });
 
     it('reads a page, not the window: rows examined and statements before and after', async () => {
       const report = { ...versions };
       for (const [logical, relation, spacing, window] of [['treatments', ['treatments'], 375652, 60 * HOUR],
-        ['devicestatus', ['devicestatus_rows', 'devicestatus_day'], 5 * MIN, 48 * HOUR]]) {
+        ['devicestatus', ['devicestatus_rows', 'devicestatus_days'], 5 * MIN, 48 * HOUR]]) {
         await seed(logical, []);
         const rows = logical === 'treatments' ? 6900 : 2000;
         for (const tenant of [A, B]) await withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table[logical]} (tenant_id,id_kind,doc)
           SELECT $1,'string',jsonb_build_object('_id','deep-'||i,'device','synthetic','eventType','Temp Basal','duration',30,'created_at',
             to_char(to_timestamp(($2::bigint - 60000 - i::bigint*$3::bigint)/1000.0) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
           FROM generate_series(0,$4::int) i`, [tenant, now, spacing, rows - 1]));
-        if (logical === 'devicestatus') await withTenant(admin, A, async () => {
-          for (;;) if (!(await admin.query(`SELECT "${name}_devicestatus".devicestatus_seal_day() AS n`)).rows[0].n) break;
-        });
+        if (logical === 'devicestatus') await withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
         await admin.query('ANALYZE ' + (logical === 'devicestatus' ? `"${name}_devicestatus".devicestatus_rows` : table[logical]));
         const inWindow = Math.floor((window - 60000) / spacing) + 1;
         report[logical] = { rowsPerTenant: rows, rowsInWindow: inWindow, pages: [] };

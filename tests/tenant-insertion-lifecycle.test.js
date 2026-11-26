@@ -26,6 +26,12 @@ describe('clinical order lifecycle inventory', function () {
       for (const catalogue of [candidate, socket[kind]].filter(Boolean)) {
         const step = { kind, namespace: 'owned_' + kind, catalogue, tables };
         assert.deepEqual(createdTables(catalogue), tables);
+        // Sealed device-status days reference the installation's storage keys:
+        // a plan without the storage_keys step refuses the sealing catalogue.
+        if (require('../lib/storage/devicestatus-sealing').selected(catalogue)) {
+          assert.throws(() => common.plan([step]), { message: 'OPERATIONS_STORAGE_KEYS_BINDING' });
+          continue;
+        }
         assert.deepEqual(common.plan([step])[0].tables, tables);
       }
     }

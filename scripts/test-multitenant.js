@@ -93,7 +93,7 @@ const INVENTORY = [
   { file: 'tests/lean-storage-keys.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'actual tenant key and private label allocation, read-only/serving roles, transactional rollback and concurrent first-use' },
   { file: 'tests/devicestatus-sealing.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
-    note: 'atomic day sealing, clinical boundaries, tenant identity and concurrent historical mutations' },
+    note: 'tenant-day sealing: one verified compressed row per (tenant, day) keyed by the storage tenant key, unchanged reads across the seal, edits, deletes and late arrivals of a sealed day under the seal lock, tenant identity' },
   { file: 'tests/postgres-latest-devicestatus.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'v1 latest status under RLS, whole-page array refusal, tie membership and index-bounded history reads' },
   { file: 'tests/stage-lag-metrics.integration.test.js', flags: { NS_PGSTREAM_ROLE_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,

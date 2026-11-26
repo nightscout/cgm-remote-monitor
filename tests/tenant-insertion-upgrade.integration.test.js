@@ -83,18 +83,22 @@ optInSuite(process.env.NS_TENANT_INSERTION_UPGRADE_TEST === '1' && !!process.env
       const standard=require('../migrations/candidates/postgres-'+domain+'-v1.json');
       const options={direct:true,connectionString:uri,namespace,statementTimeoutMs:10000};
       await admin.query('CREATE SCHEMA '+q(namespace));await run('up',{...options,catalogue:standard});
+      // Device-status tenant days (0103) bind the installation's storage keys namespace.
+      const bound=domain==='devicestatus'?{storageKeysNamespace:namespace+'_keys'}:{};
+      if(domain==='devicestatus'){schemas.push(bound.storageKeysNamespace);
+        await run('up',{direct:true,connectionString:uri,namespace:bound.storageKeysNamespace,catalogue:require('../lib/storage/lean-storage-keys').catalogue});}
       const table=q(namespace)+'.'+q(domain);
       if(populated)await admin.query('INSERT INTO '+table+'(tenant_id,id_kind,doc) VALUES($1,$2,$3)',[A,'string',{_id:'preserved',synthetic:true}]);
       const history=async()=>(await admin.query('SELECT name,checksum FROM '+q(namespace)+'.schema_migrations ORDER BY name')).rows;
       const before=await history();
       if(populated){
-        await assert.rejects(run('up',{...options,catalogue:catalogues[domain]}),/socket_order_requires_empty|check constraint/);
+        await assert.rejects(run('up',{...options,...bound,catalogue:catalogues[domain]}),/socket_order_requires_empty|check constraint/);
         assert.deepEqual(await history(),before,'POPULATED_ORDERING_REFUSAL_RETAINS_LEDGER');
         assert.equal((await admin.query('SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid=$1::regclass AND attname=$2 AND NOT attisdropped',[namespace+'.'+domain,'storage_bytes'])).rows[0].n,0,'STORAGE_BYTES_REMOVED');
       }else{
-        const upgraded=await run('up',{...options,catalogue:catalogues[domain]});
+        const upgraded=await run('up',{...options,...bound,catalogue:catalogues[domain]});
         assert.deepEqual(upgraded.done,catalogues[domain].migrations.filter(m=>!before.some(row=>row.name===m.name)).map(m=>m.name));
-        assert.equal((await run('check',{...options,catalogue:catalogues[domain]})).current,true);
+        assert.equal((await run('check',{...options,...bound,catalogue:catalogues[domain]})).current,true);
       }
     });
   }

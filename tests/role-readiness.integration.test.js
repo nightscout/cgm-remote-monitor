@@ -27,8 +27,8 @@ describe('role readiness: isolation expectations come from the migration catalog
     for (const row of rows) assert.ok(row.policies.length, 'every forced table carries a policy: ' + row.table);
     const entries = readiness.isolationExpected('synthetic_entries', require('../migrations/candidates/postgres-entries-v1.json'));
     assert.deepEqual(entries.map(row => row.table).sort(), ['synthetic_entries.entries']);
-    const sealed = readiness.isolationExpected('synthetic_sealed', require('../lib/server/tenant-socket-order-port').catalogues.devicestatus);
-    assert.deepEqual(sealed.map(row => row.table).sort(), ['synthetic_sealed.devicestatus_day',
+    const sealed = readiness.isolationExpected('synthetic_sealed', require('../lib/server/tenant-socket-order-port').catalogues.devicestatus, 'synthetic_keys');
+    assert.deepEqual(sealed.map(row => row.table).sort(), ['synthetic_sealed.devicestatus_days',
       'synthetic_sealed.devicestatus_rows', 'synthetic_sealed.tenant_seal_lock']);
   });
 

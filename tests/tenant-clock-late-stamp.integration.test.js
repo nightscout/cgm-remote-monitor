@@ -143,7 +143,10 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
 
       it((on ? 'on' : 'off') + ': a device status batch is stored once each, stamped in order', async function () {
         setSwitch(on);
-        const statuses = Array.from({ length: 30 }, (_, k) => ({ device: 'synthetic-loop', created_at: new Date(Date.UTC(2026, 10, 20) + k * 300000).toISOString(), loop: { iob: k } }));
+        // Recent (hot) rows: a closed day older than the 72 h hot horizon would
+        // be folded into its sealed tenant-day row on arrival.
+        const start = Date.now() - 3 * 3600000;
+        const statuses = Array.from({ length: 30 }, (_, k) => ({ device: 'synthetic-loop', created_at: new Date(start + k * 300000).toISOString(), loop: { iob: k } }));
         const result = await scope.withTenant(lab.A, () => port(lab.clocks[0], 'devicestatus').write({ op: 'create', docs: statuses }));
         const rows = await stored('devicestatus');
         assert.equal(rows.length, 30);

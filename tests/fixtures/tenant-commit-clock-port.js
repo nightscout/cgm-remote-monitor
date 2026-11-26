@@ -21,6 +21,7 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
   const lab = { name, role, namespaces, domains, A, B, raw, clocks,
     catalogues: Object.fromEntries(domains.map(domain => [domain, require('../../lib/server/serve/postgres-domains').get(domain).catalogue])),
     table: namespaces.entries + '.entries',
+    storageKeys: name + '_keys',
     async open () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
@@ -33,18 +34,26 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
       const password = crypto.randomBytes(24).toString('hex');
       await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
       roleCreated = true;
+      // Tenant-day sealing (devicestatus 0103) keys sealed days by the storage keys namespace.
+      const sealed = require('../../lib/storage/devicestatus-sealing').selected(lab.catalogues.devicestatus);
+      const bound = kind => sealed && kind === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {};
+      if (sealed) {
+        await admin.query('CREATE SCHEMA "' + lab.storageKeys + '"');
+        ownedSchemas.add(lab.storageKeys);
+        await run('up', { direct: true, connectionString, namespace: lab.storageKeys, catalogue: require('../../lib/storage/lean-storage-keys').catalogue });
+      }
       for (const [kind, catalogue] of Object.entries({
         ...lab.catalogues,
         clock: require('../../migrations/candidates/postgres-write-clock-v1.json')
       })) {
         await admin.query('CREATE SCHEMA "' + namespaces[kind] + '"');
         ownedSchemas.add(namespaces[kind]);
-        await run('up', { direct: true, connectionString, namespace: namespaces[kind], catalogue });
+        await run('up', { direct: true, connectionString, namespace: namespaces[kind], catalogue, ...bound(kind) });
         await admin.query(`GRANT USAGE ON SCHEMA "${namespaces[kind]}" TO "${role}"`);
       }
       for (const domain of domains) {
         await require('./tenant-insertion-grants').grant(admin, { namespace: namespaces[domain], domain, role,
-          catalogue: lab.catalogues[domain] });
+          catalogue: lab.catalogues[domain], ...bound(domain) });
       }
       await admin.query(`GRANT SELECT,UPDATE(last_stamp,last_delete_stamp) ON "${namespaces.clock}".tenant_write_clock TO "${role}"`);
       url.username = role;
@@ -63,6 +72,9 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
         // Device status is an updatable view on the sealing catalogue.
         const clear = domain === 'devicestatus' ? 'DELETE FROM' : 'TRUNCATE';
         await admin.query(`${clear} "${namespaces[domain]}"."${domain}"`);
+        if (domain === 'devicestatus' && lab.storageKeys && await admin.query(`SELECT to_regclass($1) AS t`, [namespaces.devicestatus + '.devicestatus_days']).then(r => r.rows[0].t)) {
+          await admin.query(`DELETE FROM "${namespaces.devicestatus}".devicestatus_days`);
+        }
       }
     },
     async reset () {

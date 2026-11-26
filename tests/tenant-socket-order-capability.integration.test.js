@@ -25,6 +25,16 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     return { direct: true, connectionString: uri, namespace,
       catalogue: successor ? createOrderPort.catalogues[logical] : old[logical] };
   };
+  // Tenant-day sealing (devicestatus 0103) binds the installation's storage keys.
+  const bind = async (o, logical) => {
+    if (logical !== 'devicestatus') return {};
+    const keys = o.namespace + '_keys';
+    if (!namespaces.includes(keys)) {
+      namespaces.unshift(keys);
+      await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
+    }
+    return { storageKeysNamespace: keys };
+  };
   const connection = { query: (...args) => admin.query(...args), transaction: fn => fn() };
   const selected = (o, logical) => createOrderPort({ namespace: o.namespace, logical, connection });
   const insert = (o, logical, id) => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () => admin.query(`INSERT INTO "${o.namespace}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,'string',$2::jsonb)`,
@@ -42,7 +52,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     for (const logical of Object.keys(old)) {
       const o = options(logical); await run('up', o);
       assert.equal((await run('check', o)).current, true);
-      const successor = { ...o, catalogue: createOrderPort.catalogues[logical] };
+      const successor = { ...o, ...(await bind(o, logical)), catalogue: createOrderPort.catalogues[logical] };
       await assert.rejects(run('check', successor), { code: 'MIG_STALE' });
       // Admin's catalogue check above refuses the stale platform; the port
       // constructor consumes that verified selection without repeating it.
@@ -58,7 +68,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     for (const logical of Object.keys(old)) {
       const o = options(logical); await run('up', o); await insert(o, logical, 'existing');
       const before = await admin.query(`SELECT id_kind,doc FROM "${o.namespace}"."${logical}"`);
-      await assert.rejects(run('up', { ...o, catalogue: createOrderPort.catalogues[logical] }), error => {
+      await assert.rejects(run('up', { ...o, ...(await bind(o, logical)), catalogue: createOrderPort.catalogues[logical] }), error => {
         for (let cause = error; cause; cause = cause.cause) if (cause.code === '23514') return true;
         return false;
       });
@@ -154,20 +164,33 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
           for (const [id, dia] of [['z-first', 3], ['a-second', 9]]) {
             await lab.clocks[0].transaction(() => port.storage.insertOne({ ...input, _id: id, store: { Synthetic: { dia } } }));
           }
-          await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, 'z-first']);
+          // A device status of a closed day is folded into its tenant-day row on
+          // arrival, where SQL on the view no longer reaches it: edit it through
+          // the port, which rewrites that row.
+          if (logical === 'devicestatus') await lab.clocks[0].transaction(() => port.storage.updateOne('z-first', { notes: 'edited' }));
+          else await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, 'z-first']);
           const ordinary = await reads.list(port.storage, {}, { count: 2 });
           assert.deepEqual(ordinary.map(doc => doc._id), ['a-second', 'z-first']);
           const full = await reads.findOne(port.storage, input);
           assert.equal(full.store.Synthetic.dia, 3);
+          const days = require('../lib/storage/devicestatus-days');
+          const sealedDay = () => require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
+            () => days.create({ connection: lab.admin, namespace }).candidates(null));
           if (logical === 'devicestatus') {
-            const sealed = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
-              () => lab.admin.query('SELECT '+namespace+'.devicestatus_seal_day() AS members'));
-            assert.equal(sealed.rows[0].members, 2);
+            // Both members are sealed in the tenant-day row; the seal job finds nothing hot.
+            assert.deepEqual((await sealedDay()).map(m => m.doc._id).sort(), ['a-second', 'z-first']);
+            assert.equal((await sealedDay()).find(m => m.doc._id === 'z-first').doc.notes, 'edited');
+            const members = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
+              () => days.create({ connection: lab.admin, namespace }).sealTenant());
+            assert.equal(members, 0);
           }
           const { items } = await step.write({ op: 'create', docs: [{ ...input }] });
           assert.equal(items[0].record._id, 'z-first');
           if (logical === 'devicestatus') assert.equal(items[0].record.store.Synthetic.dia, 3);
-          const stored = (await lab.admin.query('SELECT doc FROM '+table+' ORDER BY resend_order')).rows.map(r => r.doc);
+          // Hot rows and sealed members, in resend order.
+          const hot = (await lab.admin.query('SELECT doc, resend_order::text AS resend_order FROM '+table)).rows;
+          const all = logical === 'devicestatus' ? [...hot, ...await sealedDay()] : hot;
+          const stored = all.sort((a, b) => { const x = BigInt(a.resend_order), y = BigInt(b.resend_order); return x < y ? -1 : x > y ? 1 : 0; }).map(r => r.doc);
           assert.deepEqual(stored.map(doc => doc._id), ['z-first', 'a-second']);
           assert.deepEqual(stored[1], { ...input, _id: 'a-second', store: { Synthetic: { dia: 9 } } });
           const base = createPort({ connection: lab.clocks[0], table, logical, source: 'socket' });

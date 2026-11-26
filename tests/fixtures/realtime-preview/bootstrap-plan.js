@@ -31,12 +31,12 @@ function credentials (index,subject,token) {
 // Exact fixture-owned phase reset. Encrypted bootstrap roots must survive phase
 // resets; all other selected data/audit tables reset, never migration ledgers.
 function resetTables () {
-  return {entries:['entries'],treatments:['treatments'],devicestatus:['devicestatus_rows','devicestatus_day','tenant_seal_lock'],
+  return {entries:['entries'],treatments:['treatments'],devicestatus:['devicestatus_rows','devicestatus_days','tenant_seal_lock'],
     profile:['profile'],food:['food'],activity:['activity'],settings:['settings'],
     authorization:['tenant_authorization_config','tenant_authorization_roles','tenant_authorization_subjects','tenant_authorization_subject_roles',
       'tenant_subject_admin_audit','tenant_owner_policy','tenant_owner_actors'],secrets:['secret_audit'],
     legacy:['legacy_data_keys','legacy_credential_subjects','legacy_credential_config'],access:['access_tenants','access_credentials','access_sessions','access_keys','management_session_requests'],
-    clock:['tenant_write_clock'],rt_checkpoint:['tenant_consumer_checkpoint'],eval_checkpoint:['tenant_consumer_checkpoint'],
+    clock:['tenant_write_clock'],storageKeys:['storage_tenant_keys','storage_labels'],rt_checkpoint:['tenant_consumer_checkpoint'],eval_checkpoint:['tenant_consumer_checkpoint'],
     alarm:['tenant_alarm_suppression'],outbox:['tenant_notification_state','tenant_notification_heads','tenant_notification_requests'],
     registry:['tenant_registry','tenant_registry_hosts','tenant_registry_keys','tenant_registry_clock','tenant_registry_changes'],
     display_settings:['tenant_settings','tenant_settings_history','tenant_connector_sources','tenant_connector_source_history'],operator_policy:['tenant_operator_policy'],
@@ -52,10 +52,13 @@ function resetPlan (layout, catalogues, reset=resetTables()) {
     for (const migration of catalogue.migrations) {
       if (migration.operation !== undefined) {
         const reviewed = operationTables(migration);
-        if (migration.operation.kind === 'devicestatus-sealed-days-v1') {
+        // Tenant-day sealing replaces the devicestatus table with hot rows (day
+        // partitions are truncated through their parent), sealed tenant-days and
+        // the seal lock. devicestatus_days references the storage keys
+        // namespace, reset in the same plan.
+        if (migration.operation.kind === 'devicestatus-tenant-days-v1') {
           if (domain !== 'devicestatus' || !names.delete(domain)) refuse('JOINED_BOOTSTRAP_RESET_OPERATION');
-          for (const table of ['devicestatus_rows','devicestatus_day','tenant_seal_lock']) names.add(table);
-          foreignKeys.push({domain,from:'devicestatus_rows',to:'devicestatus_day'});
+          for (const table of ['devicestatus_rows','devicestatus_days','tenant_seal_lock']) names.add(table);
           continue;
         }
         if (!reviewed.length) continue;
@@ -130,7 +133,7 @@ function layout (suffix=crypto.randomBytes(8).toString('hex')) {
   if (!/^[a-f0-9]{16}$/.test(suffix)) fail();
   const prefix='rtj_'+suffix;
   const names=['entries','treatments','devicestatus','profile','food','activity','settings','authorization','secrets','legacy','access','clock','rt_checkpoint','eval_checkpoint','alarm','outbox','registry','display_settings','operator_policy','control'];
-  return {prefix,namespaces:Object.fromEntries(names.map(name=>[name,prefix+'_'+name])),
+  return {prefix,namespaces:{...Object.fromEntries(names.map(name=>[name,prefix+'_'+name])),storageKeys:prefix+'_storage_keys'},
     roles:Object.fromEntries(['api','readiness','alarm','realtime','evaluator','suppression','outbox','display_reader','activity_reader','owner_writer','owner_reader','lifetime_api','lifetime_realtime','lifetime_evaluator','lifetime_tenant_admin'].map(name=>[name,prefix+'_'+name])),
     mongoDatabase:'rt_data_'+suffix,mount:prefix+'_transit'};
 }

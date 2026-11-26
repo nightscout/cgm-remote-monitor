@@ -15,6 +15,7 @@ const createPort = require('../lib/server/tenant-app/devicestatus');
 const { optInSuite } = require('./support/opt-in');
 const { withTenant } = require('./fixtures/tenant-insertion-grants');
 const catalogue = require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json');
+const keysCatalogue = require('../lib/storage/lean-storage-keys').catalogue;
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -24,17 +25,23 @@ const dated = offset => new Date(Date.now() + offset).toISOString();
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status', function () {
   this.timeout(30000);
   const namespace = 'latest_' + randomBytes(6).toString('hex');
+  const keys = namespace + '_keys';
   const table = namespace + '.devicestatus';
   const role = namespace + '_reader';
-  const seen = [];
-  let mode, admin, reader, current, generic, transactions;
+  // Statements against the hot rows; the union reader's sealed tenant-day reads
+  // (and its one-time keys-namespace lookup) are kept apart in `sealed`.
+  const seen = [], sealed = [];
+  const SEALED = /devicestatus-sealed-read|relname='storage_tenant_keys'/;
+  let mode, admin, reader, current, generic, transactions, depth = 0;
 
   function route (source) {
     const bus = new EventEmitter(), env = { devicestatus_collection: 'devicestatus' };
     const connection = {
       transaction: reader.transaction,
-      readOnlyTransaction: fn => { transactions++; return reader.readOnlyTransaction(fn); },
-      query (text, values) { seen.push({ text, values }); return reader.query(text, values); }
+      // Count backend transactions: the union reader's snapshot joins the
+      // latest seek's read transaction rather than opening a second one.
+      readOnlyTransaction: async fn => { if (!depth++) transactions++; try { return await reader.readOnlyTransaction(fn); } finally { depth--; } },
+      query (text, values) { (SEALED.test(text) ? sealed : seen).push({ text, values }); return reader.query(text, values); }
     };
     const port = createPort({ connection, table, catalogue, env, bus, source });
     return deviceStatus(env, { bus, storagePorts: { resolve: () => port } });
@@ -42,8 +49,11 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
 
   async function list (tenant, options = {}, api = current) {
     seen.length = 0;
+    sealed.length = 0;
     transactions = 0;
-    return scope.withTenant(tenant, () => api.list({ count: 1, ...options }));
+    const out = await scope.withTenant(tenant, () => api.list({ count: 1, ...options }));
+    assert.ok(sealed.filter(q => /devicestatus-sealed-read/.test(q.text)).length <= 1, 'at most one sealed tenant-day read per list');
+    return out;
   }
 
   async function insert (tenant, ...docs) {
@@ -58,11 +68,12 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     scope.setTenancyMode('multi');
     admin = new Client({ connectionString: uri });
     await admin.connect();
-    await run('up', { connectionString: uri, direct: true, namespace, catalogue });
+    await run('up', { connectionString: uri, direct: true, namespace: keys, catalogue: keysCatalogue });
+    await run('up', { connectionString: uri, direct: true, namespace, storageKeysNamespace: keys, catalogue });
     const password = randomBytes(24).toString('hex');
     await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`GRANT USAGE ON SCHEMA ${namespace} TO ${role}`);
-    await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace, domain: 'devicestatus', role, catalogue, mode: 'reader' });
+    await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace, domain: 'devicestatus', role, catalogue, mode: 'reader', storageKeysNamespace: keys });
     const url = new URL(uri);
     url.username = role;
     url.password = password;
@@ -75,13 +86,15 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     assert.deepEqual(proof.rows, [{ role, rls: true }]);
   });
 
-  beforeEach(async function () { await admin.query('TRUNCATE ' + table + '_rows, ' + namespace + '.devicestatus_day'); });
+  beforeEach(async function () { await admin.query('TRUNCATE ' + table + '_rows, ' + namespace + '.devicestatus_days, ' + namespace + '.tenant_seal_lock'); });
 
   after(async function () {
     try {
       if (reader) await reader.end();
       if (admin) {
         await admin.query(`DROP SCHEMA IF EXISTS ${namespace} CASCADE`);
+        await admin.query(`DROP SCHEMA IF EXISTS ${keys} CASCADE`);
+        await admin.query(`DROP OWNED BY ${role}`).catch(() => {});
         await admin.query(`DROP ROLE IF EXISTS ${role}`);
         await admin.end();
       }
@@ -146,6 +159,11 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       return rows[0]['QUERY PLAN'][0];
     }));
     function walk (node) { return [node, ...(node.Plans || []).flatMap(walk)]; }
+    // Hot rows live in day partitions of devicestatus_rows; the plan names the
+    // partition and its generated index name, so match the array index by definition.
+    const arrayIndexes = new Set((await admin.query(`SELECT indexname FROM pg_indexes WHERE schemaname=$1
+      AND tablename LIKE 'devicestatus_rows%' AND indexdef LIKE '%jsonb_typeof((doc -> ''created_at''::text)) = ''array''%'`, [namespace])).rows.map(r => r.indexname));
+    const hotRelation = name => typeof name === 'string' && name.startsWith('devicestatus_rows');
     for (const count of [1, 100]) {
       const expected = await list(A, { count }, generic);
       const original = seen[0];
@@ -155,8 +173,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       const old = await explain(original);
       const indexed = await explain(seen[0]);
       assert(walk(old.Plan).length);
-      assert(walk(indexed.Plan).some(n => n['Index Name'] === 'devicestatus_tenant_created_at_array'));
-      const scans = walk(indexed.Plan).filter(n => n['Relation Name'] === 'devicestatus_rows');
+      assert(walk(indexed.Plan).some(n => arrayIndexes.has(n['Index Name'])), 'the array probe uses the created_at array index');
+      const scans = walk(indexed.Plan).filter(n => hotRelation(n['Relation Name']));
       assert(scans.length >= 2);
       for (const node of scans) {
         assert(node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) <= count + 1, JSON.stringify(node));
