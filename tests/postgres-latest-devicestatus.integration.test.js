@@ -206,7 +206,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
       if (range.$gt) {
         const plan = walk((await explain(seen[0])).Plan);
-        assert(plan.some(node => node['Index Name']?.includes('tenant_created') &&
+        // Partition indexes are named after their partition (devicestatus_rows_*_tenant_id_created_at_*).
+        assert(plan.some(node => /tenant_created|tenant_id_created_at/.test(node['Index Name'] || '') &&
           node['Index Cond']?.includes(lo) && node['Index Cond']?.includes(hi)));
       }
     }

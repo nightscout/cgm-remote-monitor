@@ -25,6 +25,8 @@ describe('private recommission source grants', function () {
       const candidate = successors[entry.kind] || entry.candidate;
       return { ...entry, candidate, tables: require('../lib/tenant-lifecycle/insertion-inventory').tableOrder(entry.kind, candidate, entry.tables) };
     });
+    // Sealed device-status days bind the installation's storage keys.
+    selected.namespaces = { ...selected.namespaces, storageKeys: 'synthetic_storage_keys' };
     const sql = grants.build(selected);
     for (const kind of ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity']) {
       const table = '"synthetic_' + kind + '"."' + kind + '" TO "synthetic_maintenance"';
