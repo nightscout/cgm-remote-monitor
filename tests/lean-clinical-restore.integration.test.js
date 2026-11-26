@@ -253,6 +253,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
       for (const rows of Object.values((await snapshot(A)).tables)) assert.deepEqual(rows, []);
     } finally {
       if (artifact) await require('../lib/tenant-lifecycle').removeTenantArtifact({ directory, digest: artifact.digest });
+      // eslint-disable-next-line security/detect-non-literal-fs-filename -- Remove the empty directory created above by mkdtemp.
       await fs.rmdir(directory);
     }
   });

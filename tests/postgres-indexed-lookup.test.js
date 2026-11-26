@@ -234,7 +234,11 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
     it('keeps numeric v1 date-page filters, tie membership and exceptional stored dates', async function () {
       const tenant = '55555555-5555-4555-8555-555555555555';
       const table = labs.entries.qualified, statements = [];
-      const connection = { ...store, query (sql, values) { statements.push(sql); return store.query(sql, values); } };
+      let transactions;
+      const connection = { ...store,
+        readOnlyTransaction (fn) { transactions++; return store.readOnlyTransaction(fn); },
+        query (sql, values) { statements.push(sql); return store.query(sql, values); }
+      };
       const indexed = entriesRead({ connection, table, latestTimeDomain: 'entries' });
       const generic = entriesRead({ connection, table });
       const { fromMongo } = require('../lib/storage/filter');
@@ -242,6 +246,7 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       const options = { sort: { date: -1 }, limit: 2, options: { normalize: false } };
       async function list (reader, ast = filter) {
         statements.length = 0;
+        transactions = 0;
         return scope.withTenant(tenant, () => reader.findFiltered(ast, options));
       }
       const insert = docs => grants.withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table}(tenant_id,id_kind,doc)
@@ -263,20 +268,24 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
       await assert.rejects(list(indexed, optionalDate), /sort over an array/);
       assert.doesNotMatch(statements[0], /WITH bad AS MATERIALIZED/);
 
-      await insert([{ _id: 'tie', date: 150, type: 'sgv' }]);
+      await insert([{ _id: 'earlier-id', date: 150, type: 'sgv' }]);
       const tied = await list(generic);
+      assert.deepEqual(tied.map(doc => doc._id), ['first', 'earlier-id']);
       assert.deepEqual(await list(indexed), tied);
-      assert.equal(statements.length, 2);
+      assert.equal(statements.length, 1);
+      assert.equal(transactions, 1);
       await insert([{ _id: 'fraction', date: 199.75, type: 'sgv' }]);
       const fractional = await list(generic);
       assert.deepEqual(fractional.map(d => d._id), ['first', 'fraction']);
       assert.deepEqual(await list(indexed), fractional);
       assert.equal(statements.length, 2);
+      assert.equal(transactions, 1);
       const strict = fromMongo({ date: { $gt: 199, $lt: 200 }, type: 'sgv', isValid: { $ne: false } });
       assert.deepEqual((await list(indexed, strict)).map(d => d._id), ['fraction']);
       await insert([{ _id: 'array', date: [90, 300], type: 'sgv' }]);
       await assert.rejects(list(indexed), /sort over an array/);
       assert.equal(statements.length, 2);
+      assert.equal(transactions, 1);
     });
 
     describe('private follower entries pages', function () {

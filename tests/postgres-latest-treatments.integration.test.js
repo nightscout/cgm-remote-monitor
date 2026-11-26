@@ -24,12 +24,13 @@ for (const variant of ['plain', 'ordered']) {
     const ordered = variant === 'ordered';
     const catalogue = ordered ? require('../migrations/candidates/postgres-treatments-socket-order-v1.json')
       : require('../migrations/candidates/postgres-treatments-v1.json');
-    let mode, admin, reader, current, generic;
+    let mode, admin, reader, current, generic, transactions;
     const seen = [];
 
     function route (source) {
       const bus = new EventEmitter(), env = { treatments_collection: 'treatments' };
-      const connection = { transaction: reader.transaction, readOnlyTransaction: reader.readOnlyTransaction,
+      const connection = { transaction: reader.transaction,
+        readOnlyTransaction (fn) { transactions++; return reader.readOnlyTransaction(fn); },
         query (text, values) { seen.push({ text, values }); return reader.query(text, values); } };
       const port = createPort({ connection, table, catalogue, env, bus, source });
       return treatments(env, { bus, storagePorts: { resolve: () => port } });
@@ -37,6 +38,7 @@ for (const variant of ['plain', 'ordered']) {
 
     function list (tenant, options = {}, api = current) {
       seen.length = 0;
+      transactions = 0;
       return scope.withTenant(tenant, () => api.list({ count: 10, ...options }));
     }
 
@@ -87,14 +89,16 @@ for (const variant of ['plain', 'ordered']) {
       const expected = await list(A, {}, generic);
       assert.deepEqual(await list(A), expected);
       assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
-      assert.equal(seen.length, ordered ? 1 : 2);
-      if (ordered) assert.deepEqual(expected.map(doc => doc._id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 10].map(n => 'tx-' + n));
+      assert.equal(seen.length, 1);
+      assert.equal(transactions, 1);
+      assert.deepEqual(expected.map(doc => doc._id), [0, 1, 2, 3, 4, 5, 6, 7, 8, 10].map(n => 'tx-' + n));
       // Now move that edge tie off the page and leave a tie solely inside it.
       await insert(A, [{ _id: 'inside-page', created_at: docs[0].created_at }]);
       const inside = await list(A, {}, generic);
       assert.deepEqual(await list(A), inside);
-      assert.equal(seen.length, ordered ? 1 : 2);
-      if (ordered) assert.equal(inside[0]._id, 'inside-page');
+      assert.equal(seen.length, 1);
+      assert.equal(transactions, 1);
+      assert.deepEqual(inside.map(doc => doc._id), ['inside-page', ...docs.slice(0, 9).map(doc => doc._id)]);
       for (const opts of [{ count: undefined }, { sort: { created_at: 1 } }, { find: { eventType: 'Note' } }]) {
         const original = await list(A, structuredClone(opts), generic);
         assert.deepEqual(await list(A, opts), original);
@@ -126,21 +130,24 @@ for (const variant of ['plain', 'ordered']) {
         assert.equal(expected.length, count);
         assert.deepEqual(await list(A, { count }), expected);
         assert.equal(seen.length, 1);
+        assert.equal(transactions, 1);
         const baseline = await explain(original);
         assert(baseline.some(node => node['Node Type'] === 'WindowAgg' && node['Actual Rows'] >= docs.length));
         const plan = await explain(seen[0]);
         assert(plan.some(node => node['Index Name'] === 'treatments_tenant_created_at_array'));
         assert(plan.some(node => node['Index Name'] === 'treatments_tenant_created_at'));
-        // PostgreSQL incremental sort may read ahead one group of ordinal ties.
+        // The time-index scan may read ahead into one incremental sort group.
         const scans = plan.filter(node => node['Relation Name'] === 'treatments');
+        assert(scans.length >= 2);
         for (const node of scans) assert(node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) <= count + 32, JSON.stringify(node));
       }
       const options = { count: 100 };
       await insert(A, [{ _id: 'tie-at-100', created_at: docs[99].created_at }]);
       const tied = await list(A, options, generic);
       assert.deepEqual(await list(A, options), tied);
-      assert.equal(seen.length, ordered ? 1 : 2);
-      if (ordered) assert.equal(tied[99]._id, 'tie-at-100');
+      assert.equal(seen.length, 1);
+      assert.equal(transactions, 1);
+      assert.deepEqual(tied.map(doc => doc._id), docs.slice(0, 100).map(doc => doc._id));
       await insert(A, [{ _id: 'off-page-array', created_at: [dated(24 * 60)] }]);
       await assert.rejects(list(A, options), /sort over an array/);
 

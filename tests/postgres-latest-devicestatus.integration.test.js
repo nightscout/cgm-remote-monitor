@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { Client } = require('pg');
+const { ObjectId } = require('mongodb');
+const { encodeDocument } = require('../lib/storage/postgres-identity');
 const { run } = require('../lib/migrations/postgres');
 const connect = require('../lib/storage/postgres-connection');
 const scope = require('../lib/storage/tenant-scope');
@@ -44,8 +46,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
   }
 
   async function insert (tenant, ...docs) {
+    const rows = docs.map(encodeDocument);
     return withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table} (tenant_id, id_kind, doc)
-      SELECT $1, 'string', doc FROM unnest($2::jsonb[]) AS t(doc)`, [tenant, docs.map(doc => JSON.stringify(doc))]));
+      SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS t(kind, doc)`,
+    [tenant, rows.map(row => row.id_kind), rows.map(row => JSON.stringify(row.doc))]));
   }
 
   before(async function () {
@@ -116,14 +120,22 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     assert.deepEqual(await list(B, { find: { created_at: { $gte: dated(-31 * 86400000) } } }), [old]);
   });
 
-  it('uses the original page on a top tie in one read transaction, and the generic reader on other shapes', async function () {
+  it('orders a top tie by tagged identity in one read transaction and uses the generic reader on other shapes', async function () {
     const created_at = dated(-1000);
-    await insert(A, { _id: 'first', created_at }, { _id: 'second', created_at });
+    const oid = new ObjectId('000000000000000000000001');
+    // The two non-ASCII strings sort in opposite orders under UTF-8 and UTF-16.
+    const ids = [oid, '\u{10000}', '\uE000', 'second', 'first'];
+    await insert(A, ...ids.map(_id => ({ _id, created_at })));
+    const full = await list(A, { count: ids.length });
+    assert.deepEqual(full.map(doc => doc._id), ['first', 'second', '\uE000', '\u{10000}', oid]);
+    assert.equal(seen.length, 1);
+    assert.equal(transactions, 1);
     const expected = await list(A, {}, generic);
+    assert.deepEqual(expected.map(doc => doc._id), ['first']);
     assert.deepEqual(await list(A), expected);
     assert.equal(transactions, 1);
-    assert.equal(seen.length, 2);
-    assert.match(seen[1].text, /bool_or\(/);
+    assert.equal(seen.length, 1);
+    assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
     for (const opts of [{ count: undefined }, { sort: { created_at: 1 } }, { find: { isValid: 'true' } }]) {
       const original = await list(A, structuredClone(opts), generic);
       assert.deepEqual(await list(A, opts), original);
@@ -165,10 +177,11 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     const boundary = (await list(A, options, generic))[99];
     await insert(A, { _id: 'tie-at-100', created_at: boundary.created_at });
     const tied = await list(A, options, generic);
+    assert.deepEqual(tied.map(doc => doc._id), Array.from({ length: 100 }, (_, i) => 'history-' + (i + 1)));
     assert.deepEqual(await list(A, options), tied);
     assert.equal(transactions, 1);
-    assert.equal(seen.length, 2);
-    assert.match(seen[1].text, /bool_or\(/);
+    assert.equal(seen.length, 1);
+    assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
     await insert(A, { _id: 'off-page-array', created_at: [dated(-86400000)] });
     await assert.rejects(list(A, options), /sort over an array/);
 
