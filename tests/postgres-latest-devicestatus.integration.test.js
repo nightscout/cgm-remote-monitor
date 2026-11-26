@@ -159,10 +159,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       return rows[0]['QUERY PLAN'][0];
     }));
     function walk (node) { return [node, ...(node.Plans || []).flatMap(walk)]; }
-    // Hot rows live in day partitions of devicestatus_rows; the plan names the
-    // partition and its generated index name, so match the array index by definition.
-    const arrayIndexes = new Set((await admin.query(`SELECT indexname FROM pg_indexes WHERE schemaname=$1
-      AND tablename LIKE 'devicestatus_rows%' AND indexdef LIKE '%jsonb_typeof((doc -> ''created_at''::text)) = ''array''%'`, [namespace])).rows.map(r => r.indexname));
+    // created_at and identifier are declared single values: the sealed layout has no array index.
+    const arrayIndexes = (await admin.query(`SELECT indexname FROM pg_indexes WHERE schemaname=$1
+      AND tablename LIKE 'devicestatus_rows%' AND indexdef LIKE '%= ''array''%'`, [namespace])).rows.map(r => r.indexname);
+    assert.deepEqual(arrayIndexes, []);
     const hotRelation = name => typeof name === 'string' && name.startsWith('devicestatus_rows');
     for (const count of [1, 100]) {
       const expected = await list(A, { count }, generic);
@@ -173,9 +173,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       const old = await explain(original);
       const indexed = await explain(seen[0]);
       assert(walk(old.Plan).length);
-      assert(walk(indexed.Plan).some(n => arrayIndexes.has(n['Index Name'])), 'the array probe uses the created_at array index');
       const scans = walk(indexed.Plan).filter(n => hotRelation(n['Relation Name']));
-      assert(scans.length >= 2);
+      assert(scans.length >= 1);
       for (const node of scans) {
         assert(node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) <= count + 1, JSON.stringify(node));
       }

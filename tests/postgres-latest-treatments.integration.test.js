@@ -131,7 +131,6 @@ for (const variant of ['plain', 'ordered']) {
         const baseline = await explain(original);
         assert(baseline.length);
         const plan = await explain(seen[0]);
-        assert(plan.some(node => node['Index Name'] === 'treatments_tenant_created_at_array'));
         assert(plan.some(node => node['Index Name'] === 'treatments_tenant_created_at'));
         // The time-index scan may read ahead into one incremental sort group.
         const scans = plan.filter(node => node['Relation Name'] === 'treatments');
