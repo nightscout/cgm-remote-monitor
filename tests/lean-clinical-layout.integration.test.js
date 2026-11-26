@@ -111,6 +111,26 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     }
   });
 
+  it('decides the follower entries exception from typed columns as the document form does', async function () {
+    const { EXCEPTION, LEAN_EXCEPTION } = require('../lib/storage/postgres-follower-entries');
+    const D = '66666666-6666-4666-8666-666666666666';
+    const ms = Date.UTC(2026, 0, 1, 12), iso = new Date(ms).toISOString();
+    const shapes = [{ date: ms, type: 'sgv', sgv: 100 }, { date: ms, type: 'mbg', sgv: 100 }, { date: ms, type: 'mbg', mbg: 90 },
+      { date: ms, type: 'sgv', mbg: 90 }, { date: ms + 0.5, type: 'sgv', sgv: 1 }, { date: 'text', type: 'sgv' }, { type: 'sgv' },
+      { date: -5, type: 'sgv' }, { date: ms, type: 'sgv', mills: ms }, { date: ms, type: 'sgv', mills: ms + 1 },
+      { date: ms, type: 'sgv', created_at: iso }, { date: ms, type: 'sgv', created_at: '2026-01-01T13:00:00+01:00' },
+      { date: ms, type: 'sgv', created_at: 5 }, { date: ms, type: 'sgv', sysTime: iso }, { date: ms, type: 'sgv', sysTime: 'x' },
+      { date: ms, type: 'sgv', created_at: iso, sysTime: 'x' }, { date: ms, type: 'cal' }, { date: ms, sgv: null }];
+    await bound(D, async () => {
+      for (const [i, doc] of shapes.entries()) await insert('entries', { _id: 'exception-' + i, ...doc });
+      const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, (' + LEAN_EXCEPTION + ') AS lean FROM ' +
+        ns + ".entries WHERE \"_id\" LIKE 'exception-%' ORDER BY \"_id\"");
+      assert.equal(rows.length, shapes.length);
+      for (const row of rows) assert.equal(row.lean, row.document, row._id);
+      assert(rows.some(row => row.lean) && rows.some(row => !row.lean));
+    });
+  });
+
   for (const domain of ['entries', 'treatments']) {
     it('reconstructs exact ' + domain + ' JSON and typed Node rows under the bound tenant, including a locked physical row', async function () {
       const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
