@@ -82,11 +82,15 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       entries: [{ date: ms, dateString: iso, sysTime: iso, sgv: 100, srvModified: ms, isValid: false },
         { date: ms, dateString: '2026-01-01T01:00:00+01:00', sysTime: '2026-01-01T00:00:00.5Z', mbg: 7.5 },
         { date: ms + 0.5, dateString: iso, sgv: 1000000, created_at: iso, isValid: true },
-        { dateString: iso, sysTime: 'not a date', srvModified: 1.5 }, { date: 'text', sgv: 'x', mbg: 'y' }, {}],
+        { dateString: iso, sysTime: 'not a date', srvModified: 1.5 }, { date: 'text', sgv: 'x', mbg: 'y' }, {},
+        { date: ms, type: 'sgv', device: 'caf\u00e9 \u2603', direction: 'Flat', srvCreated: ms, srvModified: ms, utcOffset: -300,
+          notes: 'q"\n\u0001', nested: { b: [1, { c: null }], a: null }, empty: {}, n: -0.000001 }],
       treatments: [{ created_at: iso, date: ms, timestamp: iso, duration: 30, isValid: false },
         { created_at: '2026-01-01T01:00:00+01:00', date: ms + 1, duration: 'x' },
         { created_at: '2026-01-01T00:00:00', date: 12.5 }, { created_at: ms }, { created_at: '+275760-09-13T00:00:00.000Z' },
-        { created_at: 'unparsed', isValid: true, srvModified: 2.5 }, {}]
+        { created_at: 'unparsed', isValid: true, srvModified: 2.5 }, {},
+        { created_at: iso, date: ms, timestamp: iso, eventType: 'Meal Bolus', enteredBy: 'x', insulin: 0.1, carbs: 1e21, rate: 1e-7,
+          absolute: 2, srvCreated: ms + 1, srvModified: ms + 2, identifier: 'id' }]
     };
     const expected = {
       entries: [['"srvModified"', `coalesce(${value('srvModified', 'number', 'numeric')},NULL)`], ['"isValid"', value('isValid', 'boolean', 'boolean')],
@@ -99,6 +103,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
         ['duration', value('duration', 'number', 'numeric')], ['date', value('date', 'number', 'numeric')],
         ['event_ms', instant('treatments', 'created_at')]]
     };
+    // The replay sizes lean rows without rebuilding them: exactly octet_length(doc::text).
+    for (const domain of ['entries', 'treatments']) expected[domain].push([layout.documentBytesSql(opts(domain)), 'octet_length(doc::text)']);
     const C = '55555555-5555-4555-8555-555555555555';
     for (const domain of ['entries', 'treatments']) {
       await bound(C, async () => {
