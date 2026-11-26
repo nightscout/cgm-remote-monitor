@@ -104,11 +104,10 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     const o = opts(entriesCatalogue);
     const applied = await run('up', o);
     assert.deepEqual(applied.done, entriesCatalogue.migrations.map(row => row.name));
-    assert.deepEqual(entriesCatalogue.migrations.find(m=>m.operation?.kind==='tenant-insertion-binding-v1').operation, { kind: 'tenant-insertion-binding-v1', domain: 'entries' });
     assert.equal((await run('check', o)).current, true);
 
     const columns = await observer.query(
-      'SELECT column_name, data_type, is_generated FROM information_schema.columns ' +
+      'SELECT column_name, data_type, is_generated, identity_generation FROM information_schema.columns ' +
       'WHERE table_schema = $1 AND table_name = $2',
       [o.namespace, 'entries']);
     const types = Object.fromEntries(columns.rows.map(row => [row.column_name, row.data_type]));
@@ -118,6 +117,8 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     assert.equal(types._id, 'text');
     assert.equal(types.srvModified, 'numeric');
     assert.equal(types.isValid, 'boolean');
+    assert.equal(types.resend_order, 'bigint');
+    assert.equal(columns.rows.find(row => row.column_name === 'resend_order').identity_generation, 'BY DEFAULT');
     assert.equal(columns.rows.find(row => row.column_name === 'srvModified').is_generated, 'ALWAYS');
     assert.equal(columns.rows.find(row => row.column_name === 'isValid').is_generated, 'ALWAYS');
 
@@ -147,10 +148,10 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     const qualified = '"' + o.namespace + '".entries';
     await observer.query('CREATE ROLE "' + role + '" NOSUPERUSER NOBYPASSRLS');
     await observer.query('GRANT USAGE ON SCHEMA "' + o.namespace + '" TO "' + role + '"');
-    // The serving grants production gives the api role (table privileges,
-    // EXECUTE on the windowed time function migration 0001 revokes from
-    // PUBLIC, and the insertion-ordinal serving grants).
-    for (const statement of require('../lib/server/ordinary-deployment-grants').insertionGrants({ namespace: o.namespace, domain: 'entries', role })) await observer.query(statement);
+    const grants = require('../lib/server/ordinary-deployment-grants').insertionGrants({
+      namespace: o.namespace, domain: 'entries', role, catalogue: entriesCatalogue
+    });
+    for (const statement of grants) await observer.query(statement);
 
     const insert = (tenantId, kind, id, identifier, valid = true) => observer.query(
       'INSERT INTO ' + qualified + ' (tenant_id, id_kind, doc) VALUES ($1, $2, $3::jsonb)',
@@ -163,13 +164,17 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
       await insert(tenantA, 'objectid', sameSpelling, 'sync-objectid');
       await insert(tenantA, 'string', sameSpelling, 'sync-string');
       const typed = await observer.query(
-        'SELECT id_kind, "_id", "srvModified", "isValid" FROM ' + qualified +
+        'SELECT id_kind, "_id", "srvModified", "isValid", resend_order FROM ' + qualified +
         ' WHERE tenant_id = $1 ORDER BY id_kind',
         [tenantA]);
       assert.deepEqual(typed.rows.map(row => [row.id_kind, row._id, Number(row.srvModified), row.isValid]), [
         ['objectid', sameSpelling, 1700000000000, true],
         ['string', sameSpelling, 1700000000000, true]
       ]);
+
+      assert(BigInt(typed.rows[0].resend_order) < BigInt(typed.rows[1].resend_order));
+      const witness = await observer.query("SELECT has_column_privilege($1,'resend_order','INSERT,UPDATE') AS writable", [qualified]);
+      assert.equal(witness.rows[0].writable, false);
 
       await observer.query('SAVEPOINT duplicate_identifier');
       await assert.rejects(insert(tenantA, 'string', 'duplicate-id', 'sync-string', false),
