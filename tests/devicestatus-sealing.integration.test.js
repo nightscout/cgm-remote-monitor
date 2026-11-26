@@ -1,5 +1,7 @@
 'use strict';
 
+// Device-status tenant days (decision devicestatus-tenant-day-seal): sealing
+// a day keeps every read and write answer, under concurrency and failure.
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
@@ -9,162 +11,324 @@ const connect = require('../lib/storage/postgres-connection');
 const scope = require('../lib/storage/tenant-scope');
 const createRead = require('../lib/storage/postgres-entries-read');
 const createWrite = require('../lib/storage/postgres-entries-write');
+const days = require('../lib/storage/devicestatus-days');
 const { fromMongo } = require('../lib/storage/filter');
-const readiness = require('../lib/storage/postgres-clinical-readiness');
 const { grant, withTenant } = require('./fixtures/tenant-insertion-grants');
 const { optInSuite } = require('./support/opt-in');
 const catalogue = require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json');
+const keysCatalogue = require('../lib/storage/lean-storage-keys').catalogue;
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
-const options = { options: { normalize: false } };
+const raw = { options: { normalize: false } };
+const DAY = 86400000;
+const iso = ms => new Date(ms).toISOString();
+const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
 
-optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', function () {
-  this.timeout(30000);
-  const ns = 'seal_' + randomBytes(6).toString('hex'), role = ns + '_app', table = ns + '.devicestatus';
-  let admin, operator, conn, read, write, previousMode;
-  const seal = client => client.query('SELECT '+ns+'.devicestatus_seal_day() AS n').then(r => r.rows[0].n);
-  const current = (tenant, filter = {}) => scope.withTenant(tenant, () => read.findFiltered(fromMongo(filter), options));
-  const mutate = (tenant, fn) => scope.withTenant(tenant, () => conn.transaction(fn));
-  const stored = () => admin.query('SELECT tenant_id,id_kind,doc FROM '+table+' ORDER BY tenant_id,id_kind,"_id"').then(r=>r.rows);
-  const eligible = {_id:'old',identifier:'resend', created_at:'2020-01-01T23:00:00-08:00',srvCreated:1700000000000,srvModified:1700000000001,
-    unknown:{null:null,values:[null,false,0,{}]}, predictions:[1,2,3]};
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', function () {
+  this.timeout(60000);
+  const ns = 'seal_' + randomBytes(5).toString('hex'), keys = ns + '_keys', role = ns + '_app', table = ns + '.devicestatus';
+  let admin, conn, previousMode, roleUri;
+  const ports = {};
+  function port (options = {}) {
+    const legacyPatterns = !!options.legacyPatterns;
+    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns });
+    const hotWriter = createWrite({ connection: conn, table, legacyPatterns });
+    const store = days.create({ connection: conn, namespace: ns, legacyPatterns });
+    if (options.withoutKeyShare) store.keyShare = async () => {};
+    const reader = days.unionReader({ hot: hotReader, store, connection: conn, table });
+    return { reader, writer: days.unionWriter({ hot: hotWriter, reader, hotReader, store }), store };
+  }
+  const read = (tenant, fn) => scope.withTenant(tenant, () => fn(ports.main.reader));
+  const mutate = (tenant, fn, p = ports.main) => scope.withTenant(tenant, () => conn.transaction(() => fn(p.writer, p)));
+  const sealTenant = (tenant, client = admin) => withTenant(client, tenant, () => days.create({ connection: client, namespace: ns }).sealTenant());
+  const count = (sql, values = []) => admin.query(sql, values).then(r => Number(r.rows[0].n));
+  const hotCount = (tenant, day) => count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows WHERE tenant_id=$1 AND day=$2::date', [tenant, day]);
+  const sealedCount = day => count('SELECT count(*) n FROM ' + ns + '.devicestatus_days WHERE day=$1::date', [day]);
+  const withOwner = async fn => { const c = new Client({ connectionString: uri }); await c.connect(); try { return await fn(c); } finally { await c.end(); } };
+  const all = tenant => read(tenant, r => r.findFiltered(fromMongo({}), { sort: { created_at: -1, _id: 1 }, ...raw }));
+
+  // Three old days and two recent ones; ids of both kinds and identifiers.
+  function documents (prefix) {
+    const out = [];
+    for (const age of [9, 8, 6, 1, 0]) {
+      for (let i = 0; i < 6; i++) {
+        const at = today - age * DAY + i * 3600000;
+        out.push({ _id: i % 2 ? new ObjectId() : prefix + '-' + age + '-' + i, identifier: i % 3 === 0 ? prefix + 'id' + age + i : undefined,
+          created_at: iso(at), device: 'loop://synthetic', srvModified: at + 1000, srvCreated: at + 1000,
+          openaps: { iob: { iob: 1.25 + i, time: iso(at) }, suggested: { bg: 120 + i, reason: 'synthetic' } },
+          precise: 1.0000000000000002, NSCLIENT_ID: prefix + 'nsc' + (i % 2) });
+      }
+    }
+    return out.map(d => { if (d.identifier === undefined) delete d.identifier; return d; });
+  }
+  const oldDay = age => iso(today - age * DAY).slice(0, 10);
 
   before(async function () {
-    previousMode=scope.getTenancyMode(); scope.setTenancyMode('multi');
-    admin=new Client({connectionString:uri}); await admin.connect();
-    operator=new Client({connectionString:uri}); await operator.connect();
-    // Upgrade a populated prior catalogue in place.
-    await run('up',{namespace:ns,direct:true,connectionString:uri,catalogue:{...catalogue,migrations:catalogue.migrations.slice(0,catalogue.migrations.findIndex(m=>m.operation?.kind==='devicestatus-sealed-days-v1'))}});
-    await withTenant(admin,A,()=>admin.query('INSERT INTO '+table+'(tenant_id,id_kind,doc) VALUES($1,\'string\',$2)',[A,eligible]));
-    await run('up',{namespace:ns,direct:true,connectionString:uri,catalogue});
-    const upgraded=await admin.query('SELECT doc,received_ms FROM '+table);
-    assert.deepEqual(upgraded.rows,[{doc:eligible,received_ms:null}]);
-    const password=randomBytes(18).toString('hex');
+    previousMode = scope.getTenancyMode(); scope.setTenancyMode('multi');
+    admin = new Client({ connectionString: uri }); await admin.connect();
+    await run('up', { namespace: keys, direct: true, connectionString: uri, catalogue: keysCatalogue });
+    await run('up', { namespace: ns, storageKeysNamespace: keys, direct: true, connectionString: uri, catalogue });
+    const password = randomBytes(18).toString('hex');
     await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
-    await admin.query('GRANT USAGE ON SCHEMA '+ns+' TO '+role);
-    await grant(admin,{namespace:ns,domain:'devicestatus',role,catalogue});
-    const u=new URL(uri); u.username=role; u.password=password;
-    conn=await connect({connectionString:u.toString(),max:3});
-    read=createRead({connection:conn,table,sealedDeviceStatus:true}); write=createWrite({connection:conn,table,sealedDeviceStatus:true});
+    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
+    await grant(admin, { namespace: ns, domain: 'devicestatus', role, catalogue, storageKeysNamespace: keys });
+    const u = new URL(uri); u.username = role; u.password = password; roleUri = u.toString();
+    conn = await connect({ connectionString: roleUri, max: 4 });
+    ports.main = port();
   });
   beforeEach(async function () {
-    await admin.query('TRUNCATE '+ns+'.devicestatus_rows, '+ns+'.devicestatus_day, '+ns+'.tenant_seal_lock');
+    await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days, ' + ns + '.tenant_seal_lock');
   });
   after(async function () {
-    if(conn) await conn.end();
-    if(operator) await operator.end();
-    if(admin) {await admin.query('DROP SCHEMA IF EXISTS '+ns+' CASCADE');await admin.query('DROP ROLE IF EXISTS '+role); await admin.end();}
+    if (conn) await conn.end();
+    if (admin) {
+      await admin.query('DROP SCHEMA IF EXISTS ' + ns + ' CASCADE'); await admin.query('DROP SCHEMA IF EXISTS ' + keys + ' CASCADE');
+      await admin.query('DROP OWNED BY ' + role).catch(() => {}); await admin.query('DROP ROLE IF EXISTS ' + role); await admin.end();
+    }
     scope.setTenancyMode(previousMode);
   });
 
-  it('publishes a complete older day atomically and retains the direct clinical window and unknown times', async function () {
-    await mutate(A,async()=>{
-      for(const d of [structuredClone(eligible),{...eligible,_id:new ObjectId('123456789012345678901234'),identifier:'oid'},
-        {...eligible,_id:'123456789012345678901234',identifier:'text'},
-        {_id:'new',created_at:new Date(Date.now()-47*3600000).toISOString(),srvCreated:1},
-        {_id:'odd',created_at:['2020-01-01T00:00:00Z']}, {_id:'absent'}]) await write.insertOne(d);
+  // Rows written as the hot table holds them before any seal: a writer would
+  // fold an old day into its tenant-day row at once (a late arrival).
+  const { encodeDocument } = require('../lib/storage/postgres-identity');
+  async function insertHot (tenant, docs) {
+    await withTenant(admin, tenant, async () => {
+      for (const d of docs) {
+        const row = encodeDocument(d);
+        await admin.query('INSERT INTO ' + table + '(tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, row.id_kind, row.doc]);
+      }
     });
-    await mutate(B,()=>write.insertOne({...eligible}));
-    const before=await stored();
-    // The patch must preserve even fields whose JSON shape is uncommon.
-    await admin.query('BEGIN'); await admin.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
-    assert.equal(await seal(admin),3);
-    assert.equal((await current(A)).length,6);
-    // An independent observer still sees the old physical representation.
-    assert.equal((await operator.query('SELECT count(*)::int n FROM '+ns+'.devicestatus_day')).rows[0].n,0);
-    await admin.query('ROLLBACK');
-    assert.deepEqual(await stored(),before);
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),3);
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),0);
-    assert.deepEqual(await stored(),before);
-    assert.deepEqual((await operator.query('SELECT "_id" FROM '+ns+'.devicestatus_rows WHERE tenant_id=$1 AND block_id IS NULL ORDER BY "_id"',[A])).rows.map(r=>r._id),['absent','new','odd']);
-    assert.equal(Number((await admin.query('SELECT day_ms FROM '+ns+'.devicestatus_day')).rows[0].day_ms),Date.UTC(2020,0,2));
-    assert.deepEqual(await current(A,{identifier:'resend'}),[eligible]);
-    assert.deepEqual(await current(B),[eligible]);
-    const history=await current(A,{srvModified:{$gt:eligible.srvModified-1}});
-    assert.equal(history.length,3);
-    assert(history.some(d=>d._id instanceof ObjectId)); assert(history.some(d=>d._id==='123456789012345678901234'));
-    await mutate(A,()=>readiness.metadata(conn,{namespace:ns,domain:'devicestatus'}));
+  }
+  async function load (tenant, prefix = 'a') {
+    const docs = documents(prefix);
+    await insertHot(tenant, docs);
+    return docs;
+  }
+
+  it('seals each old tenant-day once and answers every read the same', async function () {
+    await load(A); await load(B, 'b');
+    const reads = async () => ({
+      all: await all(A),
+      page: await read(A, r => r.findFiltered(fromMongo({}), { sort: { created_at: -1 }, limit: 10, skip: 3, ...raw })),
+      range: await read(A, r => r.findFiltered(fromMongo({ created_at: { $gte: iso(today - 8.5 * DAY), $lte: iso(today - 5 * DAY) } }), { sort: { created_at: 1 }, ...raw })),
+      byIdentifier: await read(A, r => r.findOne('aid60', undefined, { normalize: false })),
+      history: await read(A, r => r.findMany({ filter: [{ field: 'srvModified', operator: 'gt', value: today - 8.2 * DAY }], sort: { srvModified: 1 }, limit: 7, skip: 0, options: { normalize: false } })),
+      count: await read(A, r => r.count(fromMongo({ device: 'loop://synthetic' }))),
+      projected: await read(A, r => r.findFiltered(fromMongo({ device: 'loop://synthetic' }), { sort: { created_at: 1 }, limit: 2, projection: { created_at: 1 }, ...raw })),
+      other: await all(B)
+    });
+    const before = await reads();
+    assert.equal(before.all.length, 30);
+    assert.equal(await sealTenant(A), 18);
+    for (const age of [9, 8, 6]) { assert.equal(await hotCount(A, oldDay(age)), 0); assert.equal(await hotCount(B, oldDay(age)), 6); }
+    assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days'), 3);
+    assert.equal(await hotCount(A, oldDay(1)), 6);
+    assert.deepEqual(await reads(), before);
+    assert.equal(await sealTenant(A), 0); // nothing left to seal
+    assert.equal(await sealTenant(B), 18);
+    assert.deepEqual(await reads(), before);
+    await scope.withTenant(A, () => conn.transaction(() => require('../lib/storage/postgres-clinical-readiness').metadata(conn, { namespace: ns, domain: 'devicestatus', catalogue })));
+    const inventory = require('../lib/storage/postgres-relation-inventory');
+    await inventory.assertRelationInventory(admin, { namespace: ns, tables: ['devicestatus'], sealedDeviceStatus: true, fail: (r, n) => new Error(r + ' ' + n) });
+    // Row-level security: a role bound to B sees only B's sealed days.
+    assert.equal((await withTenant(admin, B, () => admin.query('SET LOCAL ROLE ' + role).then(() =>
+      admin.query('SELECT count(*) n FROM ' + ns + '.devicestatus_days')))).rows[0].n, '3');
   });
 
-  it('re-seals late arrivals and edits, preserves identity, and removes deleted payloads', async function () {
-    await mutate(A,()=>write.insertOne(structuredClone(eligible)));
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),1);
-    await mutate(A,()=>write.insertOne({...eligible,_id:'late',identifier:'late'}));
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),1);
-    await assert.rejects(mutate(A,()=>write.insertOne({...eligible,_id:'conflict'})),{code:11000});
-    const before=(await stored()).find(r=>r.tenant_id===A&&r.doc._id==='old');
-    await mutate(A,()=>write.updateMany(fromMongo({_id:'old'}),{set:{isValid:false,srvModified:1700000000002,unknown:{changed:true}}}));
-    const after=(await stored()).find(r=>r.tenant_id===A&&r.doc._id==='old');
-    assert.equal(after.doc._id,before.doc._id);
-    assert.deepEqual(await current(A,{srvModified:{$gt:eligible.srvModified}}),[after.doc]);
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),1);
-    await mutate(A,()=>write.deleteMany(fromMongo({_id:'late'})));
-    assert.deepEqual(await current(A,{_id:'late'}),[]);
-    const leaked=await admin.query('SELECT count(*)::int n FROM '+ns+'.devicestatus_day b, jsonb_object_keys(b.body) k WHERE NOT EXISTS(SELECT FROM '+ns+'.devicestatus_rows r WHERE r.tenant_id=b.tenant_id AND r.block_id=b.block_id AND r.id_kind || \':\' || r."_id"=k)');
-    assert.equal(leaked.rows[0].n,0);
+  it('the job creates day partitions, seals every tenant and drops a day partition only once it is empty', async function () {
+    const job = require('../scripts/seal-devicestatus');
+    await load(A); await load(B, 'b');
+    const before = { a: await all(A), b: await all(B) };
+    const partitions = () => admin.query("SELECT relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=to_regclass($1) ORDER BY 1",
+      [ns + '.devicestatus_rows']).then(r => r.rows.map(x => x.relname));
+    // A week ago the job made partitions for those days; the rows moved out of the default partition.
+    const created = await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, now: today - 7 * DAY, aheadDays: 2 }));
+    assert(created.includes(oldDay(6)));
+    assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows_' + oldDay(6).replace(/-/g, '')), 12);
+    // Stopped after tenant A: the partition with B's rows stays.
+    await sealTenant(A);
+    const partial = await withOwner(owner => job.dropSealedPartitions(owner, { namespace: ns }));
+    // Days without documents are dropped; days still holding B's rows stay.
+    assert(!partial.dropped.includes('devicestatus_rows_' + oldDay(6).replace(/-/g, '')));
+    assert(partial.kept.some(k => k.name === 'devicestatus_rows_' + oldDay(6).replace(/-/g, '') && k.rows === 6));
+    assert.deepEqual({ a: await all(A), b: await all(B) }, before);
+    const result = await job.sealAll({ ownerConnectionString: uri, connectionString: roleUri, namespace: ns });
+    assert.equal(result.tenants, 1);
+    assert.equal(result.sealed, 18);
+    assert(result.dropped.includes('devicestatus_rows_' + oldDay(6).replace(/-/g, '')));
+    assert(!(await partitions()).includes('devicestatus_rows_' + oldDay(6).replace(/-/g, '')));
+    assert((await partitions()).includes('devicestatus_rows_' + iso(today + DAY).slice(0, 10).replace(/-/g, '')));
+    assert.deepEqual({ a: await all(A), b: await all(B) }, before);
+    assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days'), 6);
   });
-  it('keeps fields when a correction waits for publication of its day', async function () {
-    await mutate(A,()=>write.insertOne({...eligible,_id:'race',identifier:'race'}));
-    await mutate(B,()=>write.insertOne({...eligible,_id:'race',identifier:'race'}));
-    // Create the coordination row before the race so we observe the edit waiting on the seal.
-    await withTenant(operator,A,()=>operator.query('INSERT INTO '+ns+'.tenant_seal_lock VALUES($1) ON CONFLICT DO NOTHING',[A]));
+
+  it('keeps the evaluator window equal: the hot window covers it, and the control shows a sealed window day drops out', async function () {
+    await load(A);
+    const policyModule = require('../lib/storage/clinical-working-set-policy');
+    const { Params } = require('../lib/storage/postgres-filter');
+    const windowRows = async () => {
+      const policy = policyModule.create({ extendedSettings: { devicestatus: { days: 2 } } }, Date.now());
+      assert(policy.devicestatusMs + 86400000 <= require('../lib/storage/devicestatus-sealing').HOT_MS);
+      const params = new Params();
+      const rule = policyModule.sql('devicestatus', policy, params);
+      const text = rule.branches.map(where => '(SELECT id_kind, doc FROM ' + table + ' WHERE ' + where + ')').join(' UNION ALL ');
+      return scope.withTenant(A, () => conn.readOnlyTransaction(() => conn.query('SELECT * FROM (' + text + ') w ORDER BY id_kind, doc->>\'_id\'', params.values)))
+        .then(r => r.rows);
+    };
+    const before = await windowRows();
+    assert.equal(before.length, 12);
+    assert.equal(await sealTenant(A), 18);
+    assert.deepEqual(await windowRows(), before);
+    // Control: sealing a day inside the window (a hot horizon shorter than
+    // the evaluator window) removes its rows from the evaluator's read.
+    await withTenant(admin, A, () => days.create({ connection: admin, namespace: ns }).foldDay(oldDay(1)));
+    assert.equal((await windowRows()).length, before.length - 6);
+  });
+
+  it('keeps identity unique across partitions and sealed days', async function () {
+    const docs = await load(A);
+    await sealTenant(A);
+    const sealedId = docs[0]._id, sealedOid = docs[1]._id;
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) })), { code: 11000 });
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedOid, created_at: iso(today) })), { code: 11000 });
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: 'fresh', identifier: 'aid90', created_at: iso(today) })), { code: 11000 });
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: docs[29]._id, created_at: iso(today - 9 * DAY) })), { code: 11000 });
+    // The same ids remain free for another tenant.
+    await mutate(B, w => w.insertOne({ _id: sealedId, identifier: 'aid90', created_at: iso(today) }));
+  });
+
+  it('rewrites a sealed tenant-day for an edit, a delete and a late arrival', async function () {
+    const docs = await load(A);
+    await sealTenant(A);
+    const day = oldDay(8);
+    const target = docs.find(d => d.created_at.startsWith(day) && typeof d._id === 'string');
+    const body = async () => (await admin.query('SELECT body, count FROM ' + ns + '.devicestatus_days WHERE day=$1::date', [day])).rows[0];
+    const first = await body();
+    const edited = await mutate(A, w => w.updateMany(fromMongo({ _id: target._id }), { set: { note: 'corrected', srvModified: today + 10 * DAY } }));
+    assert.equal(edited.modifiedCount, 1);
+    assert.equal(await hotCount(A, day), 0);
+    const second = await body();
+    assert.notDeepEqual(second.body, first.body);
+    assert.equal((await read(A, r => r.findFiltered(fromMongo({ _id: target._id }), raw)))[0].note, 'corrected');
+    // History finds the changed sealed day by its largest srvModified.
+    const history = await read(A, r => r.findMany({ filter: [{ field: 'srvModified', operator: 'gt', value: today + 9 * DAY }], sort: { srvModified: 1 }, limit: 10, skip: 0, options: { normalize: false } }));
+    assert.deepEqual(history.map(d => d._id), [target._id]);
+    const removed = await mutate(A, w => w.deleteMany(fromMongo({ _id: target._id })));
+    assert.equal(removed.deletedCount, 1);
+    assert.equal((await body()).count, 5);
+    await mutate(A, w => w.insertOne({ _id: 'late', created_at: day + 'T23:59:59.999Z', identifier: 'late' }));
+    assert.equal((await body()).count, 6);
+    assert.equal(await hotCount(A, day), 0);
+    assert.deepEqual((await read(A, r => r.findOne('late', undefined, { normalize: false }))).map(d => d._id), ['late']);
+    // Deleting every member leaves no row for that tenant-day.
+    await mutate(A, w => w.deleteMany(fromMongo({ created_at: { $gte: day, $lt: day + 'U' } })));
+    assert.equal(await sealedCount(day), 0);
+    assert.equal(await hotCount(A, day), 0);
+    assert.equal((await all(A)).length, 24);
+  });
+
+  // brief 5.1: the edit takes KEY SHARE after the clock; the sealer FOR UPDATE.
+  for (const control of [false, true]) it(control
+    ? 'red control: without the edit\'s KEY SHARE a correction racing a seal is lost'
+    : 'keeps a correction that waits for publication of its day', async function () {
+    const p = control ? port({ withoutKeyShare: true }) : ports.main;
+    const raceDoc = { _id: 'race', identifier: 'race', created_at: iso(today - 7 * DAY) };
+    await insertHot(A, [raceDoc]);
+    await insertHot(B, [raceDoc]);
+    const sealer = new Client({ connectionString: uri }); await sealer.connect();
     let correction, waiting = false;
     try {
-      await operator.query('BEGIN');
-      await operator.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
-      assert.equal(await seal(operator),1);
-      correction = mutate(A,()=>write.updateMany(fromMongo({_id:'race'}),{set:{note:'correction'}}));
+      await sealer.query('BEGIN');
+      await sealer.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
+      assert.equal(await days.create({ connection: sealer, namespace: ns }).sealTenant(), 1);
+      correction = mutate(A, w => w.updateMany(fromMongo({ _id: 'race' }), { set: { note: 'correction' } }), p);
       correction.catch(() => {});
-      for (let i=0; i<100 && !waiting; i++) {
-        waiting = (await admin.query(`SELECT EXISTS(SELECT FROM pg_stat_activity
-          WHERE usename=$1 AND wait_event_type='Lock' AND cardinality(pg_blocking_pids(pid))>0) AS waiting`,
-        [role])).rows[0].waiting;
-        if (!waiting) await new Promise(resolve=>setTimeout(resolve,5));
+      for (let i = 0; i < 100 && !waiting; i++) {
+        waiting = (await admin.query(`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'
+          AND cardinality(pg_blocking_pids(pid))>0) AS waiting`, [role])).rows[0].waiting;
+        if (!waiting) await new Promise(resolve => setTimeout(resolve, 5));
       }
-      await mutate(B, async () => {
+      // Another tenant's correction of the same id is independent of A's seal.
+      await mutate(B, async w => {
         await conn.query("SET LOCAL lock_timeout = '2s'");
-        const result = await write.updateMany(fromMongo({_id:'race'}),{set:{note:'independent'}});
-        assert.equal(result.modifiedCount,1);
+        assert.equal((await w.updateMany(fromMongo({ _id: 'race' }), { set: { note: 'independent' } })).modifiedCount, 1);
       });
-      await operator.query('COMMIT');
+      await sealer.query('COMMIT');
     } catch (error) {
-      await operator.query('ROLLBACK');
-      throw error;
+      await sealer.query('ROLLBACK'); throw error;
     } finally {
       if (correction) await Promise.allSettled([correction]);
+      await sealer.end();
     }
-    assert.equal((await correction).modifiedCount,1);
-    assert.deepEqual(await current(A,{_id:'race'}),[{...eligible,_id:'race',identifier:'race',note:'correction'}]);
-    assert.deepEqual(await current(B,{_id:'race'}),[{...eligible,_id:'race',identifier:'race',note:'independent'}]);
-    assert.equal(waiting,true);
+    const outcome = (await correction).modifiedCount;
+    const stored = (await read(A, r => r.findFiltered(fromMongo({ _id: 'race' }), raw)))[0];
+    if (control) {
+      assert.equal(outcome, 0);
+      assert.equal(stored.note, undefined);
+      return;
+    }
+    assert.equal(waiting, true);
+    assert.equal(outcome, 1);
+    assert.deepEqual(stored, { ...raceDoc, note: 'correction' });
+    assert.deepEqual((await read(B, r => r.findFiltered(fromMongo({ _id: 'race' }), raw)))[0].note, 'independent');
   });
-  it('keeps the intersecting day direct and recovers a disconnected sealer without changing precise stored values', async function () {
-    const cutoff = Number((await admin.query(
-      'SELECT floor((extract(epoch FROM now())-172800)/86400)::bigint * 86400000 AS ms')).rows[0].ms);
-    const precise = '{"_id":"precise","created_at":' + (cutoff-1) + ',"future":{"n":9007199254740993.123456789,"null":null}}';
-    await withTenant(admin,A,()=>admin.query(
-      'INSERT INTO '+table+"(tenant_id,id_kind,doc) VALUES ($1,'string',$2),($1,'string',$3)",[A,precise,{_id:'boundary',created_at:cutoff}]));
-    const snapshot = () => admin.query('SELECT "_id",doc::text,received_ms FROM '+table+' ORDER BY "_id"').then(r=>r.rows);
-    const expected = await snapshot();
-    const interrupted = new Client({connectionString:uri});
-    await interrupted.connect();
+
+  it('leaves every document readable exactly once when a seal is interrupted', async function () {
+    await load(A);
+    const before = await all(A);
+    const interrupted = new Client({ connectionString: uri }); await interrupted.connect();
+    await interrupted.query('BEGIN');
+    await interrupted.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
+    const store = days.create({ connection: interrupted, namespace: ns });
+    await store.sealLock();
+    assert.equal(await store.foldDay(oldDay(9)), 6);
+    await interrupted.end(); // closed with its publication uncommitted
+    assert.deepEqual(await all(A), before);
+    assert.equal(await sealedCount(oldDay(9)), 0);
+    assert.equal(await sealTenant(A), 18);
+    assert.deepEqual(await all(A), before);
+    // A body that does not decode to its members is never published.
+    const zlib = require('node:zlib');
+    const { zstdDecompressSync } = zlib;
+    zlib.zstdDecompressSync = buffer => Buffer.from(zstdDecompressSync(buffer).toString().replace('synthetic', 'synthetiC'));
     try {
-      await interrupted.query('BEGIN');
-      await interrupted.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
-      assert.equal(await seal(interrupted),1);
-    } finally {
-      await interrupted.end(); // Close the connection with its publication still uncommitted.
-    }
-    assert.deepEqual(await snapshot(),expected);
-    assert.equal(await withTenant(operator,A,()=>seal(operator)),1);
-    assert.deepEqual(await snapshot(),expected);
-    assert.deepEqual((await admin.query('SELECT "_id" FROM '+ns+'.devicestatus_rows WHERE block_id IS NULL')).rows,[{_id:'boundary'}]);
+      await mutate(A, w => w.insertOne({ _id: 'late9', created_at: iso(today - 9 * DAY) })).then(() => assert.fail('verified a corrupt body'),
+        error => assert.equal(error.message, 'DEVICE_STATUS_SEAL_VERIFY'));
+    } finally { zlib.zstdDecompressSync = zstdDecompressSync; }
+    assert.deepEqual(await all(A), before);
   });
+
+  it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
+    const key = { NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY) };
+    await insertHot(A, [{ ...key, _id: 'z-first' }, { ...key, _id: 'a-second' }]);
+    const first = () => read(A, r => r.findNatural(fromMongo({ NSCLIENT_ID: 'pair' }), { limit: 1, ...raw }, { resend: true })).then(d => d.map(x => x._id));
+    assert.deepEqual(await first(), ['z-first']);
+    await sealTenant(A);
+    assert.equal(await hotCount(A, oldDay(6)), 0);
+    assert.deepEqual(await first(), ['z-first']);
+    // The socket port's first match resolves its target the same way.
+    const socket = require('../lib/storage/postgres-collection-intent')({ connection: conn, table, logical: 'devicestatus', catalogue, source: 'socket', naturalOrder: true });
+    assert.deepEqual((await scope.withTenant(A, () => socket.storage.findFirstMatch(fromMongo({ NSCLIENT_ID: 'pair' }), { v1: true, limit: 1, options: { normalize: false } }))).map(d => d._id), ['z-first']);
+    // Control: a sealed body that loses the members' insertion order picks the other one.
+    const { rows } = await admin.query('SELECT body FROM ' + ns + '.devicestatus_days');
+    const members = days.decode(rows[0].body).map((m, i, list) => ({ ...m, resend_order: String(list.length - i) }));
+    await admin.query('UPDATE ' + ns + '.devicestatus_days SET body=$1', [days.encode(members).body]);
+    assert.deepEqual(await first(), ['a-second']);
+  });
+  // Logical restore round trip (ported from the 0103 suite): export with
+  // sealed days, restore into a fenced window, and seal again.
+  const eligible = { _id: 'old', identifier: 'resend', created_at: iso(today - 9 * DAY + 3600000), srvCreated: 1700000000000, srvModified: 1700000000001,
+    unknown: { null: null, values: [null, false, 0, {}] }, predictions: [1, 2, 3] };
+  // The logical identity of every document, sealed or hot (stored order).
+  const stored = async () => {
+    const rows = [];
+    for (const tenant of [A, B]) for (const doc of await all(tenant)) rows.push({ tenant_id: tenant, doc: require('../lib/storage/postgres-identity').encodeDocument(doc) });
+    return rows;
+  };
 
   for (const logical of [false, true]) it(logical
     ? 'restores first-match winners from a clock-bearing logical artifact after reversing live order'
-    : 'exports a stable logical artifact, fences the sealer during restore and resumes with the same receipts and identities', async function () {
+    : 'exports a stable logical artifact, fences the sealer during restore and resumes with the same identities', async function () {
     const control=ns+'_control', owner=ns+'_owner', restorer=ns+'_restore', namespaces={devicestatus:ns};
     const key=require('../lib/tenant-registry/rules').lockKey(A);
     const maintenance=require('../lib/tenant-lifecycle/maintenance-window');
@@ -198,7 +362,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', f
       await admin.query(`CREATE ROLE ${restorer} LOGIN PASSWORD '${password}'`);
       await admin.query(`GRANT USAGE ON SCHEMA ${ns} TO ${restorer}`);
       await admin.query(`GRANT SELECT ON ${ns}.schema_migrations TO ${restorer}`);
-      await grant(admin,{namespace:ns,domain:'devicestatus',role:restorer,mode:'restore',catalogue});
+      await grant(admin,{namespace:ns,domain:'devicestatus',role:restorer,mode:'restore',catalogue,storageKeysNamespace:keys});
       for (const entry of catalogues.slice(1)) {
         const namespace = namespaces[entry.kind];
         await run('up', { namespace, direct: true, connectionString: uri, catalogue: entry.candidate });
@@ -226,16 +390,17 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', f
       await admin.query(`INSERT INTO ${control}.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)`,[A,key]);
       await admin.query(`INSERT INTO ${control}.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)`,[A,restorer]);
       const runSealer=()=>require('../scripts/seal-devicestatus').sealTenant({namespace:ns,lifecycleNamespace:control,tenant:A,connectionString:u.toString()});
-      await mutate(A,()=>write.insertOne({...eligible,_id:'restore',identifier:'restore',srvCreated:8000000000000000}));
-      const previous=(await admin.query('SELECT received_ms FROM '+table+' WHERE "_id"=$1',['restore'])).rows[0].received_ms;
-      assert(Number(previous)>0 && Number(previous)<8000000000000000);
+      await insertHot(A,[{...eligible,_id:'restore',identifier:'restore',srvCreated:8000000000000000}]);
       assert.equal(await runSealer(),logical ? 3 : 1);
       exportConn=await connect({connectionString:u.toString(),max:1});
       const artifact=await lifecycle.exportTenant(exportConn,{tenant:A,namespaces,sourceCommit:'8e43602ed292de993e48ee86e6ecd8ecda185667'});
       const before=await stored();
+      const beforeRead=await all(A);
+      assert.equal(await count('SELECT count(*) n FROM '+ns+'.devicestatus_rows WHERE tenant_id=$1 AND day < now()::date - 3',[A]),0);
       for (const kind of pairKinds) {
         assert.equal((await firstMatch(kind))._id, 'z-first');
-        await withTenant(admin, A, () => admin.query('DELETE FROM '+namespaces[kind]+'.'+kind+' WHERE doc->>$1=$2', ['NSCLIENT_ID', 'pair']));
+        if (kind === 'devicestatus') await mutate(A, w => w.deleteMany(fromMongo({ NSCLIENT_ID: 'pair' })));
+        else await withTenant(admin, A, () => admin.query('DELETE FROM '+namespaces[kind]+'.'+kind+' WHERE doc->>$1=$2', ['NSCLIENT_ID', 'pair']));
       }
       await putPair(['a-second', 'z-first']);
       for (const kind of pairKinds) assert.equal((await firstMatch(kind))._id, 'a-second');
@@ -243,7 +408,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', f
       window=maintenance.create({namespace:control,pool,locks:[{tenant:A,key}],drainTimeoutMs:8000});
       await window.withRestore(A,{artifactDigest:artifact.digest},async ({connection,maintenanceClaim})=>{
         await assert.rejects(runSealer(),{code:'LIFECYCLE_WINDOW_SUSPENDED'});
-        if (!logical) await connection.query('DELETE FROM '+table+' WHERE tenant_id=$1',[A]);
+        if (!logical) {
+          await days.create({ connection, namespace: ns, transactional: true }).thawAll();
+          await connection.query('DELETE FROM '+table+' WHERE tenant_id=$1',[A]);
+        }
         await connection.query('DELETE FROM '+ns+'.tenant_seal_lock WHERE tenant_id=$1',[A]);
         return lifecycle.importArtifact(connection,artifact,{tenant:A,namespaces,ledgerNamespace:control,maintenanceClaim});
       });
@@ -253,10 +421,11 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('daily device status sealing', f
         assert.equal(chosen.store.Synthetic.dia, 3);
       }
       assert.deepEqual(await stored(),before);
-      assert.equal((await admin.query('SELECT received_ms FROM '+table+' WHERE "_id"=$1',['restore'])).rows[0].received_ms,previous);
+      assert.deepEqual(await all(A),beforeRead);
       assert.equal(await runSealer(),logical ? 3 : 1);
       assert.equal(await runSealer(),0);
       assert.deepEqual(await stored(),before);
+      assert.deepEqual(await all(A),beforeRead);
     } finally {
       if(window) await window.close();
       if(pool) await pool.end();
