@@ -118,6 +118,14 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     await refused(reader.findOne('abc', { sgv: 0 }), /projection/);
   });
 
+  it('sorts lean rows by typed columns and extras, never the rebuilt document', function () {
+    for (const [leanDomain, sort] of [['treatments', { created_at: -1, eventType: 1, notes: 1, date: 1, timestamp: 1 }],
+      ['entries', { date: 1, identifier: 1, created_at: 1, sgv: -1, dateString: 1 }]]) {
+      const order = compileSort(sort, new Params(), { lean: true, leanDomain, leanNamespace: 'synthetic_lean' });
+      assert.doesNotMatch(order.orderBy, /\bdoc\b/, order.orderBy);
+    }
+  });
+
   it('binds every operand and field name rather than writing it into SQL', function () {
     const hostile = "x'); DROP TABLE entries; --";
     const params = new Params();
