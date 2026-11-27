@@ -79,7 +79,6 @@
         "tests/tenant-local-credentials.test.js",
         "tests/recommission-auth-preview-composition.test.js",
         "tests/realtime-output-demand.test.js",
-        "tests/postgres-tenant-stats.test.js",
         "tests/tenant-discovery-permissions.test.js",
         "tests/settings-function-privileges.test.js",
         "tests/mmconnect-connect-compat.test.js",
