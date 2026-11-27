@@ -109,6 +109,20 @@ describe('legacy-move comparator: settings', function () {
     assert.deepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(shadow).enable);
     assert.notDeepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(status(['careportal', 'pushover', 'treatmentnotify'])).enable);
   });
+
+  it('LMK2_NO_DELIVERY_COMPARED: delivery settings never make shadow red; a changed clinical setting does (RED CONTROL)', function () {
+    const thresholds = { bgHigh: 260, bgTargetTop: 180, bgTargetBottom: 80, bgLow: 55 };
+    const status = (enable, extendedSettings) => ({ settings: { units: 'mg/dl', enable, thresholds }, extendedSettings });
+    // A single site with Connect, Bridge, MMConnect, Maker and Loop APNs; shadow holds only the clinical part.
+    const legacy = status(['careportal', 'iob', 'loop', 'connect', 'bridge', 'mmconnect', 'maker', 'pushover'],
+      { loop: { apnsKeyId: 'synthetic', developerTeamId: 'synthetic', pushServerEnvironment: 'production', enableAlerts: true },
+        connect: { source: 'dexcomshare', shareRegion: 'us' }, bridge: { interval: 150000 }, maker: { key: 'synthetic' } });
+    const shadow = status(['careportal', 'iob', 'loop'], { loop: { enableAlerts: true } });
+    assert.deepEqual(comparator.compareSettings(legacy, shadow), { ok: true, detail: { differing: [] } });
+    const changed = status(['careportal', 'iob', 'loop'], { loop: { enableAlerts: false } });
+    assert.deepEqual(comparator.compareSettings(legacy, changed), { ok: false, detail: { differing: ['extendedSettings'] } });
+    assert.equal(comparator.compareSettings(legacy, status(['careportal', 'loop'], { loop: { enableAlerts: true } })).ok, false, 'a clinical feature still counts');
+  });
 });
 
 describe('legacy-move comparator: evaluator properties', function () {
