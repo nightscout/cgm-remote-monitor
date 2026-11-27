@@ -11,6 +11,7 @@ const { fromMongo } = require('../lib/storage/filter');
 const postgresDomains = require('../lib/server/serve/postgres-domains');
 const createLab = require('./fixtures/tenant-commit-clock-port');
 const { optInSuite } = require('./support/opt-in');
+const { decodeDocument } = require('../lib/storage/postgres-identity');
 
 const deferred = () => {
   let resolve;
@@ -28,12 +29,14 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     before(() => lab.open());
     beforeEach(() => lab.reset());
     after(() => lab.close());
-    const port = (worker, bus) => createV3({ connection: lab.clocks[worker], table: lab.table, bus });
+    const port = (worker, bus) => createV3({ connection: lab.clocks[worker], table: lab.table, lean: lab.lean('entries'), bus });
     const write = (worker, identifier, tenant = lab.A) => scope.withTenant(tenant, () =>
       port(worker).write({ op: 'create', docs: [document(identifier)], canUpdate: true }));
 
+    // Lean entries keep no resend order (entries are ordered by their stored identity):
+    // the insertion state is the set of stored identities.
     async function insertionState () {
-      const result = await lab.admin.query('SELECT id_kind,"_id",resend_order FROM "' +
+      const result = await lab.admin.query('SELECT id_kind,"_id" FROM "' +
         lab.namespaces.entries + '".entries WHERE tenant_id=$1 ORDER BY id_kind,"_id"', [lab.A]);
       return result.rows;
     }
@@ -97,7 +100,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
         cursor = visible[0].srvModified;
         assert.equal(cursor, baseline + 2);
         assert.equal((await lab.rows()).find(row => row.identifier === 'lower-existing').srvModified, stored[0].srvModified);
-        assert.deepEqual(await insertionState(), insertion, 'Replacement must preserve resend order');
+        assert.deepEqual(await insertionState(), insertion, 'Replacement must preserve stored identities');
       } finally {
         release.resolve();
         await Promise.allSettled([first]);
@@ -198,7 +201,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     });
 
     it('settles a complete legacy identity resend while an independent writer holds the clock', async function () {
-      const step = worker => createLegacy({ connection: lab.clocks[worker], table: lab.table, logical: 'entries',
+      const step = worker => createLegacy({ connection: lab.clocks[worker], table: lab.table, lean: lab.lean('entries'), logical: 'entries',
         source: 'v1/internal', env: { write: { resend: 'refuse' } }, naturalOrder: true });
       const docs = () => [0, 1].map(i => ({ ...document('repeat-' + i), date: 1793923200000 + i }));
       const batch = worker => scope.withTenant(lab.A, () => {
@@ -233,7 +236,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     it('returns stored dates on an acknowledged legacy resend without allocating a new cursor', async function () {
       await write(0, 'acknowledged-cursor');
       const stored = (await lab.rows())[0], before = await lab.floor(lab.A);
-      const step = createLegacy({ connection: lab.clocks[1], table: lab.table, logical: 'entries',
+      const step = createLegacy({ connection: lab.clocks[1], table: lab.table, lean: lab.lean('entries'), logical: 'entries',
         source: 'v1/internal', env: { write: { resend: 'acknowledge' } }, naturalOrder: true });
       await scope.withTenant(lab.A, async () => {
         const doc = document(stored.identifier), planned = step.plan({ op: 'create', docs: [doc] });
@@ -271,7 +274,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     });
 
     it('finalizes an earlier legacy plan above an intervening committed v3 cursor without changing its identities or domain dates', async function () {
-      const step = createLegacy({ connection: lab.clocks[0], table: lab.table, logical: 'entries',
+      const step = createLegacy({ connection: lab.clocks[0], table: lab.table, lean: lab.lean('entries'), logical: 'entries',
         source: 'v1/internal', env: {}, naturalOrder: true });
       await scope.withTenant(lab.A, async () => {
         // New identifiers still use the legacy time+type upsert key. Distinct
@@ -302,7 +305,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     });
 
     it('refuses absent, stale and overprivileged provisioning without repairing state', async function () {
-      const config = { writeClock: true, domains: ['entries'], namespaces: lab.namespaces,
+      const config = { writeClock: true, domains: ['entries'], namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys },
         bindings: new Map([[lab.A, {}], [lab.B, {}]]) };
       await postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A);
       await lab.admin.query('DELETE FROM "' + lab.namespaces.clock + '".tenant_write_clock WHERE tenant_id=$1', [lab.A]);
@@ -336,9 +339,9 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       for (const kind of ['objectid', 'string']) {
         const doc = { _id: hex, ...document('unused'), device: kind, srvCreated: lab.initial, srvModified: lab.initial };
         delete doc.identifier;
+        // Lean entries: raw typed rows behind the read view.
         await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A, () =>
-          lab.admin.query('INSERT INTO "' + lab.namespaces.entries +
-            '".entries (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [lab.A, kind, doc]));
+          lab.upsertLean(lab.admin, 'entries', [decodeDocument({ id_kind: kind, doc })]));
       }
       await scope.withTenant(lab.A, () => port(0).write({ op: 'delete', form: 'mark', target: { identifier: hex } }));
       const rows = await lab.rows();
@@ -368,8 +371,12 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     });
 
     it('admits valid floors across all seven catalogues and ignores nonnumeric or out-of-range legacy server dates', async function () {
-      const config = { writeClock: true, domains: lab.domains, namespaces: lab.namespaces,
+      const config = { writeClock: true, domains: lab.domains, namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys },
         bindings: new Map([[lab.A, {}], [lab.B, {}]]) };
+      // Lean entries/treatments: raw typed rows behind the read view; other domains: the document table.
+      const seed = (domain, tenant, doc) => lab.lean(domain) ? lab.upsertLean(lab.admin, domain, [doc])
+        : lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
+          '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, 'string', doc]);
       // Real catalogues, real serving grants and RLS. Profile has no physical
       // srvModified projection; its fractional JSON value is the highest.
       for (const domain of lab.domains) {
@@ -377,17 +384,12 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
           false, [999999], { value: 999999 }, -1, 8640000000000000, 1e100];
         for (let index = 0; index < values.length; index++) {
           await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A, () =>
-            lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
-              '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [lab.A, 'string',
-              { _id: 'legacy-date-' + index, srvModified: values[index] }]));
+            seed(domain, lab.A, { _id: 'legacy-date-' + index, srvModified: values[index] }));
         }
         await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A, () =>
-          lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
-            '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [lab.A, 'string', { _id: 'missing-server-date' }]));
+          seed(domain, lab.A, { _id: 'missing-server-date' }));
         await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.B, () =>
-          lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
-            '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [lab.B, 'string',
-            { _id: 'foreign-high-date', srvModified: 1000000 }]));
+          seed(domain, lab.B, { _id: 'foreign-high-date', srvModified: 1000000 }));
       }
       await lab.admin.query('UPDATE "' + lab.namespaces.clock +
         '".tenant_write_clock SET last_stamp=CASE WHEN tenant_id=$1 THEN 104 ELSE 1000000 END', [lab.A]);
@@ -397,7 +399,10 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       await assert.rejects(postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A), /missing or stale/);
       assert.equal(await lab.floor(lab.A), 103, 'Readiness must not repair a stale floor');
       for (const domain of lab.domains) {
-        await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
+        if (lab.lean(domain)) await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
+          '_rows" WHERE tenant=(SELECT tenant_key FROM "' + lab.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1) AND tagged_id=$2',
+        [lab.A, require('../lib/storage/lean-clinical-codec').encodeId('legacy-date-0')]);
+        else await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
           '" WHERE tenant_id=$1 AND doc->>\'_id\'=$2', [lab.A, 'legacy-date-0']);
       }
       await lab.admin.query('UPDATE "' + lab.namespaces.clock +

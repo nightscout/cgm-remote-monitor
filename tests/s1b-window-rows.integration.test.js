@@ -1,5 +1,14 @@
 'use strict';
 const { storable } = require('./lib/declared-shape');
+// Lean entries/treatments are seeded as raw typed rows, so they hold only what a
+// supported write could store: every transport refuses a time field outside its
+// declared type (strict-clinical-dates, e.g. a fractional or out-of-range entries
+// date), and the lean codec refuses a non-canonical treatments created_at.
+const leanStorable = (domain, doc) => {
+  if (!['entries', 'treatments'].includes(domain)) return true;
+  if (require('../lib/server/clinical-fields').normalize(structuredClone(doc), domain).length) return false;
+  try { require('../lib/storage/lean-clinical-codec').encode(domain, { _id: 'probe', ...doc }); return true; } catch (error) { if (error.unsupported) return false; throw error; }
+};
 
 // Spike S1b: the level window read returns exactly the rows single-tenant
 // Nightscout's MongoDB queries return for the same window. The reference is
@@ -92,6 +101,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     connection = await connect({ connectionString: lab.evaluatorURI, max: 2, statement_timeout: 10000 });
     replay = durableReplay({ connection, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
       clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: lab.base.tables, consumer: 'clinical-level',
+      leanDomains: Object.keys(lab.base.tables).filter(domain => lab.base.lean(domain)), storageKeysNamespace: lab.base.storageKeys,
       projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000, level: { lifecycleTable: lab.lifecycleTable.replace(/"/g, '') } });
   });
   after(async () => { await connection?.end(); await lab?.close(); });
@@ -104,11 +114,16 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   it('returns exactly the single-tenant MongoDB rows, and nothing of another tenant', async () => {
     const at = Date.now(), [tenant, other] = lab.tenants;
     const data = Object.fromEntries(Object.entries(rows(at)).map(([domain, docs]) =>
-      [domain, Object.fromEntries(Object.entries(docs).filter(([, doc]) => storable(doc)))]));
+      [domain, Object.fromEntries(Object.entries(docs).filter(([, doc]) => storable(doc) && leanStorable(domain, doc)))]));
     for (const [owner, prefix] of [[tenant, ''], [other, 'other-']]) {
       await lab.admin.query('BEGIN');
       await lab.admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [owner]);
       for (const [domain, docs] of Object.entries(data)) {
+        // Lean entries/treatments: raw typed rows behind the read view.
+        if (lab.base.lean(domain)) {
+          await lab.base.upsertLean(lab.admin, domain, Object.entries(docs).map(([id, doc]) => ({ _id: prefix + id, ...doc })));
+          continue;
+        }
         for (const [id, doc] of Object.entries(docs)) {
           await lab.admin.query(`INSERT INTO "${lab.base.namespaces[domain]}"."${domain}"(tenant_id,id_kind,doc) VALUES ($1,'string',$2::jsonb)`,
             [owner, JSON.stringify({ _id: prefix + id, ...doc })]);

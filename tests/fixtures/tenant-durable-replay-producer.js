@@ -17,7 +17,7 @@ async function main () {
   const clock = decorate(raw, config.clockNamespace);
   const bus = new EventEmitter();
   bus.on(INTENT_EVENT, () => process.send({ unexpectedPublish: true }));
-  const step = createPort({ connection: clock, table: config.table, bus });
+  const step = createPort({ connection: clock, table: config.table, lean: config.lean, bus });
   try {
     await scope.withTenant(config.tenant, () => clock.transaction(async () => {
       // Registered first: COMMIT is acknowledged, but the intent's subsequent

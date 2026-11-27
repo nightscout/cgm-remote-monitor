@@ -32,6 +32,9 @@ module.exports = function currentStateProof () {
     return record;
   };
   lab.records = records;
+  // Lean entries/treatments are read through their logical view: the documents the
+  // view's SQL rebuilds from the typed physical rows, independent of the JS codec
+  // the replay decodes native columns with.
   lab.physical = async (tenant = lab.A) => {
     const tables = {};
     for (const [logical, table] of Object.entries(lab.tables)) {
@@ -74,8 +77,8 @@ module.exports = function currentStateProof () {
       return result;
     } };
     const port = source === 'v3' && logical === 'entries'
-      ? createV3({ connection: observed, table: lab.tables.entries, bus, env: lab.env })
-      : createPort({ connection: observed, table: lab.tables[logical], logical, source, bus, env: lab.env,
+      ? createV3({ connection: observed, table: lab.tables.entries, lean: lab.lean('entries'), bus, env: lab.env })
+      : createPort({ connection: observed, table: lab.tables[logical], logical, lean: lab.lean(logical), source, bus, env: lab.env,
         naturalOrder: logical === 'entries' && source === 'v1/internal' });
     const before = await lab.physical(tenant);
     const result = await scope.withTenant(tenant, () => port.write(planned));
@@ -85,7 +88,7 @@ module.exports = function currentStateProof () {
   lab.writeAtomicEntries = async updates => {
     const clock = lab.clocks[1], events = [], bus = new EventEmitter();
     bus.on(INTENT_EVENT, event => events.push(copy(event)));
-    const port = createPort({ connection: clock, table: lab.tables.entries, logical: 'entries', source: 'socket', bus, env: lab.env });
+    const port = createPort({ connection: clock, table: lab.tables.entries, logical: 'entries', lean: lab.lean('entries'), source: 'socket', bus, env: lab.env });
     let xid, earlyEvents;
     const before = await lab.physical();
     await scope.withTenant(lab.A, () => clock.transaction(async () => {

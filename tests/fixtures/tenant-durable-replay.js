@@ -19,7 +19,7 @@ module.exports = function replayLab () {
   lab.makeConsumer = (consumer = 'evaluator', connection = lab.reader, overrides = {}) => createReplay({
     connection, checkpointTable: lab.replayNamespace + '.tenant_consumer_checkpoint',
     clockTable: lab.namespaces.clock + '.tenant_write_clock', domains: { entries: lab.table },
-    consumer, projectionVersion: 'current-rows-v1', pageSize: 1, maxRows: 100, ...overrides
+    leanDomains: ['entries'], storageKeysNamespace: lab.storageKeys, consumer, projectionVersion: 'current-rows-v1', pageSize: 1, maxRows: 100, ...overrides
   });
   lab.open = async () => {
     await open();
@@ -34,7 +34,10 @@ module.exports = function replayLab () {
     for (const namespace of [lab.namespaces.entries, lab.namespaces.clock, lab.replayNamespace]) {
       await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO "${lab.readerRole}"`);
     }
-    await lab.admin.query(`GRANT SELECT ON "${lab.namespaces.entries}".entries,"${lab.namespaces.clock}".tenant_write_clock TO "${lab.readerRole}"`);
+    // Lean entries: the read view, its physical rows, the helpers and the storage keys (reader grants).
+    await require('./tenant-insertion-grants').grant(lab.admin, { namespace: lab.namespaces.entries, domain: 'entries',
+      role: lab.readerRole, mode: 'reader', catalogue: lab.catalogues.entries, storageKeysNamespace: lab.storageKeys });
+    await lab.admin.query(`GRANT SELECT ON "${lab.namespaces.clock}".tenant_write_clock TO "${lab.readerRole}"`);
     await lab.admin.query(`GRANT SELECT, UPDATE(checkpoint,projection,contract_digest) ON "${lab.replayNamespace}".tenant_consumer_checkpoint TO "${lab.readerRole}"`);
     const readerUrl = new URL(adminUri); readerUrl.username = lab.readerRole; readerUrl.password = password;
     lab.reader = await connect({ connectionString: readerUrl.toString(), max: 2, statement_timeout: 10000 });
@@ -48,7 +51,7 @@ module.exports = function replayLab () {
     childCreated = true;
     await lab.admin.query(`GRANT "${credentials.rows[0].role}" TO "${lab.childRole}"`);
     writerUrl.username = lab.childRole; writerUrl.password = childPassword;
-    lab.childConfig = { connectionString: writerUrl.toString(), clockNamespace: lab.namespaces.clock, table: lab.table, tenant: lab.A };
+    lab.childConfig = { connectionString: writerUrl.toString(), clockNamespace: lab.namespaces.clock, table: lab.table, lean: lab.lean('entries'), tenant: lab.A };
   };
   lab.reset = async () => {
     await reset();
@@ -63,11 +66,8 @@ module.exports = function replayLab () {
   };
   lab.persist = (docs, tenant = lab.A) => scope.withTenant(tenant, () => lab.clocks[0].transaction(async () => {
     const modified = dates.next();
-    for (const input of docs) {
-      const row = encodeDocument({ ...input, srvModified: modified });
-      await lab.raw[0].query(`INSERT INTO "${lab.namespaces.entries}".entries(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
-        ON CONFLICT(tenant_id,id_kind,"_id") DO UPDATE SET doc=excluded.doc`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
-    }
+    // Lean entries: raw typed rows, one statement per call.
+    await lab.upsertLean(lab.raw[0], 'entries', docs.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified }))));
     return modified;
   }));
   lab.checkpoint = async (consumer = 'evaluator', tenant = lab.A) =>

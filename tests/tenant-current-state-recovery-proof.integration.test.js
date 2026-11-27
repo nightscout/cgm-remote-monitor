@@ -449,7 +449,8 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       await lab.stopWorker(worker);
     });
     lifecycle('provisions a read-only clinical source and restricts evaluator checkpoint updates', async function () {
-      const grants = [[lab.namespaces.entries + '.entries', 'doc', 'UPDATE'],
+      // Lean entries: the physical rows behind the read view (extras holds the document's other fields).
+      const grants = [[lab.namespaces.entries + '.entries_rows', 'extras', 'UPDATE'],
         [lab.namespaces.clock + '.tenant_write_clock', 'last_stamp', 'UPDATE'],
         [lab.replayNamespace + '.tenant_consumer_checkpoint', 'tenant_id', 'UPDATE'],
         [lab.namespaces.settings + '.settings', null, 'SELECT']];
@@ -462,7 +463,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       }
     });
     lifecycle('refuses lost clinical source row isolation before starting jobs', async function () {
-      const table = '"' + lab.namespaces.entries + '".entries';
+      const table = '"' + lab.namespaces.entries + '".entries_rows'; // lean entries: the physical rows
       const before = await lab.previewPhysical();
       await lab.admin.query('ALTER TABLE ' + table + ' NO FORCE ROW LEVEL SECURITY');
       try {

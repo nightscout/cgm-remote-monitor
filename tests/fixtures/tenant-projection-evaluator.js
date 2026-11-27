@@ -6,7 +6,7 @@ const evaluator = require('../../lib/data/tenant-projection-evaluator');
 const collection = require('../../lib/storage/postgres-collection-intent');
 const environment = require('../../lib/server/tenant-app/environment');
 const views = require('../../lib/data/views');
-const { encodeDocument } = require('../../lib/storage/postgres-identity');
+const { encodeDocument, decodeDocument } = require('../../lib/storage/postgres-identity');
 const scope = require('../../lib/storage/tenant-scope');
 const dates = require('../../lib/server/srv-dates');
 const clock = require('../lib/views-replay/clock');
@@ -25,12 +25,15 @@ module.exports = function evaluatorLab () {
     await open();
     for (const logical of domains) {
       await lab.admin.query(`GRANT USAGE ON SCHEMA "${lab.namespaces[logical]}" TO "${lab.readerRole}"`);
-      await lab.admin.query(`GRANT SELECT ON "${lab.namespaces[logical]}"."${logical}" TO "${lab.readerRole}"`);
+      if (lab.lean(logical)) await require('./tenant-insertion-grants').grant(lab.admin, { namespace: lab.namespaces[logical], domain: logical,
+        role: lab.readerRole, mode: 'reader', catalogue: lab.catalogues[logical], storageKeysNamespace: lab.storageKeys });
+      else await lab.admin.query(`GRANT SELECT ON "${lab.namespaces[logical]}"."${logical}" TO "${lab.readerRole}"`);
     }
   };
   lab.consumer = (consumer = 'clinical-view', connection = lab.reader) => replay({ connection,
     checkpointTable: lab.replayNamespace + '.tenant_consumer_checkpoint',
     clockTable: lab.namespaces.clock + '.tenant_write_clock', domains: lab.tables,
+    leanDomains: domains.filter(logical => lab.lean(logical)), storageKeysNamespace: lab.storageKeys,
     consumer, projectionVersion: 'clinical-current-rows-v1', pageSize: 3, maxRows: 10000 });
   lab.provisionView = async (tenant = lab.A, { checkpoint = 0, projection = null } = {}) => {
     const handle = lab.consumer();
@@ -45,6 +48,11 @@ module.exports = function evaluatorLab () {
     const modified = dates.next();
     for (const [logical, documents] of Object.entries(records)) {
       if (!domains.includes(logical)) throw new Error('Fixture domain not admitted');
+      if (lab.lean(logical)) {
+        // Lean entries/treatments: raw typed rows, one statement per domain.
+        await lab.upsertLean(lab.raw[0], logical, documents.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified }))));
+        continue;
+      }
       for (const input of documents) {
         const row = encodeDocument({ ...input, srvModified: modified });
         await lab.raw[0].query(`INSERT INTO "${lab.namespaces[logical]}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
@@ -56,7 +64,7 @@ module.exports = function evaluatorLab () {
   // Supported storage writes retain their canonical transaction. Physical
   // deletes and dates:none activity do not allocate public history stamps;
   // the selected product observes them through native transaction intake.
-  const port = logical => collection({ connection: lab.clocks[0], table: lab.tables[logical], logical, env: lab.env, source: 'v1/internal' }).storage;
+  const port = logical => collection({ connection: lab.clocks[0], table: lab.tables[logical], logical, lean: lab.lean(logical), env: lab.env, source: 'v1/internal' }).storage;
   lab.hardDelete = (logical, query, tenant = lab.A) => scope.withTenant(tenant, () => lab.clocks[0].transaction(() =>
     port(logical).deleteMany(require('../../lib/storage/filter').fromMongo(query), {})));
   lab.updateInPlace = (logical, query, set, tenant = lab.A) => scope.withTenant(tenant, () => lab.clocks[0].transaction(() =>
@@ -69,7 +77,7 @@ module.exports = function evaluatorLab () {
   lab.fresh = async (tenant, at) => scope.withTenant(tenant, async () => {
     // Independent physical clinical-table reads, not recovered JSON source.
     const stores = Object.fromEntries(domains.map(logical => [logical, collection({ connection: lab.reader,
-      table: lab.tables[logical], logical, env: lab.env, source: 'v1/internal' }).storage]));
+      table: lab.tables[logical], logical, lean: lab.lean(logical), env: lab.env, source: 'v1/internal' }).storage]));
     const ctx = evaluator.createContext({ env: lab.env, language: lab.language,
       storage: logical => stores[logical], dbstats: lab.stats });
     const instance = views(lab.env, ctx);

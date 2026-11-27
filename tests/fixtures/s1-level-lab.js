@@ -14,7 +14,8 @@ const durableReplay = require('../../lib/storage/postgres-durable-replay');
 const projectionEvaluator = require('../../lib/data/tenant-projection-evaluator');
 const typedCheckpoint = require('../../lib/pgstream/typed-checkpoint');
 const scheduler = require('../../lib/pgstream/activity-scheduler');
-const { encodeDocument } = require('../../lib/storage/postgres-identity');
+const { encodeDocument, decodeDocument } = require('../../lib/storage/postgres-identity');
+const codec = require('../../lib/storage/lean-clinical-codec');
 const { run: migrate } = require('../../lib/migrations/postgres');
 const scope = require('../../lib/storage/tenant-scope');
 const dates = require('../../lib/server/srv-dates');
@@ -32,6 +33,8 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   lab.workTable = '"' + workNs + '".tenant_consumer_checkpoint';
   lab.lifecycleTable = '"' + controlNs + '".tenant_lifecycle_windows';
   let owned = false;
+  // Lean rows are keyed by the tenant's storage key ($1 is the tenant id).
+  const leanTenant = '(SELECT tenant_key FROM "' + base.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1)';
   lab.api = { hints: true, drop: new Set(), generations: new Map(), sent: 0, dropped: 0 };
 
   lab.open = async () => {
@@ -117,6 +120,11 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   // ---- api writes (the real write clock; one transaction per accepted write)
   lab.writeDocs = (tenant, logical, documents) => scope.withTenant(tenant, () => lab.writer.transaction(async () => {
     const modified = dates.next();
+    if (base.lean(logical)) {
+      // Lean entries/treatments: raw typed rows, one statement per write.
+      await base.upsertLean(base.raw[0], logical, documents.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified, srvCreated: modified }))));
+      return modified;
+    }
     for (const input of documents) {
       const row = encodeDocument({ ...input, srvModified: modified, srvCreated: modified });
       await base.raw[0].query(`INSERT INTO "${base.namespaces[logical]}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
@@ -127,7 +135,9 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   lab.sgv = (id, sgv, date) => ({ _id: id, type: 'sgv', sgv, date, dateString: new Date(date).toISOString(), direction: 'Flat', device: 'synthetic-cgm', noise: 1 });
   // A hard delete takes no clock stamp (history:false) and still marks.
   lab.hardDelete = (tenant, logical, id) => scope.withTenant(tenant, () => lab.writer.transaction(() =>
-    base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]), { history: false }));
+    base.lean(logical)
+      ? base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}_rows" WHERE tenant=${leanTenant} AND tagged_id=$2`, [tenant, codec.encodeId(id)])
+      : base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]), { history: false }));
 
   // ---- a fenced platform operation (class c): restore ends with a re-sweep
   lab.restore = async (tenant, { removeEntriesAfter } = {}) => {
@@ -140,7 +150,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       await admin.query('SELECT pg_advisory_xact_lock($1::bigint)', [row.lock_key]);
       const next = String(BigInt(row.generation) + 1n);
       await admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=$2 WHERE tenant_id=$1', [tenant, next]);
-      if (removeEntriesAfter !== undefined) await admin.query(`DELETE FROM "${base.namespaces.entries}".entries WHERE tenant_id=$1 AND (doc->>'date')::bigint > $2`, [tenant, removeEntriesAfter]);
+      if (removeEntriesAfter !== undefined) await admin.query(`DELETE FROM "${base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant} AND date > $2`, [tenant, removeEntriesAfter]);
       // Class (c): the activation transaction's pending mark (maintenance-window ACTIVATION).
       await require('../../lib/writer-driven').mark((text, values) => admin.query(text, values), { table: lab.workTable, consumer: COMPLETED }, tenant, { source: 'lifecycle', floor: Number(next) });
       await admin.query('COMMIT');
@@ -157,6 +167,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
     await store.own(() => {});
     const replay = durableReplay({ connection, checkpointTable: base.replayNamespace + '.tenant_consumer_checkpoint',
       clockTable: base.namespaces.clock + '.tenant_write_clock', domains: base.tables, consumer: 'clinical-level',
+      leanDomains: Object.keys(base.tables).filter(logical => base.lean(logical)), storageKeysNamespace: base.storageKeys,
       projectionVersion: 'clinical-current-rows-v1', pageSize, maxRows: 10000, level: { lifecycleTable: controlNs + '.tenant_lifecycle_windows',
         // As evaluator-preview: with the resident window switch, the work row that carries the window marks.
         ...(require('../../lib/writer-driven/window-mark').enabled() ? { work: { table: workNs + '.tenant_consumer_checkpoint', consumer: COMPLETED }, ...(lab.residentCheckMs === undefined ? {} : { checkMs: lab.residentCheckMs }) } : {}) } });

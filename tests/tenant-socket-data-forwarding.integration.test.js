@@ -76,7 +76,8 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       // Tenant-day sealing (devicestatus 0103) binds the installation's storage keys.
       await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: lab.storageKeys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      for (const logical of ['treatments', 'devicestatus']) {
+      // Lean treatments are installed and granted by the clock-port lab; device status gains socket order.
+      for (const logical of ['treatments', 'devicestatus'].filter(logical => !lab.lean(logical))) {
         const bound = logical === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {};
         await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
           namespace: lab.namespaces[logical], catalogue: createOrderPort.catalogues[logical], ...bound });
@@ -107,7 +108,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       bus.on('storage-intent-committed', event => events.push(event));
       const ports = Object.fromEntries(await Promise.all(['treatments', 'devicestatus'].map(async logical => [logical, await createOrderPort({
         readinessConnectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: lab.namespaces[logical],
-        connection: lab.clocks[0], logical, env, bus })])));
+        connection: lab.clocks[0], logical, env, bus, lean: lab.lean(logical), catalogue: lab.lean(logical) ? lab.catalogues[logical] : undefined })])));
       const ctx = { ...fixture.ctx, bus, store: { collection: () => { throw new Error('Realtime/Mongo write forbidden'); } },
         storagePorts: { resolve: ({ logical, source }) => {
           assert(['treatments', 'devicestatus'].includes(logical)); assert.equal(source, 'socket');
@@ -185,7 +186,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       assert(await lab.floor(lab.A) > lab.initial, 'socket writes use the durable tenant clock');
       // Characterize only this unindexed Mongo reference's fresh insertion order.
       // Reverse lexical IDs make an arbitrary _id sort choose the wrong record.
-      await lab.admin.query(`TRUNCATE "${lab.namespaces.treatments}".treatments`);
+      await lab.admin.query(`TRUNCATE "${lab.namespaces.treatments}".treatments_rows`); // lean: the physical rows
       await mongo.db(database).collection('treatments').deleteMany({});
       let seeded;
       await scope.withTenant(lab.A, () => lab.clocks[0].transaction(async () => {
@@ -194,11 +195,8 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
           ...pattern.addTreatment().data, _id, notes: 'synthetic-choice-' + index,
           srvCreated: stamp, srvModified: stamp
         }));
-        for (const doc of seeded) {
-          const encoded = encodeDocument(doc);
-          await lab.raw[0].query(`INSERT INTO "${lab.namespaces.treatments}".treatments(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)`,
-            [lab.A, encoded.id_kind, JSON.stringify(encoded.doc)]);
-        }
+        // Lean treatments: raw typed rows, inserted in this order (resend order follows it).
+        await lab.upsertLean(lab.raw[0], 'treatments', seeded.map(doc => decodeDocument(encodeDocument(doc))));
       }));
       await mongo.db(database).collection('treatments').insertMany(structuredClone(seeded));
       const beforeMatches = await rows();
