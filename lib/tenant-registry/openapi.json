@@ -115,6 +115,25 @@
         }
       }
     },
+    "/v1/tenants/{id}/credential-import": {
+      "post": {
+        "operationId": "importTenantCredentials",
+        "description": "Legacy move (decision legacy-move-credentials): one trusted, operator-initiated import of a site's roles (Shiro permissions as they are) and subjects with their original _id, name and notes, into a tenant provisioned with that site's root secret. Verifiers are prepared from the root, one audit row is written per role and per subject, all in one transaction. The supplied root must be the tenant's root; a subject id held under another name, a role held with other permissions or an unknown subject role refuses with nothing written. A rerun of the same input writes nothing. Issued JWTs are not carried. The answer is a receipt (never a secret): 200 when ok, 409 with the receipt when refused.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": false, "required": ["rootSecret", "roles", "subjects"], "properties": {
+          "rootSecret": { "type": "string", "minLength": 12, "maxLength": 1024 },
+          "roles": { "type": "array", "maxItems": 1000, "items": { "type": "object", "additionalProperties": false, "required": ["name", "permissions"], "properties": { "name": { "type": "string" }, "permissions": { "type": "array", "items": { "type": "string" } } } } },
+          "subjects": { "type": "array", "maxItems": 10000, "items": { "type": "object", "additionalProperties": false, "required": ["id", "name", "roles"], "properties": { "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }, "name": { "type": "string" }, "notes": { "type": ["string", "null"] }, "roles": { "type": "array", "items": { "type": "string" } } } } } } } } } },
+        "responses": {
+          "200": { "description": "Imported (receipt)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Receipt" } } } },
+          "409": { "description": "Refused, nothing written (receipt)", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Receipt" } } } },
+          "413": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tenants/{id}/connector-sources": {
       "get": {
         "operationId": "listConnectorSources",
@@ -295,7 +314,17 @@
           "internalHost": { "$ref": "#/components/schemas/Host", "description": "The canonical internal name; required in canonical-internal mode, refused otherwise." },
           "ref": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "An opaque caller label echoed in the result." },
           "issueRootSecret": { "type": "boolean", "description": "Return the tenant's root secret once, on 'created'." },
+          "rootSecret": { "type": "string", "minLength": 12, "maxLength": 1024, "description": "A legacy move: the site's own root secret, used instead of a generated one (decision legacy-move-credentials). Never returned or logged; refused with issueRootSecret or bootstrap." },
           "bootstrap": { "$ref": "#/components/schemas/Bootstrap" }
+        }
+      },
+      "Receipt": {
+        "type": "object", "additionalProperties": false, "required": ["verb", "tenant", "ok", "before", "after", "checked", "next", "at"],
+        "properties": {
+          "verb": { "type": "string" }, "tenant": { "type": ["string", "null"] }, "ok": { "type": "boolean" },
+          "before": { "type": ["string", "null"] }, "after": { "type": ["string", "null"] },
+          "checked": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "ok", "detail"], "properties": { "name": { "type": "string" }, "ok": { "type": "boolean" }, "detail": { "type": "string" } } } },
+          "next": { "type": "string" }, "at": { "type": "string" }
         }
       },
       "TenantResult": {
