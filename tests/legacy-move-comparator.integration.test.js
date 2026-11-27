@@ -212,11 +212,13 @@ optInSuite(process.env.NS_LMOVE_COMPARE_TEST === '1', 'NS_LMOVE_COMPARE_TEST=1 w
       const planted = { _id: 'c0ffee000000000000000002', eventType: 'Note', notes: 'planted', created_at: new Date(now - 15 * DAY).toISOString() };
       assert.equal((await lab.send('b', 'POST', '/api/v1/treatments', [planted])).status, 200);
       const calls = [];
-      // A fake loader: the controller's call (--tenant --source --out) re-exports
-      // the tenant from the source; here, the two compared collections over v1.
-      async function loader ({ tenant, source, out }) {
-        calls.push({ tenant, source: source.url, out: !!out });
-        const window = { from: 0, to: now + DAY };
+      // A fake loader with the ruled semantics (--tenant --source --window --out):
+      // within the window the target's records are replaced by the source's;
+      // here, the two compared collections over v1.
+      async function loader ({ tenant, source, window: span, out }) {
+        calls.push({ tenant, source: source.url, window: span, out: !!out });
+        const [from, to] = span.split('/').map(Date.parse);
+        const window = { from, to };
         for (const collection of ['treatments', 'entries']) {
           const spec = comparator.COLLECTIONS[collection];
           const [aRows, bRows] = await Promise.all([source, sides().b].map(side => comparator.readWindow(site.create(side), spec, window, 1000)));
@@ -232,8 +234,9 @@ optInSuite(process.env.NS_LMOVE_COMPARE_TEST === '1', 'NS_LMOVE_COMPARE_TEST=1 w
         record('repair', receipt);
         assert.equal(receipt.verb, 'repair');
         assert.deepEqual([receipt.before, receipt.after, receipt.ok], ['differing', 'clean', true], JSON.stringify(receipt).slice(0, 3000));
-        assert.deepEqual(calls, [{ tenant: lab.tenant(), source: lab.singleURL(), out: true }], 'one re-export from the legacy site');
         assert.equal(check(receipt, 'load').detail.windows.treatments.length, 3, 'three separate differing days are reported');
+        assert.deepEqual(calls, check(receipt, 'load').detail.windows.treatments.map(span => ({ tenant: lab.tenant(), source: lab.singleURL(), window: span, out: true })),
+          'one windowed re-export from the legacy site per differing window');
         for (const file of ['before/compare-receipt.json', 'after/compare-receipt.json', 'repair-receipt.json']) assert.ok(fs.existsSync(path.join(out, file)), file);
         const secret = lab.credentials();
         assert.equal(fs.readFileSync(path.join(out, 'repair-receipt.json'), 'utf8').includes(secret.a), false);

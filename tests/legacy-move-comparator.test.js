@@ -173,10 +173,10 @@ describe('legacy-move comparator: the loader command (contract 3)', function () 
       source: process.env.NS_LOAD_SOURCE_CREDENTIAL, kind: process.env.NS_LOAD_SOURCE_CREDENTIAL_KIND }));
       console.log('progress line'); console.log(JSON.stringify({ verb: 'load', ok: true, next: null }));`);
     const run = loader.create({ env: { PATH: process.env.PATH, NS_LOADER_COMMAND: JSON.stringify([process.execPath, script]) } });
-    const result = await run({ tenant: TENANT, source: { url: 'http://a.test', credential: 'synthetic-a', kind: 'token' }, out: '/tmp/lmd-out' });
+    const result = await run({ tenant: TENANT, source: { url: 'http://a.test', credential: 'synthetic-a', kind: 'token' }, window: '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z', out: '/tmp/lmd-out' });
     assert.deepEqual(result, { verb: 'load', ok: true, next: null });
     const got = JSON.parse(fs.readFileSync(seen, 'utf8'));
-    assert.deepEqual(got.argv, ['--tenant', TENANT, '--source', 'http://a.test', '--out', '/tmp/lmd-out']);
+    assert.deepEqual(got.argv, ['--tenant', TENANT, '--source', 'http://a.test', '--window', '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z', '--out', '/tmp/lmd-out']);
     assert.equal(got.source, 'synthetic-a');
     assert.equal(got.kind, 'token');
     assert.equal(got.argv.join(' ').includes('synthetic'), false);
