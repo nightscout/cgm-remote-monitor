@@ -1,0 +1,108 @@
+'use strict';
+
+// The legacy move controller's product adapters: the tenant connector
+// configuration over the admin REST resources, the one-shot catch-up, the
+// legacy adapter's reference command, the frame's source Host, and the admin
+// configuration that composes the controller.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const os = require('node:os');
+const path = require('node:path');
+const { randomUUID } = require('node:crypto');
+
+function listen (handler) { return new Promise(resolve => { const server = http.createServer(handler); server.listen(0, '127.0.0.1', () => resolve(server)); }); }
+async function readJson (req) { const chunks = []; for await (const chunk of req) chunks.push(chunk); return chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null; }
+
+describe('legacy move adapters and configuration', function () {
+  this.timeout(20000);
+
+  it('LMK_CONNECTOR_CONFIG: set enters three secret references once and enables the connector; clear disables it; both repeat safely', async function () {
+    const tenant = randomUUID(), secrets = new Map(), calls = [];
+    let row = null;
+    const server = await listen(async (req, res) => {
+      const body = await readJson(req); calls.push([req.method, req.url]);
+      const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      const secret = /^\/v1\/tenants\/([^/]+)\/secrets\/([^/]+)$/.exec(req.url);
+      if (secret) { if (secrets.has(secret[2])) return send(409, { code: 'TENANT_SECRET_EXISTS' }); secrets.set(secret[2], body.value); return send(201, { outcome: 'created' }); }
+      if (req.url === '/v1/tenants/' + tenant + '/connector-sources/legacy-move') {
+        if (req.method === 'GET') return row ? send(200, row) : send(404, { code: 'CONNECTOR_SOURCE_NOT_FOUND' });
+        if ((row?.generation || 0) !== body.ifGeneration) return send(409, { code: 'CONNECTOR_GENERATION_CONFLICT' });
+        row = { generation: (row?.generation || 0) + 1, enabled: body.enabled, deleted: false, connector: body.connector };
+        return send(row.generation === 1 ? 201 : 200, { outcome: 'ok', definition: row });
+      }
+      send(404, {});
+    });
+    try {
+      const connector = require('../lib/legacy-move/connector').create({ adminUrl: 'http://127.0.0.1:' + server.address().port, rootSecret: async () => 'synthetic-root-0001' });
+      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'set');
+      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'already set');
+      assert.deepEqual([...secrets.keys()].sort(), ['legacy-move-endpoint', 'legacy-move-source', 'legacy-move-write']);
+      assert.equal(secrets.get('legacy-move-endpoint'), 'http://legacy-a.example.test:1337/');
+      assert.equal(row.connector.sourceCredentialKind, 'api-secret'); assert.equal(row.enabled, true);
+      assert.equal(await connector.clear(tenant), 'cleared'); assert.equal(row.enabled, false);
+      assert.equal(await connector.clear(tenant), 'already clear');
+      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'set'); assert.equal(row.generation, 3);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+
+  it('LMK_CATCHUP: frames multitenant -> legacy with the public Host until one copies nothing; a failing frame is a failed receipt', async function () {
+    const tenant = randomUUID(), built = [];
+    let counts = [{ entries: 5 }, { entries: 2, treatments: 1 }, {}];
+    const frame = { create (options) { built.push(options); return { run: async () => { const next = counts.shift(); if (!next) throw Object.assign(new Error(), { code: 'CONNECTOR_GAP_FAILED', status: 423 }); return { counts: next }; } }; } };
+    const run = options => require('../lib/legacy-move/catchup').run({ tenant, multitenant: 'http://api.internal:8080', host: 'site-a.example.test', legacy: 'http://legacy-a.example.test:1337', credential: 'synthetic', frame, ...options });
+    const ok = await run();
+    assert.equal(ok.ok, true); assert.deepEqual(ok.checked[0].detail, { frames: 3, entries: 7, treatments: 1, devicestatus: 0, profiles: 0 });
+    assert.equal(built[0].endpoint.href, 'http://api.internal:8080/'); assert.equal(built[0].sourceHost, 'site-a.example.test');
+    assert.equal(built[0].api, 'http://legacy-a.example.test:1337/'); assert.equal(built[0].host, 'legacy-a.example.test:1337');
+    counts = [];
+    const failed = await run();
+    assert.equal(failed.ok, false); assert.equal(failed.checked[0].detail.code, 'CONNECTOR_GAP_FAILED'); assert.equal(failed.checked[0].detail.status, 423);
+  });
+
+  it('LMK_LEGACY_COMMAND: the reference adapter runs scale and remove with explicit arguments; non-zero exit refuses', async function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmk-legacy-')), log = path.join(dir, 'calls');
+    const script = path.join(dir, 'adapter.js');
+    fs.writeFileSync(script, `require('fs').appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(' ') + '\\n'); process.exit(process.argv.includes('fail.example.test') ? 3 : 0);`);
+    try {
+      const legacy = require('../lib/legacy-move/legacy').command([process.execPath, script]);
+      await legacy.scale('t-1', 0, { hostname: 'a.example.test' });
+      await legacy.remove('t-1', { hostname: 'a.example.test' });
+      await assert.rejects(legacy.scale('t-2', 1, { hostname: 'fail.example.test' }), { code: 'MIGRATION_LEGACY_FAILED', detail: 'exit 3' });
+      assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n'), ['scale --tenant t-1 --hostname a.example.test --replicas 0', 'remove --tenant t-1 --hostname a.example.test',
+        'scale --tenant t-2 --hostname fail.example.test --replicas 1']);
+      await assert.rejects(require('../lib/legacy-move/legacy').command([]).scale('t', 0, { hostname: 'x' }), { code: 'MIGRATION_LEGACY_UNCONFIGURED' });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('LMK_FRAME_SOURCE_HOST: the connector frame sends the source Host only when given', function () {
+    const seen = [];
+    const axios = { create: options => { seen.push(options.headers); return { interceptors: { request: { use () {} }, response: { use () {} } }, get: async () => ({ data: [] }), post: async () => ({ data: {} }) }; } };
+    const create = sourceHost => require('../lib/tenant-connector/frame').create({ tenant: randomUUID(), api: 'http://legacy.example.test/', host: 'legacy.example.test', endpoint: new URL('http://api.internal/'),
+      sourceHost, credential: 'c', credentialKind: 'api-secret', writeCredential: 'w', collections: ['entries'], axios });
+    create('site-a.example.test');
+    assert.ok(seen.some(headers => headers.Host === 'site-a.example.test'));
+    seen.length = 0; create(undefined);
+    assert.ok(!seen.some(headers => headers.Host === 'site-a.example.test'));
+  });
+
+  it('LMK_CONFIG: NS_MIGRATION_PG composes the migration section; admin-config validates it', function () {
+    const settings = require('../lib/server/serve/deployment-settings');
+    const source = { NS_PG_PREFIX: 'nsdemo', NS_MIGRATION_PG: 'postgres://migration:pw@127.0.0.1:5432/ns', NS_MIGRATION_MULTITENANT_URL: 'http://api.internal:8080',
+      ADMIN_PORT: '9443', NS_MIGRATION_LOADER: 'nightscout legacy-load', NS_MIGRATION_LEGACY_COMMAND: '/opt/provider/legacy-adapter', NS_SECRETS_DIR: '/run/ns-config' };
+    const value = settings.configuration('admin', source);
+    assert.equal(value.migration.namespace, 'nsdemo_migration');
+    assert.deepEqual(value.migration.loader, ['nightscout', 'legacy-load']);
+    assert.deepEqual(value.migration.legacy, ['/opt/provider/legacy-adapter']);
+    assert.deepEqual(value.migration.catchup, []);
+    assert.equal(value.migration.activity.namespace, 'nsdemo_control');
+    assert.equal(value.migration.cleanPeriodSeconds, 86400); assert.equal(value.migration.rollbackWindowHours, 72);
+    assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }).migration.cleanPeriodSeconds, 0);
+    const parsed = require('../lib/server/serve/admin-config').parse(value, source);
+    assert.equal(parsed.migration.adminUrl, 'http://127.0.0.1:9443');
+    assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
+    assert.equal(require('../lib/server/serve/admin-config').parse(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }), source).migration.cleanPeriodSeconds, 0);
+    assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_ROLLBACK_WINDOW_H: '12' }), /24 to 72/);
+    assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_MULTITENANT_URL: '' }), /NS_MIGRATION_MULTITENANT_URL/);
+  });
+});

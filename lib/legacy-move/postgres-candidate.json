@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "migrations": [
+    {
+      "name": "0001_legacy_moves",
+      "checksum": "65c5d3ced7580e32eeb2391a3de9be4146d409f0e837ed9f33dba9798ed9bb27",
+      "up": [
+        "CREATE TABLE legacy_move_route_clock (singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton), generation bigint NOT NULL CHECK (generation >= 0))",
+        "INSERT INTO legacy_move_route_clock (singleton, generation) VALUES (true, 0)",
+        "CREATE TABLE legacy_moves (tenant_id uuid PRIMARY KEY, hostname text NOT NULL UNIQUE CHECK (hostname ~ '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'), legacy_upstream text NOT NULL CHECK (legacy_upstream ~ '^https?://[^/@?#]+$'), cohort text CHECK (cohort ~ '^[A-Za-z0-9_.-]{1,64}$'), source text CHECK (char_length(source) BETWEEN 1 AND 512), state text NOT NULL CHECK (state IN ('enrolled','loaded','shadow','verified','flipped','retired','suspended')), resume_state text CHECK (resume_state IN ('enrolled','loaded','shadow','verified','flipped')), active text NOT NULL CHECK (active IN ('legacy','multitenant')), connector_since timestamptz, drain_until timestamptz, clean_since timestamptz, compared_at timestamptz, compare_ok boolean, compare_receipt jsonb CHECK (jsonb_typeof(compare_receipt) = 'object'), load_receipt jsonb CHECK (jsonb_typeof(load_receipt) = 'object'), catchup_receipt jsonb CHECK (jsonb_typeof(catchup_receipt) = 'object'), flipped_at timestamptz, rolled_back_at timestamptz, retired_at timestamptz, enrolled_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, revision bigint NOT NULL CHECK (revision > 0), CHECK ((state = 'suspended') = (resume_state IS NOT NULL)), CHECK ((compared_at IS NULL) = (compare_ok IS NULL)), CHECK (connector_since IS NULL OR active = 'legacy' OR drain_until IS NOT NULL), CHECK (rolled_back_at IS NULL OR active = 'legacy'))",
+        "REVOKE ALL ON legacy_move_route_clock, legacy_moves FROM PUBLIC"
+      ]
+    }
+  ]
+}

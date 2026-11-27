@@ -12,6 +12,8 @@
       "files": [
         "tests/agp-data.test.js",
         "tests/deployment-settings.test.js",
+        "tests/legacy-move-controller.test.js",
+        "tests/legacy-move-adapters.test.js",
         "tests/pentagon-data.test.js",
         "tests/alexa-template.test.js",
         "tests/apn-lifecycle.test.js",
@@ -679,6 +681,7 @@
         "tests/tenant-restore-resume.integration.test.js",
         "tests/m7-diagnostics.integration.test.js",
         "tests/connector-sources.integration.test.js",
+        "tests/legacy-move.integration.test.js",
         "tests/vcpool-native.integration.test.js",
         "tests/registry-realtime-settings.integration.test.js",
         "tests/management-sessions.integration.test.js",
