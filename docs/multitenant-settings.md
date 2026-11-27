@@ -48,6 +48,14 @@ their contract digests are keyed by them.
 | `NS_VCPOOL_API_URL` | vcpool | none (required) | the api origin vcpool writes to |
 | `NS_VCPOOL_ALLOW_HOSTS` | vcpool | none (required) | comma list of source host names |
 | `NS_VCPOOL_ALLOW_INSECURE_HTTP` | vcpool | `false` | admit `http://` sources |
+| `NS_MIGRATION_MULTITENANT_URL` | admin with `NS_MIGRATION_PG` | none (required) | the multitenant api service origin the legacy move follower writes to (forward) or reads from (reverse, with the tenant's public `Host`) and the comparator receives |
+| `NS_MIGRATION_LOADER`, `NS_MIGRATION_COMPARATOR` | same | none | the loader and comparator commands, space-separated; unset, `load` and `compare` answer `MIGRATION_TOOL_UNCONFIGURED` |
+| `NS_MIGRATION_OUTPUT_DIR` | same | `/tmp/nightscout-migration` | where the tools write, one directory per tenant and run |
+| `NS_MIGRATION_CREDENTIALS_DIR` | same | `<NS_SECRETS_DIR>/migration` | one file per tenant id holding the legacy site's root secret (enroll's credential carry and the follower) |
+| `NS_MIGRATION_CLEAN_PERIOD_S` | same | `86400` | clean comparison period before a flip; shorter only for rehearsals |
+| `NS_MIGRATION_DRAIN_S` | same | `900` | how long the old follower direction keeps running after a route change |
+| `NS_MIGRATION_ROLLBACK_WINDOW_H` | same | `72` | rollback window, 24 to 72 hours; then `retire` |
+| `NS_MIGRATION_FOLLOW_POLL_S` | same | `300` | follower frame interval |
 | `NS_METRICS` | api, evaluator, realtime, tenant-admin, vcpool | `false` | `true` serves Prometheus metrics at `GET /metrics` on the private listener ([below](#metrics)) |
 | `PREDICTIONS_MAX_SIZE` | api | `288` | the single-site setting with the single-site rules (`lib/server/env.js`): the cap on each OpenAPS prediction curve (`predBGs` IOB, COB, UAM, ZT) an API v1 devicestatus stores; `0` stores curves uncapped; unset or invalid is `288`. One value for every tenant, never a tenant setting. API v3 and socket writes are uncapped, as on a single site |
 
@@ -149,7 +157,7 @@ the process environment.
 | realtime | `NS_REALTIME_PG`, `NS_DISPLAY_PG` |
 | evaluator | `NS_EVALUATOR_PG`, `NS_OUTBOX_PG`, `NS_SUPPRESSION_PG`, `NS_DISPLAY_PG`, `NS_ACTIVITY_PG` |
 | tenant-admin | `NS_OWNER_WRITER_PG`, `NS_OWNER_READER_PG`, `NS_OWNER_CREDENTIALS_PG`, `NS_OWNER_SETTINGS_PG` |
-| admin | `NS_PROVISIONER_PG`, `NS_OWNERSHIP_PG`, `NS_CONNECTOR_SOURCES_PG`, `NS_MANAGEMENT_SESSIONS_PG` |
+| admin | `NS_PROVISIONER_PG`, `NS_OWNERSHIP_PG`, `NS_CONNECTOR_SOURCES_PG`, `NS_MANAGEMENT_SESSIONS_PG`, `NS_MIGRATION_PG` (the legacy move controller; one admin process only) |
 | vcpool | `NS_VCPOOL_SECRETS_PG`, `NS_VCPOOL_ACTIVITY_PG`, `NS_VCPOOL_DEFINITIONS_PG` |
 | api, realtime, evaluator, tenant-admin | `NS_LIFETIME_PG` (the operation lease; a role without it runs no lease) |
 
