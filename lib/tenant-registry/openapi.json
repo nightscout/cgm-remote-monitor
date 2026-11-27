@@ -355,7 +355,7 @@
         "properties": {
           "verb": { "type": "string" }, "tenant": { "type": ["string", "null"] }, "ok": { "type": "boolean" },
           "before": { "type": ["string", "null"] }, "after": { "type": ["string", "null"] },
-          "checked": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "ok", "detail"], "properties": { "name": { "type": "string" }, "ok": { "type": "boolean" }, "detail": { "type": "string" } } } },
+          "checked": { "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["name", "ok", "detail"], "properties": { "name": { "type": "string" }, "ok": { "type": "boolean" }, "detail": { "description": "As the step gave it: a string, or any JSON value (a tool's structured result)." } } } },
           "next": { "type": "string" }, "at": { "type": "string" }
         }
       },
