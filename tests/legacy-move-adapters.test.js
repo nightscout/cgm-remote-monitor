@@ -86,6 +86,30 @@ describe('legacy move adapters and configuration', function () {
     assert.ok(!seen.some(headers => headers.Host === 'site-a.example.test'));
   });
 
+  it('LMJ_TOOL_CREDENTIALS: the loader and comparator receive the tenant\'s root secret in their environment, never in flags', async function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmj-tools-'));
+    try {
+      const tenant = randomUUID(), other = randomUUID(), secret = 'synthetic-root-' + randomUUID();
+      fs.writeFileSync(path.join(dir, tenant), secret + '\n', { mode: 0o600 });
+      // A tool that reports, without printing the secret, what it received.
+      const script = path.join(dir, 'probe.js');
+      fs.writeFileSync(script, `const t=process.argv[process.argv.indexOf('--tenant')+1];const e=process.env;const s=${JSON.stringify(secret)};
+        const flags=process.argv.slice(1).join(' ');
+        console.log(JSON.stringify({verb:'probe',tenant:t,ok:true,before:null,after:null,next:null,at:new Date().toISOString(),checked:[
+          {name:'load',ok:e.NS_LOAD_SOURCE_CREDENTIAL===s,detail:''},{name:'legacy',ok:e.NS_COMPARE_LEGACY_CREDENTIAL===s,detail:''},
+          {name:'multitenant',ok:e.NS_COMPARE_MULTITENANT_CREDENTIAL===s,detail:''},{name:'flags',ok:!flags.includes(s),detail:''}]}))`);
+      const probe = [process.execPath, script];
+      const tools = require('../lib/legacy-move/tools').create({ loader: probe, comparator: probe, credentialsDir: dir, outputDir: path.join(dir, 'out'), timeoutMs: 20000 });
+      const okOf = receipt => Object.fromEntries(receipt.checked.map(row => [row.name, row.ok]));
+      for (const receipt of [await tools.load({ tenant, source: 'http://legacy.invalid' }),
+        await tools.compare({ tenant, legacy: 'http://legacy.invalid', multitenant: 'http://api.invalid', host: 'site.example.test', window: '1970-01-01T00:00:00.000Z/2026-01-01T00:00:00.000Z' })]) {
+        assert.deepEqual(okOf(receipt), { load: true, legacy: true, multitenant: true, flags: true });
+      }
+      // Another tenant has no file: nothing of this tenant's leaks into its tools.
+      assert.deepEqual(okOf(await tools.load({ tenant: other, source: 'http://legacy.invalid' })), { load: false, legacy: false, multitenant: false, flags: true });
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('LMK_CONFIG: NS_MIGRATION_PG composes the migration section; admin-config validates it', function () {
     const settings = require('../lib/server/serve/deployment-settings');
     const source = { NS_PG_PREFIX: 'nsdemo', NS_MIGRATION_PG: 'postgres://migration:pw@127.0.0.1:5432/ns', NS_MIGRATION_MULTITENANT_URL: 'http://api.internal:8080',
