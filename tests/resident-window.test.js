@@ -21,14 +21,6 @@ const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-2
 const iso = ms => new Date(ms).toISOString();
 
 describe('resident window marks (writer side)', function () {
-  it('reads its switch strictly', function () {
-    assert.equal(windowMark.enabled({}), false);
-    assert.equal(windowMark.enabled({ NS_EVALUATOR_RESIDENT_WINDOW: '' }), false);
-    assert.equal(windowMark.enabled({ NS_EVALUATOR_RESIDENT_WINDOW: '0' }), false);
-    assert.equal(windowMark.enabled({ NS_EVALUATOR_RESIDENT_WINDOW: '1' }), true);
-    assert.throws(() => windowMark.enabled({ NS_EVALUATOR_RESIDENT_WINDOW: 'true' }), /0 or 1 is required/);
-  });
-
   it('notes the lowest window time per domain, and anything inexact as unbounded', async function () {
     const noted = async fn => windowMark.values((await windowMark.collect(fn)).window);
     assert.deepEqual(await noted(async () => {}), [true, false, null, null, null], 'a transaction that notes nothing is unbounded');
@@ -52,27 +44,21 @@ describe('resident window marks (writer side)', function () {
     assert.deepEqual([x[2], y[2]], ['10', '20']);
   });
 
-  it('marks with the unchanged statement when the switch is off, and with the window columns when it is on', async function () {
+  it('marks with the window columns, on the pending mark statement of an image without them', async function () {
     const writerDriven = require('../lib/writer-driven');
     const selected = { table: '"work"."tenant_consumer_checkpoint"', consumer: 'evaluator-x-completed' };
     const calls = [], query = async (text, values) => { calls.push({ text, values }); return { rowCount: 1 }; };
-    const previous = process.env[windowMark.SWITCH];
-    try {
-      delete process.env[windowMark.SWITCH];
-      await writerDriven.mark(query, selected, A, { floor: 7, at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
-      process.env[windowMark.SWITCH] = '1';
-      await writerDriven.mark(query, selected, A, { floor: 7, at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
-      await writerDriven.mark(query, selected, A, { floor: 7, at: 1000 });
-      await writerDriven.mark(query, selected, A, { source: 'settings', at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
-    } finally { if (previous === undefined) delete process.env[windowMark.SWITCH]; else process.env[windowMark.SWITCH] = previous; }
-    assert.equal(calls[0].text, 'UPDATE "work"."tenant_consumer_checkpoint" SET /* writer-pending-mark */ work_observed[1]=GREATEST(COALESCE(work_observed[1],0)+1,$3::bigint),' +
-      'work_observed_at[1]=$4::bigint,work_pending_at=COALESCE(work_pending_at,$4::bigint) WHERE tenant_id=$1 AND consumer=$2 AND work_version=2');
-    assert.deepEqual(calls[0].values, [A, 'evaluator-x-completed', 7, 1000]);
-    assert.ok(calls[1].text.startsWith(calls[0].text.split(' WHERE ')[0] + ',window_mark_version=') && calls[1].text.endsWith(' WHERE tenant_id=$1 AND consumer=$2 AND work_version=2'));
-    for (const column of windowMark.COLUMNS) assert.ok(calls[1].text.includes(',' + column + '='), column);
-    assert.deepEqual(calls[1].values, [A, 'evaluator-x-completed', 7, 1000, false, false, '5', null, null]);
-    assert.deepEqual(calls[2].values.slice(4), [true, false, null, null, null], 'a mark without notes is unbounded');
-    assert.deepEqual(calls[3].values.slice(4), [true, false, null, null, null], 'a mark of another source is unbounded');
+    await writerDriven.mark(query, selected, A, { floor: 7, at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
+    await writerDriven.mark(query, selected, A, { floor: 7, at: 1000 });
+    await writerDriven.mark(query, selected, A, { source: 'settings', at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
+    // The statement an image without window marks runs; this one appends the window columns to it.
+    const unmarked = 'UPDATE "work"."tenant_consumer_checkpoint" SET /* writer-pending-mark */ work_observed[1]=GREATEST(COALESCE(work_observed[1],0)+1,$3::bigint),' +
+      'work_observed_at[1]=$4::bigint,work_pending_at=COALESCE(work_pending_at,$4::bigint) WHERE tenant_id=$1 AND consumer=$2 AND work_version=2';
+    assert.ok(calls[0].text.startsWith(unmarked.split(' WHERE ')[0] + ',window_mark_version=') && calls[0].text.endsWith(' WHERE tenant_id=$1 AND consumer=$2 AND work_version=2'));
+    for (const column of windowMark.COLUMNS) assert.ok(calls[0].text.includes(',' + column + '='), column);
+    assert.deepEqual(calls[0].values, [A, 'evaluator-x-completed', 7, 1000, false, false, '5', null, null]);
+    assert.deepEqual(calls[1].values.slice(4), [true, false, null, null, null], 'a mark without notes is unbounded');
+    assert.deepEqual(calls[2].values.slice(4), [true, false, null, null, null], 'a mark of another source is unbounded');
     assert.deepEqual(writerDriven.MARK_COLUMNS.update, ['work_observed', 'work_observed_at', 'work_pending_at', ...windowMark.COLUMNS]);
   });
 });
@@ -288,7 +274,7 @@ describe('resident window: the level component through a resident equals the ful
       a.write([sgv('a-raw', 144, at)], { at, exact: false });
       s = await step('unnoted write'); expect(s, 'full'); assert.deepEqual(s.reasons, ['unbounded-change']);
       a.write([sgv('a-off', 155, at)], { at, aware: false });
-      s = await step('writer without the switch'); expect(s, 'full'); assert.deepEqual(s.reasons, ['marks-not-current']);
+      s = await step('writer without window marks'); expect(s, 'full'); assert.deepEqual(s.reasons, ['marks-not-current']);
       // A write committed while a cycle runs (not completed with it) keeps its mark.
       a.write([sgv('a-w1', 111, at)], { at });
       s = await step('cycle that does not complete', { complete: false }); expect(s, 'tail', 1, 'not completed');
