@@ -192,12 +192,12 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admission = admit({ namespaces: namespaces() });
     assert.deepEqual(admission.census.selected.map(entry => entry.kind), KINDS);
     assert.equal(admission.census.tables, 53);
-    assert.equal(admission.census.candidates.length, 32);
+    assert.equal(admission.census.candidates.length, 33);
     assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 8);
     // Pool membership and registry metadata are deployment-operational:
     // censused, digest-pinned and never part of a tenant artifact.
     assert.deepEqual(admission.census.candidates.filter(entry => entry.disposition === 'operational, no tenant data').map(entry => entry.file),
-      ['lib/pool-membership/postgres-candidate.json', 'lib/tenant-registry/postgres-candidate.json', 'migrations/candidates/postgres-pool-mutation-v1.json']);
+      ['lib/legacy-move/postgres-candidate.json', 'lib/pool-membership/postgres-candidate.json', 'lib/tenant-registry/postgres-candidate.json', 'migrations/candidates/postgres-pool-mutation-v1.json']);
     assert.ok(!admission.catalogues.some(entry => entry.candidatePath === 'lib/pool-membership/postgres-candidate.json'));
     assert.ok(!admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('pool_membership')));
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('tenant_owner_configuration_authority')));
@@ -278,7 +278,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
       await fs.promises.writeFile(dest, JSON.stringify(candidate));
     }
     const old = admit({ namespaces: namespaces(), root: scratch });
-    assert.equal(old.census.candidates.length, 29);
+    assert.equal(old.census.candidates.length, 30);
     assert.equal(old.census.tables, 53);
     assert.throws(() => admit({ namespaces: { ...namespaces(), storageKeys: 'storage_dictionary' }, root: scratch }),
       { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
@@ -376,7 +376,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admission = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
     assert.equal(admission.census.selected.length, 22);
     assert.equal(admission.census.tables, 54);
-    assert.equal(admission.census.candidates.length, 32);
+    assert.equal(admission.census.candidates.length, 33);
     assert.deepEqual(admission.census.selected.filter(entry => entry.kind.includes('checkpoint')).map(entry => [entry.kind, entry.namespace, entry.instanceOf]),
       [['checkpoint', input.realtime.namespace, null], ['evaluator_checkpoint', input.evaluator.namespace, 'checkpoint']]);
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint'));
