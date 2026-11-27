@@ -156,16 +156,15 @@ describe('legacy move adapters and configuration', function () {
     assert.deepEqual(value.migration.legacy, ['/opt/provider/legacy-adapter']);
     assert.deepEqual(value.migration.catchup, []);
     assert.equal(value.migration.activity.namespace, 'nsdemo_control');
-    assert.equal(value.migration.cleanPeriodSeconds, 86400); assert.equal(value.migration.rollbackWindowHours, 72);
-    assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }).migration.cleanPeriodSeconds, 0);
+    // LM-K2: the clean period, drain and rollback window served only the removed ordering guards.
+    for (const key of ['cleanPeriodSeconds', 'drainSeconds', 'rollbackWindowHours']) assert.equal(Object.hasOwn(value.migration, key), false, key);
     const parsed = require('../lib/server/serve/admin-config').parse(value, source);
     assert.equal(parsed.migration.adminUrl, 'http://127.0.0.1:9443');
     assert.equal(parsed.migration.settingsDir, '/run/ns-config/migration-settings');
     assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_SETTINGS_DIR: '/srv/legacy-env' }).migration.settingsDir, '/srv/legacy-env');
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, settingsDir: 'relative' } }, source));
     assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
-    assert.equal(require('../lib/server/serve/admin-config').parse(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }), source).migration.cleanPeriodSeconds, 0);
-    assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_ROLLBACK_WINDOW_H: '12' }), /24 to 72/);
+    assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, cleanPeriodSeconds: 0 } }, source));
     assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_MULTITENANT_URL: '' }), /NS_MIGRATION_MULTITENANT_URL/);
   });
 });

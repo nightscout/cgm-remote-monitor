@@ -10,6 +10,17 @@
         "CREATE TABLE legacy_moves (tenant_id uuid PRIMARY KEY, hostname text NOT NULL UNIQUE CHECK (hostname ~ '^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$'), legacy_upstream text NOT NULL CHECK (legacy_upstream ~ '^https?://[^/@?#]+$'), cohort text CHECK (cohort ~ '^[A-Za-z0-9_.-]{1,64}$'), source text CHECK (char_length(source) BETWEEN 1 AND 512), state text NOT NULL CHECK (state IN ('enrolled','loaded','shadow','verified','flipped','retired','suspended')), resume_state text CHECK (resume_state IN ('enrolled','loaded','shadow','verified','flipped')), active text NOT NULL CHECK (active IN ('legacy','multitenant')), connector_since timestamptz, drain_until timestamptz, clean_since timestamptz, compared_at timestamptz, compare_ok boolean, compare_receipt jsonb CHECK (jsonb_typeof(compare_receipt) = 'object'), load_receipt jsonb CHECK (jsonb_typeof(load_receipt) = 'object'), catchup_receipt jsonb CHECK (jsonb_typeof(catchup_receipt) = 'object'), flipped_at timestamptz, rolled_back_at timestamptz, retired_at timestamptz, enrolled_at timestamptz NOT NULL, updated_at timestamptz NOT NULL, revision bigint NOT NULL CHECK (revision > 0), CHECK ((state = 'suspended') = (resume_state IS NOT NULL)), CHECK ((compared_at IS NULL) = (compare_ok IS NULL)), CHECK (connector_since IS NULL OR active = 'legacy' OR drain_until IS NOT NULL), CHECK (rolled_back_at IS NULL OR active = 'legacy'))",
         "REVOKE ALL ON legacy_move_route_clock, legacy_moves FROM PUBLIC"
       ]
+    },
+    {
+      "name": "0002_legacy_move_steps",
+      "checksum": "84dd45ebf7bc5dd5e97eb5d65f2c3324d7f4a3f6da40b614d9e198af50838285",
+      "up": [
+        "ALTER TABLE legacy_moves ADD COLUMN legacy_active boolean, ADD COLUMN delivery boolean, ADD COLUMN routed_at timestamptz",
+        "UPDATE legacy_moves SET legacy_active = (active = 'legacy' AND state <> 'retired'), delivery = (state IN ('flipped', 'retired') OR (state = 'suspended' AND resume_state = 'flipped')), routed_at = COALESCE(flipped_at, rolled_back_at, enrolled_at)",
+        "ALTER TABLE legacy_moves ALTER COLUMN legacy_active SET NOT NULL, ALTER COLUMN delivery SET NOT NULL, ALTER COLUMN routed_at SET NOT NULL",
+        "ALTER TABLE legacy_moves DROP COLUMN state, DROP COLUMN resume_state, DROP COLUMN drain_until, DROP COLUMN clean_since, DROP COLUMN flipped_at, DROP COLUMN rolled_back_at",
+        "ALTER TABLE legacy_moves ADD CHECK (retired_at IS NULL OR NOT legacy_active)"
+      ]
     }
   ]
 }

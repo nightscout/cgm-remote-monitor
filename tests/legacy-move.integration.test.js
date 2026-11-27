@@ -1,6 +1,6 @@
 'use strict';
 
-// LMOVE-CONTROLLER gate, end to end in one process: the scenario of
+// LMOVE-CONTROLLER gate (LM-K2 steps), end to end in one process: the scenario of
 // tests/fixtures/legacy-move-lab.js through the PostgreSQL migration record
 // (installed by the operator migration runner, used by a non-owner role with
 // exactly record-postgres.grants()), the internal HTTP operations, and
@@ -143,16 +143,15 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
 
   it('LMK_RECORD_GUARDS: the record refuses a second tenant on a hostname and a stale revision; routes read one snapshot', async function () {
     const tenant = crypto.randomUUID(), at = parts.clock.now();
-    const base = { hostname: 'guard.example.test', legacyUpstream: 'http://127.0.0.1:1', cohort: null, source: null, state: 'enrolled', resumeState: null, active: 'legacy',
-      connectorSince: null, drainUntil: null, cleanSince: null, comparedAt: null, compareOk: null, compareReceipt: null, loadReceipt: null, catchupReceipt: null,
-      flippedAt: null, retiredAt: null, enrolledAt: at, updatedAt: at };
+    const base = { hostname: 'guard.example.test', legacyUpstream: 'http://127.0.0.1:1', cohort: null, source: null, active: 'legacy', legacyActive: true, delivery: false,
+      connectorSince: null, routedAt: at, comparedAt: null, compareOk: null, compareReceipt: null, loadReceipt: null, catchupReceipt: null,
+      retiredAt: null, enrolledAt: at, updatedAt: at };
     const row = await store.insert({ tenant, ...base });
     await assert.rejects(store.insert({ tenant: crypto.randomUUID(), ...base }), { code: 'MIGRATION_HOSTNAME_TAKEN' });
     await assert.rejects(store.insert({ tenant, ...base, hostname: 'other.example.test' }), { code: 'MIGRATION_ENROLL_CONFLICT' });
     const g = (await store.routes()).generation;
-    // One copy direction at a time, in the data: the connector may stay set
-    // with multitenant active only during the flip's drain.
-    await assert.rejects(store.update(tenant, row.revision, { active: 'multitenant', connectorSince: at }, { route: true }), { code: '23514' });
+    // A retired legacy worker is never active.
+    await assert.rejects(store.update(tenant, row.revision, { retiredAt: at }), { code: '23514' });
     await store.update(tenant, row.revision, { active: 'multitenant' }, { route: true });
     await assert.rejects(store.update(tenant, row.revision, { active: 'legacy' }, { route: true }), { code: 'MIGRATION_CONCURRENT_CHANGE' });
     assert.equal((await store.routes()).generation, g + 1, 'a refused update does not advance the generation');
