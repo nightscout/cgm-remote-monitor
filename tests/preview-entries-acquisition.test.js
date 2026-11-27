@@ -100,7 +100,8 @@ function rawCriterion (f) {
 }
 function derivedCriterion (f) {
   assert(reads(f.sql).some(r => /source_treatments/.test(r.text)), 'DERIVED_REQUIRES_FULL_FRAME');
-  assert(reads(f.sql).some(r => /pg_column_size/.test(r.text)), 'DERIVED_REQUIRES_STATS');
+  // dbsize is not offered on multitenant: no derived read runs the whole-history tenant statistic.
+  assert(!reads(f.sql).some(r => /pg_column_size/.test(r.text)), 'DERIVED_RUNS_NO_TENANT_STATISTIC');
 }
 const quiet = async fn => {
   const log = console.log, info = console.info; console.log = console.info = () => {};
