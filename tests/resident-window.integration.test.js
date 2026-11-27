@@ -1,12 +1,12 @@
 'use strict';
 
-// Resident window (decision stateful-evaluator-resident-window), behind
-// NS_EVALUATOR_RESIDENT_WINDOW=1, on actual PostgreSQL.
+// Resident window (decision stateful-evaluator-resident-window), on actual
+// PostgreSQL.
 //
 // Two evaluator components read the same tenant: one through a replay that
 // keeps a resident window and brings it up to date from the writers' window
-// marks, one through the bounded full window read (the path with the switch
-// off). After every step both evaluate at the same pinned instant and their
+// marks, one through the bounded full window read (a replay without the work
+// row). After every step both evaluate at the same pinned instant and their
 // complete published results (properties, alarms, browser frame, signature,
 // due) must be the same text. Writes go through the shipping storage writer
 // and write clock, so the marks are the writers' own. The work row is
@@ -34,18 +34,11 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
   'resident window: updated from the writers\' marks, equal to the bounded full read', function () {
     this.timeout(240000);
     const lab = createLab({ tenants: 2 });
-    let previousSwitch, connection, store, writers, T0;
+    let connection, store, writers, T0;
     const open = [];
 
-    before(async () => {
-      previousSwitch = process.env[windowMark.SWITCH];
-      process.env[windowMark.SWITCH] = '1'; // before the lab builds its write clock
-      await lab.open();
-    });
-    after(async () => {
-      await lab.close();
-      if (previousSwitch === undefined) delete process.env[windowMark.SWITCH]; else process.env[windowMark.SWITCH] = previousSwitch;
-    });
+    before(async () => { await lab.open(); });
+    after(async () => { await lab.close(); });
     beforeEach(async () => {
       await lab.reset();
       const connect = require('../lib/storage/postgres-connection');
@@ -69,6 +62,20 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       }
       out.clock = clock;
       return out;
+    }
+    // A writer from an image without window marks (before migration 0009, or
+    // a rolling upgrade): the shipping storage writer over a write clock whose
+    // pending mark is the statement without the window columns. It advances
+    // work_observed and leaves the marks alone.
+    const MARK = '  const marked = await query(WINDOW_SQL.get(source)(selected.table), [tenant, selected.consumer, floor, at, ...windowMark.values(source === \'clock\' ? window : undefined)]);';
+    const UNMARKED = '  const marked = await query(SQL.get(source)(selected.table), [tenant, selected.consumer, floor, at]);';
+    function unmarkedWriterDriven () { return { ...require('../lib/writer-driven'), ...brokenModule('../lib/writer-driven/index.js', MARK, UNMARKED) }; }
+    function unmarkedWriters () {
+      globalThis.__residentWindowUnmarked = unmarkedWriterDriven();
+      try {
+        const clock = brokenModule('../lib/storage/postgres-write-clock', "const writerDriven = require('../writer-driven');", 'const writerDriven = globalThis.__residentWindowUnmarked;');
+        return storageWriters(clock(lab.base.raw[0], lab.base.namespaces.clock, { pending: { table: lab.workTable, consumer: lab.COMPLETED } }));
+      } finally { delete globalThis.__residentWindowUnmarked; }
     }
     const write = (tenant, fn, options, set = writers) => scope.withTenant(tenant, () => set.clock.transaction(() => fn(set, () => dates.next()), options));
     const stamped = (doc, modified) => ({ ...doc, srvModified: modified, srvCreated: modified });
@@ -116,7 +123,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       return {
         resident: factory({ ...common, level: { lifecycleTable, checkMs,
           work: { table: lab.base.name + '_work.tenant_consumer_checkpoint', consumer: lab.COMPLETED } } }),
-        full: require('../lib/storage/postgres-durable-replay')({ ...common, level: { lifecycleTable, resident: false } })
+        full: require('../lib/storage/postgres-durable-replay')({ ...common, level: { lifecycleTable } })
       };
     }
     function pair (tenant, pairReplays, { residentLevers, fullLevers } = {}) {
@@ -361,10 +368,9 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       await lab.writeDocs(p.tenant, 'entries', [sgv('a-raw', 144, T0 + 5 * MIN)]);
       step = await cycle(p, T0 + 6 * MIN, { label: 'unnoted write' });
       mode(step, { full: 1 }); assert.deepEqual(step.reasons, { 'unbounded-change': 1 });
-      // A writer without the switch marks pending and does not maintain the window columns.
-      process.env[windowMark.SWITCH] = '0';
-      try { await lab.writeDocs(p.tenant, 'entries', [sgv('a-off', 155, T0 + 6 * MIN)]); } finally { process.env[windowMark.SWITCH] = '1'; }
-      step = await cycle(p, T0 + 7 * MIN, { label: 'writer without the switch' });
+      // A writer without window marks marks pending and does not maintain the window columns.
+      await insert(p.tenant, 'entries', sgv('a-off', 155, T0 + 6 * MIN), unmarkedWriters());
+      step = await cycle(p, T0 + 7 * MIN, { label: 'writer without window marks' });
       mode(step, { full: 1 }); assert.deepEqual(step.reasons, { 'marks-not-current': 1 });
       // The next marked write finds everything completed and starts the marks afresh.
       await insert(p.tenant, 'entries', sgv('a-resync', 166, T0 + 7 * MIN));
@@ -375,11 +381,13 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     it('reuses a completed resident at a time boundary after a bulk write with stale window marks', async function () {
       const { p } = await warm(lab.tenants[0], 'a');
       const urgentReading = request => request.kind === 'notify' && request.plugin?.name === 'simplealarms' && request.level === 2;
-      process.env[windowMark.SWITCH] = '0';
-      try {
-        await lab.writeDocs(p.tenant, 'entries', [
-          sgv('a-latest', 49, T0 + MIN), sgv('a-backfill', 190, T0 - 25 * HOUR), sgv('a-archived', 270, T0 - 4 * DAY)
-        ]);
+      const older = unmarkedWriters();
+      {
+        await write(p.tenant, async (w, m) => {
+          for (const doc of [sgv('a-latest', 49, T0 + MIN), sgv('a-backfill', 190, T0 - 25 * HOUR), sgv('a-archived', 270, T0 - 4 * DAY)]) {
+            await w.entries.insertOne(stamped(doc, m()), { normalize: false });
+          }
+        }, undefined, older);
         const acquired = await cycle(p, T0 + 2 * MIN, { label: 'new and historical readings from a writer without window marks' });
         mode(acquired, { full: 1 }); assert.equal(acquired.result.properties.bgnow.mean, 49);
         assert.equal(acquired.completed.pendingAt, null);
@@ -388,7 +396,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         mode(expiry, { unchanged: 1 }); assert.equal(expiry.read, 0);
         assert.ok(expiry.result.requested.some(urgentReading));
         const repeated = await cycle(p, T0 + 6 * MIN, { label: 'same snapshot during a new write',
-          between: () => remove(p.tenant, 'entries', 'a-latest') });
+          between: () => remove(p.tenant, 'entries', 'a-latest', older) });
         assert.equal(repeated.completed.output.outputRevision, expiry.completed.output.outputRevision);
         assert.ok(Number.isSafeInteger(repeated.completed.pendingAt), 'the concurrent delete remains pending');
 
@@ -397,7 +405,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         assert.notEqual(changed.result.properties.bgnow.mean, 49);
         assert.equal(changed.result.requested.some(urgentReading), false);
         assert.ok(changed.completed.output.outputRevision > repeated.completed.output.outputRevision);
-      } finally { process.env[windowMark.SWITCH] = '1'; }
+      }
     });
 
     it('a restore generation change while work is in flight refuses the completion and the next read is full', async function () {
@@ -529,10 +537,9 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         await migrate('up', { direct: true, connectionString: uri, namespace, catalogue: current });
         await check([{ connectionString: uri, namespace, catalogue: current }]);
         assert.deepEqual(await row(), { work_observed: ['4', null, null, null, null, '1'], version: null, full: false, entries: null });
-        // With the previous grants: the mark without the switch is the unchanged statement and still works;
-        // the mark with the switch needs the new column grants.
-        process.env[windowMark.SWITCH] = '0';
-        try { await asWriter(query => writerDriven.mark(query, selected, tenant, { floor: 0, at: 5 })); } finally { process.env[windowMark.SWITCH] = '1'; }
+        // With the previous grants: the previous image's mark (without window columns) still works;
+        // this image's mark needs the new column grants.
+        await asWriter(query => unmarkedWriterDriven().mark(query, selected, tenant, { floor: 0, at: 5 }));
         assert.deepEqual((await row()).work_observed, ['5', null, null, null, null, '1']);
         await assert.rejects(asWriter(query => writerDriven.mark(query, selected, tenant, { floor: 0, at: 6, window: exact })), { code: '42501' });
         for (const sql of writerDriven.grants({ namespace, roles: [writer] })) await admin.query(sql);
@@ -606,6 +613,33 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       const { p } = await warm(lab.tenants[0], 'a'); // checkMs: one day
       await unmarked(p.tenant, 'a-sgv-' + (T0 - 5 * MIN));
       await refused(() => cycle(p, T0 + 2 * MIN, { label: 'unmarked change without the self-check' }), 'an unmarked change');
+    });
+
+    // The self-check (NS_EVALUATOR_RESIDENT_WINDOW_CHECK_MS; hourly by default)
+    // is the window's own instrument: the same marked writes, through a build
+    // whose incremental update ignores the marks, must count differences (red);
+    // through the shipping build, none (green).
+    async function checkedRun (factory) {
+      const { p } = await warm(lab.tenants[0], 'a', { checkMs: 0, ...(factory ? { factory } : {}) });
+      let at = T0, differences = 0, tails = 0;
+      for (const step of [() => insert(p.tenant, 'entries', sgv('a-k1', 120, T0 + MIN)),
+        () => replace(p.tenant, 'entries', sgv('a-k1', 99, T0 + MIN)),
+        () => insert(p.tenant, 'treatments', { _id: 'a-k2', eventType: 'Correction Bolus', created_at: iso(T0 + MIN), insulin: 1 })]) {
+        await step(); at += MIN;
+        const done = await cycle(p, at, { label: 'self-check step' });
+        differences += done.differences; tails += done.tail;
+      }
+      return { differences, tails, stats: p.replays.resident.residentStats() };
+    }
+    it('control: an incremental update that ignores the marks is reported by the self-check (red), the shipping build is not (green)', async function () {
+      const red = await checkedRun(brokenReplay(PLAN.replace('const selected =', 'const planned =') +
+        '\n  const selected = planned.full ? planned : { ...planned, from: {}, profile: false };'));
+      assert.ok(red.differences >= 3, 'every step differs from its full read: ' + JSON.stringify(red.stats));
+      assert.ok(red.stats.reasons['self-check'] >= 3, 'each difference repaired from the full read: ' + JSON.stringify(red.stats.reasons));
+      await lab.reset(); writers = storageWriters(lab.writer);
+      const green = await checkedRun();
+      assert.equal(green.differences, 0, JSON.stringify(green.stats));
+      assert.equal(green.tails, 3, 'each step a tail read');
     });
 
     it('control: a resident used for another tenant puts its rows in that tenant\'s window (detected)', async function () {

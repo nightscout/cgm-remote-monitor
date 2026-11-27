@@ -169,8 +169,8 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       clockTable: base.namespaces.clock + '.tenant_write_clock', domains: base.tables, consumer: 'clinical-level',
       leanDomains: Object.keys(base.tables).filter(logical => base.lean(logical)), storageKeysNamespace: base.storageKeys,
       projectionVersion: 'clinical-current-rows-v1', pageSize, maxRows: 10000, level: { lifecycleTable: controlNs + '.tenant_lifecycle_windows',
-        // As evaluator-preview: with the resident window switch, the work row that carries the window marks.
-        ...(require('../../lib/writer-driven/window-mark').enabled() ? { work: { table: workNs + '.tenant_consumer_checkpoint', consumer: COMPLETED }, ...(lab.residentCheckMs === undefined ? {} : { checkMs: lab.residentCheckMs }) } : {}) } });
+        // As evaluator-preview: the work row that carries the window marks.
+        work: { table: workNs + '.tenant_consumer_checkpoint', consumer: COMPLETED }, ...(lab.residentCheckMs === undefined ? {} : { checkMs: lab.residentCheckMs }) } });
     lab.replay = replay;
     const evaluators = new Map(), known = new Map();
     const stats = { hints: 0, staleHints: 0, runs: 0, refused: 0, completed: 0, errors: [], cycleCpuUs: 0 };

@@ -288,8 +288,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       const window = await handle.window({ maxRows: 8, maxBytes: bytes, policy });
       assert.equal(window.rows.length, 4);
       assert.equal(nativeRows - initialNativeRows, 2 * lean.length);
-      const resident = replay({ ...config, consumer, level: { lifecycleTable, work: { table: workTable, consumer: 'evaluator-completed' },
-        resident: true } });
+      const resident = replay({ ...config, consumer, level: { lifecycleTable, work: { table: workTable, consumer: 'evaluator-completed' } } });
       const stored = await resident.window({ maxRows: 8, maxBytes: bytes, policy, stored: true });
       assert.equal(stored.residentMode, 'full');
       assert.equal(stored.rowTextBytes, Buffer.byteLength(JSON.stringify(stored.rows)));
