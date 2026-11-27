@@ -116,6 +116,8 @@ const INVENTORY = [
     note: 'display settings screen at open and owner check only: no catalogue statement in any read, unsafe-grant refusal and not-ready health, ablation controls' },
   { file: 'tests/connector-sources.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'durable registry connector definitions, encrypted credentials and independent revision refresh; fixture-owned Vault' },
+  { file: 'tests/legacy-move.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'LMOVE-CONTROLLER gate: a synthetic cohort through every migration verb over HTTP and the CLI on the PostgreSQL record; never both followers; flip and reverse-follow red controls' },
   { file: 'tests/registry-realtime-settings.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'registry realtime persisted D15 settings, HTTP/socket serialization and missing-state refusal; fixture-owned Vault' },
   { file: 'tests/tenant-live-add.integration.test.js', flags: { NS_TENANT_LIVE_ADD_TEST: '1' }, shared: [], own: ['postgres', 'vault'], gate: PENDING,
