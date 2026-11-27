@@ -7,7 +7,8 @@
 // `nightscout admin migrate` as a child process. Enroll's credential carry is
 // the real lib/legacy-move/credentials.js against a fake legacy site (API v2
 // authorization) and a fake provisioning endpoint (lane LM-C's contract).
-// The loader and comparator are fake commands; the follower records.
+// The loader, comparator and catch-up are fake commands; the multitenant
+// activity and connector and the legacy adapter are the fixture's fakes.
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -48,9 +49,10 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
   async function build () {
     if (store) await store.close();
     store = await require('../lib/legacy-move/record-postgres').create({ connectionString: roleUrl, namespace: schema });
-    controller = require('../lib/legacy-move/controller').create({ store, follower: parts.follower, settings: lab.SETTINGS, now: parts.clock.now,
-      credentials: require('../lib/legacy-move/credentials').create({ adminUrl: origin(adminSite), rootSecret: require('../lib/legacy-move/follower').fileCredentials(credentialsDir) }),
-      tools: require('../lib/legacy-move/tools').create({ loader: parts.tools.loader, comparator: parts.tools.comparator, outputDir: parts.tools.dir + '/out', timeoutMs: 20000 }) });
+    controller = require('../lib/legacy-move/controller').create({ store, ...lab.ports(parts), settings: lab.SETTINGS, now: parts.clock.now,
+      credentials: require('../lib/legacy-move/credentials').create({ adminUrl: origin(adminSite), rootSecret: require('../lib/legacy-move/credentials').fileSecrets(credentialsDir) }),
+      tools: require('../lib/legacy-move/tools').create({ loader: parts.tools.loader, comparator: parts.tools.comparator, catchup: parts.tools.catchup,
+        credentialsDir, outputDir: parts.tools.dir + '/out', timeoutMs: 20000 }) });
     rest = require('../lib/legacy-move/rest').create({ controller });
   }
 
@@ -91,7 +93,7 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
       res.writeHead(404); res.end('{}');
     });
     const clock = lab.clock();
-    parts = { clock, follower: lab.follower(clock.now), tools: lab.toolCommands() };
+    parts = { clock, mt: lab.multitenant(), legacy: lab.legacy(), tools: lab.toolCommands() };
     await build();
   });
   after(async function () {
@@ -124,9 +126,9 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
       },
       many: (verb, body) => verb === 'status' ? fetch(url() + '/v1/migration/status?cohort=' + body.cohort).then(res => res.json()) : post('/v1/migration/cohort/' + verb, body),
       routes: () => fetch(url() + '/v1/migration/routes').then(res => res.json()),
-      async restart () { parts.follower.forget(); await build(); await controller.resume(); }
+      async restart () { await build(); }
     };
-    await lab.scenario({ drive, lab: { clock: parts.clock, follower: parts.follower, tools: parts.tools }, tenants, legacyOf: () => origin(legacySite) });
+    await lab.scenario({ drive, lab: parts, tenants, legacyOf: () => origin(legacySite) });
     // Credentials: provisioned with each tenant's own root, imported with the legacy roles and subjects (ids unchanged).
     assert.deepEqual(provisioned.map(row => row.id).sort(), tenants);
     for (const row of provisioned) assert.equal(row.rootSecret, roots[row.id]);
@@ -141,12 +143,15 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
   it('LMK_RECORD_GUARDS: the record refuses a second tenant on a hostname and a stale revision; routes read one snapshot', async function () {
     const tenant = crypto.randomUUID(), at = parts.clock.now();
     const base = { hostname: 'guard.example.test', legacyUpstream: 'http://127.0.0.1:1', cohort: null, source: null, state: 'enrolled', resumeState: null, active: 'legacy',
-      follow: null, followSince: null, stopped: null, stoppedAt: null, drainUntil: null, notifications: false, cleanSince: null, comparedAt: null, compareOk: null,
-      compareReceipt: null, loadReceipt: null, flippedAt: null, retiredAt: null, enrolledAt: at, updatedAt: at };
+      connectorSince: null, drainUntil: null, cleanSince: null, comparedAt: null, compareOk: null, compareReceipt: null, loadReceipt: null, catchupReceipt: null,
+      flippedAt: null, retiredAt: null, enrolledAt: at, updatedAt: at };
     const row = await store.insert({ tenant, ...base });
     await assert.rejects(store.insert({ tenant: crypto.randomUUID(), ...base }), { code: 'MIGRATION_HOSTNAME_TAKEN' });
     await assert.rejects(store.insert({ tenant, ...base, hostname: 'other.example.test' }), { code: 'MIGRATION_ENROLL_CONFLICT' });
     const g = (await store.routes()).generation;
+    // One copy direction at a time, in the data: the connector may stay set
+    // with multitenant active only during the flip's drain.
+    await assert.rejects(store.update(tenant, row.revision, { active: 'multitenant', connectorSince: at }, { route: true }), { code: '23514' });
     await store.update(tenant, row.revision, { active: 'multitenant' }, { route: true });
     await assert.rejects(store.update(tenant, row.revision, { active: 'legacy' }, { route: true }), { code: 'MIGRATION_CONCURRENT_CHANGE' });
     assert.equal((await store.routes()).generation, g + 1, 'a refused update does not advance the generation');

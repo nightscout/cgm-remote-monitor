@@ -13,7 +13,7 @@
         "tests/agp-data.test.js",
         "tests/deployment-settings.test.js",
         "tests/legacy-move-controller.test.js",
-        "tests/legacy-move-follower.test.js",
+        "tests/legacy-move-adapters.test.js",
         "tests/pentagon-data.test.js",
         "tests/alexa-template.test.js",
         "tests/apn-lifecycle.test.js",
