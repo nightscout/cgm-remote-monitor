@@ -58,6 +58,7 @@ const without = (env, drop) => Object.fromEntries(Object.entries(env).filter(([n
 // shows and what its evaluator holds.
 function singleSite (env) {
   const script = `
+    for (const name of ['log', 'info', 'warn']) console[name] = () => {};
     const env = require('./lib/server/env')();
     const ctx = { settings: env.settings, language: require('./lib/language')(), levels: require('./lib/levels'), moment: require('moment') };
     const plugins = require('./lib/plugins')(ctx);

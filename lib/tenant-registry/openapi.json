@@ -94,6 +94,34 @@
         }
       }
     },
+    "/v1/tenants/{id}/environment": {
+      "get": {
+        "operationId": "readTenantEnvironment",
+        "description": "The tenant's environment document (roadmap section 4.8): each name with its kind (plain or secret), the settings version and the anonymous roles. Never a value.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "names and kinds" }, "404": { "description": "TENANT_NOT_FOUND" } }
+      }
+    },
+    "/v1/tenants/{id}/environment/{part}": {
+      "put": {
+        "operationId": "writeTenantEnvironment",
+        "description": "Replace one part (clinical or delivery) of the tenant's environment document as a new settings version; the other part is kept. Secret values are encrypted by the secrets component and never returned. anonymousRoles, within the D22 floor, replaces the tenant's anonymous roles in the same transaction.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "part", "in": "path", "required": true, "schema": { "type": "string", "enum": ["clinical", "delivery"] } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["values"], "additionalProperties": false,
+          "properties": { "values": { "type": "object", "additionalProperties": { "type": "string" } },
+            "anonymousRoles": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string", "enum": ["denied", "readable", "status-only"] } } } } } } },
+        "responses": { "200": { "description": "applied: { id, outcome, version, names }" }, "404": { "description": "TENANT_NOT_FOUND" },
+          "409": { "description": "TENANT_ENVIRONMENT_REQUIRES_ACTIVE" }, "422": { "description": "TENANT_ENVIRONMENT_INVALID" } }
+      },
+      "delete": {
+        "operationId": "removeTenantEnvironment",
+        "description": "Remove one part (clinical or delivery) of the tenant's environment document as a new settings version.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
+          { "name": "part", "in": "path", "required": true, "schema": { "type": "string", "enum": ["clinical", "delivery"] } }],
+        "responses": { "200": { "description": "applied" }, "404": { "description": "TENANT_NOT_FOUND" }, "409": { "description": "TENANT_ENVIRONMENT_REQUIRES_ACTIVE" } }
+      }
+    },
     "/v1/tenants/{id}/secrets/{ref}": {
       "put": {
         "operationId": "enterTenantSecret",
@@ -295,7 +323,11 @@
           "internalHost": { "$ref": "#/components/schemas/Host", "description": "The canonical internal name; required in canonical-internal mode, refused otherwise." },
           "ref": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "An opaque caller label echoed in the result." },
           "issueRootSecret": { "type": "boolean", "description": "Return the tenant's root secret once, on 'created'." },
-          "bootstrap": { "$ref": "#/components/schemas/Bootstrap" }
+          "bootstrap": { "$ref": "#/components/schemas/Bootstrap" },
+          "environment": { "type": "object", "additionalProperties": false, "required": ["values"],
+            "description": "The tenant's environment document at enroll (roadmap section 4.8): legacy setting names of the clinical and delivery parts with string values (secrets go to the secrets component), and anonymous roles within the D22 floor (default denied).",
+            "properties": { "values": { "type": "object", "additionalProperties": { "type": "string" } },
+              "anonymousRoles": { "type": "array", "minItems": 1, "maxItems": 3, "items": { "type": "string", "enum": ["denied", "readable", "status-only"] } } } }
         }
       },
       "TenantResult": {

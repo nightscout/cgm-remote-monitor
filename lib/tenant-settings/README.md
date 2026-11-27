@@ -27,6 +27,27 @@ bundles refuse before state/history writes. Display units never convert these
 stored values or clinical documents. A default per threshold comes from the
 current operator rule or shipped settings.
 
+## The tenant's environment document
+
+`0005_tenant_environment` adds one `environment` JSON document to each tenant's
+settings row (roadmap section 4.8): what a single site's environment held,
+minus deployment-level settings and the root secret
+(`lib/tenant-environment/names.js`). A plain setting is stored as its string; a
+secret is stored by the secrets component and referenced as
+`{ "secret": "env-<NAME>-v<version>" }`. The api's presentation reads and the
+evaluator run the single-site parser (`lib/server/settings-from-env.js`) on it,
+so settings, enabled features (including `ar2` or `simplealarms` from
+`ALARM_TYPES`) and plugin extended settings are a single site's. A secret is
+presence only to the parser; its consumer decrypts it. The owner values above
+then apply: an owner value or operator pin always, an operator default only
+where the document sets nothing for that setting.
+
+The admin role writes it: `POST /v1/tenants` takes `environment` at enroll, and
+`PUT`/`DELETE /v1/tenants/{id}/environment/{clinical|delivery}` replace or
+remove one part, each as a new settings version with one `environment`
+history row. Anonymous roles go with it, within the D22 floor. No typed column
+is added for any setting: none is queried across tenants.
+
 ## Authority, merge and persistence
 
 `createTenantSettings({store, policyFor, authorize})` requires authenticated

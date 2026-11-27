@@ -170,6 +170,8 @@ const INVENTORY = [
     note: 'decision tenant-registry: definer lookup/revision/enumeration narrowness, per-tenant RLS on attributes, attribute check' },
   { file: 'tests/tenant-registry-provision.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'decision provisioning-split: idempotent provisioning, injected failures leave no partial tenant, bounded batches' },
+  { file: 'tests/legacy-move-settings.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
+    note: 'LMOVE-SETTINGS: a legacy environment carried through the settings port gives the single site\'s status settings and evaluator thresholds, alarms, features and plugin settings; delivery only after applyDelivery; a default tenant has a default single site\'s alarms; spawns the api role as a child' },
   { file: 'tests/admin-provisioning.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'decision operator-rest-api: provisioning REST on the admin role and the `nightscout admin provision` client (secret never on stdout/stderr); spawns the shipping CLI as a child' },
   { file: 'tests/tenant-registry-operator.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
