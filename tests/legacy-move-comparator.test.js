@@ -102,6 +102,15 @@ describe('legacy-move comparator: window reads', function () {
   });
 });
 
+describe('legacy-move comparator: settings', function () {
+  it('a feature only delivery turns on (pushover from PUSHOVER_API_TOKEN) does not make shadow differ; a clinical feature does', function () {
+    const status = enable => ({ settings: { units: 'mg/dl', enable, thresholds: { bgHigh: 260, bgTargetTop: 180, bgTargetBottom: 80, bgLow: 55 } }, extendedSettings: {} });
+    const legacy = status(['careportal', 'iob', 'pushover', 'treatmentnotify']), shadow = status(['careportal', 'iob', 'treatmentnotify']);
+    assert.deepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(shadow).enable);
+    assert.notDeepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(status(['careportal', 'pushover', 'treatmentnotify'])).enable);
+  });
+});
+
 describe('legacy-move comparator: evaluator properties', function () {
   it('drops each site\'s write clocks inside properties (cob.lastCarbs embeds a treatment)', function () {
     const { withoutServerClocks } = require('../lib/legacy-move/comparator/evaluator');
