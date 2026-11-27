@@ -100,6 +100,9 @@ describe('legacy move adapters and configuration', function () {
     assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }).migration.cleanPeriodSeconds, 0);
     const parsed = require('../lib/server/serve/admin-config').parse(value, source);
     assert.equal(parsed.migration.adminUrl, 'http://127.0.0.1:9443');
+    assert.equal(parsed.migration.settingsDir, '/run/ns-config/migration-settings');
+    assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_SETTINGS_DIR: '/srv/legacy-env' }).migration.settingsDir, '/srv/legacy-env');
+    assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, settingsDir: 'relative' } }, source));
     assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
     assert.equal(require('../lib/server/serve/admin-config').parse(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }), source).migration.cleanPeriodSeconds, 0);
     assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_ROLLBACK_WINDOW_H: '12' }), /24 to 72/);

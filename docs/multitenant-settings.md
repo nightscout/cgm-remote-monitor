@@ -52,6 +52,7 @@ their contract digests are keyed by them.
 | `NS_MIGRATION_LOADER`, `NS_MIGRATION_COMPARATOR` | same | none | the loader and comparator commands, space-separated; unset, `load` and `compare` answer `MIGRATION_TOOL_UNCONFIGURED` |
 | `NS_MIGRATION_OUTPUT_DIR` | same | `/tmp/nightscout-migration` | where the tools write, one directory per tenant and run |
 | `NS_MIGRATION_CREDENTIALS_DIR` | same | `<NS_SECRETS_DIR>/migration` | one file per tenant id holding the legacy site's root secret (credential carry, the tenant connector's source, the catch-up) |
+| `NS_MIGRATION_SETTINGS_DIR` | same | `<NS_SECRETS_DIR>/migration-settings` | one file per tenant id holding the legacy site's environment, `<id>.json` (an object of strings or a ConfigMap with `data`) or `<id>.env` (`NAME=value` lines); enroll applies its clinical part, flip its delivery part, rollback removes the delivery part |
 | `NS_MIGRATION_CLEAN_PERIOD_S` | same | `86400` | clean comparison period before a flip, no minimum; `0` flips on the flip's own clean final comparison |
 | `NS_MIGRATION_DRAIN_S` | same | `900` | how long the tenant connector keeps following legacy after a flip |
 | `NS_MIGRATION_ROLLBACK_WINDOW_H` | same | `72` | rollback window, 24 to 72 hours; then `retire` |
