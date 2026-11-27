@@ -442,8 +442,19 @@
           "sourceCredentialKind": {
             "enum": [
               "token",
-              "api-secret"
+              "api-secret",
+              "login"
             ]
+          },
+          "sourceKind": {
+            "enum": [
+              "nightscout",
+              "dexcomshare",
+              "linkup",
+              "glooko",
+              "minimedcarelink"
+            ],
+            "description": "The source driver. Absent means nightscout (credential kind token or api-secret). A vendor source takes credential kind login; its sourceCredential secret holds that vendor's login fields as a JSON object and its sourceEndpoint secret the vendor server origin."
           },
           "sourceEndpoint": {
             "type": "string",
