@@ -16,13 +16,15 @@ function runtimeLab () {
     inspect: async () => ({ configured: { mode: 'standalone', ordinal: 0 }, observed: null }) };
   const config = { tenants: map, currentTenants: () => { if (!current) throw new Error('unavailable'); return map; },
     api: 'https://api.example.test/', sources: { allowHosts: ['source.example.test'] }, egress: { proxy: null }, cycleMs: 100, pollIntervalMs: 300000, retryMs: 100 };
-  const runtime = create({ config, member, activity, now: () => now, log: () => {},
+  const runtime = create({ config, member, activity, now: () => now, random: () => 0, log: () => {},
     decrypt: async (tenant, ref) => { decrypted.push([tenant.id, ref]); const key = tenant.id + ':' + ref;
       if (values.get(key) === null) throw Object.assign(new Error(), { code: 'SECRETS_RECORD_MISSING' });
       return Buffer.from(values.get(key) || (ref.startsWith('endpoint-') ? 'https://source.example.test/' : 'synthetic-' + ref)); },
     frame: { create: options => { callbacks.push(options.beforeRequest); return { run: async () => { await options.beforeRequest(); runs.push(options.tenant); return { counts: { entries: 1 } }; } }; } } });
   return { runtime, map, runs, decrypted, callbacks, activityStates, values,
-    advance: () => { now += 300001; }, unavailable: () => { current = false; },
+    advance: () => { now += 300001; },
+    // A tenant's first poll waits for its phase offset inside the poll interval: one cycle to place it, one interval later to poll.
+    async first () { await runtime.cycle(); now += 300001; await runtime.cycle(); }, unavailable: () => { current = false; },
     add (tenant, source, generation = 1, n = 1) { map.set(tenant + '/' + source, { id: tenant, sourceId: source, definitionGeneration: generation, connector: definition(n),
       host: tenant === A ? 'a.example.test' : 'b.example.test', binding: { tenant, principal: 'vcpool', consumer: 'tenant-connector' } }); } };
 }
@@ -39,11 +41,11 @@ describe('durable connector source configuration', function () {
   it('CS_DYNAMIC: sources add/update/delete without restart; all sources of a tenant share one pool slice; credentials are re-read per poll', async function () {
     const f = runtimeLab();
     try {
-      f.add(A, 'one'); f.add(A, 'two'); f.add(B, 'one'); await f.runtime.cycle(); assert.deepEqual(f.runs, [A, A, B]);
+      f.add(A, 'one'); f.add(A, 'two'); f.add(B, 'one'); await f.first(); assert.deepEqual(f.runs, [A, A, B]);
       const first = f.decrypted.length, frames = f.callbacks.length; f.advance(); await f.runtime.cycle(); assert.equal(f.decrypted.length, first * 2);
       assert.equal(f.callbacks.length, frames, 'unchanged credentials preserve the driver bookmark/session');
       f.map.delete(A + '/two'); f.add(A, 'one', 2, 2); f.add(B, 'two'); await f.runtime.cycle();
-      assert.equal(f.runs.length, 8, 'only updated/new sources are immediately due');
+      assert.equal(f.runs.length, 7, 'an updated source is due at once; a new source waits for its phase offset');
       const view = await f.runtime.inspect(); validate(contracts.connectorInspection.operations.inspectConnectors.response, view);
       assert.equal(view.tenants.find(row => row.tenant === A).definitionGeneration, 2); assert.equal(view.tenants.filter(row => row.tenant === A).length, 1);
       await assert.rejects(f.callbacks[0](), { code: 'CONNECTOR_CONFIGURATION_CHANGED' });
@@ -52,7 +54,7 @@ describe('durable connector source configuration', function () {
   it('CS_SECRET_REFRESH: changed or removed secret references replace/refuse the retained driver at the next poll', async function () {
     const f = runtimeLab();
     try {
-      f.add(A, 'one'); await f.runtime.cycle(); assert.equal(f.callbacks.length, 1);
+      f.add(A, 'one'); await f.first(); assert.equal(f.callbacks.length, 1);
       f.values.set(A + ':credential-1', 'synthetic-replacement'); f.advance(); await f.runtime.cycle();
       assert.equal(f.callbacks.length, 2, 'changed credential rebuilds the driver');
       const before = f.runs.length;
@@ -63,9 +65,9 @@ describe('durable connector source configuration', function () {
     const f = runtimeLab();
     try {
       f.add(A, 'one'); f.add(B, 'one'); f.activityStates.set(A, 'paused'); f.activityStates.set(B, 'suspended');
-      await f.runtime.cycle(); assert.deepEqual(f.runs, [A]);
+      await f.first(); assert.deepEqual(f.runs, [A]);
       f.activityStates.set(A, 'suspended'); await assert.rejects(f.callbacks[0](), { code: 'CONNECTOR_TENANT_INELIGIBLE' });
-      f.activityStates.set(B, 'active'); await f.runtime.cycle(); assert.deepEqual(f.runs, [A, B]);
+      f.activityStates.set(B, 'active'); await f.first(); assert.deepEqual(f.runs, [A, B]);
       f.unavailable(); f.advance(); await f.runtime.cycle(); assert.deepEqual(f.runs, [A, B]);
       assert.ok((await f.runtime.inspect()).tenants.every(row => row.status === 'configuration-refused'));
     } finally { await f.runtime.close(); }

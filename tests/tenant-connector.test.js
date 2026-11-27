@@ -203,12 +203,15 @@ describe('vcpool tenant-side connector', function () {
       const activity = require('../lib/tenant-activity/eligibility').create({ read: async id => states[id] ? { state: states[id] } : null });
       const decrypted = [];
       const decrypt = async (selected, id) => { decrypted.push(selected.id + ':' + id); return Buffer.from(id === 'src-endpoint' ? 'http://127.0.0.1:9/' : 'synthetic-' + id); };
-      const r = runtime.create({ config: parsed, member, activity, decrypt, frame: fake, log: () => {} });
-      return { r, runs, built, decrypted, policy };
+      let t = 1e12;
+      const r = runtime.create({ config: parsed, member, activity, decrypt, frame: fake, log: () => {}, now: () => t, random: () => 0 });
+      // A tenant's first poll waits for its phase offset inside the poll interval: one cycle places it, one interval later it polls.
+      const first = async () => { await r.cycle(); t += parsed.pollIntervalMs + 1; await r.cycle(); };
+      return { r: Object.assign(Object.create(r), { first }), runs, built, decrypted, policy };
     }
     it('polls an active and a paused tenant and never a suspended one', async function () {
       const { r, runs } = fixture({ states: { [A]: 'paused', [B]: 'suspended' } });
-      await r.cycle();
+      await r.first();
       assert.deepEqual(runs, [A]);
       const view = await r.inspect();
       validate(contracts.connectorInspection.operations.inspectConnectors.response, view);
@@ -217,11 +220,11 @@ describe('vcpool tenant-side connector', function () {
     });
     it('works only this member slice and nothing while membership refuses', async function () {
       const sliced = fixture({ slice: { eligible: true, includes: id => id === B }, states: { [A]: 'active', [B]: 'active' } });
-      await sliced.r.cycle();
+      await sliced.r.first();
       assert.deepEqual(sliced.runs, [B]);
       assert.equal((await sliced.r.inspect()).tenants[0].status, 'not-in-slice');
       const refused = fixture({ slice: { eligible: false, reason: 'POOL_DUPLICATE_ORDINAL', conflicts: [] }, states: { [A]: 'active', [B]: 'active' } });
-      await refused.r.cycle();
+      await refused.r.first();
       assert.deepEqual(refused.runs, []);
       assert.deepEqual(refused.decrypted, [], 'a refused member decrypts nothing');
       const view = await refused.r.inspect();
@@ -230,7 +233,7 @@ describe('vcpool tenant-side connector', function () {
     });
     it('refuses an unprovisioned or unreadable activity state as not eligible', async function () {
       const { r, runs } = fixture({ states: { [A]: 'active' } });
-      await r.cycle();
+      await r.first();
       assert.deepEqual(runs, [A]);
       assert.equal((await r.inspect()).tenants[1].code, 'ACTIVITY_NOT_PROVISIONED');
     });

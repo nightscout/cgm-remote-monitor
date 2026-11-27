@@ -34,6 +34,18 @@ The admin listener exposes the resources in the [operator OpenAPI description](.
 `connector` has `collections` (a nonempty unique subset of `entries`, `treatments`,
 `devicestatus`, `profiles`), `sourceCredentialKind` (`token` or `api-secret`), and
 `sourceEndpoint`, `sourceCredential`, `writeCredential` (distinct secret-reference IDs).
+An optional `sourceKind` names the source driver: absent or `nightscout` is the Nightscout source
+above; `dexcomshare`, `linkup`, `glooko` and `minimedcarelink` are nightscout-connect's vendor
+sources (queue `LMOVE-VENDOR-SOURCES`), with `sourceCredentialKind: login`. For a vendor source
+`sourceEndpoint` holds the vendor server origin (`https`, no path; its host must be on the operator
+allow-list, as must any host the driver itself reaches, for example a LibreLinkUp region), and
+`sourceCredential` holds a JSON object of exactly that vendor's login fields: `dexcomshare`
+`{accountName, password}`; `linkup` `{username, password, patientId?}`; `glooko` `{email, password,
+timezone?}`; `minimedcarelink` `{username, password, countryCode, patientUsername?, languageCode?}`.
+Any other `sourceKind` is refused with `CONNECTOR_SOURCE_KIND_REFUSED` (422). A wrong vendor
+credential shows in the connector inspection read as status `refused`, code
+`CONNECTOR_SOURCE_AUTH_FAILED`. `minimedcarelink` is refused with `CONNECTOR_SOURCE_PROXY_UNSUPPORTED`
+on a member that has an egress proxy, because the driver's cookie session does not work behind one.
 The referenced secrets must exist under the requested tenant's RLS binding. Secret
 values never pass through this resource; they enter through the write-only secret resource
 below. Source responses and history contain references, not decrypted values.
