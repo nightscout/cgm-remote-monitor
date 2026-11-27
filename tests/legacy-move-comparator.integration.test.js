@@ -70,8 +70,11 @@ optInSuite(process.env.NS_LMOVE_COMPARE_TEST === '1', 'NS_LMOVE_COMPARE_TEST=1 w
         devicestatus: data.devicestatus.length, activity: data.activity.length, profile: 1, food: 2 })) {
         assert.deepEqual([check(receipt, name).detail.a, check(receipt, name).detail.b], [count, count], name + ' read whole on both sides');
       }
-      // Paging is exercised: one day holds more readings than a page of 8.
-      assert.ok(data.entries.filter(e => dayOf(e.date) === dayOf(now - 5 * DAY)).length > 8);
+      // Paging is exercised: one UTC day holds more readings than a page of 8.
+      // (The busy run starts at now - 5 days + 3 h, so its UTC day depends on the hour of the run.)
+      const perDay = {};
+      for (const e of data.entries) perDay[dayOf(e.date)] = (perDay[dayOf(e.date)] || 0) + 1;
+      assert.ok(Math.max(...Object.values(perDay)) > 8, JSON.stringify(perDay));
       // The evaluator saw data: the current reading is a property on both sides.
       assert.deepEqual(check(receipt, 'evaluator').detail.properties_differing, []);
       // Key sorting is load-bearing on these two sites: the same document
