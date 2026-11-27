@@ -181,7 +181,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const links = (await lab.admin.query(`SELECT subject_id, role_name FROM "${ns}".tenant_authorization_subject_roles WHERE tenant_id=$1`, [t.id])).rows;
     assert.equal(links.length, 4);
     const storedRoles = (await lab.admin.query(`SELECT name, permissions FROM "${ns}".tenant_authorization_roles WHERE tenant_id=$1 ORDER BY name`, [t.id])).rows;
-    assert.deepEqual(storedRoles, roles.slice().sort((a, b) => a.name < b.name ? -1 : 1));
+    assert.deepEqual(storedRoles.filter(role => roles.some(supplied => supplied.name === role.name)), roles.slice().sort((a, b) => a.name < b.name ? -1 : 1));
     const audit = (await lab.admin.query(`SELECT subject_id, operation, detail FROM "${ns}".tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create'`, [t.id])).rows;
     assert.deepEqual(audit.map(row => row.subject_id).sort(), source.map(s => s.id).sort(), 'one create audit row per subject');
     assert.ok(audit.every(row => row.detail.imported === true));
@@ -209,6 +209,48 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       assert.equal((await post('/v1/tenants/' + t.id + '/credential-import', { rootSecret: 'short' })).body.ok, false);
       assert.ok(!JSON.stringify(logs).includes(ROOT) && !JSON.stringify([ok, refused]).includes(ROOT) && !JSON.stringify([ok, refused]).includes(OTHER_ROOT));
     } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+
+  it('LC_DEFAULT_ROLES: a missing shipping default is seeded (one audit row each, listed apart from supplied roles); a supplied role wins; an unknown role refuses', async function () {
+    const t = await tenant('lc-defaults');
+    const site = { rootSecret: ROOT, roles: [{ name: 'careportal', permissions: ['api:treatments:read'] }],
+      subjects: [{ id: source[0].id, name: docs[0].name, roles: ['readable'] }, { id: source[1].id, name: docs[1].name, roles: ['careportal'] }] };
+    const unknown = await provisioning.importCredentials(t.id, { ...site, subjects: [{ id: source[2].id, name: docs[2].name, roles: ['nosuchrole'] }] });
+    assert.equal(unknown.ok, false); assert.deepEqual(unknown.checked.filter(check => !check.ok).map(check => check.name), ['roles']);
+    const receipt = await provisioning.importCredentials(t.id, site);
+    assert.equal(receipt.ok, true, JSON.stringify(receipt));
+    const names = ['admin', 'denied', 'status-only', 'readable', 'devicestatus-upload', 'activity'];
+    assert.equal(receipt.checked.find(check => check.name === 'seeded-roles').detail, 'seeded shipping defaults: ' + names.join(','));
+    assert.match(receipt.checked.find(check => check.name === 'written').detail, /1 supplied roles written/);
+    const ns = lab.namespaces.authorization;
+    const stored = (await lab.admin.query(`SELECT name, permissions FROM "${ns}".tenant_authorization_roles WHERE tenant_id=$1`, [t.id])).rows;
+    assert.deepEqual(stored.find(role => role.name === 'readable').permissions, ['*:*:read']);
+    assert.deepEqual(stored.find(role => role.name === 'careportal').permissions, ['api:treatments:read'], 'the supplied role wins over the default');
+    const audit = (await lab.admin.query(`SELECT subject_id FROM "${ns}".tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create-role'`, [t.id])).rows.map(row => row.subject_id).sort();
+    assert.deepEqual(audit, [...names, 'careportal'].sort(), 'one create-role row per seeded and supplied role');
+    await served(t.host);
+    const readable = await request(t.host, '/api/v2/authorization/request/' + source[0].accessToken);
+    assert.equal(readable.status, 200); assert.deepEqual(readable.body.permissionGroups.flat(), ['*:*:read']);
+    assert.equal((await request(t.host, '/api/v1/entries/sgv.json?count=1&token=' + source[0].accessToken)).status, 200);
+    assert.deepEqual((await request(t.host, '/api/v2/authorization/request/' + source[1].accessToken)).body.permissionGroups.flat(), ['api:treatments:read']);
+    assert.equal((await provisioning.importCredentials(t.id, site)).ok, true, 'a rerun is accepted');
+  });
+
+  it('LC_ROTATION: an import under a fresh random root makes the old tokens 401 and the new tokens authenticate as the same subject ids', async function () {
+    const fresh = crypto.randomBytes(24).toString('hex');
+    const t = await tenant('lc-rotate', fresh);
+    const renewed = await shippingSite(fresh, docs.map((doc, index) => ({ ...doc, _id: new ObjectId(source[index].id) })), roles);
+    assert.deepEqual(renewed.map(subject => subject.id), source.map(subject => subject.id));
+    assert.equal((await provisioning.importCredentials(t.id, legacyInput(fresh))).ok, true);
+    await served(t.host);
+    for (const [index, subject] of source.entries()) {
+      assert.notEqual(renewed[index].accessToken, subject.accessToken);
+      assert.equal((await request(t.host, '/api/v2/authorization/request/' + subject.accessToken)).status, 401, 'old token');
+      const exchanged = await request(t.host, '/api/v2/authorization/request/' + renewed[index].accessToken);
+      assert.equal(exchanged.status, 200);
+      assert.equal(JSON.parse(Buffer.from(exchanged.body.token.split('.')[1], 'base64url')).sub, subject.id);
+    }
+    assert.equal((await request(t.host, '/api/v1/entries/sgv.json?count=1', { 'api-secret': sha('sha1', ROOT) })).status, 401);
   });
 
   async function socketAuthority (tenantId) {
