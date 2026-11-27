@@ -699,7 +699,9 @@
         "tests/pgstream-assigned-worker.integration.test.js",
         "tests/tenant-api-write-cost.integration.test.js",
         "tests/api-tenant-lru.integration.test.js",
-        "tests/legacy-move-comparator.integration.test.js"
+        "tests/legacy-move-comparator.integration.test.js",
+        "tests/tenant-archive.test.js",
+        "tests/tenant-archive.integration.test.js"
       ],
       "env": true,
       "require": [
