@@ -298,8 +298,9 @@ describe('vcpool vendor sources', function () {
         assert.ok(!JSON.stringify(view).includes(GOOD.dexcomshare.credential.password));
       } finally { await rt.close(); }
     });
-    for (const [kind, expected] of [['linkup', 'auth'], ['glooko', 'auth'], ['dexcomshare', '5xx'], ['minimedcarelink', 'auth']]) {
-      it(kind + ': a wrong credential is counted as ' + expected + (expected === '5xx' ? ' (Share answers a bad login with HTTP 500)' : ''), async function () {
+    // The refusal code comes first: Share answers a wrong login with HTTP 500 and is still counted 'auth'.
+    for (const [kind, expected] of [['linkup', 'auth'], ['glooko', 'auth'], ['dexcomshare', 'auth'], ['minimedcarelink', 'auth']]) {
+      it(kind + ': a wrong credential is counted as ' + expected + (kind === 'dexcomshare' ? ' although Share answers a bad login with HTTP 500' : ''), async function () {
         await lab(kind);
         const rt = inspectLab(kind, { ...GOOD[kind].credential, password: 'synthetic-wrong-password' });
         try {
@@ -308,6 +309,28 @@ describe('vcpool vendor sources', function () {
         } finally { await rt.close(); }
       });
     }
+    it('dexcomshare: a wrong login answered with HTTP 500 is auth and takes the plain retry, not the back-off', async function () {
+      await lab('dexcomshare');
+      const statuses = [];
+      const observed = [];
+      const rt = inspectLab('dexcomshare', { ...GOOD.dexcomshare.credential, password: 'synthetic-wrong-password' }, { observe: (source, cls) => observed.push(source + ':' + cls) });
+      const logins = () => seen.filter(row => row.path.startsWith('/ShareWebServices/Services/General/AuthenticatePublisherAccount')).length;
+      try {
+        clock.t = 1e12; await rt.cycle(); clock.t += 300001; await rt.cycle();
+        const view = await rt.inspect();
+        statuses.push(view.tenants[0].lastRefusal && view.tenants[0].lastRefusal.status);
+        assert.equal(statuses[0], 500, 'the synthetic Share upstream answered the wrong login with HTTP 500');
+        assert.deepEqual(outcomesOf(view), { 'dexcomshare:auth': 1 });
+        // retryMs is 100 with no random extra: every retry waits 100, never 200 or 400.
+        for (let n = 2; n <= 4; n++) {
+          const before = logins();
+          clock.t += 99; await rt.cycle(); assert.equal(logins(), before, 'retry ' + n + ' not before retryMs');
+          clock.t += 1; await rt.cycle(); assert.ok(logins() > before, 'retry ' + n + ' at retryMs, not a doubled wait');
+        }
+        assert.deepEqual(outcomesOf(await rt.inspect()), { 'dexcomshare:auth': 4 });
+        assert.deepEqual([...new Set(observed)], ['dexcomshare:auth']);
+      } finally { await rt.close(); }
+    });
   });
 
   describe('admission', function () {
