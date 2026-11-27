@@ -18,7 +18,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
     const write = (port, operation) => scope.withTenant(lab.A,()=>port.write(operation));
     it('activity writes and permanent deletes commit and publish without the held history lock', async function() {
       const events=[], bus=new EventEmitter(); bus.on(intent.INTENT_EVENT,event=>events.push(event));
-      const entries=createV3({connection:lab.clocks[1],table:lab.table,bus});
+      const entries=createV3({connection:lab.clocks[1],table:lab.table,lean:lab.lean('entries'),bus});
       await write(entries,{op:'create',docs:[entry('removed')]});
       const floor=await lab.floor(lab.A); events.length=0;
       let release,held; const ready=new Promise(r=>held=r),barrier=new Promise(r=>release=r);

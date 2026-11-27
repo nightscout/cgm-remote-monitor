@@ -148,7 +148,8 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
         assert.equal(foreign.rows.length, 0);
         const changed = await lab.reader.query(`UPDATE "${lab.replayNamespace}".tenant_consumer_checkpoint SET checkpoint=1 WHERE tenant_id=$1`, [lab.B]);
         assert.equal(changed.rowCount, 0);
-        await assert.rejects(lab.reader.query(`DELETE FROM "${lab.namespaces.entries}".entries`), error => error.code === '42501');
+        // Lean entries: the physical rows behind the read view.
+        await assert.rejects(lab.reader.query(`DELETE FROM "${lab.namespaces.entries}".entries_rows`), error => error.code === '42501');
         await assert.rejects(lab.reader.query(`UPDATE "${lab.namespaces.clock}".tenant_write_clock SET last_stamp=last_stamp+1`), error => error.code === '42501');
       });
       const security = await lab.admin.query(`SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass`,

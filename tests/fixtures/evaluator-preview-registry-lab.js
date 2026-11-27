@@ -24,7 +24,11 @@ module.exports = function evaluatorPreviewRegistryLab () {
   const children = new Set(), addedRoles = new Set();
   let directory, connectionString, settingsConnection, activityConnection, lifetimeConnection, provisioned, hinter, registryReady = false;
   const layout = deployment.layout({ NS_PG_PREFIX: lab.name });
-  Object.assign(lab.catalogues, require('../../lib/server/tenant-socket-order-port').catalogues);
+  // Socket order for device status and profile; entries and treatments stay lean (the
+  // evaluator selects the lean catalogues once NS_STORAGE_KEYS_NAMESPACE is named).
+  const socketOrder = { ...require('../../lib/server/tenant-socket-order-port').catalogues };
+  delete socketOrder.treatments;
+  Object.assign(lab.catalogues, socketOrder);
   lab.replayNamespace = layout.namespaces.eval_checkpoint;
   lab.consumerName = deployment.IDENTITY.evaluatorConsumer;
   lab.previewRole = lab.name + '_evaluator';
@@ -47,7 +51,7 @@ module.exports = function evaluatorPreviewRegistryLab () {
     }
     for (const domain of Object.keys(lab.tables)) await require('./tenant-insertion-grants').grant(lab.admin, {
       namespace: namespaces[domain], domain, role: lab.previewRole,
-      catalogue: lab.catalogues[domain], mode: 'reader', ...(domain === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {}) });
+      catalogue: lab.catalogues[domain], mode: 'reader', ...(domain === 'devicestatus' || lab.lean(domain) ? { storageKeysNamespace: lab.storageKeys } : {}) });
     await lab.admin.query('GRANT UPDATE(checkpoint,projection,contract_digest,' + require('../../lib/pgstream/checkpoint').WORK_COLUMNS.join(',') + ') ON "' + lab.replayNamespace +
       '".tenant_consumer_checkpoint TO "' + lab.previewRole + '"');
     // The deployment's evaluator work-row policy (nightscout-deploy output-grants.js

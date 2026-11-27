@@ -7,6 +7,12 @@ const { run } = require('../../lib/migrations/postgres');
 const connect = require('../../lib/storage/postgres-connection');
 const decorate = require('../../lib/storage/postgres-write-clock');
 const scope = require('../../lib/storage/tenant-scope');
+const keys = require('../../lib/storage/lean-storage-keys');
+const leanWrite = require('../../lib/storage/lean-clinical-write');
+const codec = require('../../lib/storage/lean-clinical-codec');
+
+const LEAN = ['entries', 'treatments'];
+const leanSelected = (catalogue, domain) => catalogue.migrations.some(m => m.operation?.kind === 'lean-clinical-v1' && m.operation.domain === domain);
 
 module.exports = function clockPortLab ({ replicas = 2 } = {}) {
   const name = 'clock_' + crypto.randomBytes(8).toString('hex');
@@ -19,9 +25,29 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
   let admin, mode, roleCreated = false;
   const ownedSchemas = new Set();
   const lab = { name, role, namespaces, domains, A, B, raw, clocks,
-    catalogues: Object.fromEntries(domains.map(domain => [domain, require('../../lib/server/serve/postgres-domains').get(domain).catalogue])),
+    // Entries and treatments use the lean layout: typed rows in <domain>_rows behind a read view.
+    catalogues: Object.fromEntries(domains.map(domain => [domain, LEAN.includes(domain)
+      ? keys.domainCatalogue(domain) : require('../../lib/server/serve/postgres-domains').get(domain).catalogue])),
     table: namespaces.entries + '.entries',
     storageKeys: name + '_keys',
+    // The storage-port option that selects the lean layout of a domain (undefined otherwise).
+    lean: domain => LEAN.includes(domain) && leanSelected(lab.catalogues[domain], domain)
+      ? { domain, namespace: namespaces[domain], storageKeysNamespace: lab.storageKeys } : undefined,
+    // Raw lean upsert (test seeding outside a storage port): the documents' typed
+    // columns replace a stored row with the same identity, as the document fixture's
+    // ON CONFLICT DO UPDATE SET doc did. Runs in the caller's tenant transaction.
+    async upsertLean (connection, domain, documents) {
+      const options = lab.lean(domain);
+      if (!options) throw new TypeError('Fixture lean domain required');
+      const write = leanWrite(connection, domain, options);
+      const columns = codec.columns[domain].map(col => col === '_id' ? 'tagged_id' : col);
+      const data = await write.payload(documents);
+      await connection.query('INSERT INTO ' + write.rows + ' (tenant,' + columns.join(',') + ') SELECT ' +
+        keys.functions(lab.storageKeys).tenantKey + '(),' + columns.map(col => 'p.' + col).join(',') +
+        ' FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS x(v,ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::' +
+        write.rows + ', x.v) AS p ORDER BY x.ord ON CONFLICT (tenant,tagged_id) DO UPDATE SET ' +
+        columns.filter(col => col !== 'tagged_id').map(col => col + '=excluded.' + col).join(','), [data]);
+    },
     async open () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
@@ -34,14 +60,13 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
       const password = crypto.randomBytes(24).toString('hex');
       await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
       roleCreated = true;
-      // Tenant-day sealing (devicestatus 0103) keys sealed days by the storage keys namespace.
+      // The storage keys schema is installed first: lean entries/treatments rows and
+      // sealed device-status days (devicestatus 0103) are keyed by it.
       const sealed = require('../../lib/storage/devicestatus-sealing').selected(lab.catalogues.devicestatus);
-      const bound = kind => sealed && kind === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {};
-      if (sealed) {
-        await admin.query('CREATE SCHEMA "' + lab.storageKeys + '"');
-        ownedSchemas.add(lab.storageKeys);
-        await run('up', { direct: true, connectionString, namespace: lab.storageKeys, catalogue: require('../../lib/storage/lean-storage-keys').catalogue });
-      }
+      const bound = kind => (sealed && kind === 'devicestatus') || lab.lean(kind) ? { storageKeysNamespace: lab.storageKeys } : {};
+      await admin.query('CREATE SCHEMA "' + lab.storageKeys + '"');
+      ownedSchemas.add(lab.storageKeys);
+      await run('up', { direct: true, connectionString, namespace: lab.storageKeys, catalogue: keys.catalogue });
       for (const [kind, catalogue] of Object.entries({
         ...lab.catalogues,
         clock: require('../../migrations/candidates/postgres-write-clock-v1.json')
@@ -69,9 +94,10 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
     },
     async resetClinicalRows () {
       for (const domain of domains) {
-        // Device status is an updatable view on the sealing catalogue.
+        // Device status is an updatable view on the sealing catalogue; lean
+        // entries/treatments keep their rows in <domain>_rows behind a read view.
         const clear = domain === 'devicestatus' ? 'DELETE FROM' : 'TRUNCATE';
-        await admin.query(`${clear} "${namespaces[domain]}"."${domain}"`);
+        await admin.query(`${clear} "${namespaces[domain]}"."${domain}${lab.lean(domain) ? '_rows' : ''}"`);
         if (domain === 'devicestatus' && lab.storageKeys && await admin.query(`SELECT to_regclass($1) AS t`, [namespaces.devicestatus + '.devicestatus_days']).then(r => r.rows[0].t)) {
           await admin.query(`DELETE FROM "${namespaces.devicestatus}".devicestatus_days`);
         }

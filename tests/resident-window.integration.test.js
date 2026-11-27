@@ -65,7 +65,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     function storageWriters (clock, factory = require('../lib/storage/postgres-entries-write')) {
       const out = {};
       for (const logical of ['entries', 'treatments', 'devicestatus', 'profile', 'food']) {
-        out[logical] = factory({ connection: clock, table: lab.base.tables[logical], legacyPatterns: true, windowDomain: logical });
+        out[logical] = factory({ connection: clock, table: lab.base.tables[logical], lean: lab.base.lean(logical), legacyPatterns: true, windowDomain: logical });
       }
       out.clock = clock;
       return out;
@@ -155,12 +155,16 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       // The seed was raw SQL inside the clock transaction: an unbounded mark, completed by the first cycle.
       return { p, counts, rows: first.read };
     }
+    // Lean rows are keyed by the tenant's storage key ($1 is the tenant id).
+    const leanTenant = () => '(SELECT tenant_key FROM "' + lab.base.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1)';
     // An unsupported writer: one row changed by raw SQL, with no clock transaction and no mark.
     async function unmarked (tenant, id) {
       await lab.admin.query('BEGIN');
       try {
         await lab.admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
-        const changed = await lab.admin.query(`UPDATE "${lab.base.namespaces.entries}".entries SET doc = jsonb_set(doc, '{sgv}', '55') WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]);
+        // Lean entries: the typed column of the physical row behind the read view.
+        const changed = await lab.admin.query(`UPDATE "${lab.base.namespaces.entries}".entries_rows SET sgv = 55 WHERE tenant=${leanTenant()} AND tagged_id=$2`,
+          [tenant, require('../lib/storage/lean-clinical-codec').encodeId(id)]);
         assert.equal(changed.rowCount, 1);
         await lab.admin.query('COMMIT');
       } catch (error) { await lab.admin.query('ROLLBACK'); throw error; }
@@ -568,14 +572,14 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       const { p } = await warm(lab.tenants[0], 'a', { factory: broken });
       // A restore in flight: data replaced and generation moved, its activation mark not yet written.
       await lab.admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=generation+1 WHERE tenant_id=$1', [p.tenant]);
-      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries WHERE tenant_id=$1 AND (doc->>'date')::bigint > $2`, [p.tenant, T0 - HOUR]);
+      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
       await refused(() => cycle(p, T0 + 2 * MIN, { label: 'after the restore', complete: false }), 'rows of the previous generation');
     });
 
     it('control (green): the same restore in flight with the generation check reads in full', async function () {
       const { p } = await warm(lab.tenants[0], 'a');
       await lab.admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=generation+1 WHERE tenant_id=$1', [p.tenant]);
-      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries WHERE tenant_id=$1 AND (doc->>'date')::bigint > $2`, [p.tenant, T0 - HOUR]);
+      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
       const step = await cycle(p, T0 + 2 * MIN, { label: 'after the restore', complete: false });
       mode(step, { full: 1 }); assert.deepEqual(step.reasons, { generation: 1 });
     });

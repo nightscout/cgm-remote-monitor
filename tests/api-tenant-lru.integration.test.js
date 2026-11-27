@@ -29,7 +29,7 @@ function worker (lab, capacity, control) {
       waiting.set(id, { resolve, reject, timer }); child.send({ id, action, ...input });
     });
   }
-  return { command, async start () { const result = await command('start', { input: { domains: lab.domains, namespaces: lab.namespaces, capacity, control } }); port = result.port; return result; },
+  return { command, async start () { const result = await command('start', { input: { domains: lab.domains, namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys }, capacity, control } }); port = result.port; return result; },
     async request (selected, method, url, body) {
       const response = await fetch('http://127.0.0.1:' + port + url, { method, headers: { 'x-synthetic-tenant': selected,
         accept: 'application/json', ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
