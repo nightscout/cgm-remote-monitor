@@ -48,6 +48,16 @@
         "REVOKE EXECUTE ON FUNCTION tenant_settings_values_valid(jsonb) FROM PUBLIC"
       ],
       "checksum": "06152edd106ba85024a4a47c75072839bfa5cff1e8d13a26f481ffc7fea5bb9a"
+    },
+    {
+      "name": "0005_tenant_environment",
+      "checksum": "297ff1e0f8efcf2576cd8ddbcb73e0cc1e753b3e2a1545363b80fae7c9ebf849",
+      "up": [
+        "ALTER TABLE tenant_settings ADD COLUMN environment jsonb NOT NULL DEFAULT '{}'::jsonb CONSTRAINT tenant_settings_environment_check CHECK (jsonb_typeof(environment) = 'object' AND octet_length(environment::text) <= 1048576)",
+        "ALTER TABLE tenant_settings_history ADD COLUMN environment jsonb NOT NULL DEFAULT '{}'::jsonb CONSTRAINT tenant_settings_history_environment_check CHECK (jsonb_typeof(environment) = 'object' AND octet_length(environment::text) <= 1048576)",
+        "ALTER TABLE tenant_settings_history DROP CONSTRAINT tenant_settings_history_operation_check",
+        "ALTER TABLE tenant_settings_history ADD CONSTRAINT tenant_settings_history_operation_check CHECK (operation IN ('replace','rollback','environment'))"
+      ]
     }
   ]
 }
