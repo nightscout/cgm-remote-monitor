@@ -37,8 +37,10 @@ describe('legacy move adapters and configuration', function () {
       const connector = require('../lib/legacy-move/connector').create({ adminUrl: 'http://127.0.0.1:' + server.address().port, rootSecret: async () => 'synthetic-root-0001' });
       assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'set');
       assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'already set');
-      assert.deepEqual([...secrets.keys()].sort(), ['legacy-move-endpoint', 'legacy-move-source', 'legacy-move-write']);
-      assert.equal(secrets.get('legacy-move-endpoint'), 'http://legacy-a.example.test:1337/');
+      assert.deepEqual([...secrets.keys()].sort(), ['connector-legacy-move-endpoint', 'connector-legacy-move-source', 'connector-legacy-move-write']);
+      // Every reference is one provisioning's secret entry admits.
+      for (const ref of secrets.keys()) assert.match(ref, require('../lib/tenant-registry/provision').SECRET_REF);
+      assert.equal(secrets.get('connector-legacy-move-endpoint'), 'http://legacy-a.example.test:1337/');
       assert.equal(row.connector.sourceCredentialKind, 'api-secret'); assert.equal(row.enabled, true);
       assert.equal(await connector.clear(tenant), 'cleared'); assert.equal(row.enabled, false);
       assert.equal(await connector.clear(tenant), 'already clear');
