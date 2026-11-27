@@ -57,6 +57,11 @@ describe('legacy move adapters and configuration', function () {
     assert.equal(ok.ok, true); assert.deepEqual(ok.checked[0].detail, { frames: 3, entries: 7, treatments: 1, devicestatus: 0, profiles: 0 });
     assert.equal(built[0].endpoint.href, 'http://api.internal:8080/'); assert.equal(built[0].sourceHost, 'site-a.example.test');
     assert.equal(built[0].api, 'http://legacy-a.example.test:1337/'); assert.equal(built[0].host, 'legacy-a.example.test:1337');
+    // The Nightscout source re-reads the newest profile on every poll: a frame that
+    // copies only that one profile is converged (red before: maxFrames reached).
+    counts = [{ entries: 1, profiles: 1 }, { profiles: 2 }, { profiles: 1 }, ...Array(60).fill({ profiles: 1 })];
+    const steady = await run();
+    assert.equal(steady.ok, true, JSON.stringify(steady.checked)); assert.equal(steady.checked[0].detail.frames, 3);
     counts = [];
     const failed = await run();
     assert.equal(failed.ok, false); assert.equal(failed.checked[0].detail.code, 'CONNECTOR_GAP_FAILED'); assert.equal(failed.checked[0].detail.status, 423);
