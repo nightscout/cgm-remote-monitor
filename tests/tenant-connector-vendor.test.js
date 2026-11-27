@@ -44,9 +44,11 @@ const GOOD = Object.freeze({
   glooko: { host: 'api.glooko.com', credential: { email: 'synthetic@example.test', password: 'synthetic-glooko-password' } },
   minimedcarelink: { host: 'carelink.minimed.com', credential: { username: 'synthetic-cl-user', password: 'synthetic-cl-password', countryCode: 'us' } }
 });
+let THROTTLE = 0;
 const UPSTREAM = {
   dexcomshare (req, res, body) {
     const input = body ? JSON.parse(body) : {};
+    if (THROTTLE && req.url.startsWith('/ShareWebServices/Services/General/AuthenticatePublisherAccount')) return json(res, THROTTLE, { Code: 'Throttled' });
     if (req.url.startsWith('/ShareWebServices/Services/General/AuthenticatePublisherAccount')) {
       return input.password === GOOD.dexcomshare.credential.password ? json(res, 200, 'a1b2c3d4-0000-4000-8000-000000000001') : json(res, 500, { Code: 'AccountPasswordInvalid' });
     }
@@ -155,7 +157,7 @@ describe('vcpool vendor sources', function () {
       return json(res, 200, []);
     });
   }
-  afterEach(async function () { await Promise.all([upstream, tenantApi].filter(Boolean).map(close)); upstream = tenantApi = null; });
+  afterEach(async function () { THROTTLE = 0; await Promise.all([upstream, tenantApi].filter(Boolean).map(close)); upstream = tenantApi = null; });
   const stored = () => {
     const by = {};
     for (const w of writes) {
@@ -208,7 +210,7 @@ describe('vcpool vendor sources', function () {
         await lab(kind);
         const wrong = { ...GOOD[kind].credential, password: 'synthetic-wrong-password' };
         const rt = inspectLab(kind, wrong);
-        await rt.cycle();
+        await firstPoll(rt);
         const view = await rt.inspect();
         validate(contracts.connectorInspection.operations.inspectConnectors.response, view);
         assert.equal(view.tenants[0].status, 'refused');
@@ -219,7 +221,10 @@ describe('vcpool vendor sources', function () {
     });
   }
 
-  function inspectLab (kind, credential) {
+  const clock = { t: 1e12 };
+  // The first poll waits for the tenant's phase offset: one cycle places it, one interval later it polls.
+  const firstPoll = async rt => { await rt.cycle(); clock.t += 300001; await rt.cycle(); };
+  function inspectLab (kind, credential, extra = {}) {
     const connector = config.connectorOf({ sourceKind: kind, collections: ['entries', 'treatments', 'devicestatus', 'profiles'], sourceEndpoint: 'src-endpoint',
       sourceCredential: 'src-credential', sourceCredentialKind: 'login', writeCredential: 'write-credential' });
     const map = new Map([[A, Object.freeze({ id: A, host: 'ns-a.localhost', connector, binding: Object.freeze({ tenant: A, principal: 'vcpool', consumer: 'tenant-connector' }) })]]);
@@ -229,7 +234,7 @@ describe('vcpool vendor sources', function () {
       inspect: async () => ({ kind: 'vcpool', configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null }, observed: null }) };
     const activity = require('../lib/tenant-activity/eligibility').create({ read: async () => ({ state: 'active' }) });
     const values = { 'src-endpoint': originOf(kind).href, 'src-credential': JSON.stringify(credential), 'write-credential': WRITE };
-    return runtime.create({ config: parsed, member, activity, log: () => {}, decrypt: async (tenant, ref) => Buffer.from(values[ref]),
+    return runtime.create({ config: parsed, member, activity, log: () => {}, now: () => clock.t, random: () => 0, ...extra, decrypt: async (tenant, ref) => Buffer.from(values[ref]),
       frame: frame });
   }
 
@@ -262,6 +267,47 @@ describe('vcpool vendor sources', function () {
       assert.throws(() => viaProxy('minimedcarelink'), { code: 'CONNECTOR_SOURCE_PROXY_UNSUPPORTED' });
       assert.equal(seen.length, 0);
     });
+  });
+
+
+  describe('pacing and telemetry', function () {
+    const outcomesOf = view => Object.fromEntries(view.member.outcomes.map(row => [row.source + ':' + row.class, row.count]));
+    it('counts a 429 as 429, not auth, backs off with doubling waits, and resets on success', async function () {
+      await lab('dexcomshare');
+      const observed = [];
+      const rt = inspectLab('dexcomshare', GOOD.dexcomshare.credential, { observe: (source, cls) => observed.push(source + ':' + cls) });
+      try {
+        clock.t = 1e12; THROTTLE = 429;
+        await rt.cycle(); clock.t += 300001; await rt.cycle();
+        let view = await rt.inspect();
+        validate(contracts.connectorInspection.operations.inspectConnectors.response, view);
+        assert.deepEqual(outcomesOf(view), { 'dexcomshare:429': 1 });
+        assert.equal(view.tenants[0].status, 'refused');
+        const requests = () => seen.length;
+        // retryMs is 100: waits are 100, 200, 400 with no random extra here.
+        let before = requests(); clock.t += 99; await rt.cycle(); assert.equal(requests(), before, 'still backing off');
+        clock.t += 1; await rt.cycle(); assert.ok(requests() > before); before = requests();
+        clock.t += 150; await rt.cycle(); assert.equal(requests(), before, 'second wait is double');
+        clock.t += 50; await rt.cycle(); assert.ok(requests() > before); before = requests();
+        clock.t += 399; await rt.cycle(); assert.equal(requests(), before, 'third wait is four times');
+        clock.t += 1; THROTTLE = 0; await rt.cycle();
+        view = await rt.inspect();
+        assert.deepEqual(outcomesOf(view), { 'dexcomshare:429': 3, 'dexcomshare:ok': 1 });
+        assert.equal(view.tenants[0].status, 'polling');
+        assert.deepEqual(observed, ['dexcomshare:429', 'dexcomshare:429', 'dexcomshare:429', 'dexcomshare:ok']);
+        assert.ok(!JSON.stringify(view).includes(GOOD.dexcomshare.credential.password));
+      } finally { await rt.close(); }
+    });
+    for (const [kind, expected] of [['linkup', 'auth'], ['glooko', 'auth'], ['dexcomshare', '5xx'], ['minimedcarelink', 'auth']]) {
+      it(kind + ': a wrong credential is counted as ' + expected + (expected === '5xx' ? ' (Share answers a bad login with HTTP 500)' : ''), async function () {
+        await lab(kind);
+        const rt = inspectLab(kind, { ...GOOD[kind].credential, password: 'synthetic-wrong-password' });
+        try {
+          clock.t = 1e12; await rt.cycle(); clock.t += 300001; await rt.cycle();
+          assert.deepEqual(outcomesOf(await rt.inspect()), { [kind + ':' + expected]: 1 });
+        } finally { await rt.close(); }
+      });
+    }
   });
 
   describe('admission', function () {
