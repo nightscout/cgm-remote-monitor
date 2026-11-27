@@ -34,7 +34,7 @@ function requirements () {
       'lib/server/serve/evaluator-runtime.js', 'lib/data/tenant-projection-evaluator.js',
       'lib/storage/postgres-durable-replay.js', 'lib/server/serve/evaluator-config.js',
       'lib/storage/postgres-projection-read.js', 'lib/server/serve/postgres-domains.js',
-    'lib/storage/postgres-tenant-stats.js', 'lib/server/serve/evaluator-readiness.js'],
+    'lib/server/serve/evaluator-readiness.js'],
     catalogues: ['lib/server/serve/postgres-domains.js:get(each domain)',
       'migrations/candidates/postgres-write-clock-v1.json', 'migrations/candidates/postgres-consumer-checkpoint-v1.json'],
     nativeExecution: 'run by tests/native/oidc-matrix/run.sh (disposable harness)'
@@ -248,7 +248,6 @@ async function create (ctx) {
     const replay = req('./lib/storage/postgres-durable-replay')({ connection, domains: clinicalTables,
       checkpointTable: ns.checkpoint + '.tenant_consumer_checkpoint', clockTable: ns.clock + '.tenant_write_clock',
       consumer, projectionVersion: 'clinical-current-rows-v1', pageSize: 8, maxRows: 64 });
-    const statistics = req('./lib/storage/postgres-tenant-stats')({ connection, tables: clinicalTables });
     const baseStates = new Map(config.tenants.map(tenant => [tenant, { tenant,
       identity: digest([tenant, ns, 'native-clinical']), env: environment() }]));
     runtime = await req('./lib/server/serve/evaluator-runtime')({ tenants: config.tenants,
@@ -257,7 +256,7 @@ async function create (ctx) {
       async create (current) {
         const language = req('./lib/language')(); language.set(current.env.settings.language);
         return req('./lib/data/tenant-projection-evaluator')({ tenant: current.tenant, replay, connection,
-          env: current.env, language, maxRows: 64, maxBytes: 1048576, dbstats: () => statistics.read(current.tenant) });
+          env: current.env, language, maxRows: 64, maxBytes: 1048576 });
       } });
     const dataApps = {}, endpoints = {}, events = {};
     const express = req('express');

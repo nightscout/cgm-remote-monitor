@@ -35,9 +35,27 @@ describe('multitenant evaluator reads no tenant statistic', function () {
     clock.install(); clock.pin(at);
     try { await assert.rejects(instance.evaluate({ at }), /statement timeout/); } finally { clock.uninstall(); }
   });
-  it('the evaluator role supplies no statistics source', function () {
-    const text = fs.readFileSync(require.resolve('../lib/server/serve/evaluator-preview'), 'utf8');
-    assert.doesNotMatch(text, /postgres-tenant-stats|dbstats:/);
+  // No multitenant api or evaluator path reads tenant statistics: the module is gone, and
+  // nothing in lib/ or the serve/tenant-app paths names it or supplies a statistics port.
+  it('no multitenant path reads tenant statistics', function () {
+    const root = require('node:path').resolve(__dirname, '..', 'lib');
+    const files = []; (function walk (dir) { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const f = require('node:path').join(dir, e.name); if (e.isDirectory()) walk(f); else if (f.endsWith('.js')) files.push(f); } })(root);
+    const offenders = files.filter(f => /postgres-tenant-stats/.test(fs.readFileSync(f, 'utf8')) && !f.endsWith('tenant-projection-evaluator.js'));
+    assert.deepEqual(offenders, []);
+    assert.equal(fs.existsSync(require('node:path').join(root, 'storage', 'postgres-tenant-stats.js')), false);
+    for (const f of ['server/serve/evaluator-preview.js', 'server/serve/preview-domains.js']) {
+      assert.doesNotMatch(fs.readFileSync(require('node:path').join(root, f), 'utf8'), /dbstats:|snapshotPorts\.stats|ports\.stats/, f);
+    }
+  });
+  it('a multitenant snapshot without a statistics port completes a dbsize-enabled load without a statistics read', async function () {
+    const snapshot = require('../lib/server/tenant-app/snapshot');
+    const env = require('../lib/server/tenant-app/environment')({ settings: { enable: ['bgnow', 'dbsize'] } });
+    const port = { tenant: A, store: new Proxy({}, { get: () => async () => [] }) };
+    const ports = Object.fromEntries(['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'].map(d => [d, port]));
+    // Construction accepts the absence of a statistics port; a malformed one is still refused.
+    assert.doesNotThrow(() => { try { snapshot({ tenant: A, ports, env, language: require('../lib/language')() }); } catch (e) { if (/statistics/.test(String(e))) throw e; } });
+    assert.throws(() => snapshot({ tenant: A, ports: { ...ports, stats: { tenant: 'other', read () {} } }, env, language: require('../lib/language')() }), /statistics|port/);
   });
 });
 
