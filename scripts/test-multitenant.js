@@ -172,6 +172,8 @@ const INVENTORY = [
     note: 'decision tenant-registry: definer lookup/revision/enumeration narrowness, per-tenant RLS on attributes, attribute check' },
   { file: 'tests/tenant-registry-provision.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'decision provisioning-split: idempotent provisioning, injected failures leave no partial tenant, bounded batches' },
+  { file: 'tests/legacy-move-comparator.integration.test.js', flags: { NS_LMOVE_COMPARE_TEST: '1' }, shared: [], own: ['postgres', 'vault', 'mongo'], gate: PENDING,
+    note: 'LMOVE-COMPARE: a single site on a lab-owned MongoDB and tenant A of the multitenant preview api (lab-owned PostgreSQL and Vault) compared record by record, alarms and repair by window' },
   { file: 'tests/legacy-move-settings.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'LMOVE-SETTINGS: a legacy environment carried through the settings port gives the single site\'s status settings and evaluator thresholds, alarms, features and plugin settings; delivery only after applyDelivery; a default tenant has a default single site\'s alarms; spawns the api role as a child' },
   { file: 'tests/admin-provisioning.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
