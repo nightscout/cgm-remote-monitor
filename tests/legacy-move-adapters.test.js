@@ -110,6 +110,35 @@ describe('legacy move adapters and configuration', function () {
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 
+  it('LMJ_TOOLS_MOUNT: the comparator answers at /v1/migration/tools with the tenant\'s credential; other paths reach the verbs', async function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmj-mount-'));
+    const tenant = randomUUID(), secret = 'synthetic-root-' + randomUUID();
+    fs.writeFileSync(path.join(dir, tenant), secret + '\n', { mode: 0o600 });
+    const seen = [];
+    // Both sides refuse every read, so the comparison cannot run; the headers are what is measured.
+    const site = await listen((req, res) => { seen.push(req.headers['api-secret'] || null); res.writeHead(401, { 'content-type': 'application/json' }); res.end('{}'); });
+    const verbs = { prefix: '/v1/migration/', matches: url => url.startsWith('/v1/migration/'), handle: (req, res) => { res.writeHead(299); res.end(); } };
+    const mounted = require('../lib/legacy-move').withTools(verbs, { loader: [], credentialsDir: dir }, () => false, { PATH: process.env.PATH });
+    const server = await listen((req, res) => mounted.handle(req, res));
+    const base = 'http://127.0.0.1:' + server.address().port;
+    try {
+      const origin = 'http://127.0.0.1:' + site.address().port;
+      const post = (route, body) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      let res = await post('/v1/migration/tools/compare', { tenant, legacy: origin, multitenant: origin, host: 'site.example.test', window: '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z' });
+      const receipt = await res.json();
+      assert.equal(res.status, 200); assert.equal(receipt.verb, 'compare'); assert.equal(receipt.tenant, tenant); assert.equal(receipt.ok, false);
+      assert.ok(seen.length > 0);
+      assert.ok(seen.every(value => value === require('node:crypto').createHash('sha1').update(secret).digest('hex')), 'every read carries the tenant root');
+      assert.ok(!JSON.stringify(receipt).includes(secret));
+      res = await post('/v1/migration/tools/compare', { tenant });
+      assert.equal(res.status, 400); assert.equal((await res.json()).checked.some(check => check.name === 'arguments'), true);
+      res = await post('/v1/migration/tools/repair', { tenant, legacy: origin, multitenant: origin, window: '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z' });
+      assert.ok([200, 400].includes(res.status)); assert.equal((await res.json()).verb, 'repair');
+      res = await fetch(base + '/v1/migration/tools/unknown', { method: 'POST' }); assert.equal(res.status, 404);
+      res = await fetch(base + '/v1/migration/routes'); assert.equal(res.status, 299, 'the verbs keep their paths');
+    } finally { server.close(); site.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('LMK_CONFIG: NS_MIGRATION_PG composes the migration section; admin-config validates it', function () {
     const settings = require('../lib/server/serve/deployment-settings');
     const source = { NS_PG_PREFIX: 'nsdemo', NS_MIGRATION_PG: 'postgres://migration:pw@127.0.0.1:5432/ns', NS_MIGRATION_MULTITENANT_URL: 'http://api.internal:8080',
