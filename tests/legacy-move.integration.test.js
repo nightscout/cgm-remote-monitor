@@ -118,6 +118,7 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
         if (input.legacyUpstream) args.push('--legacy-upstream', input.legacyUpstream);
         if (input.cohort) args.push('--cohort', input.cohort);
         if (input.source) args.push('--source', input.source);
+        if (input.activity) args.push('--activity', input.activity);
         const run = await cli(args);
         assert.ok([0, 1].includes(run.code), 'exit ' + run.code + ' ' + run.err);
         const receipt = JSON.parse(run.out);

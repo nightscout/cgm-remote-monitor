@@ -58,10 +58,23 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal(refused.ok, false); assert.equal(refused.after, 'shadow');
     assert.ok(refused.checked.some(row => row.name === 'MIGRATION_FINAL_COMPARE_RED'), JSON.stringify(refused));
     assert.equal((await controller.routes()).routes.find(row => row.tenant === other).active, 'legacy');
-    assert.equal(p.mt.of(other).paused, true);
+    assert.equal(p.mt.of(other).delivery, null);
   });
 
-  it('LMK_ENROLL_CREDENTIALS: a refused credential carry records nothing and does not pause; a re-run enrolls', async function () {
+  it('LMK_ACTIVITY_UNCHANGED: a suspended legacy site enrolled, loaded, followed and flipped stays suspended (RED CONTROL)', async function () {
+    const store = record.memory(), controller = build(store, p, { ...lab.SETTINGS, cleanPeriodMs: 0, drainMs: 0 }), tenant = randomUUID();
+    const steps = [['enroll', { hostname: 's.example.test', legacyUpstream: 'http://legacy-s.example.test', source: 'rest:s', activity: 'suspended' }], ['load'], ['follow'], ['compare'], ['flip'], ['flip']];
+    for (const [verb, input] of steps) {
+      const result = await controller.apply(verb, tenant, input);
+      assert.equal(result.ok, true, verb + ' ' + JSON.stringify(result));
+      assert.equal((await p.mt.activity.read(tenant)).state, 'suspended', 'after ' + verb);
+    }
+    assert.equal((await controller.apply('status', tenant)).checked.find(row => row.name === 'multitenant activity').detail, 'suspended');
+    assert.deepEqual(p.mt.of(tenant).activity, ['suspended'], 'written once, at enroll');
+    assert.equal((await controller.apply('enroll', randomUUID(), { hostname: 'q.example.test', legacyUpstream: 'http://legacy-q.example.test', activity: 'frozen' })).ok, false);
+  });
+
+  it('LMK_ENROLL_CREDENTIALS: a refused credential carry records nothing and writes no activity or settings; a re-run enrolls', async function () {
     const store = record.memory(), controller = build(store, p), tenant = randomUUID();
     p.credentials.refuse.add(tenant);
     const input = { hostname: 'site-x.example.test', legacyUpstream: 'http://legacy-x.example.test' };
@@ -69,7 +82,8 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal(refused.ok, false);
     assert.ok(refused.checked.some(row => row.name === 'MIGRATION_CREDENTIALS_REFUSED'));
     assert.equal(await store.get(tenant), null);
-    assert.equal(p.mt.of(tenant).paused, false);
+    assert.deepEqual(p.mt.of(tenant).activity, [], 'no activity written');
+    assert.equal(p.mt.of(tenant).clinical, null, 'no settings applied');
     p.credentials.refuse.delete(tenant);
     assert.equal((await controller.apply('enroll', tenant, input)).after, 'enrolled');
     assert.equal((await controller.apply('enroll', randomUUID(), input)).checked.at(-1).name, 'MIGRATION_HOSTNAME_TAKEN');
@@ -82,11 +96,11 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     p.legacy.fail.add(tenant);
     const flip = await controller.apply('flip', tenant);
     assert.equal(flip.ok, false); assert.equal(flip.after, 'flipped');
-    assert.equal(p.mt.of(tenant).paused, true, 'not unpaused before legacy stops');
+    assert.equal(p.mt.of(tenant).delivery, null, 'no delivery settings before legacy stops');
     assert.equal(flip.next.startsWith('flip'), true);
     p.legacy.fail.delete(tenant);
     const again = await controller.apply('flip', tenant);
-    assert.equal(again.ok, true); assert.equal(p.legacy.replicas.get(tenant), 0); assert.equal(p.mt.of(tenant).paused, false);
+    assert.equal(again.ok, true); assert.equal(p.legacy.replicas.get(tenant), 0); assert.ok(p.mt.of(tenant).delivery);
   });
 
   it('LMK_INPUT: refuses credentials in a source or an upstream, a bad tenant id and a load without a source', async function () {
