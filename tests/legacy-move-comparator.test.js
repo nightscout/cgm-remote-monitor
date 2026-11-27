@@ -102,6 +102,16 @@ describe('legacy-move comparator: window reads', function () {
   });
 });
 
+describe('legacy-move comparator: evaluator properties', function () {
+  it('drops each site\'s write clocks inside properties (cob.lastCarbs embeds a treatment)', function () {
+    const { withoutServerClocks } = require('../lib/legacy-move/comparator/evaluator');
+    const side = srv => ({ cob: { cob: 0, lastCarbs: { _id: 'x', carbs: 20, srvCreated: srv, srvModified: srv } }, list: [{ srvModified: srv, v: 1 }] });
+    assert.deepEqual(withoutServerClocks(side(1)), withoutServerClocks(side(2)));
+    assert.deepEqual(withoutServerClocks(side(1)), { cob: { cob: 0, lastCarbs: { _id: 'x', carbs: 20 } }, list: [{ v: 1 }] });
+    assert.notDeepEqual(withoutServerClocks({ cob: { lastCarbs: { carbs: 20 } } }), withoutServerClocks({ cob: { lastCarbs: { carbs: 21 } } }));
+  });
+});
+
 describe('legacy-move comparator: repair windows', function () {
   it('joins consecutive differing days and keeps them inside the compared window', function () {
     const check = { name: 'treatments', detail: { days: { '2026-11-01': {}, '2026-11-02': {}, '2026-11-05': {} } } };
