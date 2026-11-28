@@ -546,8 +546,6 @@
         "tests/pgstream-bootstrap-batch.integration.test.js",
         "tests/pgstream-single-receipt.integration.test.js",
         "tests/evaluator-recovery.integration.test.js",
-        "tests/evaluator-statements.integration.test.js",
-        "tests/evaluator-consumer-statements.integration.test.js",
         "tests/pgstream-checkpoint.integration.test.js",
         "tests/pgstream-typed-migration.integration.test.js",
         "tests/pgstream-typed-checkpoint.integration.test.js",
@@ -729,6 +727,24 @@
         "./tests/hooks.js"
       ],
       "timeout": 60000,
+      "exit": true,
+      "first": [
+        "tests/00_production-safety.test.js"
+      ],
+      "last": [
+        "tests/XX_clean.test.js"
+      ]
+    },
+    "measurement": {
+      "files": [
+        "tests/evaluator-statements.integration.test.js",
+        "tests/evaluator-consumer-statements.integration.test.js"
+      ],
+      "env": true,
+      "require": [
+        "./tests/hooks.js"
+      ],
+      "timeout": 15000,
       "exit": true,
       "first": [
         "tests/00_production-safety.test.js"

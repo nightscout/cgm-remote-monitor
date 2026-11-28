@@ -34,7 +34,10 @@ const tiers = require('./test-tiers');
 const parseEnv = require('../bin/with-env');
 
 const ROOT = path.resolve(__dirname, '..');
+// Opt-in suites live in the integration tier or, when they only report a cost, in the
+// measurement tier (outside the correctness runs); both run here with the integration settings.
 const TIER = 'integration';
+const INVENTORY_TIERS = ['integration', 'measurement'];
 const ENV_FILE = path.join(ROOT, 'tests/ci.test.env');
 const LABEL = 'ns.multitenant.run';
 const POSTGRES_DATABASE = 'nightscout_multitenant_test';
@@ -439,7 +442,7 @@ function checkInventory ({ inventory = INVENTORY, testFiles = tiers.listTestFile
   const listed = new Set(inventory.map(suite => suite.file));
   for (const suite of inventory) {
     if (!known.has(suite.file)) problems.push(suite.file + ': in the inventory but not a test file');
-    else if (tierOf(suite.file) !== TIER) problems.push(suite.file + ': in tier ' + tierOf(suite.file) + ', not ' + TIER);
+    else if (!INVENTORY_TIERS.includes(tierOf(suite.file))) problems.push(suite.file + ': in tier ' + tierOf(suite.file) + ', not ' + INVENTORY_TIERS.join(' or '));
   }
   for (const file of known) {
     if (listed.has(file) || file.startsWith('tests/fixtures/')) continue;

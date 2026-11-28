@@ -18,7 +18,7 @@ describe('multitenant inventory executable environment consumption', function ()
   };
   for (const [tier, testFiles] of Object.entries(filesByTier)) {
     it(`checks opt-in inventory for the ${tier} tier`, function () {
-      const declarations = tier === 'integration' ? inventory.INVENTORY : [];
+      const declarations = inventory.INVENTORY.filter(row => tiers.tierOf(row.file) === tier);
       assert.deepEqual(inventory.checkInventory({inventory: declarations, testFiles}), []);
     });
   }
