@@ -260,6 +260,16 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       }
       // The explicit arm is needed: rows stored as their own text match the canonical operand too.
       assert(shapes.filter((s, i) => !flags[i] && !s.text).length >= 3);
+      if (field === 'sysTime') {
+        // entries-systime-text-index: the explicit arm is served by the partial index, not a tenant scan.
+        await admin.query('ANALYZE ' + ns + '.entries_rows');
+        const params = new Params();
+        const where = compileFilter(fromMongo({ sysTime: T, type: 'sgv' }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        // A few rows: the planner would read the heap anyway. Off, it shows whether an index can serve each arm.
+        const plan = await tx(A, async () => { await conn.query('SET LOCAL enable_seqscan = off');
+          return JSON.stringify((await conn.query('EXPLAIN (FORMAT JSON) SELECT doc FROM ' + ns + '.entries WHERE ' + where, params.values)).rows[0]); });
+        assert.match(plan, /entries_explicit_sys_time/, 'the explicit sysTime arm uses its partial index');
+      }
     }
   });
 });
