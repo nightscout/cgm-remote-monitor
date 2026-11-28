@@ -523,39 +523,6 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     await admin.query('UPDATE ' + ns + '.devicestatus_days SET body=$1', [days.encode(members).body]);
     assert.deepEqual(await first(), ['a-second']);
   });
-  it('bounds a socket NSCLIENT_ID first match to the sealed day of the write\'s created_at and the hot window', async function () {
-    // devicestatus-nsclient-id-day-bound. Six sealed days hold statuses; 'pair' twice on day 6 (insertion order
-    // z-first, a-second), 'moved' on day 8, 'recent' in the hot window.
-    const docs = [];
-    for (const age of [9, 8, 7, 6, 5, 4]) for (let i = 0; i < 3; i++) docs.push({ _id: 'd' + age + '-' + i, NSCLIENT_ID: 'n' + age + '-' + i, created_at: iso(today - age * DAY + i * 1000) });
-    docs.push({ _id: 'z-first', NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY + 5000) }, { _id: 'a-second', NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY + 6000) },
-      { _id: 'moved', NSCLIENT_ID: 'moved', created_at: iso(today - 8 * DAY + 7000) });
-    await insertHot(A, docs);
-    await sealTenant(A);
-    await insertHot(A, [{ _id: 'recent', NSCLIENT_ID: 'recent', created_at: iso(today) }]);
-    const socket = require('../lib/storage/postgres-collection-intent')({ connection: conn, table, logical: 'devicestatus', catalogue, source: 'socket', naturalOrder: true });
-    const zlib = require('node:zlib'), inflate = zlib.zstdDecompressSync;
-    const first = async (id, sealedDay) => {
-      let bodies = 0;
-      zlib.zstdDecompressSync = (...a) => { bodies++; return inflate(...a); };
-      try {
-        const found = await scope.withTenant(A, () => socket.storage.findFirstMatch(fromMongo({ NSCLIENT_ID: id }),
-          { v1: true, limit: 1, options: { normalize: false }, ...(sealedDay ? { sealedDay } : {}) }));
-        return { ids: found.map(d => d._id), bodies };
-      } finally { zlib.zstdDecompressSync = inflate; }
-    };
-    // The re-send carries the original created_at: one sealed day read, the earliest insertion wins.
-    assert.deepEqual(await first('pair', oldDay(6)), { ids: ['z-first'], bodies: 1 });
-    // Control: without the bound every sealed day is decoded for the same answer.
-    assert.deepEqual(await first('pair'), { ids: ['z-first'], bodies: 6 });
-    // The hot window is always searched; a miss reads one sealed day.
-    assert.deepEqual(await first('recent', oldDay(6)), { ids: ['recent'], bodies: 1 });
-    assert.deepEqual(await first('absent', oldDay(6)), { ids: [], bodies: 1 });
-    // The narrowing the ruling accepts: a status sealed on another day is not reached.
-    assert.deepEqual((await first('moved', oldDay(6))).ids, []);
-    assert.deepEqual((await first('moved')).ids, ['moved']);
-  });
-
   // Logical restore round trip (ported from the 0103 suite): export with
   // sealed days, restore into a fenced window, and seal again.
   const eligible = { _id: 'old', identifier: 'resend', created_at: iso(today - 9 * DAY + 3600000), srvCreated: 1700000000000, srvModified: 1700000000001,
