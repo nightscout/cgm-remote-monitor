@@ -75,7 +75,8 @@ async function readBack (adminUri, namespaces, tenant, roleUri) {
       const { rows } = await c.query(`SELECT id_kind, doc FROM ${namespaces[domain]}.${domain} WHERE tenant_id=$1`, [tenant]);
       out[domain] = rows;
     }
-    const hot = (await c.query(`SELECT id_kind, doc FROM ${namespaces.devicestatus}.devicestatus_rows WHERE tenant_id=$1`, [tenant])).rows;
+    // Round-3 hot rows: integer tenant key, ObjectId only (no tenant_id, no id_kind column).
+    const hot = (await c.query(`SELECT 'objectid' AS id_kind, doc FROM ${namespaces.devicestatus}.devicestatus_rows WHERE tenant=${namespaces.storageKeys}.storage_tenant_key()`)).rows;
     const sealed = (await c.query(`SELECT day::text, body FROM ${namespaces.devicestatus}.devicestatus_days WHERE tenant=${namespaces.storageKeys}.storage_tenant_key()`)).rows;
     out.devicestatus = [...hot, ...sealed.flatMap(r => days.decode(r.body).map(m => ({ id_kind: m.id_kind, doc: JSON.parse(m.text) })))];
     out.sealedDays = sealed.length;

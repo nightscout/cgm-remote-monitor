@@ -98,7 +98,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
           const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: ns[domain] + '.' + domain, lean });
           for (const [index, _id] of ids.entries()) {
             await writer.insertOne({ _id, identifier: 'client-' + index, extension: { label },
-              ...(domain === 'entries' ? { device: label, type: 'sgv', date: 123, sgv: 100 } : { eventType: label, carbs: 2, syncIdentifier: ['historical', index] }) });
+              ...(domain === 'entries' ? { device: label, type: 'sgv', date: 123 + index, sgv: 100 } : { eventType: label, carbs: 2, syncIdentifier: ['historical', index] }) });
           }
         }
       }));
