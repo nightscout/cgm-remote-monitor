@@ -78,6 +78,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
   it('computes the view columns from typed columns and extras exactly as from the rebuilt document', async function () {
     const instant = (domain, key) => ns + '.' + domain + "_lean_instant_ms(doc->'" + key + "')";
     const value = (key, type, sql) => `CASE WHEN jsonb_typeof(doc->'${key}')='${type}' THEN (doc->>'${key}')::${sql} END`;
+    const entryInstant = `coalesce(${value('date', 'number', 'double precision')},${instant('entries', 'date')})`;
     const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
     const shapes = {
       entries: [{ date: ms, dateString: iso, sysTime: iso, sgv: 100, srvModified: ms, isValid: false },
@@ -99,9 +100,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       entries: [['"srvModified"', `coalesce(${value('srvModified', 'number', 'numeric')},NULL)`], ['"isValid"', value('isValid', 'boolean', 'boolean')],
         ['sgv', value('sgv', 'number', 'numeric')], ['mbg', value('mbg', 'number', 'numeric')],
         ['created_at', value('created_at', 'string', 'text') + ' COLLATE "C"'],
-        ...['dateString', 'sysTime'].map(f => ['"' + f + '"', `CASE WHEN jsonb_typeof(doc->'${f}')='string' AND (${instant('entries', 'date')} = ${instant('entries', f)}
+        ...['dateString', 'sysTime'].map(f => ['"' + f + '"', `CASE WHEN jsonb_typeof(doc->'${f}')='string' AND (${entryInstant} = ${instant('entries', f)}
           AND jsonb_typeof(doc->'date')='number') IS NOT TRUE THEN doc->>'${f}' END`]),
-        ['event_ms', `coalesce(${instant('entries', 'date')},${instant('entries', 'dateString')},${instant('entries', 'sysTime')})`]],
+        ['event_ms', `coalesce(${entryInstant},${instant('entries', 'dateString')},${instant('entries', 'sysTime')})`]],
       treatments: [['"srvModified"', value('srvModified', 'number', 'numeric')], ['"isValid"', value('isValid', 'boolean', 'boolean')],
         ['duration', value('duration', 'number', 'numeric')], ['date', value('date', 'number', 'numeric')],
         ['event_ms', instant('treatments', 'created_at')]]
@@ -133,11 +134,58 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       { date: ms, type: 'sgv', sysTime: new Date(ms + 400).toISOString() }, { date: ms, type: 'sgv', dateString: new Date(ms + 400).toISOString() }];
     await bound(D, async () => {
       for (const [i, doc] of shapes.entries()) await insert('entries', { _id: 'exception-' + i, ...doc });
-      const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, (' + LEAN_EXCEPTION + ') AS lean FROM ' +
-        ns + ".entries WHERE \"_id\" LIKE 'exception-%' ORDER BY \"_id\"");
+      const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
+        'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
+        ".entries WHERE \"_id\" LIKE 'exception-%') document_layout ORDER BY \"_id\"");
       assert.equal(rows.length, shapes.length);
       for (const row of rows) assert.equal(row.lean, row.document, row._id);
       assert(rows.some(row => row.lean) && rows.some(row => !row.lean));
+    });
+  });
+
+  it('seeks and orders adjacent fractional entry dates exactly in both serving queries', async function () {
+    const at = Date.UTC(2026, 0, 2);
+    const step = 2 ** -12;
+    const { fromMongo } = require('../lib/storage/filter');
+    const read = require('../lib/storage/postgres-entries-read');
+    const clock = i => 100 + i;
+    const target = ns + '.entries';
+    const tenant = '77777777-7777-4777-8777-777777777777';
+    await bound(tenant, async () => {
+      for (const [i, date] of [at - step, at, at + step, at + 2 * step, at + 3 * step].entries()) {
+        await insert('entries', { _id: 'edge-' + i, date, type: 'sgv', srvModified: clock(i) });
+      }
+      await connection.query('INSERT INTO ' + target + "_rows (tagged_id,date) SELECT decode('00','hex') || " +
+        "convert_to('entry-history-' || n::text,'UTF8'),$1::float8 - 300000 * n FROM generate_series(1,5000) n", [at]);
+    });
+    await admin.query('ANALYZE ' + target + '_rows');
+    const plans = [];
+    const query = async (sql, params) => {
+      const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, params);
+      const inspect = plan => {
+        if (plan['Index Name'] === 'entries_tenant_time' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
+        (plan.Plans || []).forEach(inspect);
+      };
+      inspect(result.rows[0]['QUERY PLAN'][0].Plan);
+      return connection.query(sql, params);
+    };
+    const store = read({ connection: { query, readOnlyTransaction: fn => bound(tenant, fn) }, table: target,
+      latestTimeDomain: 'entries', lean: opts('entries') });
+    const from = at + step, to = at + 3 * step;
+    const expected = [['edge-3', at + 2 * step, clock(3)], ['edge-2', from, clock(2)]];
+    const raw = { normalize: false };
+    const find = await store.findFiltered(fromMongo({ date: { $gte: from, $lt: to } }), { limit: 3, sort: { date: -1 }, options: raw });
+    const search = await store.findMany({
+      filter: [{ field: 'date', operator: 'gte', value: from }, { field: 'date', operator: 'lt', value: to }],
+      limit: 3, skip: 0, sort: { date: -1, identifier: -1, created_at: -1, _id: -1 }, options: raw
+    });
+    for (const result of [find, search]) assert.deepEqual(result.map(doc => [doc._id, doc.date, doc.srvModified]), expected);
+    assert.equal(plans.length, 2);
+    assert(plans.every(cond => /date </.test(cond)), 'indexed inclusive/exclusive bounds');
+    await bound(tenant, async () => {
+      const { rows } = await connection.query('SELECT doc,date FROM ' + target + ' WHERE "_id"=$1', ['edge-2']);
+      assert.equal(rows[0].date, from);
+      assert.equal(rows[0].doc.date, from);
     });
   });
 

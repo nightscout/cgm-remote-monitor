@@ -16,6 +16,8 @@ const cases = {
       type: 'sgv', device: 'drż', direction: 'Flat', utcOffset: 330, sgv: 137, identifier: 'public-id', extension },
     { _id: new ObjectId(hex), date: ms - 86400000, dateString: iso, sysTime: '2026-01-03T18:04:56.789+05:30',
       created_at: null, srvModified: ms + 15, sgv: 125.25, device: false, identifier: '', isValid: false },
+    { _id: 'fractional', date: ms + 0.000244140625, dateString: iso, sysTime: '2026-01-03T18:04:56.789+05:30',
+      utcOffset: 330, srvModified: 24 },
     { _id: 'missing', srvCreated: ms, utcOffset: 36000, type: false, sgv: 40000, direction: null },
     { _id: 'sparse', date: null, dateString: null, sysTime: null, srvModified: null, srvCreated: null },
     { _id: 'no-fields' },
@@ -66,6 +68,10 @@ describe('lean clinical document codec', function () {
     assert.equal(corrected.flags, 0);
     assert.equal(corrected.extras.dateString, iso);
     assert.equal(corrected.extras.sgv, 125.25);
+    const fractional = encode('entries', cases.entries[2]);
+    assert.equal(fractional.date, ms + 0.000244140625);
+    assert.equal(fractional.flags & 3, 0);
+    assert.deepEqual(fractional.extras, { dateString: iso, sysTime: cases.entries[2].sysTime });
     const treatment = encode('treatments', cases.treatments[0]);
     assert.deepEqual(treatment.extras, { extension });
     assert.equal(treatment.flags, 1 | 2 | 4 | 8);
@@ -87,6 +93,22 @@ describe('lean clinical document codec', function () {
     assert.throws(() => decode('entries', { ...entry, flags: 4 }), /flags/);
     assert.throws(() => decode('entries', { ...entry, date: '9007199254740993' }), /milliseconds/);
   });
+
+  it('admits a stored fractional entry date only on transfer and retains its original time text', function () {
+    const { normalize } = require('../lib/server/clinical-fields');
+    const doc = { ...cases.entries[2], dateString: cases.entries[2].sysTime };
+    const transfer = { transfer: true };
+    assert.deepEqual(normalize(doc, 'entries', transfer), []);
+    assert.equal(doc.date, ms + 0.000244140625);
+    assert.equal(doc.dateString, cases.entries[2].sysTime);
+    assert.equal(doc.sysTime, cases.entries[2].sysTime);
+    assert.equal(doc.utcOffset, 330);
+    assert.equal(normalize({ ...doc }, 'entries', { api1: true })[0].field, 'date');
+    assert.equal(normalize({ date: doc.date }, 'treatments', transfer)[0].field, 'date');
+    assert.equal(normalize({ date: doc.date.toString() }, 'entries', transfer)[0].field, 'date');
+    assert.equal(normalize({ date: doc.date, srvModified: doc.date }, 'entries', transfer)[0].field, 'srvModified');
+    assert.equal(normalize({ ...doc, date: ms + 1000.5 }, 'entries', transfer)[0].field, 'dateString');
+  });
 });
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
@@ -94,7 +116,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical rows read back fr
   const labelFields = { entries: ['device', 'type', 'direction'], treatments: ['event_type', 'entered_by'] };
   const types = {
     _id: 'bytea', flags: 'smallint', extras: 'jsonb', identifier: 'text', utc_offset: 'smallint',
-    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'bigint', created_ms: 'bigint', date_string_offset: 'smallint', sys_time_offset: 'smallint',
+    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'double precision', created_ms: 'bigint', date_string_offset: 'smallint', sys_time_offset: 'smallint',
     insulin: 'double precision', carbs: 'double precision', rate: 'double precision', absolute: 'double precision', duration: 'double precision'
   };
   let pg;

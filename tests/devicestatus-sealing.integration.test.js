@@ -177,6 +177,31 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       admin.query('SELECT count(*) n FROM ' + ns + '.devicestatus_days')))).rows[0].n, '3');
   });
 
+  it('finds, orders, edits and deletes numeric identities separately from equal strings on sealed days', async function () {
+    const at = iso(today - 8 * DAY);
+    const hex = '65a1b2c3d4e5f60718293a4b';
+    const ids = [10, '7', 7, -2, new ObjectId(hex), hex];
+    await insertHot(A, ids.map(_id => ({ _id, created_at: at })));
+    await insertHot(B, [{ _id: 7, created_at: at, note: 'other tenant' }]);
+    const query = (tenant, filter) => read(tenant, r => r.findFiltered(fromMongo(filter), { sort: { _id: 1 }, ...raw }));
+    const expected = [-2, 7, 10, hex, '7', new ObjectId(hex)];
+    assert.deepEqual((await query(A, {})).map(d => d._id), expected);
+    assert.equal(await sealTenant(A), expected.length);
+    assert.deepEqual((await query(A, {})).map(d => d._id), expected);
+    assert.deepEqual((await query(A, { _id: { $gte: 7 } })).map(d => d._id), [7, 10]);
+    assert.deepEqual((await query(A, { _id: 7 })).map(d => d._id), [7]);
+
+    const edited = await mutate(A, w => w.updateMany(fromMongo({ _id: 7 }), { set: { note: 'edited' } }));
+    assert.equal(edited.modifiedCount, 1);
+    assert.equal((await query(A, { _id: 7 }))[0].note, 'edited');
+    assert.equal((await query(A, { _id: '7' }))[0].note, undefined);
+    assert.equal((await query(B, { _id: 7 }))[0].note, 'other tenant');
+    await mutate(A, w => w.deleteMany(fromMongo({ _id: 7 })));
+    assert.deepEqual(await query(A, { _id: 7 }), []);
+    assert.equal((await query(A, { _id: '7' }))[0]._id, '7');
+    assert.equal(await hotCount(A, oldDay(8)), 0);
+  });
+
   it('the job creates day partitions, seals every tenant and drops a day partition only once it is empty', async function () {
     const job = require('../scripts/seal-devicestatus');
     await load(A); await load(B, 'b');

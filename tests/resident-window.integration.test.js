@@ -457,7 +457,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         await step(); at += MIN;
         const done = await cycle(p, at, { label: 'checked step ' + i });
         assert.equal(done.differences, 0, 'step ' + i + ': the resident equals the full read');
-        assert.equal(done.full, 0, 'step ' + i + ': not a full read');
+        assert.equal(done.full, 0, 'step ' + i + ': not a full read, reasons ' + JSON.stringify(done.reasons));
         checks++;
       }
       assert.equal(p.replays.resident.residentStats().checks, checks);

@@ -99,7 +99,7 @@ function expectedFrom (sourceDocs, transform) {
   for (const domain of DOMAINS) {
     out[domain] = [];
     for (const doc of sourceDocs[domain] || []) {
-      const t = transform(doc);
+      const t = transform(doc, { collection: domain });
       if (t.refused) continue;
       const stored = encodeDocument(t.doc);
       out[domain].push({ id_kind: stored.id_kind, doc: stored.doc });
@@ -162,7 +162,7 @@ function bsonVariety (end = Date.now()) {
   const t = end - 9 * DAY;
   return {
     entries: [
-      { _id: new ObjectId('5aa000000000000000000001'), type: 'sgv', sgv: new Int32(123), date: new Long(t), dateString: iso(t), device: 'variety', noise: new Double(1.5) },
+      { _id: new ObjectId('5aa000000000000000000001'), type: 'sgv', sgv: new Int32(123), date: Long.fromNumber(t), dateString: iso(t), device: 'variety', noise: new Double(1.5) },
       { _id: 'client-string-id-1', type: 'mbg', mbg: 140, date: t + STEP, dateString: iso(t + STEP), device: 'variety' },
       { _id: new ObjectId('5aa000000000000000000002'), type: 'sgv', sgv: 99, date: t + 2 * STEP, device: 'variety', big: Long.fromString('9007199254740993') },
       { _id: new ObjectId('5aa000000000000000000003'), type: 'sgv', sgv: 98, date: t + 3 * STEP, device: 'variety', amount: Decimal128.fromString('1.10') }

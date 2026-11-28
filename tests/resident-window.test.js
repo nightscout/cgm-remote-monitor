@@ -31,7 +31,12 @@ describe('resident window marks (writer side)', function () {
       windowMark.note('devicestatus', '2026-01-03T00:00:00.000Z'); windowMark.note('food', null); windowMark.note('activity', null);
     }), [false, false, '1700000000000', '2026-01-03T00:00:00.000Z', '2026-01-01T00:00:00.000Z']);
     assert.deepEqual(await noted(async () => { windowMark.note('profile', null); windowMark.note('entries', '-5'); }), [false, true, '-5', null, null]);
-    for (const [domain, value] of [['entries', null], ['entries', '1.5'], ['entries', 17], ['treatments', undefined], ['settings', 'x'], ['unknown', '1']]) {
+    assert.deepEqual(await noted(async () => {
+      windowMark.note('entries', 17);
+      windowMark.note('entries', '1.5');
+      windowMark.note('entries', -0.25);
+    }), [false, false, '-1', null, null], 'float8 output marks the whole-millisecond lower bound');
+    for (const [domain, value] of [['entries', null], ['entries', '1.5x'], ['entries', Infinity], ['treatments', undefined], ['settings', 'x'], ['unknown', '1']]) {
       assert.deepEqual(await noted(async () => { windowMark.note('entries', '5'); windowMark.note(domain, value); }), [true, false, null, null, null], domain + ' ' + value);
     }
     assert.deepEqual(await noted(async () => { windowMark.note('entries', '5'); windowMark.unbounded(); }), [true, false, null, null, null]);
@@ -75,6 +80,18 @@ describe('resident window plan and merge', function () {
     mark: mark(seen, seen), membership: windowPolicy.membership(policy(at)), checkAt: at + HOUR });
   const planned = (r, m, extra = {}) => residentWindow.plan({ resident: r, tenant: A, generation: '3', policy: policy(T + MIN), mark: m,
     membership: windowPolicy.membership(policy(T + MIN)), ...extra });
+
+  it('keeps distinct numeric and string IDs through the fractional entry boundary', function () {
+    const date = T + 0.25;
+    const input = ['number', 'string'].map(id_kind => ({
+      ...row('entries', '42', date), wt: String(date), id_kind
+    }));
+    const current = resident(input);
+    assert.deepEqual(current.rows.map(value => [value.id_kind, value.wt]), [['number', date], ['string', date]]);
+    assert.equal(residentWindow.compare(current.rows, input), 0);
+    assert.equal(residentWindow.nextExpiry(current.rows, policy(T + 2 * DAY)), T + 2 * DAY + 1);
+    assert.equal(windowPolicy.nextExpiry(input, policy(T + 2 * DAY)), T + 2 * DAY + 1);
+  });
 
   it('refuses a resident it cannot prove current, each for its own reason', function () {
     const r = resident([row('entries', 'e1', T - HOUR)]);

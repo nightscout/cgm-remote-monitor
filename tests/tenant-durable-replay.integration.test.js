@@ -58,14 +58,20 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
 
     it('bootstraps an advanced empty cache and completes typed tied pages then soft deletes', async function () {
       const id = '0123456789abcdef01234567';
-      const modified = await lab.persist([{ _id: id, sgv: 111 }, { _id: new ObjectId(id), sgv: 112 }]);
+      const sameStamp = [
+        { _id: id, sgv: 111 }, { _id: new ObjectId(id), sgv: 112 },
+        { _id: 42, sgv: 113 }, { _id: '42', sgv: 114 }
+      ];
+      const modified = await lab.persist(sameStamp);
       const consumer = await lab.provision('evaluator', lab.A, null, modified);
       const result = await catchUp(consumer);
-      assert.equal(result.rows.length, 2);
       assert.equal(result.bootstrapped, true);
-      assert.equal(result.rows[0].document._id, id);
-      assert.equal(result.rows[1].document._id.toHexString(), id);
-      await lab.persist([{ _id: id, sgv: 111, isValid: false }, { _id: new ObjectId(id), sgv: 112, isValid: false }]);
+      const expected = [42, id, '42', new ObjectId(id)];
+      assert.deepEqual(result.rows.map(row => row.document._id), expected);
+      const snapshot = await lab.provision('snapshot');
+      const current = await scope.withTenant(lab.A, () => snapshot.reconcile({ maxRows: 10, maxBytes: 10000 }));
+      assert.deepEqual(current.rows.map(row => row.document._id), expected);
+      await lab.persist(sameStamp.map(doc => ({ ...doc, isValid: false })));
       const deleted = await catchUp(lab.makeConsumer());
       assert.deepEqual(deleted.rows, []);
       assert.equal(deleted.checkpoint, await lab.floor(lab.A));

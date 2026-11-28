@@ -14,7 +14,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { randomUUID } = require('node:crypto');
 const { Client } = require('pg');
+const { BSONRegExp, Binary, Double, Int32, Long, MongoClient, ObjectId } = require('mongodb');
+const { decodeDocument } = require('../lib/storage/postgres-identity');
 const { optInSuite } = require('./support/opt-in');
 const lab = require('./fixtures/tenant-archive-lab');
 const { load } = require('../lib/cli/commands/load');
@@ -24,8 +27,8 @@ const rules = require('../lib/tenant-registry/rules');
 
 const pg = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const mongo = process.env.NS_TEST_MONGO_ADMIN_URI;
-const A = '11111111-1111-4111-8111-111111111111';
-const B = '22222222-2222-4222-8222-222222222222';
+const A = randomUUID();
+const B = randomUUID();
 const DAY = lab.DAY;
 
 // The old scalarizeDoc rule (2026-09-15 plan 4.3): ObjectId and Date only; every
@@ -97,7 +100,8 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
   it('initial import is idempotent with the same archive and refuses a different one', async function () {
     const first = path.join(dirs[0], 'archive');
     const again = await load({ tenant: A, archive: first, out: dir() }, targetEnv());
-    assert.equal(again.ok, true, JSON.stringify(again.checked));
+    assert.equal(again.ok, false, 'archive-only replay preserves partial load status');
+    assert.equal(check(again, 'transform').detail.refused, 4);
     assert.equal(check(again, 'import').detail.already, true);
     // A different archive: one document changed at the source.
     const c = new (require('mongodb').MongoClient)(mongo);
@@ -166,6 +170,154 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     const outsideId = outsideChanged._id.toHexString();
     assert.notEqual(after.entries.find(e => e.doc._id === outsideId).doc.sgv, 55, 'a change outside the window is not carried');
     assert.deepEqual(lab.diff(bBefore, await lab.readBack(pg, env.namespaces, B, env.roleUri)), {}, 'the other tenant is unchanged');
+  });
+
+  it('preserves fractional times and typed identities through a BSON cursor, archive replay and COPY', async function () {
+    await clearTenant(B);
+    const sourceName = database + '_typed';
+    const source = 'mongodb://' + mongoHost + '/' + sourceName;
+    const base = Date.UTC(2025, 0, 1);
+    const sameHex = '5aa000000000000000000081';
+    const row = (id, date, sgv) => ({ _id: id, date, sgv, type: 'sgv' });
+    const raw = {
+      entries: [
+        row('below', new Double(base - 0.25), 91),
+        row(new ObjectId(sameHex), new Double(base), 92),
+        row(sameHex, new Double(base + 0.25), 93),
+        row(new Int32(42), new Double(base + 0.75), 94),
+        row('42', new Double(base + 1), 95),
+        { ...row('unsafe-long', new Double(base + 3), 96), extra: Long.fromString('9007199254740992') },
+        { ...row('native-regexp', new Double(base + 4), 97), extra: new BSONRegExp('synthetic', 'i') }
+      ],
+      devicestatus: [
+        { _id: new Double(13.25), device: 'typed-sealed', created_at: new Date(base).toISOString() },
+        { _id: '13.25', device: 'typed-hot', created_at: new Date(end).toISOString(), extra: 'AQID' },
+        { _id: 'binary-0', device: 'typed-refusal', created_at: new Date(base).toISOString(), diagnostic: [new Binary(Buffer.from([1, 2, 3]))] },
+        { _id: 'binary-2', device: 'typed-refusal', created_at: new Date(base - DAY).toISOString(), diagnostic: [new Binary(Buffer.from([1, 2, 3]), 2)] }
+      ]
+    };
+    const auth = await lab.seedMongo(mongo, sourceName, raw);
+    const c = new MongoClient(mongo);
+    await c.connect();
+    try {
+      await c.db(sourceName).collection('entries').rename('typed_entries');
+      const e = { ...mongoEnv(auth.tenantCredential), NS_LOAD_SOURCE_COLLECTIONS: JSON.stringify({ entries: 'typed_entries' }) };
+      const out = dir();
+      const initial = await load({ tenant: B, source, out }, e);
+      assert.equal(initial.ok, false);
+      assert.equal(check(initial, 'import').ok, true, JSON.stringify(initial.checked));
+      const result = check(initial, 'transform').detail;
+      assert.equal(result.perDomain.entries.scanned, 7);
+      assert.equal(result.perDomain.entries.admitted, 5);
+      assert.deepEqual(result.perDomain.entries.idTypes, { Int32: 1, string: 5, ObjectId: 1 });
+      assert.equal(result.refused, 4);
+      assert.deepEqual(result.first.filter(x => x.code === 'BSON_BINARY_UNSUPPORTED').map(x => [x.path, x.subtype]).sort(),
+        [['diagnostic[0]', 0], ['diagnostic[0]', 2]]);
+      assert.ok(result.first.some(x => x._id === 'unsafe-long' && x.reason === 'Long outside the safe integer range'));
+      assert.ok(result.first.some(x => x._id === 'native-regexp' && x.reason === 'BSON BSONRegExp'));
+      const read = () => lab.readBack(pg, env.namespaces, B, env.roleUri);
+      const typedRows = back => back.entries.map(decodeDocument).sort((a, b) => a.date - b.date).map(({ _id, date, sgv }) => [_id, date, sgv]);
+      const known = [
+        ['below', base - 0.25, 91],
+        [new ObjectId(sameHex), base, 92],
+        [sameHex, base + 0.25, 93],
+        [42, base + 0.75, 94],
+        ['42', base + 1, 95]
+      ];
+      const back = await read();
+      assert.deepEqual(typedRows(back), known);
+      assert.deepEqual(back.devicestatus.map(decodeDocument).map(d => d._id).sort((a, b) => Number(typeof b === 'number') - Number(typeof a === 'number')), [13.25, '13.25']);
+      assert.deepEqual([back.sealedDays, back.hot], [1, 1]);
+
+      const replay = await load({ tenant: B, archive: path.join(out, 'archive'), out: dir() }, targetEnv());
+      assert.equal(replay.ok, false);
+      assert.equal(check(replay, 'import').detail.already, true);
+      assert.equal(check(replay, 'import').detail.contentSha256, check(initial, 'import').detail.contentSha256);
+      assert.deepEqual(check(replay, 'transform').detail.first, result.first);
+      const changed = dir();
+      fs.cpSync(path.join(out, 'archive'), changed, { recursive: true });
+      const report = path.join(changed, 'refused.jsonl');
+      fs.writeFileSync(report, fs.readFileSync(report, 'utf8').replace('diagnostic[0]', 'diagnostic[1]'));
+      await format.writeSums(changed, [...format.DOMAINS.map(domain => domain + '.csv.zst'), 'refused.jsonl']);
+      const edited = await load({ tenant: B, archive: changed, out: dir() }, targetEnv());
+      const originalImport = check(initial, 'import').detail, editedImport = check(edited, 'import').detail;
+      assert.equal(editedImport.manifestSha256, originalImport.manifestSha256, 'only the report bytes changed');
+      assert.notEqual(editedImport.contentSha256, originalImport.contentSha256);
+
+      const noncanonical = dir();
+      fs.cpSync(path.join(out, 'archive'), noncanonical, { recursive: true });
+      const dataFile = path.join(noncanonical, 'entries.csv.zst');
+      const csv = zlib.zstdDecompressSync(fs.readFileSync(dataFile)).toString();
+      const altered = csv.replace('\\x023432,', '\\x02342e326531,');
+      assert.notEqual(altered, csv, 'replace numeric 42 with the same value written as 4.2e1');
+      fs.writeFileSync(dataFile, zlib.zstdCompressSync(Buffer.from(altered)));
+      await format.writeSums(noncanonical, [...format.DOMAINS.map(domain => domain + '.csv.zst'), 'refused.jsonl']);
+      const invalid = await load({ tenant: B, archive: noncanonical, out: dir() }, targetEnv());
+      assert.equal(check(invalid, 'import').detail.code, 'IMPORT_IDENTITY');
+      assert.deepEqual(typedRows(await read()), known);
+
+      const control = await load({ tenant: B, source, out: dir(), exportOnly: true }, e, { controls: { defaultBsonPromotion: true } });
+      assert.ok(!check(control, 'transform').detail.first.some(x => x._id === 'unsafe-long'), 'default promotion erases the unsafe Long discriminator');
+
+      const window = { from: base, to: base + 1 };
+      const refusedWindow = await load({ tenant: B, source, out: dir(), window }, e);
+      assert.equal(check(refusedWindow, 'import').detail.code, 'IMPORT_WINDOW_REFUSED');
+      assert.deepEqual(typedRows(await read()), known);
+
+      const db = c.db(sourceName);
+      await db.collection('devicestatus').deleteOne({ _id: 'binary-0' });
+      await db.collection('typed_entries').insertOne({ _id: 'unknown-time', type: 'sgv', sgv: 100 });
+      const unknownWindow = await load({ tenant: B, source, out: dir(), window }, e);
+      assert.equal(check(unknownWindow, 'import').detail.code, 'IMPORT_WINDOW_REFUSED');
+      assert.equal(check(unknownWindow, 'transform').detail.first[0].code, 'WINDOW_TIME_UNKNOWN');
+      assert.deepEqual(typedRows(await read()), known);
+      await db.collection('typed_entries').deleteOne({ _id: 'unknown-time' });
+      await db.collection('typed_entries').deleteOne({ _id: new Int32(42) });
+      await db.collection('typed_entries').updateOne({ _id: sameHex }, { $set: { sgv: 111 } });
+      const repaired = await load({ tenant: B, source, out: dir(), window }, e);
+      assert.equal(repaired.ok, true, JSON.stringify(repaired.checked));
+      assert.deepEqual(typedRows(await read()), [known[0], known[1], [sameHex, base + 0.25, 111], known[4]]);
+    } finally {
+      await c.db(sourceName).dropDatabase();
+      await c.db('admin').command({ dropUser: auth.clusterUser });
+      await c.close();
+      await clearTenant(B);
+    }
+  });
+
+  it('replays a v1 archive that encoded a fractional date in extras', async function () {
+    await clearTenant(B);
+    const archive = dir();
+    const date = 1735689600000.25;
+    const _id = 'pre-v2-archive-id';
+    const taggedId = Buffer.concat([Buffer.from([0]), Buffer.from(_id, 'utf8')]);
+    const domains = {};
+    for (const domain of format.DOMAINS) {
+      const columns = format.columns(domain);
+      const file = domain + '.csv.zst';
+      const rows = domain === 'entries' ? 1 : 0;
+      const row = { ord: 1, tagged_id: taggedId, flags: 0, extras: { date } };
+      const csv = rows ? format.csvRow(columns.map(col => row[col])) : '';
+      fs.writeFileSync(path.join(archive, file), zlib.zstdCompressSync(Buffer.from(csv)));
+      domains[domain] = { encoding: format.ENCODING_OF[domain], file, columns, rows, read: rows, refused: 0, labels: format.labels(domain) };
+    }
+    fs.writeFileSync(path.join(archive, 'refused.jsonl'), '');
+    fs.writeFileSync(path.join(archive, 'MANIFEST.json'), JSON.stringify({
+      format: format.FORMAT, version: 1, tenant: B, compression: 'zstd', window: null, domains, refused: { file: 'refused.jsonl', count: 0 }
+    }));
+    await format.writeSums(archive, [...Object.values(domains).map(d => d.file), 'refused.jsonl']);
+    try {
+      const replay = await load({ tenant: B, archive, out: dir() }, targetEnv());
+      assert.equal(replay.ok, true, JSON.stringify(replay.checked));
+      const read = await lab.readBack(pg, env.namespaces, B, env.roleUri);
+      assert.deepEqual(read.entries.map(decodeDocument), [{ _id, date }]);
+      const adminClient = new Client({ connectionString: pg });
+      await adminClient.connect();
+      try {
+        const { rows } = await adminClient.query('SELECT date, extras FROM ' + env.namespaces.entries + '.entries_rows WHERE tagged_id=$1', [taggedId]);
+        assert.deepEqual(rows, [{ date, extras: null }], 'the legacy fractional row participates in the indexed date path');
+      } finally { await adminClient.end(); }
+    } finally { await clearTenant(B); }
   });
 
   describe('import controls', function () {
@@ -268,7 +420,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       lines.push(format.csvRow([Math.max(...rows.map(r => r.ord)) + 1, original.kind, doc]).trimEnd());
       fs.writeFileSync(f, zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n')));
       const manifest = JSON.parse(fs.readFileSync(path.join(d, 'MANIFEST.json')));
-      manifest.domains.devicestatus.rows++;
+      for (const field of ['rows', 'read', 'scanned']) manifest.domains.devicestatus[field]++;
       fs.writeFileSync(path.join(d, 'MANIFEST.json'), JSON.stringify(manifest));
       await format.writeSums(d, [...format.DOMAINS.map(x => x + '.csv.zst'), 'refused.jsonl']);
       return { dir: d, id: original.doc._id };

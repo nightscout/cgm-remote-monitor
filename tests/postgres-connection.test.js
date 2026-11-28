@@ -19,6 +19,7 @@ suite('PostgreSQL transaction foundation (requires NS_TEST_POSTGRES_ADMIN_URI)',
   let admin, store, appURI, mode;
   const table = '"' + name + '".entries';
   const released = [];
+  const initialized = new Set();
 
   class ObservedClient extends Client {
     async query (...args) {
@@ -39,6 +40,7 @@ suite('PostgreSQL transaction foundation (requires NS_TEST_POSTGRES_ADMIN_URI)',
     await admin.connect();
     const password = randomBytes(24).toString('hex');
     await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
+    await admin.query(`ALTER ROLE "${role}" SET extra_float_digits = 0`);
     await admin.query(`CREATE SCHEMA "${name}"`);
     await admin.query(`CREATE TABLE ${table} (
       tenant_id uuid NOT NULL DEFAULT NULLIF(current_setting('app.current_tenant_id', true), '')::uuid,
@@ -56,7 +58,10 @@ suite('PostgreSQL transaction foundation (requires NS_TEST_POSTGRES_ADMIN_URI)',
     url.username = role;
     url.password = password;
     appURI = url.toString();
-    store = await connect({ connectionString: appURI, max: 1, Client: ObservedClient });
+    store = await connect({ connectionString: appURI, max: 1, Client: ObservedClient, onConnect: async client => {
+      await client.query('SELECT 1');
+      initialized.add(client.processID);
+    } });
   });
 
   beforeEach(async function () {
@@ -94,6 +99,28 @@ suite('PostgreSQL transaction foundation (requires NS_TEST_POSTGRES_ADMIN_URI)',
       await client.end();
     }
   }
+
+  it('uses round-trip float rendering in both pools with a caller-provided initialization hook', async function () {
+    const value = 1767225600000 + 2 ** -12;
+    const query = 'SELECT pg_backend_pid() AS pid,$1::float8 AS date,to_jsonb($1::float8) AS document';
+    const original = new Client({ connectionString: appURI });
+    await original.connect();
+    try {
+      const { rows: [rounded] } = await original.query(query, [value]);
+      assert.equal(rounded.date, 1767225600000);
+      assert.equal(rounded.document, rounded.date);
+    } finally { await original.end(); }
+    const results = [
+      await store.withTenant(A, () => store.query(query, [value])),
+      await store.readStatement(query, [value])
+    ];
+    for (const { rows: [exact] } of results) {
+      assert.equal(exact.date, value);
+      assert.equal(exact.document, value);
+      assert(initialized.has(exact.pid));
+    }
+    assert.notEqual(results[0].rows[0].pid, results[1].rows[0].pid);
+  });
 
   it('isolates overlapping identities for reads, updates and deletes', async function () {
     const read = tenant => store.withTenant(tenant, () => store.query(`SELECT doc FROM ${table}`));

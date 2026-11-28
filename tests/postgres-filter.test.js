@@ -156,8 +156,13 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     assert.deepEqual(forms.values[1], [Buffer.from('0078', 'hex')]);
     const oid = new ObjectId('1234567890abcdef12345678');
     assert.deepEqual(seek(cmp('eq', '_id', oid), 'entries').values[0], [Buffer.from('011234567890abcdef12345678', 'hex')]);
-    assert.equal(seek(cmp('in', '_id', [5, null]), 'entries').sql, 'false');
-    assert.equal(seek(cmp('eq', 'date', 1700000000000), 'entries').sql, 'r.date = $1::bigint');
+    assert.deepEqual(seek(cmp('in', '_id', [5, null, '5']), 'entries'), {
+      sql: 'r.tagged_id = ANY($1::bytea[])',
+      values: [[Buffer.from('0235', 'hex'), Buffer.from('0035', 'hex')]]
+    });
+    assert.equal(seek(cmp('eq', 'date', 1700000000000), 'entries').sql, 'r.date = $1::double precision');
+    const fractional = 1700000000000 + 2 ** -12;
+    assert.deepEqual(seek(cmp('eq', 'date', fractional), 'entries'), { sql: 'r.date = $1::double precision', values: [fractional] });
     // No seek: another domain's field, an unbounded branch, a range, a negation, an empty identifier, no lean table.
     for (const [ast, domain] of [[fromMongo({ created_at: at }), 'entries'], [or(cmp('eq', 'identifier', 'x'), cmp('eq', 'notes', 'n')), 'treatments'],
       [cmp('gte', 'date', 1), 'entries'], [cmp('ne', '_id', 'x'), 'entries'], [cmp('eq', 'identifier', ''), 'entries'], [cmp('eq', '_id', 'x'), undefined]]) {

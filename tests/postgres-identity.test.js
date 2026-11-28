@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
-const { encodeDocument, decodeDocument } = require('../lib/storage/postgres-identity');
+const { encodeDocument, decodeDocument, packId, unpackId } = require('../lib/storage/postgres-identity');
 const idForms = require('../lib/server/object-id-forms');
 
 describe('PostgreSQL document identity encoding', function () {
@@ -30,9 +30,24 @@ describe('PostgreSQL document identity encoding', function () {
     assert.equal(JSON.stringify(encoded), before);
   });
 
+  it('round-trips finite numeric identity separately from the same string', function () {
+    for (const _id of [0, 42, -2.5, 9007199254740992, Number.MIN_VALUE, Number.MAX_VALUE]) {
+      const numeric = encodeDocument({ _id });
+      assert.equal(numeric.id_kind, 'number');
+      assert.equal(numeric.doc._id, String(_id));
+      assert.equal(decodeDocument(numeric)._id, _id);
+      assert.equal(decodeDocument(encodeDocument({ _id: String(_id) }))._id, String(_id));
+      const tagged = packId(numeric.id_kind, numeric.doc._id);
+      assert.notDeepEqual(tagged, packId('string', String(_id)));
+      assert.deepEqual(unpackId(tagged), { id_kind: 'number', id: String(_id) });
+    }
+    assert.deepEqual(encodeDocument({ _id: -0 }), encodeDocument({ _id: 0 }));
+    assert.throws(() => unpackId(Buffer.from('\x022.00')), /Invalid tagged ID/);
+  });
+
   it('refuses unsupported or absent identities rather than inventing or coercing keys', function () {
-    for (const _id of [undefined, null, '', 1, true, {}, { $oid: '1234567890abcdef12345678' }]) {
-      assert.throws(() => encodeDocument({ _id }), /nonempty string or ObjectId/);
+    for (const _id of [undefined, null, '', NaN, Infinity, true, {}, { $oid: '1234567890abcdef12345678' }]) {
+      assert.throws(() => encodeDocument({ _id }), /nonempty string, finite number, or ObjectId/);
     }
     for (const doc of [null, undefined, [], 'document']) {
       assert.throws(() => encodeDocument(doc), /requires a document/);

@@ -19,7 +19,6 @@ describe('tenant archive transform (2026-09-15 plan 4.3)', function () {
   for (const [label, value, reason] of [
     ['unsafe Long', Long.fromString('9007199254740993'), 'Long outside the safe integer range'],
     ['Decimal128', Decimal128.fromString('1.10'), 'BSON Decimal128'],
-    ['Binary', new Binary(Buffer.from([1])), 'BSON Binary'],
     ['Timestamp', new Timestamp({ t: 1, i: 1 }), 'BSON Timestamp'],
     ['MinKey', new MinKey(), 'BSON MinKey'],
     ['NaN', NaN, 'non-finite number'],
@@ -29,10 +28,27 @@ describe('tenant archive transform (2026-09-15 plan 4.3)', function () {
       assert.deepEqual(transform({ _id: id, outer: { inner: value } }).refused, { path: 'outer.inner', reason });
     });
   }
-  it('refuses $-prefixed and dotted keys and a non-string _id', function () {
+  it('distinguishes actual BSON Binary from ordinary JSON values', function () {
+    for (const [sample, subtype] of [[new Binary(Buffer.from([1]), 2), 2], [Buffer.from([1]), 0]]) {
+      assert.deepEqual(transform({ _id: id, outer: [sample] }).refused, {
+        path: 'outer[0]', reason: 'BSON Binary', code: 'BSON_BINARY_UNSUPPORTED', bsonType: 'Binary', subtype
+      });
+    }
+    const sample = { _bsontype: 'Binary', text: 'AQ==' };
+    assert.deepEqual(transform({ _id: id, sample }).doc.sample, sample);
+  });
+
+  it('keeps finite numeric ids distinct from equal-looking strings', function () {
+    assert.equal(transform({ _id: new Int32(42) }).doc._id, 42);
+    assert.equal(transform({ _id: new Double(42.25) }).doc._id, 42.25);
+    assert.equal(transform({ _id: new Long(42) }).doc._id, 42);
+    assert.equal(transform({ _id: '42' }).doc._id, '42');
+  });
+
+  it('refuses $-prefixed and dotted keys and an unsupported physical _id', function () {
     assert.equal(transform({ _id: id, x: { $date: 1 } }).refused.reason, '$-prefixed key');
     assert.equal(transform({ _id: id, 'a.b': 1 }).refused.reason, 'dotted key');
-    assert.equal(transform({ _id: 5 }).refused.reason, 'non-string, non-ObjectId _id');
+    assert.equal(transform({ _id: null }).refused.code, 'IDENTITY_UNSUPPORTED');
   });
 });
 

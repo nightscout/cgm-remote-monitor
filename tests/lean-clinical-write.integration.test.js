@@ -272,4 +272,23 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       }
     }
   });
+
+  it('reads and mutates numeric lean IDs without affecting equal-looking string IDs', async function () {
+    const createRead = require('../lib/storage/postgres-entries-read');
+    const ids = [-2, 7, 10, '7', String(Number.MIN_VALUE), Number.MIN_VALUE, Number.MAX_VALUE];
+    const marker = 'numeric-identity-fixture';
+    for (const domain of ['entries', 'treatments']) {
+      const writer = write(domain);
+      const reader = createRead({ connection: conn, table: ns + '.' + domain, lean: { ...lean, domain } });
+      const base = domain === 'entries' ? { date: 1000, type: 'sgv' } : { created_at: '2026-11-01T00:00:00.000Z' };
+      await tx(A, () => writer.insertMany(ids.map(_id => ({ ...base, _id, marker }))));
+      const docs = filter => tx(A, () => reader.findFiltered(fromMongo({ marker, ...filter }),
+        { sort: { _id: 1 }, options: { normalize: false } }));
+      assert.deepEqual((await docs({})).map(d => d._id), [-2, Number.MIN_VALUE, 7, 10, Number.MAX_VALUE, '5e-324', '7']);
+      assert.deepEqual((await docs({ _id: { $gte: 7 } })).map(d => d._id), [7, 10, Number.MAX_VALUE]);
+      assert.equal((await tx(A, () => writer.updateMany(fromMongo({ _id: 7 }), { set: { value: 'updated' } }))).modifiedCount, 1);
+      assert.equal((await docs({ _id: 7 }))[0].value, 'updated');
+      assert.equal((await docs({ _id: '7' }))[0].value, undefined);
+    }
+  });
 });

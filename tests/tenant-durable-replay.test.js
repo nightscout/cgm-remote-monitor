@@ -32,12 +32,14 @@ describe('dormant durable replay source protocol', function () {
     const calls = [];
     let saved, floor = 0, deletedFloor = 0, source = [], failUpdate = false, failCommit = false;
     const compareText = (a, b) => Buffer.from(a).compare(Buffer.from(b));
+    const orderedKinds = ['number', 'string', 'objectid'];
     const compareIdentity = (a, b) => compareText(a.domain, b.domain) ||
-      Number(a.id_kind === 'objectid') - Number(b.id_kind === 'objectid') || compareText(a.doc._id, b.doc._id);
+      orderedKinds.indexOf(a.id_kind) - orderedKinds.indexOf(b.id_kind) || compareText(a.doc._id, b.doc._id);
     const compare = (a, b) => a.stamp - b.stamp || compareIdentity(a, b);
-    const cursor = (domain, isObjectId, id) => {
-      assert.equal(typeof isObjectId, 'boolean');
-      return { domain, id_kind: isObjectId ? 'objectid' : 'string', doc: { _id: id } };
+    const cursor = (domain, kindRank, id) => {
+      assert.equal(Number.isInteger(kindRank), true);
+      assert.ok(orderedKinds[kindRank]);
+      return { domain, id_kind: orderedKinds[kindRank], doc: { _id: id } };
     };
     const connection = {
       async snapshotTransaction (fn) {
@@ -149,6 +151,17 @@ describe('dormant durable replay source protocol', function () {
     assert.equal(typeof result.rows[0].document._id, 'string');
     assert.equal(result.checkpoint, 4);
     assert.equal(f.calls.at(-1), 'COMMIT');
+  });
+
+  it('continues past tied numeric and string identities in both replay modes', async function () {
+    for (const method of ['reconcile', 'run']) {
+      const f = fixture();
+      f.provision();
+      f.setSource([f.row('42', 'string', 2, 101), f.row('42', 'number', 2, 102)], 2);
+      const result = await f[method]();
+      assert.deepEqual(result.rows.map(row => row.document._id), [42, '42']);
+      assert.deepEqual(f.saved().projection.map(row => row.id_kind), ['number', 'string']);
+    }
   });
 
   it('restarts from durable projection, avoids duplicate application, and applies soft deletes', async function () {
