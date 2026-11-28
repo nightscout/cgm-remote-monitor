@@ -276,7 +276,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
         const params = new Params();
         const where = compileFilter(fromMongo({ dateString: { [op]: operand } }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
         const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + where + " AND doc->>'_id' = ANY($" + (params.values.length + 1) + '::text[])', [...params.values, ids])).rows.map(r => r.doc._id).sort());
-        assert.deepEqual(matched, all.filter(d => test(d.dateString, operand)).map(d => d._id).sort(), 'dateString ' + op + ' ' + operand);
+        // Maintainer 2026-11-28: the range reads the (tenant, date) window widened by one day and rechecks the text;
+        // an explicit text more than a day from its date is outside it (a recorded difference, no corpus writer).
+        const ms = Date.parse(operand), within = d => op.startsWith('$g') ? d.date >= ms - day : d.date <= ms + day;
+        assert.deepEqual(matched, all.filter(d => test(d.dateString, operand) && within(d)).map(d => d._id).sort(), 'dateString ' + op + ' ' + operand);
       }
     }
     // The derived arm names the date window (the (tenant, date) index), not only the offset sum.
