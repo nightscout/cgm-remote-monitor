@@ -394,6 +394,93 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert.deepEqual(await all(A), before);
   });
 
+  // v3 search, history and counts over many sealed days. Each answer equals
+  // the whole-set selection (projection-memory-read's selectRows over every
+  // document); the work is what a page, a history page or a count decodes
+  // (bodies) and what the sealed reader hands to the union (kept).
+  async function deepSealed () {
+    const DAYS = 40, PER = 4;
+    const docs = [];
+    for (let age = DAYS + 3; age > 3; age--) {
+      for (let i = 0; i < PER; i++) {
+        // Two members of a day share created_at; the oldest day is modified last.
+        const at = today - age * DAY + Math.min(i, 2) * 3600000;
+        const d = { _id: 'b-' + age + '-' + i, created_at: iso(at), date: at, device: 'synthetic',
+          srvModified: age === DAYS + 3 ? today + i : at + 1000 + i };
+        if (i === 1) d.identifier = 'idb-' + String(age).padStart(3, '0');
+        if (i === 3) d.isValid = false;
+        docs.push(d);
+      }
+    }
+    docs.push({ _id: 'b-hot', created_at: iso(today + 1000), date: today + 1000, srvModified: today + 2000, identifier: 'idb-hot' });
+    await insertHot(A, docs);
+    await insertHot(B, docs.slice(0, 8).map(d => ({ ...d, _id: 'foreign-' + d._id, identifier: undefined })));
+    assert.equal(await sealTenant(A), DAYS * PER);
+    const { encodeDocument } = require('../lib/storage/postgres-identity');
+    const whole = docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
+    return { docs, whole };
+  }
+  async function counted (fn) {
+    const zlib = require('node:zlib'), inflate = zlib.zstdDecompressSync;
+    const store = ports.main.store, candidates = store.candidates;
+    const work = { bodies: 0, kept: 0 };
+    zlib.zstdDecompressSync = (...args) => { work.bodies++; return inflate(...args); };
+    store.candidates = async (...args) => { const out = await candidates(...args); work.kept += out.length; return out; };
+    try { return { result: await fn(), work }; } finally { zlib.zstdDecompressSync = inflate; store.candidates = candidates; }
+  }
+  const v3sort = query => require('../lib/api3/generic/search/input').parseSort({ query }, {});
+  async function samePage (whole, args) {
+    const { selectRows } = require('../lib/storage/projection-memory-read');
+    const parse = require('../lib/api3/storage/mongoCollection/utils').parseFilter;
+    const { result, work } = await counted(() => read(A, r => r.findMany({ ...args, options: { normalize: false } })));
+    const ast = fromMongo(parse(args.filter, args.logicalOperator || 'and', args.onlyValid));
+    const expected = selectRows(whole, ast, { sort: args.sort, limit: args.limit, skip: args.skip });
+    assert.deepEqual(result.map(d => String(d._id)), expected.map(r => String(r.doc._id)), JSON.stringify(args));
+    return work;
+  }
+
+  it('reads a created_at-first v3 page from one batch of sealed days, whatever tie keys v3 appends', async function () {
+    const { whole } = await deepSealed();
+    for (const query of [{ sort: 'created_at' }, { sort$desc: 'created_at' }]) {
+      for (const [limit, skip] of [[1, 0], [2, 0], [3, 1], [9, 2]]) {
+        const work = await samePage(whole, { sort: v3sort(query), limit, skip, onlyValid: true, filter: [] });
+        assert(work.bodies <= 7, JSON.stringify(query) + ' page decoded ' + work.bodies + ' sealed days');
+      }
+    }
+  });
+
+  it('keeps only limit + skip sealed members for any other v3 page and for a history page', async function () {
+    const { whole } = await deepSealed();
+    const pages = [];
+    for (const query of [{}, { sort$desc: 'srvModified' }, { sort: 'identifier' }]) {
+      for (const [limit, skip] of [[1, 0], [2, 0], [3, 1], [9, 2]]) pages.push({ sort: v3sort(query), limit, skip, onlyValid: true, filter: [] });
+    }
+    for (const cursor of [0, today - 30 * DAY + 1000]) {
+      for (const limit of [1, 5]) pages.push({ sort: { srvModified: 1 }, limit, skip: 0, onlyValid: false, logicalOperator: 'or', filter: [{ field: 'srvModified', operator: 'gt', value: cursor }] });
+    }
+    for (const args of pages) {
+      const work = await samePage(whole, args);
+      assert(work.kept <= args.limit + args.skip, 'page kept ' + work.kept + ' sealed members for ' + (args.limit + args.skip));
+    }
+    // A sort value the SQL path refuses still refuses the page when it is
+    // off the page: one such member is kept for the union's check.
+    await mutate(A, w => w.insertOne({ _id: 'b-array', created_at: iso(today - 42 * DAY + 5000), identifier: ['x'], srvModified: today - 42 * DAY }));
+    const page = sort => read(A, r => r.findMany({ sort: v3sort(sort), limit: 1, skip: 0, onlyValid: true, filter: [], options: { normalize: false } }));
+    await assert.rejects(page({}), /array or subdocument/);
+    await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
+  });
+
+  it('counts sealed members without keeping them, and a match-all count from the stored cardinalities', async function () {
+    const { whole } = await deepSealed();
+    const { selectRows } = require('../lib/storage/projection-memory-read');
+    for (const filter of [{ isValid: { $ne: false } }, {}, { device: 'synthetic' }, { isValid: false }, { created_at: { $gte: iso(today - 10 * DAY) } }]) {
+      const { result, work } = await counted(() => read(A, r => r.count(fromMongo(filter))));
+      assert.equal(result, selectRows(whole, fromMongo(filter)).length, JSON.stringify(filter));
+      assert.equal(work.kept, 0, JSON.stringify(filter) + ' kept sealed members');
+      if (!Object.keys(filter).length) assert.equal(work.bodies, 0, 'a match-all count decoded ' + work.bodies + ' days');
+    }
+  });
+
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
     const key = { NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY) };
     await insertHot(A, [{ ...key, _id: 'z-first' }, { ...key, _id: 'a-second' }]);
