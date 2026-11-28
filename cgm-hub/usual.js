@@ -32,10 +32,11 @@
   }
 
   async function render () {
-    const wrap = $('usual-wrap'), box = $('usual-list');
-    if (!wrap) return;
+    const box = $('usual-list');
+    if (!box) return;
+    hideLast();
     let list = [];
-    try { list = await meals(); } catch (e) { wrap.hidden = true; return; }
+    try { list = await meals(); } catch (e) { list = []; }
     const F = window.CGMHubFeatures;
     const favs = F && F.favs ? F.favs() : [];
     const groups = new Map();
@@ -51,54 +52,54 @@
     rows.forEach((r) => { r.occ.sort((a, b) => b.t - a.t); r.score = r.occ.length * 10 + (r.occ[0] ? Math.max(0, 10 - (Date.now() - r.occ[0].t) / DAY / 3) : 0) + (r.fav ? 5 : 0); });
     rows.sort((a, b) => b.score - a.score);
     box.textContent = '';
-    wrap.hidden = !rows.length;
+    if (!rows.length) { box.appendChild(el('p', 'muted small qa-empty', 'Meals you log a couple of times show up here, with what you took last time and how it went.')); return; }
     for (const r of rows.slice(0, SHOW)) box.appendChild(rowFor(r));
   }
 
+  // one compact row: "Last: 38 g · 5 u" and one coloured line about how it tends to go
   function rowFor (r) {
     const last = r.occ[0];
-    const row = el('div', 'usual-row');
-    const mid = el('div', 'grow');
-    const title = el('div', 'title', r.name);
-    title.appendChild(el('small', 'muted', r.fav ? ' ⭐' : ' ×' + r.occ.length + ' lately'));
-    mid.appendChild(title);
+    let meta = r.fav ? '⭐ ' : '';
+    let meta2 = '', cls = '';
     if (last) {
-      const day = new Date(last.t).toLocaleDateString([], { weekday: 'short' });
-      mid.appendChild(el('div', 'muted small', `Last time (${day}): ${Math.round(last.carbs)} g` + (last.insulin ? ` · ${Math.round(last.insulin * 10) / 10} u` : ' · no insulin logged')));
+      meta += 'Last: ' + Math.round(last.carbs) + ' g · ' + (last.insulin ? Math.round(last.insulin * 10) / 10 + ' u' : 'no insulin');
       const outs = r.occ.slice(0, 5).map(outcome).filter(Boolean);
       const o = outcome(last);
-      if (o) {
-        const txt = o.verdict === 'ok' ? `✅ stayed in range (peak ${C.fmtBG(o.peak)}, 3 h later ${C.fmtBG(o.end)})`
-          : o.verdict === 'high' ? `📈 went up to ${C.fmtBG(o.peak)}, 3 h later ${C.fmtBG(o.end)}`
-            : '📉 went low afterwards';
-        mid.appendChild(el('div', 'small usual-out ' + o.verdict, txt));
-      }
       if (outs.length >= 2) {
-        const good = outs.filter((x) => x.verdict === 'ok').length, high = outs.filter((x) => x.verdict === 'high').length;
+        const good = outs.filter((x) => x.verdict === 'ok').length, high = outs.filter((x) => x.verdict === 'high').length, low = outs.filter((x) => x.verdict === 'low').length;
         // neutral wording: information, not a grade
-        const line = good ? `In range after ${good} of the last ${outs.length} times` : high >= 2 ? 'This one usually runs a bit high afterwards' : '';
-        if (line) mid.appendChild(el('div', 'muted small', line));
+        if (low >= 2) { meta2 = '📉 often dips low after'; cls = 'low'; } else if (good >= outs.length / 2) { meta2 = '✅ in range ' + good + ' of ' + outs.length + ' times'; cls = 'ok'; } else if (high >= 2) { meta2 = '📈 usually runs a bit high'; cls = 'high'; }
       }
-    } else mid.appendChild(el('div', 'muted small', 'Favourite · no logs with this name yet'));
-    row.appendChild(mid);
-    const btns = el('div', 'usual-btns');
-    const use = el('button', 'btn slim primary', 'Use'); use.type = 'button';
-    use.addEventListener('click', () => {
-      const F = window.CGMHubFeatures;
-      if (r.fav && F && F.useFav) F.useFav(r.fav);
-      else { $('log-carbs').value = Math.round(last.carbs); $('log-note').value = last.notes; }
-      $('log-carbs').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (!meta2 && o) { meta2 = o.verdict === 'ok' ? '✅ stayed in range last time' : o.verdict === 'high' ? '📈 peaked ' + C.fmtBG(o.peak) + ' last time' : '📉 went low last time'; cls = o.verdict; }
+    } else meta += 'Saved meal · ' + Math.round(r.fav.carbs) + ' g';
+    const F = window.CGMHubFeatures;
+    return F.qaRow({
+      name: r.name, meta, meta2, meta2Cls: cls,
+      onAdd: () => {
+        if (r.fav && F.useFav) F.useFav(r.fav);
+        else { $('log-carbs').value = Math.round(last.carbs); $('log-note').value = last.notes; $('log-carbs').dispatchEvent(new Event('input')); }
+        showLast(last);
+        $('log-carbs').scrollIntoView({ block: 'center', behavior: 'smooth' });
+      },
     });
-    btns.appendChild(use);
-    if (last && last.insulin) {
-      const same = el('button', 'btn slim', 'Same dose ' + Math.round(last.insulin * 10) / 10 + ' u'); same.type = 'button';
-      same.addEventListener('click', () => { $('log-insulin').value = Math.round(last.insulin * 10) / 10; $('log-insulin').scrollIntoView({ block: 'center', behavior: 'smooth' }); });
-      btns.appendChild(same);
-    }
-    row.appendChild(btns);
-    return row;
   }
 
-  C.hooks.logSaved.push(() => { cache.at = 0; });
+  // under the dose: "Last time you took 5 u → peaked 14.6", with a button to use the same dose
+  function hideLast () { const b = $('dose-last'); if (b) { b.hidden = true; b.textContent = ''; } }
+  function showLast (last) {
+    const b = $('dose-last');
+    hideLast();
+    if (!b || !last || !last.insulin) return;
+    const u = Math.round(last.insulin * 10) / 10;
+    const o = outcome(last);
+    const txt = '🔁 Last time: ' + u + ' u for ' + Math.round(last.carbs) + ' g' + (o ? (o.verdict === 'ok' ? ' → stayed in range' : o.verdict === 'high' ? ' → peaked ' + C.fmtBG(o.peak) : ' → went low') : '');
+    b.appendChild(el('span', null, txt));
+    const same = el('button', 'link', 'Use ' + u + ' u'); same.type = 'button';
+    same.addEventListener('click', () => { const i = $('log-insulin'); i.value = u; i.dispatchEvent(new Event('input')); });
+    b.appendChild(same);
+    b.hidden = false;
+  }
+
+  C.hooks.logSaved.push(() => { cache.at = 0; hideLast(); });
   window.CGMHubUsual = { render, outcome };
 })();

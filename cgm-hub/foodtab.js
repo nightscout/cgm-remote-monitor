@@ -162,21 +162,8 @@
         if (mg) dayGl += mg.gl;
         const entry = el('div', 'ft-entry');
         const eh = el('div', 'ft-entry-head');
-        eh.appendChild(el('span', 'muted small', (t.raw && t.raw.timeUnknown ? 'No time' : C.clockTime(t.t)) + (t.insulin ? ' · 💉 ' + r1(t.insulin) + ' u' : '') + (/cronometer/i.test(t.enteredBy) ? ' · from Cronometer' : '')));
+        eh.appendChild(el('span', 'muted small', (t.raw && t.raw.timeUnknown ? 'No time' : C.clockTime(t.t)) + (t.raw && t.raw.timeUnknown && t.insulin ? ' · 💉 ' + r1(t.insulin) + ' u' : '') + (/cronometer/i.test(t.enteredBy) ? ' · from Cronometer' : '')));
         if (mg && mg.gl) { const c = el('span', 'gi-chip gi-' + mg.glBand, 'Meal GL ' + mg.gl); c.title = 'Glycemic load of this meal (' + mg.glBand + ')'; eh.appendChild(c); }
-        // glucose when you ate: the CGM reading closest to the meal (within 10 min), or the one the calculator used
-        if (!(t.raw && t.raw.timeUnknown)) {
-          const near = C.entries.reduce((b, e) => (Math.abs(e.t - t.t) <= 10 * MIN && (!b || Math.abs(e.t - t.t) < Math.abs(b.t - t.t)) ? e : b), null);
-          const mg = near ? near.mg : t.raw && t.raw.calcGlucose != null ? C.toMg(Number(t.raw.calcGlucose)) : null;
-          if (mg != null) {
-            const st = C.statusOf(mg);
-            const bg = el('span', 'bg-at bg-' + st, '🩸 ' + C.fmtBG(mg) + (near && C.ARROWS && C.ARROWS[near.dir] ? ' ' + C.ARROWS[near.dir] : ''));
-            bg.title = 'Your glucose when you ate (' + C.unitLabel() + ')';
-            eh.appendChild(bg);
-          }
-        }
-        const o = !(t.raw && t.raw.timeUnknown) && window.CGMHubUsual && window.CGMHubUsual.outcome(t);
-        if (o) { const rise = Math.max(0, o.peak - o.start); const s = el('span', 'spike spike-' + o.verdict, o.verdict === 'low' ? '📉 dipped low after' : rise < 18 ? '✅ your spike: steady' : '📈 your spike +' + C.fmtBG(rise)); s.title = 'What your CGM did in the 3 hours after: started ' + C.fmtBG(o.start) + ', peaked ' + C.fmtBG(o.peak) + ', 3 h later ' + C.fmtBG(o.end); eh.appendChild(s); }
         const ed = el('button', 'ft-edit', '✏️'); ed.type = 'button'; ed.setAttribute('aria-label', 'Edit or delete this entry');
         ed.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubEdit) window.CGMHubEdit.open(t); });
         eh.appendChild(ed);
@@ -193,6 +180,13 @@
         }
         C.tappable(entry, t);
         card.appendChild(entry);
+        // after the last log of a meal (logs within 45 min count as one meal): glucose before → 1 h → 2 h → 4 h
+        const ci = logs.indexOf(t), nx = logs[ci + 1];
+        if (!(t.raw && t.raw.timeUnknown) && (!nx || nx.t - t.t > 45 * MIN)) {
+          let s0 = ci; while (s0 > 0 && t.t - logs[s0 - 1].t <= 45 * MIN) s0--;
+          const tl = timeline(logs.slice(s0, ci + 1), trs);
+          if (tl) card.appendChild(tl);
+        }
       }
       ml.appendChild(card);
     }
@@ -230,6 +224,37 @@
   }
 
   // ---------- daily wins ----------
+  // the whole meal at a glance: glucose when you ate, insulin, then 1 h, 2 h and 4 h later
+  const near = (when, win) => C.entries.reduce((b, e) => (Math.abs(e.t - when) <= win && (!b || Math.abs(e.t - when) < Math.abs(b.t - when)) ? e : b), null);
+  function timeline (meal, trs) {
+    const t0 = meal[0].t;
+    // insulin on the meal logs, plus rapid doses logged on their own from 30 min before to 90 min after
+    const extra = trs.filter((x) => !meal.includes(x) && x.insulin > 0 && !(x.carbs > 0) && !C.isBasal(x) && x.t >= t0 - 30 * MIN && x.t <= t0 + 90 * MIN);
+    const units = meal.concat(extra).reduce((s, x) => s + (x.insulin || 0), 0);
+    const e0 = near(t0, 10 * MIN);
+    const mg0 = e0 ? e0.mg : meal[0].raw && meal[0].raw.calcGlucose != null ? C.toMg(Number(meal[0].raw.calcGlucose)) : null;
+    const box = el('div', 'ft-tl');
+    box.setAttribute('aria-label', 'Glucose around this meal');
+    const cell = (label, value, cls, sub) => {
+      const c = el('div', 'tl-cell' + (cls ? ' ' + cls : ''));
+      c.appendChild(el('small', null, label));
+      c.appendChild(el('b', null, value));
+      c.appendChild(el('i', null, sub || ''));
+      box.appendChild(c);
+    };
+    cell('🍽️ Ate', mg0 != null ? C.fmtBG(mg0) + (e0 && C.ARROWS && C.ARROWS[e0.dir] ? ' ' + C.ARROWS[e0.dir] : '') : '–', mg0 != null ? 'bg-' + C.statusOf(mg0) : '', C.clockTime(t0));
+    cell('💉 Insulin', units ? r1(units) + ' u' : 'none', units ? 'tl-dose' : 'tl-none', extra.length > 0 ? 'incl. extra' : '');
+    for (const h of [1, 2, 4]) {
+      const at = t0 + h * HOUR;
+      if (at > Date.now() + 2 * MIN) { cell(h + ' h', '…', 'tl-wait', 'at ' + C.clockTime(at)); continue; }
+      const e = near(at, 10 * MIN);
+      if (!e) { cell(h + ' h', '–', 'tl-none', 'no reading'); continue; }
+      const d = mg0 != null ? e.mg - mg0 : null;
+      cell(h + ' h', C.fmtBG(e.mg), 'bg-' + C.statusOf(e.mg), d == null ? '' : Math.abs(d) < 3 ? '±0' : (d > 0 ? '+' : '−') + C.fmtBG(Math.abs(d)));
+    }
+    return box;
+  }
+
   function renderWins (trs, wins) {
     const box = $('ft-wins'); box.textContent = '';
     const waterLogs = trs.filter((t) => t.eventType === 'Water').sort((a, b) => a.t - b.t);

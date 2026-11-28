@@ -172,7 +172,7 @@
                 <button type="button" role="radio" data-meal="Dinner">Dinner</button>
                 <button type="button" role="radio" data-meal="Snack">Snack</button>
               </div>
-              <input type="datetime-local" id="log-time" aria-label="When">
+              <label class="when-row"><span>🕒 When</span><input type="datetime-local" id="log-time" aria-label="When"></label>
             </div>
 
             <div class="sub-card meal-card" id="basket-card" hidden>
@@ -185,33 +185,31 @@
             </div>
 
             <div id="food-add">
-              <div class="usual" id="usual-wrap" hidden>
-                <div class="split-title">🔁 The usual</div>
-                <div id="usual-list"></div>
-              </div>
               <form class="search-row" id="food-form">
-                <input type="search" id="food-q" placeholder="Search foods" autocomplete="off" enterkeyhint="search">
+                <input type="search" id="food-q" placeholder="🔍 Search foods" autocomplete="off" enterkeyhint="search">
                 <button class="btn primary slim" id="food-go">Search</button>
                 <button class="btn slim" id="scan-open" type="button" aria-label="Scan a barcode">📷</button>
               </form>
               <ul class="food-results" id="food-results"></ul>
-              <div class="favs" id="recent-wrap" hidden>
-                <div class="split-title">🕘 Recent</div>
-                <div class="chips" id="recent-list"></div>
-              </div>
-              <div class="favs" id="fav-wrap">
-                <div class="split-title">⭐ Favourite meals</div>
-                <div class="chips" id="fav-list"></div>
-              </div>
-              <details class="quick-add">
-                <summary>Add something by hand</summary>
-                <div class="grid2">
-                  <label class="field"><span>Name</span><input type="text" id="qa-name" maxlength="60" placeholder="Chalupa"></label>
-                  <label class="field"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="qa-carbs" min="0" step="1"></label>
-                  <label class="field"><span>Fibre (g, optional)</span><input type="number" inputmode="decimal" id="qa-fiber" min="0" step="0.5"></label>
+              <div class="qa" id="qa">
+                <div class="qa-seg" id="qa-seg" role="tablist" aria-label="Quick add">
+                  <button type="button" role="tab" data-qa="usual">🔁 Usual</button>
+                  <button type="button" role="tab" data-qa="recent">🕘 Recent</button>
+                  <button type="button" role="tab" data-qa="fav">⭐ Saved</button>
+                  <button type="button" role="tab" data-qa="hand">✍️ Type</button>
                 </div>
-                <button class="btn" id="qa-add" type="button">Add to meal</button>
-              </details>
+                <div class="qa-panel" data-qapanel="usual" id="usual-wrap"><div class="qa-list" id="usual-list"></div></div>
+                <div class="qa-panel" data-qapanel="recent" id="recent-wrap" hidden><div class="qa-list" id="recent-list"></div></div>
+                <div class="qa-panel" data-qapanel="fav" id="fav-wrap" hidden><div class="qa-list" id="fav-list"></div></div>
+                <div class="qa-panel quick-add" data-qapanel="hand" hidden>
+                  <div class="grid2">
+                    <label class="field"><span>Name</span><input type="text" id="qa-name" maxlength="60" placeholder="Chalupa"></label>
+                    <label class="field"><span>Carbs (g)</span><input type="number" inputmode="decimal" id="qa-carbs" min="0" step="1"></label>
+                    <label class="field"><span>Fibre (g, optional)</span><input type="number" inputmode="decimal" id="qa-fiber" min="0" step="0.5"></label>
+                  </div>
+                  <button class="btn" id="qa-add" type="button">Add to meal</button>
+                </div>
+              </div>
             </div>
 
             <div class="sub-card dose-card">
@@ -221,6 +219,7 @@
                 <label class="field dose-field"><span>💉 Rapid insulin (u)</span>
                   <input type="number" inputmode="decimal" step="0.5" min="0" id="log-insulin" placeholder="0"></label>
               </div>
+              <div class="dose-last" id="dose-last" hidden></div>
               <div class="dose-help" id="dose-food"></div>
               <label class="field"><span>Note (optional)</span>
                 <input type="text" id="log-note" maxlength="140" placeholder="e.g. Chalupa"></label>

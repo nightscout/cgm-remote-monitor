@@ -765,3 +765,34 @@ li.tap:focus-visible { outline: 2px solid var(--accent, #7aa2ff); outline-offset
 .nr-rrow { display: block; width: 100%; background: transparent; border: 0; border-bottom: 1px dashed var(--line); color: var(--text); font: inherit; text-align: left; padding: 8px 0; cursor: pointer; }
 .nr-rrow.sub { padding-left: 14px; }
 .nr-rrow.ref .nr-top b { font-weight: 600; }
+
+/* Food sheet: tidier quick add (one compact list at a time) */
+.when-row { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .85rem; }
+.when-row input { flex: 1; min-height: 38px; padding: 6px 10px; font-size: .9rem; }
+.qa { margin-top: 12px; }
+.qa-seg { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--card-2); border-radius: 12px; padding: 4px; margin-bottom: 6px; }
+.qa-seg button { background: transparent; border: 0; color: var(--text-2); font: inherit; font-size: .8rem; font-weight: 600; padding: 8px 0; border-radius: 9px; cursor: pointer; white-space: nowrap; }
+.qa-seg button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+.qa-panel { max-height: 300px; overflow-y: auto; }
+.qa-panel.quick-add { max-height: none; overflow: visible; margin-top: 8px; }
+.qa-row { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; background: transparent; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; padding: 10px 2px; cursor: pointer; }
+.qa-row:last-child { border-bottom: 0; }
+.qa-row:active { background: var(--card-2); }
+.qa-mid { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.qa-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa-meta { font-size: .8rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa-meta.ok { color: var(--in, #4caf50); } .qa-meta.high { color: var(--high, #e8a33d); } .qa-meta.low { color: var(--low); }
+.qa-plus { flex-shrink: 0; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; background: var(--accent, #3b82f6); color: #fff; font-weight: 700; font-size: 1.1rem; }
+.qa-empty { padding: 10px 2px; margin: 0; }
+.dose-last { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: .85rem; color: var(--text-2); background: var(--card-2); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+
+/* Food tab: glucose around each meal */
+.ft-tl { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; margin: 4px 0 8px; padding: 8px 6px; background: var(--card-2); border-radius: 12px; }
+.tl-cell { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
+.tl-cell small { font-size: .68rem; color: var(--muted); white-space: nowrap; }
+.tl-cell b { font-size: 1rem; line-height: 1.3; }
+.tl-cell i { font-style: normal; font-size: .68rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tl-cell.bg-in b { color: var(--in); } .tl-cell.bg-high b { color: var(--high); } .tl-cell.bg-low b { color: var(--low); }
+.tl-cell.tl-dose b { color: var(--accent, #3b82f6); }
+.tl-cell.tl-wait b, .tl-cell.tl-none b { color: var(--muted); }
+.tl-cell + .tl-cell { border-left: 1px solid var(--line); }
