@@ -195,6 +195,30 @@ describe('Non-vacuous test lanes', function () {
   });
 });
 
+describe('Isolated test-file commands', function () {
+  it('keeps tier wrappers but leaves concurrency to the outer runner', function () {
+    const execution = path.join(require('node:os').tmpdir(), 'execution.json');
+    const [program, args, env] = tiers.isolatedMocha('integration', 'tests/api.test.js', true, execution, {
+      CUSTOMCONNSTR_mongo: 'mongodb://127.0.0.1/nightscout_test_unique'
+    });
+    assert.equal(program, process.execPath);
+    assert.ok(args.includes('./tests/00_production-safety.test.js'));
+    assert.ok(args.includes('./tests/api.test.js'));
+    assert.ok(args.includes('./tests/XX_clean.test.js'));
+    assert.ok(!args.includes('--parallel'));
+    assert.equal(env.CUSTOMCONNSTR_mongo, 'mongodb://127.0.0.1/nightscout_test_unique');
+    assert.equal(env.NS_TEST_EXECUTION_JSON, execution);
+    assert.equal(env.NS_TEST_ISOLATED_FILE, 'tests/api.test.js');
+  });
+
+  it('replaces only the database path in injected service URLs', function () {
+    assert.equal(tiers.databaseUrl('postgres://operator:secret@127.0.0.1:5432/admin?sslmode=disable', 'nightscout_test_a'),
+      'postgres://operator:secret@127.0.0.1:5432/nightscout_test_a?sslmode=disable');
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '0', '--summary', 'out.json']), /--jobs/);
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '2']), /--summary/);
+  });
+});
+
 
 describe('Executed test-file accounting', function () {
   this.timeout(15000);
