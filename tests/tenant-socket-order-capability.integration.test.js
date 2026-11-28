@@ -161,16 +161,20 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
         await scope.withTenant(A, async () => {
           const port = await createOrderPort({ namespace, logical, connection: lab.clocks[0] });
           const step = port.intentFactory ? port.intentFactory() : port;
-          for (const [id, dia] of [['z-first', 3], ['a-second', 9]]) {
-            await lab.clocks[0].transaction(() => port.storage.insertOne({ ...input, _id: id, store: { Synthetic: { dia } } }));
+          // record-identity-parity: a device-status _id is an ObjectId; the first written still sorts last.
+          const { ObjectId } = require('mongodb');
+          const sealed = logical === 'devicestatus';
+          const [zFirst, aSecond] = sealed ? ['ff' + '0'.repeat(22), '00' + '0'.repeat(22)] : ['z-first', 'a-second'];
+          for (const [id, dia] of [[zFirst, 3], [aSecond, 9]]) {
+            await lab.clocks[0].transaction(() => port.storage.insertOne({ ...input, _id: sealed ? new ObjectId(id) : id, store: { Synthetic: { dia } } }));
           }
           // A device status of a closed day is folded into its tenant-day row on
           // arrival, where SQL on the view no longer reaches it: edit it through
           // the port, which rewrites that row.
-          if (logical === 'devicestatus') await lab.clocks[0].transaction(() => port.storage.updateOne('z-first', { notes: 'edited' }));
-          else await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, 'z-first']);
+          if (logical === 'devicestatus') await lab.clocks[0].transaction(() => port.storage.updateOne(zFirst, { notes: 'edited' }));
+          else await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, zFirst]);
           const ordinary = await reads.list(port.storage, {}, { count: 2 });
-          assert.deepEqual(ordinary.map(doc => doc._id), ['a-second', 'z-first']);
+          assert.deepEqual(ordinary.map(doc => String(doc._id)), [aSecond, zFirst]);
           const full = await reads.findOne(port.storage, input);
           assert.equal(full.store.Synthetic.dia, 3);
           const days = require('../lib/storage/devicestatus-days');
@@ -178,21 +182,21 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
             () => days.create({ connection: lab.admin, namespace }).candidates(null));
           if (logical === 'devicestatus') {
             // Both members are sealed in the tenant-day row; the seal job finds nothing hot.
-            assert.deepEqual((await sealedDay()).map(m => m.doc._id).sort(), ['a-second', 'z-first']);
-            assert.equal((await sealedDay()).find(m => m.doc._id === 'z-first').doc.notes, 'edited');
+            assert.deepEqual((await sealedDay()).map(m => m.doc._id).sort(), [aSecond, zFirst]);
+            assert.equal((await sealedDay()).find(m => m.doc._id === zFirst).doc.notes, 'edited');
             const members = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
               () => days.create({ connection: lab.admin, namespace }).sealTenant());
             assert.equal(members, 0);
           }
           const { items } = await step.write({ op: 'create', docs: [{ ...input }] });
-          assert.equal(items[0].record._id, 'z-first');
+          assert.equal(String(items[0].record._id), zFirst);
           if (logical === 'devicestatus') assert.equal(items[0].record.store.Synthetic.dia, 3);
           // Hot rows and sealed members, in resend order.
           const hot = (await lab.admin.query('SELECT doc, resend_order::text AS resend_order FROM '+table)).rows;
           const all = logical === 'devicestatus' ? [...hot, ...await sealedDay()] : hot;
           const stored = all.sort((a, b) => { const x = BigInt(a.resend_order), y = BigInt(b.resend_order); return x < y ? -1 : x > y ? 1 : 0; }).map(r => r.doc);
-          assert.deepEqual(stored.map(doc => doc._id), ['z-first', 'a-second']);
-          assert.deepEqual(stored[1], { ...input, _id: 'a-second', store: { Synthetic: { dia: 9 } } });
+          assert.deepEqual(stored.map(doc => doc._id), [zFirst, aSecond]);
+          assert.deepEqual(stored[1], { ...input, _id: aSecond, store: { Synthetic: { dia: 9 } } });
           const base = createPort({ connection: lab.clocks[0], table, logical, source: 'socket' });
           await assert.rejects(reads.findOne(base.storage, input), /without a sort/);
         });

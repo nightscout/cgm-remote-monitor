@@ -75,7 +75,10 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
       await admin.query('BEGIN');
       try {
         await admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-        await admin.query('INSERT INTO ' + q(namespace) + '.' + q(domain) + '(tenant_id,id_kind,doc) VALUES($1,\'string\',$2::jsonb)', [A, JSON.stringify({ _id: 'synthetic-order', startDate: '2026-11-07T00:00:00Z' })]);
+        // record-identity-parity, devicestatus-created-at-canonical: a device-status row has an ObjectId and a canonical created_at.
+        const sealed = domain === 'devicestatus';
+        await admin.query('INSERT INTO ' + q(namespace) + '.' + q(domain) + '(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)', [A, sealed ? 'objectid' : 'string',
+          JSON.stringify(sealed ? { _id: '0000000000000000000000a1', created_at: '2026-11-07T00:00:00.000Z' } : { _id: 'synthetic-order', startDate: '2026-11-07T00:00:00Z' })]);
         await admin.query('COMMIT');
       } catch (error) { await admin.query('ROLLBACK'); throw error; }
     }
