@@ -84,6 +84,34 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal((await controller.apply('status', tenant)).checked.find(row => row.name === 'follower lag').detail.lagMs, 300000);
   });
 
+  it('LMK2_PARTIAL_LOAD: a partial import is ok false, its refused values are served by status over HTTP, and its generation advances (RED CONTROL)', async function () {
+    const store = record.memory(), controller = build(store, p), tenant = randomUUID();
+    const rest = require('../lib/legacy-move/rest').create({ controller });
+    const server = await new Promise(resolve => { const s = require('node:http').createServer((req, res) => rest.handle(req, res)); s.listen(0, '127.0.0.1', () => resolve(s)); });
+    try {
+      await controller.apply('enroll', tenant, { hostname: 'p.example.test', legacyUpstream: 'http://legacy-p.example.test', source: 'rest:p' });
+      const refusedValues = [{ collection: 'treatments', _id: '5f00000000000000000000aa', field: 'created_at', reason: 'unreadable time' }];
+      p.tools.refuse(tenant, refusedValues);
+      const load = await controller.apply('load', tenant);
+      assert.equal(load.ok, false);
+      assert.deepEqual(load.checked.find(row => row.name === 'generation').detail, { generation: '2', state: 'activated' });
+      assert.deepEqual(p.mt.of(tenant).digests, ['a'.repeat(64)], 'the archive digest names the window');
+      const res = await fetch('http://127.0.0.1:' + server.address().port + '/v1/migration/tenants/' + tenant);
+      assert.equal(res.status, 409, 'status is not ok while the load is partial');
+      const row = (await res.json()).checked.find(item => item.name === 'load');
+      assert.equal(row.ok, false);
+      assert.equal(row.detail.refused, 1);
+      assert.deepEqual(row.detail.first, refusedValues);
+      assert.deepEqual(row.detail.failed, ['transform']);
+      // A window that cannot be advanced is a failed load, and says so.
+      p.mt.generation.fail.add(tenant);
+      const stuck = await controller.apply('load', tenant);
+      assert.equal(stuck.ok, false);
+      assert.equal(stuck.checked.find(item => item.name === 'generation').detail, 'LIFECYCLE_RESTORE_DRAIN_TIMEOUT');
+      assert.equal(p.mt.of(tenant).generation, 2);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+
   it('LMK_ENROLL_CREDENTIALS: a refused credential carry records nothing and writes no activity or settings; a re-run enrolls', async function () {
     const store = record.memory(), controller = build(store, p), tenant = randomUUID();
     p.credentials.refuse.add(tenant);

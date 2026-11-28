@@ -26,12 +26,21 @@ function multitenant () {
   const tenants = new Map();
   const of = tenant => {
     if (!tenants.has(tenant)) tenants.set(tenant, { paused: false, suspended: false, connector: false, clinical: null, delivery: null,
-      stored: 0, outputs: 0, sends: 0, activity: [] });
+      stored: 0, outputs: 0, sends: 0, activity: [], generation: 1, digests: [] });
     return tenants.get(tenant);
   };
   const state = row => policy.stateOf(row);
   return {
     of,
+    // The restore window's generation: advanced by a load; never the activity state.
+    generation: {
+      fail: new Set(),
+      async advance (tenant, { artifactDigest }) {
+        if (this.fail.has(tenant)) throw Object.assign(new Error('LIFECYCLE_RESTORE_DRAIN_TIMEOUT'), { code: 'LIFECYCLE_RESTORE_DRAIN_TIMEOUT' });
+        const row = of(tenant); row.generation += 1; row.digests.push(artifactDigest);
+        return { generation: String(row.generation), state: 'activated' };
+      }
+    },
     activity: {
       // Every activity write is logged: migration may write it once, at enroll.
       async carry (tenant, target) {
@@ -44,7 +53,11 @@ function multitenant () {
     },
     settings: {
       async applyClinical (tenant, source) { of(tenant).clinical = source; return 'applied'; },
-      async applyDelivery (tenant, source) { const row = of(tenant); const was = row.delivery; row.delivery = source; return was ? 'already applied' : 'applied'; },
+      fail: new Set(),
+      async applyDelivery (tenant, source) {
+        if (this.fail.has(tenant)) throw Object.assign(new Error('MIGRATION_SETTINGS_REFUSED'), { code: 'MIGRATION_SETTINGS_REFUSED', detail: 'TENANT_ENVIRONMENT_REQUIRES_ACTIVE' });
+        const row = of(tenant); const was = row.delivery; row.delivery = source; return was ? 'already applied' : 'applied';
+      },
       async removeDelivery (tenant) { const row = of(tenant); const was = row.delivery; row.delivery = null; return was ? 'removed' : 'already removed'; }
     },
     connector: {
@@ -99,6 +112,14 @@ let verdict = 'clean'; try { verdict = fs.readFileSync(path.join(${JSON.stringif
 // A plan: one verdict per line, consumed one run at a time.
 const plan = path.join(${JSON.stringify(dir)}, ${JSON.stringify(verb)} + '-plan-' + tenant);
 try { const lines = fs.readFileSync(plan, 'utf8').split('\\n').filter(Boolean); if (lines.length) { verdict = lines.shift(); fs.writeFileSync(plan, lines.join('\\n')); } } catch {}
+// A partial import (the loader's shape, lib/cli/commands/load.js): rows imported, values refused, ok false.
+let refused = null; try { refused = JSON.parse(fs.readFileSync(path.join(${JSON.stringify(dir)}, 'refused-' + tenant), 'utf8')); } catch {}
+if (${JSON.stringify(verb)} === 'load' && refused) {
+  process.stdout.write(JSON.stringify({ verb: 'load', tenant, ok: false, before: null, after: null, checked: [
+    { name: 'transform', ok: false, detail: { refused: refused.length, first: refused } },
+    { name: 'import', ok: true, detail: { mode: 'initial', manifestSha256: 'a'.repeat(64), rows: { entries: 12 } } }], next: 'inspect', at: new Date().toISOString() }) + '\\n');
+  process.exit(1);
+}
 const ok = verdict !== 'red';
 const detail = ok ? { same: 12 } : { collection: 'entries', day: '2026-11-01', legacyOnly: 1, multitenantOnly: 0 };
 process.stdout.write('progress line\\n' + JSON.stringify({ verb: ${JSON.stringify(verb)}, tenant, ok, before: null, after: null,
@@ -110,6 +131,7 @@ process.exit(ok ? 0 : 1);
   return {
     dir, loader: script('loader', 'load'), comparator: script('comparator', 'compare'), catchup: script('catchup', 'catchup'),
     verdict (tenant, value, tool = 'compare') { fs.writeFileSync(path.join(dir, tool + '-' + tenant), value); },
+    refuse (tenant, values) { fs.writeFileSync(path.join(dir, 'refused-' + tenant), JSON.stringify(values)); },
     plan (tenant, verdicts, tool = 'catchup') { fs.writeFileSync(path.join(dir, tool + '-plan-' + tenant), verdicts.join('\n')); },
     mark (verb, phase) { fs.appendFileSync(journal, JSON.stringify({ verb, phase }) + '\n'); },
     journal () { try { return fs.readFileSync(journal, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
@@ -120,7 +142,7 @@ process.exit(ok ? 0 : 1);
 const SETTINGS = Object.freeze({ multitenantUrl: 'http://127.0.0.1:9' });
 
 function ports (lab) {
-  return { activity: lab.mt.activity, settingsPort: lab.mt.settings, connector: lab.mt.connector, legacy: lab.legacy, credentials: lab.credentials };
+  return { activity: lab.mt.activity, settingsPort: lab.mt.settings, connector: lab.mt.connector, legacy: lab.legacy, credentials: lab.credentials, generation: lab.mt.generation };
 }
 
 // The steps gate (roadmap 4.10): a cohort of synthetic tenants through every
@@ -177,6 +199,10 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
   const loads = tools.journal().filter(item => item.tool === 'load');
   assert.equal(loads.length, 2 * tenants.length);
   assert.ok(loads.at(-1).args.includes('--window'), 'the window reaches the loader');
+  for (const tenant of tenants) {
+    assert.equal(mt.of(tenant).generation, 3, 'each load advances the generation');
+    assert.ok(mt.of(tenant).digests.every(digest => /^[a-f0-9]{64}$/.test(digest)));
+  }
 
   // follow-on (cohort), repeated: the connector is set once.
   ok(await drive.many('follow-on', { cohort }));
@@ -249,8 +275,7 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
   assert.equal(mt.of(A).connector, legacyUrl(A), 'shadow again: connector set');
   assert.equal((await drive.one('status', A)).ok, true, 'a rolled-back tenant raises no signal');
 
-  // retire: refused while routed to legacy (it would remove the side clients use); for the others, repeated is a no-op.
-  refused(await drive.one('retire', A), 'MIGRATION_ROUTE_LEGACY');
+  // retire: no route check (the edge's concern; status flags a route to an inactive legacy); repeated is a no-op.
   ok(await drive.one('retire', B), 'present', 'retired');
   ok(await drive.one('retire', B), 'retired', 'retired');
   ok(await drive.one('retire', C), 'present', 'retired');
