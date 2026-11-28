@@ -137,4 +137,62 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.equal((await stored(B))[0].notes, 'other tenant');
   });
 
+  // Rows of <domain>_rows a captured statement reads, from its executed plan
+  // (rolled back: the statements lock, update or delete).
+  const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
+  async function examined (tenant, domain, statement) {
+    const rollback = new Error('examined rollback');
+    let plan;
+    await assert.rejects(tx(tenant, async () => {
+      plan = (await conn.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + statement.text, statement.values)).rows[0]['QUERY PLAN'][0].Plan;
+      throw rollback;
+    }), error => error === rollback);
+    return walk(plan).filter(node => node['Relation Name'] === domain + '_rows')
+      .reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0)), 0);
+  }
+  // The same statement with its seek made vacuous (`seek OR true`, its parameters
+  // still bound): the read the locked form made before it.
+  const unseeked = statement => {
+    const at = statement.text.indexOf('_rows" r WHERE ') + '_rows" r WHERE '.length;
+    const end = statement.text.indexOf(') AS row_source CROSS JOIN LATERAL', at);
+    assert(at > '_rows" r WHERE '.length && end > at, 'the statement seeks its locked rows');
+    return { text: statement.text.slice(0, at) + '(' + statement.text.slice(at, end) + ') OR true' + statement.text.slice(end), values: statement.values };
+  };
+
+  // A tenant with N treatments (and another tenant beside it), and the locked
+  // write statements `work` sends, captured.
+  async function seededCapture (prefix, work) {
+    const N = 600, base = Date.UTC(2020, 0, 1);
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: new ObjectId(), eventType: 'Temp Basal', rate: 1,
+      created_at: new Date(base + i * 60000).toISOString(), syncIdentifier: prefix + i, ...(i % 2 ? { identifier: prefix + 'id-' + i } : {}) }));
+    await tx(A, () => write('treatments').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('treatments').insertMany(docs.slice(0, 50).map(d => ({ ...d, _id: new ObjectId() }))));
+    await admin.query('ANALYZE ' + ns + '.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    conn.query = function (text, values) { if (typeof text === 'string' && text.includes('AS row_source')) seen.push({ text, values }); return query.apply(this, arguments); };
+    try { await work(docs); } finally { conn.query = query; }
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'syncIdentifier' LIKE $1", [prefix + '%'])).rows.map(r => r.doc));
+    return { N, docs, seen, rows };
+  }
+
+  it('locks only the rows a re-sent treatment\'s fallback key names, however many the tenant holds', async function () {
+    this.timeout(60000);
+    const key = d => fromMongo({ created_at: d.created_at, eventType: d.eventType, syncIdentifier: d.syncIdentifier });
+    const { N, seen, rows } = await seededCapture('seek-', async docs => {
+      const { _id, ...resent } = docs[300]; void _id;
+      // A re-send matched by its fallback key (v1 POST, socket dbAdd), and one that names nothing.
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key(docs[300]), { ...resent, rate: 2 }))).matchedCount, 1);
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key({ ...docs[302], syncIdentifier: 'absent' }), { rate: 3 }))).matchedCount, 0);
+    });
+    assert.equal(seen.length, 2);
+    for (const statement of seen) {
+      assert((await examined(A, 'treatments', statement)) <= 2, 'the locked read seeks');
+      // Control: without the seek the same statement reads every row the tenant holds.
+      assert((await examined(A, 'treatments', unseeked(statement))) >= N, 'the control reads the tenant');
+    }
+    assert.equal(rows.length, N);
+    assert.equal(rows.find(d => d.syncIdentifier === 'seek-300').rate, 2);
+    assert.equal(rows.filter(d => d.rate === 1).length, N - 1);
+  });
 });
