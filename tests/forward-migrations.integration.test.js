@@ -13,6 +13,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { Client } = require('pg');
+const { ObjectId } = require('mongodb');
 const { run } = require('../lib/migrations/postgres');
 const { checksum, INSERTION_NAMESPACE, STORAGE_KEYS_NAMESPACE } = require('../lib/migrations/catalogue');
 const codec = require('../lib/storage/lean-clinical-codec');
@@ -25,8 +26,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const N = keys.domainCatalogue('entries');
 const T1 = '11111111-1111-4111-8111-111111111111', T2 = '22222222-2222-4222-8222-222222222222';
 const base = Date.UTC(2026, 0, 1);
-const seed = { [T1]: [0, 1, 2].map(i => ({ _id: 'a' + i, date: base + i * 300000, type: 'sgv', sgv: 100 + i, device: 'synthetic', identifier: 'a' + i })),
-  [T2]: [0, 1].map(i => ({ _id: 'b' + i, date: base + i * 300000, type: 'mbg', mbg: 90 + i, notes: 'synthetic' })) };
+const seed = { [T1]: [0, 1, 2].map(i => ({ _id: new ObjectId('5f00000000000000000000a' + i), date: base + i * 300000, type: 'sgv', sgv: 100 + i, device: 'synthetic', identifier: 'a' + i })),
+  [T2]: [0, 1].map(i => ({ _id: new ObjectId('5f00000000000000000000b' + i), date: base + i * 300000, type: 'mbg', mbg: 90 + i, notes: 'synthetic' })) };
 
 const migration = (name, up) => ({ name, up, checksum: checksum(up) });
 const delta = (name, ...sql) => migration(name, sql.map(s => s.replace('@rows', INSERTION_NAMESPACE + '.entries_rows')));
@@ -84,7 +85,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
         for (const doc of docs) {
           const row = codec.encode('entries', doc), cols = codec.columns.entries, labels = layout.labels.entries;
           const values = cols.map((col, i) => Object.hasOwn(labels, col) ? f.internLabel + "('" + labels[col] + "',$" + (i + 1) + ')' : '$' + (i + 1));
-          await admin.query('INSERT INTO ' + site.ns + '.entries_rows (' + cols.map(c => c === '_id' ? 'tagged_id' : c).join(',') + ') VALUES (' + values.join(',') + ')',
+          await admin.query('INSERT INTO ' + site.ns + '.entries_rows (' + cols.map(c => c === '_id' ? 'object_id' : c).join(',') + ') VALUES (' + values.join(',') + ')',
             cols.map(col => row[col]));
         }
         await admin.query('COMMIT');
@@ -111,7 +112,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     out.functions = (await cat(`SELECT pg_get_functiondef(p.oid) AS v FROM pg_proc p WHERE p.pronamespace::regnamespace::text=ANY($1)`)).map(r => mask(r.v, site)).sort();
     out.views = (await cat(`SELECT c.relname||' '||pg_get_viewdef(c.oid) AS v FROM pg_class c WHERE c.relkind='v' AND c.relnamespace::regnamespace::text=ANY($1)`)).map(r => mask(r.v, site)).sort();
     out.triggers = (await cat(`SELECT pg_get_triggerdef(t.oid) AS v FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE NOT t.tgisinternal AND c.relnamespace::regnamespace::text=ANY($1)`)).map(r => mask(r.v, site)).sort();
-    out.rows = (await q('SELECT * FROM ' + site.ns + '.entries_rows ORDER BY tenant, tagged_id')).map(r => JSON.stringify(r, (k, v) => typeof v === 'bigint' ? String(v) : v));
+    out.rows = (await q('SELECT * FROM ' + site.ns + '.entries_rows ORDER BY tenant, object_id')).map(r => JSON.stringify(r, (k, v) => typeof v === 'bigint' ? String(v) : v));
     out.tenants = (await q('SELECT tenant_id, tenant_key FROM ' + site.kn + '.storage_tenant_keys ORDER BY tenant_key')).map(r => JSON.stringify(r));
     // The logical documents through the view (the operator login bypasses row security, so every tenant is read).
     out.docs = (await q('SELECT doc::text AS v FROM ' + site.ns + '.entries ORDER BY "_id"')).map(r => r.v);
@@ -151,7 +152,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
   });
 
   it('control: a delta that drops an index the fresh layout has turns red', async function () {
-    const dropped = await migrated(next(ADD_COLUMN, delta('0003_drop_time_index', 'DROP INDEX ' + INSERTION_NAMESPACE + '.entries_tenant_time')));
+    const dropped = await migrated(next(ADD_COLUMN, delta('0003_drop_time_index', 'DROP INDEX ' + INSERTION_NAMESPACE + '.entries_tenant_history')));
     const independent = await fresh(inline());
     assert.ok(differences(dropped, independent, { ledger: false }).includes('indexes'));
   });
