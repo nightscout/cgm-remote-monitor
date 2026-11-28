@@ -19,6 +19,7 @@
 const assert = require('node:assert/strict');
 const createLab = require('./fixtures/s1-level-lab');
 const { optInSuite } = require('./support/opt-in');
+const { toObjectId } = require('./support/object-id');
 const brokenModule = require('./lib/clinical-working-set/control');
 const scope = require('../lib/storage/tenant-scope');
 const dates = require('../lib/server/srv-dates');
@@ -79,10 +80,15 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     }
     const write = (tenant, fn, options, set = writers) => scope.withTenant(tenant, () => set.clock.transaction(() => fn(set, () => dates.next()), options));
     const stamped = (doc, modified) => ({ ...doc, srvModified: modified, srvCreated: modified });
-    const sgv = (id, value, date) => ({ _id: id, type: 'sgv', sgv: value, date, dateString: iso(date), direction: 'Flat', device: 'synthetic-cgm', noise: 1 });
-    const insert = (tenant, logical, doc, set) => write(tenant, (w, m) => w[logical].insertOne(stamped(doc, m()), { normalize: false }), undefined, set);
-    const replace = (tenant, logical, doc, set) => write(tenant, (w, m) => w[logical].replaceOne(doc._id, stamped(doc, m()), doc._id), undefined, set);
-    const remove = (tenant, logical, id, set) => write(tenant, w => w[logical].deleteOne(id), { history: false }, set);
+    // record-identity-parity: entries, treatments and device status are keyed by an ObjectId; named
+    // synthetic records get stable ones, and identifier arguments are their hex text.
+    const keyed = logical => ['entries', 'treatments', 'devicestatus'].includes(logical);
+    const named = (logical, doc) => keyed(logical) ? { ...doc, _id: toObjectId(doc._id) } : doc;
+    const sgv = (id, value, date) => ({ _id: toObjectId(id), type: 'sgv', sgv: value, date, dateString: iso(date), direction: 'Flat', device: 'synthetic-cgm', noise: 1 });
+    const insert = (tenant, logical, doc, set) => write(tenant, (w, m) => w[logical].insertOne(stamped(named(logical, doc), m()), { normalize: false }), undefined, set);
+    const replace = (tenant, logical, input, set) => { const doc = named(logical, input);
+      return write(tenant, (w, m) => w[logical].replaceOne(String(doc._id), stamped(doc, m()), doc._id), undefined, set); };
+    const remove = (tenant, logical, id, set) => write(tenant, w => w[logical].deleteOne(keyed(logical) ? String(toObjectId(id)) : id), { history: false }, set);
 
     // A window like a looping tenant's: two days of readings, a day of loop
     // statuses, temp basals and boluses, an old profile switch and device
@@ -108,7 +114,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         store: { Default: { dia: 4, timezone: 'UTC', units: 'mg/dl', carbratio: [{ time: '00:00', value: 10 }], sens: [{ time: '00:00', value: 40 }],
           basal: [{ time: '00:00', value: 1 }], target_low: [{ time: '00:00', value: 90 }], target_high: [{ time: '00:00', value: 120 }] } } }];
       for (const [logical, docs] of [['entries', entries], ['devicestatus', statuses], ['treatments', treatments], ['profile', profile]]) {
-        for (let i = 0; i < docs.length; i += 200) await lab.writeDocs(tenant, logical, docs.slice(i, i + 200));
+        for (let i = 0; i < docs.length; i += 200) await lab.writeDocs(tenant, logical, docs.slice(i, i + 200).map(doc => named(logical, doc)));
       }
       return { entries: entries.length, devicestatus: statuses.length, treatments: treatments.length };
     }
@@ -170,8 +176,8 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       try {
         await lab.admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
         // Lean entries: the typed column of the physical row behind the read view.
-        const changed = await lab.admin.query(`UPDATE "${lab.base.namespaces.entries}".entries_rows SET sgv = 55 WHERE tenant=${leanTenant()} AND tagged_id=$2`,
-          [tenant, require('../lib/storage/lean-clinical-codec').encodeId(id)]);
+        const changed = await lab.admin.query(`UPDATE "${lab.base.namespaces.entries}".entries_rows SET sgv = 55 WHERE tenant=${leanTenant()} AND object_id=$2`,
+          [tenant, require('../lib/storage/lean-clinical-codec').encodeId(toObjectId(id))]);
         assert.equal(changed.rowCount, 1);
         await lab.admin.query('COMMIT');
       } catch (error) { await lab.admin.query('ROLLBACK'); throw error; }
@@ -264,19 +270,19 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     it('restores the whole older device status to the frame after a newer status is deleted', async function () {
       const tenant = lab.tenants[0];
       const statuses = Array.from({ length: 11 }, (_, i) => ({
-        _id: 'quiet-status-' + i, device: 'quiet-uploader', created_at: iso(T0 - 12 * HOUR + i * MIN),
+        _id: toObjectId('quiet-status-' + i), device: 'quiet-uploader', created_at: iso(T0 - 12 * HOUR + i * MIN),
         uploader: { name: 'synthetic uploader', battery: 60 + i }
       }));
       await lab.writeDocs(tenant, 'devicestatus', statuses);
       const p = pair(tenant, replays(), { residentLevers: 'all', fullLevers: 'off' });
       const first = await cycle(p, T0, { label: 'initial ten statuses' });
       assert.equal(first.result.frame.devicestatus.length, 10);
-      assert.ok(first.result.frame.devicestatus.every(status => status._id !== statuses[0]._id));
+      assert.ok(first.result.frame.devicestatus.every(status => String(status._id) !== String(statuses[0]._id)));
 
       await remove(tenant, 'devicestatus', statuses[10]._id);
       const after = await cycle(p, T0 + MIN, { label: 'older status re-enters frame' });
       mode(after, { tail: 1 });
-      const restored = after.result.frame.devicestatus.find(status => status._id === statuses[0]._id);
+      const restored = after.result.frame.devicestatus.find(status => String(status._id) === String(statuses[0]._id));
       assert.deepEqual(restored.uploader, statuses[0].uploader);
     });
 

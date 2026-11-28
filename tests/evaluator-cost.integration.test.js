@@ -14,6 +14,7 @@ const createLab = require('./fixtures/tenant-projection-evaluator');
 const scope = require('../lib/storage/tenant-scope');
 const { SCENARIOS } = require('./lib/views-equality/fixtures');
 const { optInSuite } = require('./support/opt-in');
+const { oid, toObjectId } = require('./support/object-id');
 
 const BGNOW = require.resolve('../lib/plugins/bgnow');
 
@@ -78,7 +79,7 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     // full-snapshot component has no native intake: a new acquisition handle
     // reads physical absence even when public history has not advanced.
     it('EV_COST_E_HARD_DELETE a fresh snapshot acquisition sees physical deletion at the same public floor', async function () {
-      const reading = (id, value, minutes) => ({ _id: id, type: 'sgv', sgv: value, date: at - minutes * 60000,
+      const reading = (id, value, minutes) => ({ _id: toObjectId(id), type: 'sgv', sgv: value, date: at - minutes * 60000,
         dateString: new Date(at - minutes * 60000).toISOString(), direction: 'Flat' });
       await lab.persistDomains({ entries: [reading('older', 111, 7), reading('newer', 222, 2)] });
       await lab.provisionView();
@@ -86,7 +87,7 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
         const first = await lab.evaluator().evaluate({ at });
         assert.equal(first.properties.bgnow.last, 222);
         const before = await lab.clock();
-        await lab.hardDelete('entries', { _id: 'newer' });
+        await lab.hardDelete('entries', { _id: oid('newer') });
         assert.deepEqual(await lab.clock(), before, 'PHYSICAL_DELETE_PUBLIC_HISTORY_UNCHANGED');
         const after = await lab.evaluator().evaluate({ at: at + 2000 });
         assert.equal(after.checkpoint, first.checkpoint, 'SNAPSHOT_PUBLIC_FLOOR_UNCHANGED');
@@ -95,14 +96,16 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
       });
     });
 
-    it('returns evaluator snapshot rows in tagged-ID order', async function () {
-      const reading = (id, minutes) => ({ _id: id, type: 'sgv', sgv: 100, date: at - minutes * 60000, dateString: new Date(at - minutes * 60000).toISOString() });
-      await lab.persistDomains({ entries: [reading('z-first', 2)] });
-      await lab.persistDomains({ entries: [reading('a-second', 2)] });
+    // record-identity-parity: rows order by their ObjectId bytes; the first written sorts last.
+    it('returns evaluator snapshot rows in ObjectId order', async function () {
+      const reading = (id, minutes) => ({ _id: toObjectId(id), type: 'sgv', sgv: 100, date: at - minutes * 60000, dateString: new Date(at - minutes * 60000).toISOString() });
+      const zFirst = 'ff' + '0'.repeat(22), aSecond = '00' + '0'.repeat(22);
+      await lab.persistDomains({ entries: [reading(zFirst, 2)] });
+      await lab.persistDomains({ entries: [reading(aSecond, 2)] });
       await lab.provisionView();
       const recovered = await scope.withTenant(lab.A, () => lab.consumer().reconcile({ maxRows: 100, maxBytes: 1e6, signature: true }));
       const entries = recovered.rows.filter(row => row.domain === 'entries');
-      assert.deepEqual(entries.map(row => row.document._id), ['a-second', 'z-first']);
+      assert.deepEqual(entries.map(row => String(row.document._id)), [aSecond, zFirst]);
       const plain = await scope.withTenant(lab.A, () => lab.consumer().reconcile({ maxRows: 100, maxBytes: 1e6 }));
       assert.deepEqual(recovered.rows, plain.rows);
     });
@@ -111,7 +114,7 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     // cycle sends no statement; an acquisition sends only the replay's.
     it('EV_COST_A_NO_STATEMENTS a time-only cycle sends no statement to PostgreSQL', async function () {
       const records = SCENARIOS.steady(at);
-      for (const [logical, docs] of Object.entries(records)) records[logical] = docs.map((doc, i) => ({ ...doc, _id: logical + '-' + i }));
+      for (const [logical, docs] of Object.entries(records)) records[logical] = docs.map((doc, i) => ({ ...doc, _id: oid(logical + '-' + i) }));
       await lab.persistDomains(records);
       await lab.provisionView();
       const counted = { evaluator: 0, replay: 0 };
@@ -135,7 +138,7 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     for (const name of ['steady', 'urgentLow', 'recentTreatment', 'loopFailing', 'crowdedStatus', 'aapsLoopStopped', 'openapsEnactedOnly', 'pumpRepost'].filter(n => SCENARIOS[n])) {
       it('EV_COST_MUTATION_GUARD ' + name + ': a plugin that changes everything changes no later cycle', async function () {
         const records = SCENARIOS[name](at);
-        for (const [logical, docs] of Object.entries(records)) records[logical] = docs.map((doc, i) => ({ ...doc, _id: logical + '-' + i }));
+        for (const [logical, docs] of Object.entries(records)) records[logical] = docs.map((doc, i) => ({ ...doc, _id: oid(logical + '-' + i) }));
         await lab.persistDomains(records);
         await lab.provisionView();
         await lab.at(at, async () => {

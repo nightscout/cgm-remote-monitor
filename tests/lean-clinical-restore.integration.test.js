@@ -16,6 +16,8 @@ const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const domains = ['entries', 'treatments'];
+// record-identity-parity: lean rows are keyed by an ObjectId; a named synthetic record gets a stable one.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
 
 optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant export and restore', function () {
   this.timeout(45000);
@@ -85,9 +87,10 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     } finally { if (admin) await admin.end(); scope.setTenancyMode(mode); }
   });
 
-  it('allocates fresh installation keys and retains both ID types, exact extras and treatment resend ranks', async function () {
+  // record-identity-parity: the string-id twin is a retired shape; two ObjectIds stand in for it.
+  it('allocates fresh installation keys and retains ObjectIds, exact extras and treatment resend ranks', async function () {
     const [from, to] = namespaces;
-    const hex = 'abcdef0123456789abcdef01';
+    const hex = 'abcdef0123456789abcdef01', second = 'abcdef0123456789abcdef02';
     async function seed (tenant, ns, ids, label) {
       await scope.withTenant(tenant, () => db.transaction(async () => {
         for (const domain of domains) {
@@ -100,8 +103,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
         }
       }));
     }
-    await seed(A, from, [new ObjectId(hex), hex], 'source device');
-    await seed(B, to, ['independent'], 'another device');
+    await seed(A, from, [new ObjectId(hex), new ObjectId(second)], 'source device');
+    await seed(B, to, [oid('independent')], 'another device');
     await admin.query('UPDATE ' + from.entries + ".entries_rows SET extras=extras||'{\"precise\":12345678901234567890.0001}'::jsonb");
     const snapshot = (tenant, ns) => lifecycle.exportTenant(db, { tenant, namespaces: ns, sourceCommit: '1234567890123456789012345678901234567890' });
     async function apiDocuments (ns, domain) {
@@ -132,7 +135,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     const before = await snapshot(A, from), foreign = await snapshot(B, to);
     for (const domain of domains) {
       const rows = before.tables[domain + '.' + domain];
-      if (domain === 'treatments') assert.deepEqual(rows.map(r => [r.id_kind, r.resend_order]).sort(), [['objectid', '1'], ['string', '2']]);
+      if (domain === 'treatments') assert.deepEqual(rows.map(r => [r.id_kind, r.resend_order]).sort(), [['objectid', '1'], ['objectid', '2']]);
       else assert(rows.every(row => !Object.hasOwn(row, 'resend_order')), 'lean entries carry no resend rank');
       assert(rows.every(row => row.tenant_id === A));
       assert(!Object.keys(rows[0]).some(k => k.startsWith('lean_') || k === 'tenant_key'));
@@ -169,7 +172,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
         }
         const lean = { namespace: ns.entries, storageKeysNamespace: ns.storageKeys, domain: 'entries' };
         const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: ns.entries + '.entries', lean });
-        await writer.insertOne({ _id: 'precision', identifier: 'client-precision', device: 'device', date: 100, sgv: 102, srvCreated: 12, srvModified: 25 });
+        await writer.insertOne({ _id: oid('precision'), identifier: 'client-precision', device: 'device', date: 100, sgv: 102, srvCreated: 12, srvModified: 25 });
         await db.query('UPDATE ' + ns.entries + ".entries_rows SET extras=jsonb_build_object('reading',$1::numeric,'nested',jsonb_build_object('huge',$2::numeric))", [raw[index], huge]);
         if (index === 0) await db.query('UPDATE ' + ns.entries + ".entries_rows SET sgv=NULL,extras=extras || jsonb_build_object('sgv','102'::text)");
       }));
@@ -196,14 +199,14 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
       { kind: 'clock', candidate: require('../migrations/candidates/postgres-write-clock-v1.json'), tables: ['tenant_write_clock'] }
     ] });
     const table = ns => ns.treatments + '.treatments';
-    const id = 'historical-array-sync';
+    const id = oid('historical-array-sync');
     const syncIdentifier = ['original', null, 'value'];
     await scope.withTenant(A, () => db.transaction(async () => {
       for (const ns of namespaces) await db.query('DELETE FROM ' + table(ns) + '_rows WHERE tenant=' + keys.functions(ns.storageKeys).tenantKey + '()');
       const lean = { namespace: from.treatments, storageKeysNamespace: from.storageKeys, domain: 'treatments' };
       const writer = require('../lib/storage/postgres-entries-write')({ connection: db, table: table(from), lean });
       await writer.insertOne({ _id: id, eventType: 'Note', syncIdentifier, srvCreated: 12, srvModified: 25 });
-      await writer.insertOne({ _id: 'scalar-sync', eventType: 'Note', syncIdentifier: 'kept', srvCreated: 13, srvModified: 26 });
+      await writer.insertOne({ _id: oid('scalar-sync'), eventType: 'Note', syncIdentifier: 'kept', srvCreated: 13, srvModified: 26 });
     }));
     const artifact = await target.exportTenant(db, { tenant: A, namespaces: from, sourceCommit: '1234567890123456789012345678901234567890' });
     // declared-types-trusted: the non-conforming document is reported, not stored.
@@ -213,7 +216,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     });
     assert.deepEqual(result.refused.map(doc => [doc.collection, doc.problems.map(p => p.field)]), [['treatments', ['syncIdentifier']]]);
     const rows = await scope.withTenant(A, () => db.transaction(() => db.query('SELECT doc FROM ' + table(to))));
-    assert.deepEqual(rows.rows.map(row => [row.doc._id, row.doc.syncIdentifier]), [['scalar-sync', 'kept']]);
+    assert.deepEqual(rows.rows.map(row => [row.doc._id, row.doc.syncIdentifier]), [[oid('scalar-sync').toHexString(), 'kept']]);
   });
 
   it('refuses an unreviewed shared-key relation at export and before an import writes', async function () {
@@ -252,7 +255,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
           for (const domain of domains) {
             const lean = { domain, namespace: ns[domain], storageKeysNamespace: ns.storageKeys };
             const writer = require('../lib/storage/postgres-entries-write')({ connection: db, lean, table: ns[domain] + '.' + domain });
-            await writer.insertOne({ _id: 'erase-case', ...(domain === 'entries' ? { type: 'sgv', device: 'private-device' } : { eventType: 'private-event' }) });
+            // entries-date-always-present: the entry carries a date.
+            await writer.insertOne({ _id: oid('erase-case'), ...(domain === 'entries' ? { type: 'sgv', device: 'private-device', date: 1000 } : { eventType: 'private-event' }) });
           }
         }));
       }

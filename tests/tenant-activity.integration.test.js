@@ -13,6 +13,7 @@ const { run } = require('../lib/migrations/postgres');
 const activityStore = require('../lib/tenant-activity/postgres');
 const { createOwnerActivity } = require('../lib/tenant-activity/owner');
 const { optInSuite } = require('./support/opt-in');
+const { oid } = require('./support/object-id');
 const createLab = require('./fixtures/evaluator-consumers-native');
 
 optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
@@ -102,7 +103,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     });
     async function reading (value, tenant) {
       const at = await lab.epoch();
-      await lab.persistDomains({ entries: [{ _id: 'synthetic-' + value + '-' + at, type: 'sgv', sgv: value, date: at - 1000,
+      await lab.persistDomains({ entries: [{ _id: oid('synthetic-' + value + '-' + at), type: 'sgv', sgv: value, date: at - 1000,
         dateString: new Date(at - 1000).toISOString(), direction: 'Flat' }] }, tenant);
     }
     async function boot (change) {
