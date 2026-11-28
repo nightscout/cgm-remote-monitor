@@ -18,7 +18,6 @@
 
 const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -240,7 +239,8 @@ async function isolated (names, requested, ci, options) {
   const units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
   if (!units.length) { console.error('# isolated mode selected no test files'); return 2; }
   const summaryPath = path.resolve(options.summary);
-  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nightscout-isolated-'));
+  const outputDir = summaryPath + '.files';
+  fs.mkdirSync(outputDir, { recursive: true });
   const results = new Array(units.length);
   let cursor = 0;
   async function worker () {
