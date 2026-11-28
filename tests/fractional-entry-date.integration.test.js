@@ -53,17 +53,19 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       assert.deepEqual((await singleStored()).map(doc => doc.date), [FRACTION]);
     });
 
-    it('matches a resend by its sysTime and type: the same entry once, a 0.001 ms change merged', async function () {
+    it('matches a resend by its date and type: the same entry once, a 0.001 ms change a reading of its own', async function () {
       await both('post', '/api/v1/entries', [kit(FRACTION)], 200);
       await both('post', '/api/v1/entries', [kit(FRACTION)], 200);
       assert.equal((await stored()).length, 1);
       assert.equal((await singleStored()).length, 1);
-      // Same dateString (sysTime): the v1 re-send key is sysTime + type, as on
-      // single site, so the reading is merged and keeps the date last sent.
+      // Same dateString (sysTime), another date. Single site keys v1 on
+      // sysTime + type and merges; multitenant keys on (date, type)
+      // (resend-match-declared-typed-key, a recorded difference: the brief's
+      // second sysTime edge), so the nudged date is a second reading.
       const nudged = FRACTION + 0.001;
       assert.notEqual(nudged, FRACTION);
       await both('post', '/api/v1/entries', [kit(nudged)], 200);
-      assert.deepEqual((await stored()).map(doc => doc.date), [nudged]);
+      assert.deepEqual((await stored()).map(doc => doc.date).sort(), [FRACTION, nudged]);
       assert.deepEqual((await singleStored()).map(doc => doc.date), [nudged]);
     });
 
@@ -129,7 +131,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       // The date is the typed column; the lean codec keeps a fractional date's time text in extras.
       assert.deepEqual(physical.rows, [{ date: FRACTION, date_string: new Date(FRACTION).toISOString() }]);
       const seek = await lab.admin.query(`EXPLAIN (FORMAT JSON) SELECT date FROM "${lab.name}".entries_rows WHERE tenant = 1 AND date >= $1::double precision`, [FRACTION]);
-      assert.match(JSON.stringify(seek.rows[0]), /entries_tenant_time/);
+      assert.match(JSON.stringify(seek.rows[0]), /entries_tenant_date_type/);
     });
   });
 

@@ -105,7 +105,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
         const byDate = await explain(connection, lab.A, 'entries', () => lab.legacyHttp('get',
           '/api/v1/entries.json?find[date][$gte]=' + (BASE + 586) + '&find[type]=sgv&count=10').expect(200));
         assert.equal(byDate.reply.body.length, 10);
-        assert(byDate.indexes.some(([index, cond]) => index === 'entries_tenant_time' && cond?.includes('date >=')));
+        assert(byDate.indexes.some(([index, cond]) => index === 'entries_tenant_date_type' && cond?.includes('date >=')));
         const search = await explain(connection, lab.A, 'entries', () =>
           lab.http('get', '/entries?sort$desc=date&limit=10&fields=identifier').expect(200));
         assert.deepEqual(search.reply.body.result.map(d => d.identifier),

@@ -40,7 +40,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
     await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
     await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role); // lean helpers are not PUBLIC
-    await admin.query('GRANT INSERT,UPDATE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
+    await admin.query('GRANT INSERT,UPDATE,DELETE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
     const url = new URL(uri); url.username = role; url.password = password;
     connection = new Client({ connectionString: url.toString() });
     await connection.connect();
@@ -139,10 +139,15 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       { date: ms, type: 'sgv', sysTime: new Date(ms + 400).toISOString() }, { date: ms, type: 'sgv', dateString: new Date(ms + 400).toISOString() }];
     await bound(D, async () => {
       const ids = shapes.map((doc, i) => hex('exception-' + i));
-      for (const [i, doc] of shapes.entries()) await insert('entries', { _id: new ObjectId(ids[i]), ...doc });
-      const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
-        'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
-        '.entries WHERE "_id" = ANY($1::text[])) document_layout ORDER BY "_id"', [ids]);
+      // resend-match-declared-typed-key: the shapes share (date, type), so each is stored and decided alone.
+      const rows = [];
+      for (const [i, doc] of shapes.entries()) {
+        await insert('entries', { _id: new ObjectId(ids[i]), ...doc });
+        rows.push(...(await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
+          'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
+          '.entries WHERE "_id" = $1) document_layout', [ids[i]])).rows);
+        await connection.query('DELETE FROM ' + ns + '.entries_rows WHERE object_id = decode($1, \'hex\')', [ids[i]]);
+      }
       assert.equal(rows.length, shapes.length);
       for (const row of rows) assert.equal(row.lean, row.document, row._id);
       assert(rows.some(row => row.lean) && rows.some(row => !row.lean));
@@ -169,7 +174,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const query = async (sql, params) => {
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, params);
       const inspect = plan => {
-        if (plan['Index Name'] === 'entries_tenant_time' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
+        if (plan['Index Name'] === 'entries_tenant_date_type' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
         (plan.Plans || []).forEach(inspect);
       };
       inspect(result.rows[0]['QUERY PLAN'][0].Plan);

@@ -65,7 +65,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 catalogue controls', fu
     await assert.rejects(inTenant(() => admin.query('INSERT INTO ' + ns + '.entries_rows (object_id) VALUES ($1)',
       [Buffer.from(new ObjectId().toHexString(), 'hex')])), /null value in column "date"/);
     const indexes = (await admin.query("SELECT indexname FROM pg_indexes WHERE schemaname=$1 AND tablename='entries_rows' ORDER BY 1", [ns])).rows.map(r => r.indexname);
-    assert.deepEqual(indexes, ['entries_identifier_unique', 'entries_rows_pkey', 'entries_tenant_history', 'entries_tenant_time']);
+    assert.deepEqual(indexes, ['entries_identifier_unique', 'entries_rows_pkey', 'entries_tenant_date_type', 'entries_tenant_history']);
   });
 
   it('refuses a device-status _id that is not ObjectId hex, and a created_at that is not canonical', async function () {

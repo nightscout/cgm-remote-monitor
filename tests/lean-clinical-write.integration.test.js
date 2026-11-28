@@ -80,7 +80,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     // record-identity-parity: the string twin of the same hex is a retired shape; the second row has its own ObjectId.
     const [rank, physical] = domain === 'treatments' ? ['resend_order', 'resend_order'] : ['lean_object_id', 'object_id'];
     const rows = tenant => tx(tenant, async () => (await conn.query('SELECT id_kind,doc,' + rank + ' AS rank FROM ' + ns + '.' + domain + ' ORDER BY "_id"')).rows);
-    await tx(A, () => port.insertMany([{ ...doc, _id: first }, { ...doc, _id: second }]));
+    // resend-match-declared-typed-key: one entry per (date, type), so the second entry is a millisecond later.
+    const other = domain === 'entries' ? { ...doc, date: doc.date + 1 } : doc;
+    await tx(A, () => port.insertMany([{ ...doc, _id: first }, { ...other, _id: second }]));
     await tx(B, () => port.insertOne({ ...doc, _id: first, marker: 'B' }));
     const before = await rows(A);
     assert.equal(before.length, 2);
@@ -91,7 +93,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     const changed = await tx(A, () => port.updateMany(fromMongo({ _id: first }), { set: { note: 'edited' } }));
     assert.equal(changed.modifiedCount, 1);
     assert.equal((await admin.query('SELECT extras#>>\'{unseen,raw}\' AS n FROM ' + ns + '.' + domain + '_rows WHERE ' + physical + '=$1' + ownedByA, [before[0].rank, A])).rows[0].n, '9007199254740993.12345');
-    await tx(A, () => port.replaceFiltered(fromMongo({ _id: second }), { ...doc, _id: second, revision: 1 }));
+    await tx(A, () => port.replaceFiltered(fromMongo({ _id: second }), { ...other, _id: second, revision: 1 }));
     const after = await rows(A);
     assert.deepEqual(after.map(r => [r.doc._id, r.rank]), before.map(r => [r.doc._id, r.rank]));
     assert.equal(after[1].doc.revision, 1);
@@ -225,7 +227,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     for (const field of ['sysTime', 'dateString']) {
       const shapes = shapesOf(field);
       const ids = shapes.map((shape, i) => hex('time-' + field + '-' + i));
-      const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv', sgv: 100 + i, date: shape.date, [field]: shape.text || T }));
+      // One entry per (date, type): each shape has a type of its own.
+      const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv-' + field + '-' + i, sgv: 100 + i, date: shape.date, [field]: shape.text || T }));
       await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
       await tx(B, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
       const flags = await tx(A, async () => (await conn.query('SELECT (lean_flags & $1) <> 0 AS derived FROM ' + ns + ".entries WHERE doc->>'_id' = ANY($2::text[]) ORDER BY array_position($2::text[], doc->>'_id')",
@@ -262,7 +265,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       { date: base + 40 * day - day - 1 }, { date: base + 40 * day + day + 1 },                                      // explicit: one past (entries-date-always-present: no dateless shape)
       { date: base + 40 * day, text: T.replace('Z', '+00:00') }, { date: base + 10 * day }, { date: base + 90 * day }];
     const ids = shapes.map((shape, i) => hex('range-' + i));
-    const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv', sgv: 100 + i, date: shape.date,
+    const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv-range-' + i, sgv: 100 + i, date: shape.date,
       dateString: shape.text || (i < 5 ? T : iso(shape.date)) }));
     await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
     await admin.query('ANALYZE ' + ns + '.entries_rows');
@@ -289,7 +292,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
 
   it('reads a numeric date list by the date index and answers it as each equality does', async function () {
     const { compileFilter, Params } = require('../lib/storage/postgres-filter');
-    const base = Date.UTC(2021, 0, 1), N = 600;
+    // 3,000 rows: on ~600 the planner prefers a sequential scan to the wider (tenant, date, type) index.
+    const base = Date.UTC(2021, 0, 1), N = 3000;
     const docs = Array.from({ length: N }, (_, i) => ({ _id: oid('date-in-' + i), type: 'sgv', sgv: 100, date: base + i * 300000 }));
     await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
     await tx(B, () => write('entries').insertMany(docs.slice(0, 20).map((d, i) => ({ ...d, _id: oid('date-in-' + i + '-b') }))));
