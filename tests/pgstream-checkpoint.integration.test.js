@@ -57,7 +57,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();cycle.frame.sgvs=[{synthetic:'x'.repeat(32768)}];
    const first=await store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle});
    const received=[],sent=[];
-   const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[1][12]);return value;}},namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
+   const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[0].includes('projection=$13')?args[1][12]:undefined);return value;}},namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
    await store.close();await bounded.own(()=>{});
    try{
      const next=await bounded.complete(lab.A,{observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}},retainedOutput:{...first.output,runtimeId:'existing-runtime'}});
