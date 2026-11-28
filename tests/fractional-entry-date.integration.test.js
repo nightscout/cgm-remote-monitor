@@ -1,6 +1,6 @@
 'use strict';
-// covers: lib/server/clinical-fields.js, lib/storage/lean-clinical-codec.js, lib/storage/lean-clinical-layout.js,
-// lib/storage/postgres-filter.js, lib/storage/postgres-entries-read.js, lib/api3/generic/collection.js
+// covers: lib/server/clinical-fields.js, lib/storage/lean-clinical-codec.js, lib/storage/lean-clinical-layout.js
+// covers: lib/storage/postgres-filter.js, lib/storage/postgres-entries-read.js, lib/api3/generic/collection.js
 
 // Decision fractional-epoch-date: an entry date of epoch milliseconds with a
 // fraction (NightscoutKit sends timeIntervalSince1970 * 1000) is accepted and
@@ -79,6 +79,21 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       for (const reply of [below.single, below.multi]) assert.deepEqual(reply.body.map(d => d.date), [BASE + 0.25, BASE]);
       const v3 = await lab.http('get', '/entries?date$gte=' + (BASE + 0.25) + '&sort=date&limit=10&fields=date').expect(200);
       assert.deepEqual(v3.body.result.map(d => d.date), dates.slice(1));
+    });
+
+    it('matches a fractional date in a find[date][$in] list, for a read and a delete, in both modes', async function () {
+      // xDrip4iOS deletes by find[date][$in][]; a list holds what each eq would match.
+      const dates = [BASE, FRACTION, BASE + 1, BASE + 1.5];
+      await both('post', '/api/v1/entries', dates.map((date, i) => kit(date, { sgv: 100 + i,
+        dateString: new Date(BASE + 100 * i).toISOString() })), 200);
+      const list = [FRACTION, BASE + 1, BASE + 2.5].map(d => 'find[date][$in][]=' + d).join('&');
+      const read = await both('get', '/api/v1/entries.json?' + list + '&count=10', undefined, 200);
+      for (const reply of [read.single, read.multi]) assert.deepEqual(reply.body.map(d => d.date), [BASE + 1, FRACTION]);
+      const fractionOnly = await both('get', '/api/v1/entries.json?find[date][$in][]=' + (BASE + 1.5) + '&count=10', undefined, 200);
+      for (const reply of [fractionOnly.single, fractionOnly.multi]) assert.deepEqual(reply.body.map(d => d.date), [BASE + 1.5]);
+      await both('delete', '/api/v1/entries?' + list, undefined, 200);
+      assert.deepEqual((await stored()).map(doc => doc.date).sort((a, b) => a - b), [BASE, BASE + 1.5]);
+      assert.deepEqual((await singleStored()).map(doc => doc.date).sort((a, b) => a - b), [BASE, BASE + 1.5]);
     });
 
     it('accepts a v3 POST with a fractional millisecond date and keeps it as sent', async function () {

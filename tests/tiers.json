@@ -679,6 +679,7 @@
         "tests/lean-clinical-layout.integration.test.js",
         "tests/lean-clinical-restore.integration.test.js",
         "tests/lean-clinical-write.integration.test.js",
+        "tests/fractional-entry-date.integration.test.js",
         "tests/lean-storage-keys.integration.test.js",
         "tests/lean-helper-grants.integration.test.js",
         "tests/devicestatus-sealing.integration.test.js",
