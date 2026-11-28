@@ -97,6 +97,67 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
  // Durable M1 (lane m1-durable, 2026-11-21): the completion UPDATE that clears
  // or raises the writer's mark also counts that mark's lag on the row, so the
  // count commits or rolls back with the mark (lib/pgstream/completion-lag.js).
+ // Decision checkpoint-completion-no-row-lock-across-client-work (lane EC,
+ // basis lane T2: a 1,204 ms hold made the api's writer-pending-mark miss its
+ // 1 s deadline). Completion reads without a lock, builds, then writes with one
+ // conditional UPDATE; zero rows re-reads and recomputes, a bounded number of times.
+ describe('completion holds no checkpoint row lock across client work',function(){
+  const fs=require('node:fs'),os=require('node:os'),path=require('node:path'),{spawn}=require('node:child_process'),{Client}=require('pg');
+  const COMPLETION_UPDATE=/^UPDATE \S+\.tenant_consumer_checkpoint SET checkpoint=\$3,/;
+  // `between` runs just before the completion's checkpoint UPDATE, after the
+  // output is built: once, or before every attempt.
+  const interposed=(between,{every=false}={})=>{let armed=true;const sent=[];return {sent,connection:{...lab.reader,async query(text,values){if(COMPLETION_UPDATE.test(String(text))){sent.push(text);if(armed){armed=every;await between();}}return lab.reader.query(text,values);}}};};
+  const on=async connection=>{await store.close();store=create({connection,namespace:lab.replayNamespace,consumer:'evaluator-typed',maxBytes:4194304,timeIntervalMs:60000,typed:true});await store.own(()=>{});await store.admit([lab.A,lab.B]);};
+  const finish=observed=>scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));
+  // Another session that gives up on a row lock after 2 s instead of waiting
+  // on this test's own open transaction (the locking read before the fix).
+  const other=async(text,values)=>{const client=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await client.connect();try{await client.query("SET lock_timeout='2s'");return await client.query(text,values);}finally{await client.end();}};
+  const otherMark=at=>require('../lib/writer-driven').mark(other,{table,consumer:store.consumer},lab.A,{source:'clock',at});
+  it('an api pending mark meets its 1 s deadline while the evaluator loop is blocked 1.2 s between building and writing the output',async()=>{
+   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'ec-mark-')),trigger=path.join(dir,'go');let out='';
+   const child=spawn(process.execPath,[require.resolve('./fixtures/pending-mark-process'),trigger,table,store.consumer,lab.A,'4000'],{env:process.env,stdio:['ignore','pipe','inherit']});
+   child.stdout.on('data',chunk=>{out+=chunk;});
+   const line=async match=>{for(const until=Date.now()+15000;Date.now()<until;await new Promise(resolve=>setTimeout(resolve,5))){const found=out.split('\n').find(match);if(found!==undefined)return found;}throw new Error('PENDING_MARK_PROCESS_SILENT '+out);};
+   try{
+    await line(text=>text==='ready');
+    const port=interposed(()=>{fs.writeFileSync(trigger,'');for(const until=Date.now()+1200;Date.now()<until;);});await on(port.connection);
+    await store.observe(lab.A,'clock','1');
+    const done=await finish(await store.begin(lab.A));
+    const marked=JSON.parse(await line(text=>text.startsWith('{')));
+    assert.equal(marked.error,null,'API_MARK_MISSED_ITS_DEADLINE '+JSON.stringify(marked));
+    assert(marked.ms<1000,'API_MARK_WAITED '+marked.ms);
+    const stored=await row(lab.A);
+    assert.equal(stored.work_completed[0],'1');assert.equal(stored.work_observed[0],'2','MARK_LOST');
+    assert.equal(stored.work_pending_at,'4000','NEWER_INPUT_LEFT_OWED');assert.equal(done.pendingAt,4000);
+    assert.equal(port.sent.length,2,'REREAD_AND_RECOMPUTED');
+   }finally{child.kill();fs.rmSync(dir,{recursive:true,force:true});}
+  });
+  it('re-reads and writes the newer versions when a mark lands between the read and the write',async()=>{
+   const port=interposed(()=>otherMark(4000));await on(port.connection);
+   await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A);
+   const done=await finish(observed);
+   const stored=await row(lab.A);
+   assert.equal(port.sent.length,2,'REREAD_AND_RECOMPUTED');
+   assert.equal(stored.work_completed[0],'1');assert.equal(stored.work_observed[0],'2');assert.equal(stored.work_observed_at[0],'4000');
+   assert.equal(stored.work_pending_at,'4000');assert.equal(done.pendingAt,4000);assert.equal(done.coveredAt,null,'NEWER_INPUT_REPORTED_COVERED');
+   assert.equal(stored.output_revision,'1');assert.equal(stored.delivery_revision,'1','ONE_WRITE_ONE_OBLIGATION');
+  });
+  it('still refuses a version regression found on the re-read, and writes nothing',async()=>{
+   const port=interposed(()=>other('UPDATE '+table+' SET work_observed[1]=5,work_completed[1]=5 WHERE consumer=$1 AND tenant_id=$2',[store.consumer,lab.A]));await on(port.connection);
+   await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A);
+   await assert.rejects(finish(observed),/EVALUATOR_COMPLETION_VERSION_REFUSED/);
+   const stored=await row(lab.A);
+   assert.equal(stored.work_completed[0],'5');assert.equal(stored.output_revision,'0');assert.equal(stored.output_digest,null);assert.equal(stored.delivery_revision,'0');
+  });
+  it('refuses as contended after a bounded number of conditional writes, writing nothing',async()=>{
+   let at=4000;const port=interposed(()=>otherMark(at++),{every:true});await on(port.connection);
+   await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A);
+   await assert.rejects(finish(observed),/EVALUATOR_COMPLETION_CONTENDED/);
+   assert.equal(port.sent.length,4,'BOUNDED_ATTEMPTS');
+   const stored=await row(lab.A);
+   assert.equal(stored.work_completed[0],null);assert.equal(stored.output_revision,'0');assert.equal(stored.work_observed[0],'5','EVERY_MARK_KEPT');
+  });
+ });
  describe('durable completion lag on the work row',function(){
   const lagOf=async tenant=>{const r=(await lab.admin.query('SELECT work_pending_at::text AS pending,work_completed_at::text AS completed,lag_count::text AS count,lag_sum_ms::text AS sum,lag_max_ms::text AS max,lag_buckets::text[] AS buckets,lag_over_120s::text AS over,lag_negative::text AS negative FROM '+table+' WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];return {...r,count:Number(r.count),sum:Number(r.sum),max:Number(r.max),buckets:r.buckets.map(Number),over:Number(r.over),negative:Number(r.negative)};};
   const mark=at=>require('../lib/writer-driven').mark((text,values)=>lab.admin.query(text,values),{table,consumer:store.consumer},lab.A,{source:'clock',at});
