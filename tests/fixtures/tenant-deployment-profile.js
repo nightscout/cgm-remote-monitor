@@ -21,8 +21,8 @@ function profileInputs ({ writerRole, readerRole, realtimeRole, legacy = false }
   if (legacy) return historical;
   return {
     // The current fixture pins the catalogue bytes. A historical source commit is available above.
-    sourceSha256: '3b854fe76bf646b9d114e471f1ea89c57e62e2f2b90c0f8f947448689afa5bd3',
-    candidateDigest: '599f4e52c77d4d0ed2b444ab850154444751d66f458d4ea8ae2fab3677d5781d',
+    sourceSha256: 'a5509f0f36f5a402cbaf03fc4b3248b98283f8889b707f75a5371acd23d1aab3',
+    candidateDigest: 'ee63d404dfaa4b14be7680029e1d5e61f1690a880f824f78cc5a8bb4edd64e4c',
     selection: { profile: FILE },
     acl: {
       grants: [

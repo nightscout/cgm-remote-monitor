@@ -36,15 +36,16 @@ describe('trusted PostgreSQL collection translation', function () {
       async query (text) { statement = text; return { rows: [] }; },
       async transaction (fn) { return fn(); }
     };
+    const typedTieOrder = /CASE id_kind WHEN 'number' THEN 0 WHEN 'string' THEN 1 ELSE 2 END ASC, CASE WHEN id_kind = 'number' THEN "_id"::numeric END ASC, "_id" COLLATE "C" ASC LIMIT/;
     for (const catalogue of [ordered, plain]) {
       const v1 = treatments({ connection, catalogue, source: 'v1/internal', naturalOrder: catalogue === ordered }).storage;
       for (const direction of [-1, 1]) {
         await reads.list(v1, {}, { sort: { created_at: direction }, count: 10 });
-        assert.match(statement, /CASE id_kind WHEN 'string' THEN 3 ELSE 7 END ASC, \"_id\" COLLATE \"C\" ASC LIMIT/);
+        assert.match(statement, typedTieOrder);
       }
       const v3 = treatments({ connection, catalogue }).storage;
       await v3.findMany({ filter: [], sort: { srvModified: 1 }, skip: 0, limit: 10 });
-      assert.match(statement, /CASE id_kind WHEN 'string' THEN 3 ELSE 7 END ASC, \"_id\" COLLATE \"C\" ASC LIMIT/);
+      assert.match(statement, typedTieOrder);
     }
   });
 
