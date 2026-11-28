@@ -11,8 +11,7 @@ const { run } = require('../lib/migrations/postgres');
 const createAuthority = require('../lib/tenant-authorization/postgres');
 const createOrderPort = require('../lib/server/tenant-socket-order-port');
 const scope = require('../lib/storage/tenant-scope');
-const dates = require('../lib/server/srv-dates');
-const { encodeDocument, decodeDocument } = require('../lib/storage/postgres-identity');
+const { decodeDocument } = require('../lib/storage/postgres-identity');
 const { createExecutor } = require('../lib/server/tenant-socket-write-executor');
 const { createApiReceiver, createForwarder } = require('../lib/server/tenant-socket-forwarding');
 const createLab = require('./fixtures/tenant-commit-clock-port');
@@ -186,33 +185,9 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       }
       assert(events.length >= 6); assert(events.every(event => event.source === 'socket'));
       assert(await lab.floor(lab.A) > lab.initial, 'socket writes use the durable tenant clock');
-      // Characterize only this unindexed Mongo reference's fresh insertion order.
-      // Reverse lexical IDs make an arbitrary _id sort choose the wrong record.
-      await lab.admin.query(`TRUNCATE "${lab.namespaces.treatments}".treatments_rows`); // lean: the physical rows
-      await mongo.db(database).collection('treatments').deleteMany({});
-      let seeded;
-      await scope.withTenant(lab.A, () => lab.clocks[0].transaction(async () => {
-        const stamp = dates.next();
-        seeded = ['z-inserted-first', 'a-inserted-second'].map((_id, index) => ({
-          ...pattern.addTreatment().data, _id, notes: 'synthetic-choice-' + index,
-          srvCreated: stamp, srvModified: stamp
-        }));
-        // Lean treatments: raw typed rows, inserted in this order (resend order follows it).
-        await lab.upsertLean(lab.raw[0], 'treatments', seeded.map(doc => decodeDocument(encodeDocument(doc))));
-      }));
-      await mongo.db(database).collection('treatments').insertMany(structuredClone(seeded));
-      const beforeMatches = await rows();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const submitted = pattern.addTreatment(); submitted.data._id = 'synthetic-unmatched-attempt';
-        const expected = await send(reference, 'dbAdd', structuredClone(submitted));
-        assert.equal(pattern.addedId(expected), 'z-inserted-first', 'actual Mongo reference selects first fresh insertion');
-        const actual = await send(forwarded, 'dbAdd', structuredClone(submitted));
-        assert.deepEqual(norm(actual), norm(expected), 'multiple-match initial/retry callback parity');
-        assert.equal(pattern.addedId(actual), 'z-inserted-first');
-        assert.deepEqual(norm(await rows()), norm(beforeMatches), 'dedup choice does not replace either stored identity');
-        assert.deepEqual(norm(await rows()), norm(await mongo.db(database).collection('treatments').find({}).sort({ _id: 1 }).toArray()));
-      }
-
+      // record-identity-parity, tie-order-strings-first superseded for multitenant (retired-layout-test-arms-deleted):
+      // the multiple-match arm seeded string _ids ('z-…', 'a-…') to order the reference by text; lean rows hold
+      // ObjectIds only, so that shape cannot be stored. Deleted 2026-11-28 (lane S).
     });
     it('records the ruled socket _id difference: single Mongo keeps a bad _id as given, multitenant applies v1', async function () {
       // record-identity-parity (3) and its known difference (maintainer 2026-11-28): treatments drop a non-hex
