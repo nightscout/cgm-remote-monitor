@@ -50,7 +50,7 @@ describe('selected held-owner backend integrity',function(){
     let attempts=0;
     try{
       f.setAction(async(client,text)=>{if(text==='COMMIT')throw new Error('synthetic lost COMMIT response');});
-      await assert.rejects(f.owner.withTenant(A,async()=>{attempts++;}),/lost COMMIT response/);
+      await assert.rejects(f.owner.withTenant(A,async()=>{attempts++;}), {code:'STORAGE_COMMIT_UNKNOWN'});
       assert.equal(f.owner.available,false);
       assert.equal(f.losses,1);
       await assert.rejects(f.owner.withTenant(A,async()=>{attempts++;}),{code:'POSTGRES_OPERATIONAL_OWNER_LOST'});

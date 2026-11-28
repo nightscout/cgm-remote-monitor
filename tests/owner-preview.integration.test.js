@@ -124,10 +124,16 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
       finally { await registryLab.cleanup(); }
     });
     it('commits an own-tenant update through the actual CLI listener and stable configured actor', async function () {
+      const readAudit = async () => (await admin.query(
+        `SELECT event_id,principal,consumer FROM ${t('tenant_subject_admin_audit')} ORDER BY event_id`)).rows;
+      const before = await readAudit();
+      const existingIds = new Set(before.map(row => row.event_id));
       const response = await http(workers[0]); assert.equal(response.status, 200, JSON.stringify(response.body));
       assert.equal((await admin.query(`SELECT display_name FROM ${t('tenant_authorization_subjects')} WHERE tenant_id=$1 AND subject_id=$2`, [A, TARGET])).rows[0].display_name, 'Updated');
-      const audit = (await admin.query(`SELECT principal,consumer FROM ${t('tenant_subject_admin_audit')}`)).rows;
-      assert.deepEqual(audit, [{ principal: MANAGER, consumer }]);
+      const audit = await readAudit();
+      assert.deepEqual(audit.filter(row => existingIds.has(row.event_id)), before);
+      const added = audit.filter(row => !existingIds.has(row.event_id)).map(({ principal, consumer }) => ({ principal, consumer }));
+      assert.deepEqual(added, [{ principal: MANAGER, consumer }]);
     });
     it('PROVISIONING_PRIVATE: /v1/tenants (one, batch, read, description) on the tenant-admin listener answers exactly as an unknown route', async function () {
       // decision operator-rest-api: provisioning is reachable only on the admin listener.

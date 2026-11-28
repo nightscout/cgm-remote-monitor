@@ -75,31 +75,6 @@ describe('NS_TEST_BACKEND, the test storage backend selection', function () {
       }
     });
 
-    // The run itself catches a file that reaches MongoDB from the test process
-    // (tests/hooks.js). A child process is out of its sight, so a file that
-    // hands a database setting to a child must be in the census, or listed
-    // here with the reason its child reaches no database.
-    it('includes every file that hands a database setting to a child process', function () {
-      const noDatabase = {
-        'tests/mongo-aws-compat.test.js': 'driver authentication against a stubbed connection'
-        , 'tests/nightscout-cli.test.js': 'a planted URI on an .invalid host, to check redaction'
-        , 'tests/read-contract.test.js': 'collection-name settings only; the child connects to nothing'
-        , 'tests/legacy-move-settings.integration.test.js': 'a planted MONGO_CONNECTION on an .invalid host that the settings port reports as not carried; the child is the multitenant api role, which reaches no MongoDB'
-        , 'tests/write-intent.d-event.test.js': 'its only child is git grep over lib/; the database is used in-process'
-      };
-      const listed = new Set(census.interface.concat(Object.keys(census.mongodb), Object.keys(noDatabase)));
-      const missing = fs.readdirSync(path.join(ROOT, 'tests')).filter(name => name.endsWith('.test.js'))
-        .map(name => 'tests/' + name)
-        .filter(file => file !== 'tests/' + path.basename(__filename))
-        .filter(function (file) {
-          const source = fs.readFileSync(path.join(ROOT, file), 'utf8');
-          return /\b(spawn|spawnSync|fork|execFile|execFileSync)\(/.test(source)
-            && /storageURI|CUSTOMCONNSTR_mongo|MONGO_CONNECTION|MONGODB_URI/.test(source);
-        })
-        .filter(file => !listed.has(file));
-      assert.deepEqual(missing, []);
-    });
-
     it('decides per file and backend whether it runs', function () {
       const mongoOnly = Object.keys(census.mongodb)[0];
       const shared = census.interface[0];

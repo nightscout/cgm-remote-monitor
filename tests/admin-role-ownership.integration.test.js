@@ -162,7 +162,9 @@ optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
 
   beforeEach(async function () {
     await admin.query('DELETE FROM "' + layout.prefix + '_owner_configuration".tenant_owner_configuration_authority');
-    for (const table of ['tenant_subject_admin_audit', 'tenant_owner_actors', 'tenant_owner_policy', 'tenant_authorization_subjects', 'tenant_authorization_config']) {
+    // Provisioning seeds a connector role link that references its subject.
+    for (const table of ['tenant_subject_admin_audit', 'tenant_owner_actors', 'tenant_owner_policy',
+      'tenant_authorization_subject_roles', 'tenant_authorization_subjects', 'tenant_authorization_config']) {
       await admin.query('DELETE FROM ' + t(table));
     }
     await admin.query(`INSERT INTO ${t('tenant_authorization_config')} (tenant_id, anonymous_roles) VALUES ($1, ARRAY['denied']), ($2, ARRAY['denied'])`, [A, B]);
