@@ -103,7 +103,11 @@ describe('lean clinical document codec', function () {
     assert.equal(doc.dateString, cases.entries[2].sysTime);
     assert.equal(doc.sysTime, cases.entries[2].sysTime);
     assert.equal(doc.utcOffset, 330);
-    assert.equal(normalize({ ...doc }, 'entries', { api1: true })[0].field, 'date');
+    // fractional-epoch-date: live routes admit the fraction too and keep the time text canonical.
+    const live = { ...doc };
+    assert.deepEqual(normalize(live, 'entries', { api1: true }), []);
+    assert.equal(live.date, doc.date);
+    assert.equal(live.dateString, new Date(Date.parse(doc.dateString)).toISOString());
     assert.equal(normalize({ date: doc.date }, 'treatments', transfer)[0].field, 'date');
     assert.equal(normalize({ date: doc.date.toString() }, 'entries', transfer)[0].field, 'date');
     assert.equal(normalize({ date: doc.date, srvModified: doc.date }, 'entries', transfer)[0].field, 'srvModified');
