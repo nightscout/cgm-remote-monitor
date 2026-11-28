@@ -229,8 +229,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
   it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
     const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
     const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
-    // The offset's reach: sysTime within one day of date (integer, CHECKed), dateString a smallint.
-    const edges = { sysTime: [-86400000, 86400000], dateString: [-32768, 32767] };
+    // The offset's reach: sysTime and dateString within one day of date (integer, CHECKed).
+    const edges = { sysTime: [-86400000, 86400000], dateString: [-86400000, 86400000] };
     const shapesOf = field => { const [low, high] = edges[field]; return [
       { date: ms }, { date: ms - high }, { date: ms - low },                // derived: offsets at the edges
       { date: ms - high - 1 }, { date: ms - low + 1 }, {},                  // explicit: one past each edge, and no date
@@ -274,6 +274,38 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
         assert.match(plan, /entries_explicit_sys_time/, 'the explicit sysTime arm uses its partial index');
       }
     }
+  });
+
+  it('answers a dateString range as stored text compares, bounds its derived arm by date, and refuses an offset past a day', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    const base = Date.UTC(2022, 5, 1), day = 86400000, iso = x => new Date(x).toISOString();
+    const T = iso(base + 40 * day);
+    const shapes = [{ date: base + 40 * day }, { date: base + 40 * day - day }, { date: base + 40 * day + day },       // derived at the edges
+      { date: base + 40 * day - day - 1 }, { date: base + 40 * day + day + 1 }, {},                                  // explicit: one past, no date
+      { date: base + 40 * day, text: T.replace('Z', '+00:00') }, { date: base + 10 * day }, { date: base + 90 * day }];
+    const docs = shapes.map((shape, i) => ({ _id: 'range-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
+      dateString: shape.text || (i < 6 ? T : iso(shape.date)) }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows');
+    const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".entries WHERE doc->>'_id' LIKE 'range-%'")).rows.map(r => r.doc));
+    assert.deepEqual(all.map(d => [d._id, d.dateString]).sort(), docs.map(d => [d._id, d.dateString]).sort(), 'dateString reads back byte for byte, in and out of the bound');
+    for (const [op, test] of [['$gte', (a, b) => a >= b], ['$gt', (a, b) => a > b], ['$lte', (a, b) => a <= b], ['$lt', (a, b) => a < b]]) {
+      for (const operand of [T, iso(base + 41 * day), iso(base + 39 * day)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ dateString: { [op]: operand } }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + where + " AND doc->>'_id' LIKE 'range-%'", params.values)).rows.map(r => r.doc._id).sort());
+        assert.deepEqual(matched, all.filter(d => test(d.dateString, operand)).map(d => d._id).sort(), 'dateString ' + op + ' ' + operand);
+      }
+    }
+    // The derived arm names the date window (the (tenant, date) index), not only the offset sum.
+    const params = new Params();
+    const where = compileFilter(fromMongo({ dateString: { $gte: T } }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+    assert(params.values.includes(base + 40 * day - day), 'the window bound is the operand less one day');
+    assert(/lean_date >= /.test(where), where);
+    // The CHECK refuses an offset of one day and a millisecond, written directly.
+    const refused = await admin.query('UPDATE ' + ns + ".entries_rows SET date_string_offset = 86400001 WHERE (flags & 1) <> 0 AND tagged_id = (SELECT tagged_id FROM " + ns + ".entries_rows WHERE (flags & 1) <> 0 AND date_string_offset IS NOT NULL LIMIT 1)").then(() => null, error => error);
+    assert(refused && refused.code === '23514', 'check violation: ' + (refused && refused.message));
+    await assert.doesNotReject(admin.query('UPDATE ' + ns + '.entries_rows SET date_string_offset = 86400000 WHERE tagged_id = (SELECT tagged_id FROM ' + ns + ".entries_rows WHERE (flags & 1) <> 0 AND date_string_offset IS NOT NULL LIMIT 1)"));
   });
 
   it('reads a numeric date list by the date index and answers it as each equality does', async function () {
