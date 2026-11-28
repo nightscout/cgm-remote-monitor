@@ -122,6 +122,8 @@ const INVENTORY = [
     note: 'LM-K2 gate: the load step advances the tenant generation through the restore maintenance window; red control: without it a reader stays on the old generation' },
   { file: 'tests/legacy-move-load-join.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
     note: 'candidate 2 join: the load step runs the real nightscout load (MongoDB source, lean target), keeps refused values in status, then advances the generation over committed rows; control: no target, no advance' },
+  { file: 'tests/legacy-move-runbook-load.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
+    note: 'candidate 2 rehearsal: the runbook sh blocks (Shadow, Flip, Rollback, Flip, Retire) with the real nightscout load and the restore-window generation; other ports are the lab fakes' },
   { file: 'tests/registry-realtime-settings.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
     note: 'registry realtime persisted D15 settings, HTTP/socket serialization and missing-state refusal; fixture-owned Vault' },
   { file: 'tests/tenant-live-add.integration.test.js', flags: { NS_TENANT_LIVE_ADD_TEST: '1' }, shared: [], own: ['postgres', 'vault'], gate: PENDING,

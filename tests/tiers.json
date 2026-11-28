@@ -688,6 +688,7 @@
         "tests/legacy-move.integration.test.js",
         "tests/legacy-move-generation.integration.test.js",
         "tests/legacy-move-load-join.integration.test.js",
+        "tests/legacy-move-runbook-load.integration.test.js",
         "tests/vcpool-native.integration.test.js",
         "tests/registry-realtime-settings.integration.test.js",
         "tests/management-sessions.integration.test.js",
