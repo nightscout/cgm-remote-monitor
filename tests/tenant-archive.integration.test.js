@@ -314,7 +314,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       const adminClient = new Client({ connectionString: pg });
       await adminClient.connect();
       try {
-        const { rows } = await adminClient.query('SELECT date, extras FROM ' + env.namespaces.entries + '.entries_rows WHERE tagged_id=$1', [taggedId]);
+        const { rows } = await adminClient.query('SELECT date, extras FROM ' + env.namespaces.entries + '.entries_rows WHERE object_id=$1', [taggedId]);
         assert.deepEqual(rows, [{ date, extras: null }], 'the legacy fractional row participates in the indexed date path');
       } finally { await adminClient.end(); }
     } finally { await clearTenant(B); }
@@ -480,7 +480,9 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       await c.query(`DELETE FROM ${n.entries}.entries_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
       await c.query(`DELETE FROM ${n.treatments}.treatments_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
       await c.query(`DELETE FROM ${n.devicestatus}.devicestatus_days r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
-      for (const [ns, t] of [[n.devicestatus, 'devicestatus_rows'], [n.profile, 'profile'], [n.food, 'food'], [n.activity, 'activity']]) await c.query(`DELETE FROM ${ns}.${t} WHERE tenant_id=$1`, [tenant]);
+      // Round-3 hot device status is keyed by the integer tenant key.
+      await c.query(`DELETE FROM ${n.devicestatus}.devicestatus_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
+      for (const [ns, t] of [[n.profile, 'profile'], [n.food, 'food'], [n.activity, 'activity']]) await c.query(`DELETE FROM ${ns}.${t} WHERE tenant_id=$1`, [tenant]);
     } finally { await c.end(); }
   }
 });
