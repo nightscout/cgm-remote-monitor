@@ -51,9 +51,13 @@ async function preview (conn, socketForwarding = true) {
     legacyEnabled: false, contextEnabled: false
   } });
 }
+// 24-hex ids: on the multitenant path the socket applies each collection's v1 _id rule (record-identity-parity).
+const HEX_IDS = { entries: '5f41abcdef00000000008e01', treatments: '5f41abcdef00000000008e02', devicestatus: '5f41abcdef00000000008e03',
+  profile: '5f41abcdef00000000008e04', food: '5f41abcdef00000000008e05', activity: '5f41abcdef00000000008e06' };
+const idOf = logical => HEX_IDS[logical];
 const operation = (logical, permissions = { read: true, write: true, write_treatment: true }) => ({ tenant: A,
   source: 'socket', namespace: '/', event: 'dbAdd', actor: { tenant: A, permissions }, args: [{ collection: logical, data: {
-    _id: 'synthetic-' + logical, created_at: '2026-11-07T00:00:00.000Z',
+    _id: idOf(logical), created_at: '2026-11-07T00:00:00.000Z',
     ...(logical === 'entries' ? { type: 'sgv', sgv: 111, date: 1794009600000 } : {}),
     ...(logical === 'treatments' ? { eventType: 'Note', notes: 'synthetic' } : {}),
     ...(logical === 'devicestatus' ? { device: 'synthetic' } : {}),
@@ -102,7 +106,7 @@ describe('actual preview six-domain trusted socket port composition', function (
         assert.equal(step.storage, reads.collection(context.ctx, context.env, logical, logical, { source: 'socket' }));
         const before = conn.events.length, reply = await execute(op);
         assert.equal(reply[0].length, 1, 'COMPOSED_SOCKET_CANONICAL_REPLY_' + logical);
-        assert.equal(reply[0][0]._id, 'synthetic-' + logical);
+        assert.equal(String(reply[0][0]._id), idOf(logical));
         assert(conn.events.slice(before).includes('INSERT'), 'COMPOSED_SOCKET_INSERT_' + logical);
         assert.equal(conn.events.at(-1), 'COMMIT', 'COMPOSED_SOCKET_COMMIT_' + logical);
       }
@@ -124,7 +128,7 @@ describe('actual preview six-domain trusted socket port composition', function (
       const conn=connection(),graph=await preview(conn,true),execute=require('../lib/server/tenant-socket-write-executor').createExecutor({contextForOperation:graph.socketContextFor});
       assert.equal(checks.length,0,'PRIMER_MUST_NOT_CONSTRUCT_UNUSED_SOCKET_PORTS');
       await assert.rejects(graph.socketContextFor({...operation('entries'),actor:{tenant:'foreign'}}),/Socket context refused/);assert.equal(checks.length,0);
-      for(const logical of names){const before=conn.events.length,reply=await execute(operation(logical));assert.equal(reply[0][0]._id,'synthetic-'+logical);assert(conn.events.slice(before).includes('INSERT'));assert.equal(conn.events.at(-1),'COMMIT');}
+      for(const logical of names){const before=conn.events.length,reply=await execute(operation(logical));assert.equal(String(reply[0][0]._id),idOf(logical));assert(conn.events.slice(before).includes('INSERT'));assert.equal(conn.events.at(-1),'COMMIT');}
       assert.equal(checks.length,0);await execute(operation('treatments'));assert.equal(checks.length,0,'SOCKET_PORT_MUST_NOT_REVERIFY_PLATFORM');
     }); } finally {scope.setTenancyMode(old);}
   });
@@ -135,7 +139,7 @@ describe('actual preview six-domain trusted socket port composition', function (
       await assert.rejects(execute({...operation('treatments'),actor:{tenant:'foreign'}}), /SOCKET_FORWARD_MESSAGE_REFUSED/);
       assert.equal(conn.events.includes('INSERT'),false,'FOREIGN_SOCKET_CONTEXT_MUST_NOT_WRITE');
       checks.refuse='source_treatments';
-      const reply=await execute(operation('treatments'));assert.equal(reply[0][0]._id,'synthetic-treatments');
+      const reply=await execute(operation('treatments'));assert.equal(String(reply[0][0]._id),idOf('treatments'));
       assert.equal(checks.length,0,'ADMIN_VERIFICATION_IS_NOT_A_SOCKET_CONSTRUCTOR');assert.equal(conn.events.at(-1),'COMMIT');
     }); } finally {scope.setTenancyMode(old);}
   });
