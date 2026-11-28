@@ -9,7 +9,7 @@
     {
       "name": "0001_food",
       "up": [
-        "CREATE TABLE food (tenant_id uuid NOT NULL, id_kind text NOT NULL CHECK (id_kind IN ('objectid', 'string', 'number')), doc jsonb NOT NULL CHECK (jsonb_typeof(doc) = 'object'), \"_id\" text GENERATED ALWAYS AS (CASE WHEN jsonb_typeof(doc->'_id') = 'string' THEN doc->>'_id' END) STORED, identifier text GENERATED ALWAYS AS (CASE WHEN jsonb_typeof(doc->'identifier') = 'string' THEN doc->>'identifier' END) STORED, CHECK (\"_id\" <> ''), CHECK (id_kind <> 'objectid' OR \"_id\" ~ '^[0-9a-f]{24}$'), CHECK (id_kind <> 'number' OR CASE WHEN \"_id\" ~ '^-?(0|[1-9][0-9]{0,20})([.][0-9]{0,23}[1-9])?(e[+-][1-9][0-9]{0,2})?$'\n      THEN \"_id\" = '0' OR abs((\"_id\")::numeric) BETWEEN 5e-324 AND 1.7976931348623157e308\n      ELSE false END), PRIMARY KEY (tenant_id, id_kind, \"_id\"))",
+        "CREATE TABLE food (tenant_id uuid NOT NULL, id_kind text NOT NULL CHECK (id_kind IN ('objectid', 'string')), doc jsonb NOT NULL CHECK (jsonb_typeof(doc) = 'object'), \"_id\" text GENERATED ALWAYS AS (CASE WHEN jsonb_typeof(doc->'_id') = 'string' THEN doc->>'_id' END) STORED, identifier text GENERATED ALWAYS AS (CASE WHEN jsonb_typeof(doc->'identifier') = 'string' THEN doc->>'identifier' END) STORED, CHECK (\"_id\" <> ''), CHECK (id_kind <> 'objectid' OR \"_id\" ~ '^[0-9a-f]{24}$'), PRIMARY KEY (tenant_id, id_kind, \"_id\"))",
         "CREATE UNIQUE INDEX food_identifier_unique ON food (tenant_id, identifier) WHERE identifier IS NOT NULL AND identifier <> ''",
         "CREATE INDEX food_tenant_type ON food (tenant_id, (doc->'type'))",
         "CREATE INDEX food_tenant_position ON food (tenant_id, (doc->'position'))",
@@ -20,7 +20,7 @@
         "ALTER TABLE food FORCE ROW LEVEL SECURITY",
         "CREATE POLICY food_tenant_isolation ON food USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)"
       ],
-      "checksum": "3bccded90dc8d8c709668c718ae67212433d1c416a9f6c5f4160163ea9e2f16e"
+      "checksum": "46aac68a121c6240e79421787fec0dfe5aa8b04fa7a22083892f8d71ea6fa953"
     },
     {
       "name": "0098_food_identifier_arrays",
