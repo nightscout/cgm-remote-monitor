@@ -564,6 +564,7 @@
         "tests/stage-lag-metrics.integration.test.js",
         "tests/postgres-connection.test.js",
         "tests/postgres-connection-jit.test.js",
+        "tests/migration-role-activity-screen.integration.test.js",
         "tests/postgres-entries-read.test.js",
         "tests/postgres-indexed-lookup.test.js",
         "tests/postgres-entries-write.test.js",
