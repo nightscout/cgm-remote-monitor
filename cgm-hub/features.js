@@ -323,15 +323,40 @@
     if (!box) return;
     box.textContent = '';
     const list = recents();
-    $('recent-wrap').hidden = !list.length;
+    if (!list.length) box.appendChild(el('p', 'muted small qa-empty', 'Foods you add will show up here for one-tap adding.'));
     for (const it of list) {
-      const chip = el('button', 'chip', it.name);
-      chip.type = 'button';
-      chip.appendChild(el('small', null, Math.round(recompute(normalizeItem(it)).carbs) + 'g'));
-      chip.addEventListener('click', () => addToBasket(Object.assign({}, it)));
-      box.appendChild(chip);
+      const n = recompute(normalizeItem(it));
+      box.appendChild(qaRow({ name: it.name, meta: Math.round(n.carbs) + ' g carbs' + (it.brand ? ' · ' + it.brand : ''), onAdd: () => addToBasket(Object.assign({}, it)) }));
     }
   }
+
+  // ---------- quick add: one compact list at a time (Usual / Recent / Saved / Type) ----------
+  // a row: name + small details on the left, a round ＋ on the right; the whole row is the button
+  function qaRow (o) {
+    const row = el('button', 'qa-row'); row.type = 'button';
+    const mid = el('span', 'qa-mid');
+    mid.appendChild(el('span', 'qa-name', o.name));
+    if (o.meta) mid.appendChild(el('span', 'qa-meta', o.meta));
+    if (o.meta2) mid.appendChild(el('span', 'qa-meta ' + (o.meta2Cls || ''), o.meta2));
+    row.appendChild(mid);
+    row.appendChild(el('span', 'qa-plus', '＋'));
+    row.setAttribute('aria-label', 'Add ' + o.name);
+    row.addEventListener('click', o.onAdd);
+    if (o.onRemove) row.addEventListener('contextmenu', (ev) => { ev.preventDefault(); o.onRemove(); });
+    return row;
+  }
+  const QA_KEY = 'cgmhub.qatab';
+  function qaTab (name, remember) {
+    if (!name) { try { name = localStorage.getItem(QA_KEY); } catch (e) { /* ignore */ } }
+    if (!/^(usual|recent|fav|hand)$/.test(name || '')) name = 'usual';
+    document.querySelectorAll('#qa-seg [data-qa]').forEach((b) => { const on = b.dataset.qa === name; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    document.querySelectorAll('#qa [data-qapanel]').forEach((p) => { p.hidden = p.dataset.qapanel !== name; });
+    if (remember) { try { localStorage.setItem(QA_KEY, name); } catch (e) { /* ignore */ } }
+    if (name === 'hand' && remember) $('qa-name').focus();
+  }
+  document.querySelectorAll('#qa-seg [data-qa]').forEach((b) => b.addEventListener('click', () => qaTab(b.dataset.qa, true)));
+  qaTab();
+
   // ---------- barcode scanning ----------
   let scanStream = null, scanTimer = null;
   function closeScanner () {
@@ -419,7 +444,7 @@
     addToBasket({ name, fixed: true, totalCarbs: carbs, fiberG: Number($('qa-fiber').value) || 0 });
     $('qa-name').value = ''; $('qa-carbs').value = ''; $('qa-fiber').value = '';
   });
-  $('basket-clear').addEventListener('click', () => { basket = []; addOpen = false; renderBasket(); $('log-carbs').value = ''; $('log-note').value = ''; if (window.CGMHubDose) window.CGMHubDose.update('food'); });
+  $('basket-clear').addEventListener('click', () => { basket = []; addOpen = false; renderBasket(); $('log-carbs').value = ''; $('log-note').value = ''; $('dose-last').hidden = true; if (window.CGMHubDose) window.CGMHubDose.update('food'); });
 
   function favs () { return Array.isArray(C.S.meals) ? C.S.meals : []; }
   // load a favourite into the meal; the note is the favourite's name so "The usual" can find it again
@@ -432,17 +457,15 @@
     const box = $('fav-list');
     box.textContent = '';
     const list = favs();
-    $('fav-wrap').hidden = !list.length;
+    if (!list.length) box.appendChild(el('p', 'muted small qa-empty', 'Build a meal, then tap ⭐ Save as a favourite to keep it here.'));
     list.forEach((m, i) => {
-      const chip = el('button', 'chip', m.name);
-      chip.type = 'button';
-      chip.appendChild(el('small', null, Math.round(m.carbs) + 'g'));
-      chip.addEventListener('click', () => useFav(m));
-      chip.addEventListener('contextmenu', (ev) => {
-        ev.preventDefault();
-        if (confirm('Remove “' + m.name + '” from favourites?')) { C.S.meals = favs().filter((_, j) => j !== i); C.saveSettings(); renderFavs(); }
-      });
-      box.appendChild(chip);
+      const n = (m.items || []).length;
+      box.appendChild(qaRow({
+        name: m.name,
+        meta: Math.round(m.carbs) + ' g carbs' + (n > 1 ? ' · ' + n + ' foods' : '') + ' · hold to remove',
+        onAdd: () => useFav(m),
+        onRemove: () => { if (confirm('Remove “' + m.name + '” from favourites?')) { C.S.meals = favs().filter((_, j) => j !== i); C.saveSettings(); renderFavs(); } },
+      }));
     });
   }
   $('fav-save').addEventListener('click', () => {
@@ -785,5 +808,5 @@
   renderRecents();
   $('set-fdc').value = C.S.fdcKey || '';
   $('set-fdc-save').addEventListener('click', () => { C.S.fdcKey = $('set-fdc').value.trim(); C.saveSettings(); C.showMsg('fdc-msg', C.S.fdcKey ? '✅ Saved. Food search will use your key.' : 'Cleared. Using the shared key.', 'ok'); });
-  window.CGMHubFeatures = { favs, useFav, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
+  window.CGMHubFeatures = { favs, useFav, qaRow, qaTab, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
 })();
