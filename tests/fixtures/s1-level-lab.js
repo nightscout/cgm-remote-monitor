@@ -136,7 +136,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   // A hard delete takes no clock stamp (history:false) and still marks.
   lab.hardDelete = (tenant, logical, id) => scope.withTenant(tenant, () => lab.writer.transaction(() =>
     base.lean(logical)
-      ? base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}_rows" WHERE tenant=${leanTenant} AND tagged_id=$2`, [tenant, codec.encodeId(id)])
+      ? base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}_rows" WHERE tenant=${leanTenant} AND object_id=$2`, [tenant, codec.encodeId(id)])
       : base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]), { history: false }));
 
   // ---- a fenced platform operation (class c): restore ends with a re-sweep

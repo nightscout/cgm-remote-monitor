@@ -7,11 +7,12 @@ const scope = require('../lib/storage/tenant-scope');
 const { ObjectId } = require('mongodb');
 const createLab = require('./fixtures/m5-current-state-proof');
 const { optInSuite } = require('./support/opt-in');
+const { oid, hex, toObjectId } = require('./support/object-id');
 
 const at = Date.UTC(2026, 10, 6, 12);
-const older = 'm5-current-string';
+const older = hex('m5-current-string'); // record-identity-parity: every entry _id is an ObjectId
 const newer = '0123456789abcdef01234567';
-const reading = (id, sgv, minutes) => ({ _id: id, type: 'sgv', sgv,
+const reading = (id, sgv, minutes) => ({ _id: toObjectId(id), type: 'sgv', sgv,
   date: at - minutes * 60000, dateString: new Date(at - minutes * 60000).toISOString(), direction: 'Flat' });
 const mean = observation => observation?.properties?.bgnow?.mean;
 function committed(write) {
@@ -46,7 +47,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       const seededB = await lab.writeCanonical({ tenant: lab.B, planned: { op: 'create', docs: [reading(new ObjectId(newer), 333, 2)] } });
       lab.trace('initial-canonical-writes', { seeded, seededNewest, seededB });
       committed(seeded); committed(seededNewest); committed(seededB);
-      assert.deepEqual(seededNewest.after.tables.entries.map(row => row.id_kind).sort(), ['objectid', 'string']);
+      assert.deepEqual(seededNewest.after.tables.entries.map(row => row.id_kind).sort(), ['objectid', 'objectid']);
       await lab.provisionView();
       const initial = lab.trace('initial-catchup-clinical', await lab.compare(at));
       parity(initial, 'M5_INITIAL');
@@ -57,7 +58,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       committed(deleted);
       assert.equal(deleted.after.tables.entries.length, 1, 'M5_HARD_DELETE physical removal reached');
       assert.deepEqual(deleted.after.tables.entries.map(row => [row.id_kind, row.doc._id, row.doc.sgv]),
-        [['string', older, 111]], 'M5_HARD_DELETE typed survivor is independent of the removed ObjectId');
+        [['objectid', older, 111]], 'M5_HARD_DELETE survivor is independent of the removed ObjectId');
       assert.ok(deleted.after.tables.entries.every(row => row.doc._id !== newer), 'M5_HARD_DELETE independent physical absence');
       // A physical delete has native transaction coverage, not a public history
       // stamp. A fresh current-state snapshot must still reconcile its absence.
@@ -206,7 +207,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
     });
 
     it('reads a complete consistent old cohort across paging and a concurrent canonical commit', async function () {
-      const ids = ['snapshot-a', 'snapshot-b', 'snapshot-c', 'snapshot-d'];
+      const ids = ['snapshot-a', 'snapshot-b', 'snapshot-c', 'snapshot-d'].map(oid);
       for (const [index, id] of ids.entries()) await lab.writeCanonical({ planned: { op: 'create', docs: [reading(id, 111 + index, 7 - index)] } });
       await lab.writeCanonical({ tenant: lab.B, planned: { op: 'create', docs: [reading(ids[0], 333, 2)] } });
       await lab.provisionView();
@@ -230,8 +231,9 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       assert.equal(writer.events.length, ids.length);
       assert.ok(writer.events.every(event => event.stamp === writer.after.floor));
       assert.ok(after.floor > before.floor);
-      assert.deepEqual(after.tables.entries.map(row => row.doc.sgv), [221, 222, 223, 224]);
-      assert.deepEqual(recovered.rows.map(row => row.document), before.tables.entries.map(row => row.doc),
+      assert.deepEqual(ids.map(id => after.tables.entries.find(row => row.doc._id === id.toHexString()).doc.sgv), [221, 222, 223, 224]);
+      // The recovered document carries its ObjectId; the physical row its hex text.
+      assert.deepEqual(recovered.rows.map(row => ({ ...row.document, _id: String(row.document._id) })), before.tables.entries.map(row => row.doc),
         'M5_SNAPSHOT_COHORT full old cohort, never a mixed old/new page');
       assert.equal(recovered.checkpoint, before.floor, 'M5_SNAPSHOT_COHORT floor and rows share snapshot');
       assert.equal(Number(after.checkpoint.checkpoint), before.floor);
@@ -253,7 +255,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
     before(() => lab.open()); beforeEach(async () => { await lab.reset(); await lab.provisionPreview(); });
     afterEach(() => lab.stopChildren()); after(() => lab.close());
     const runtimeReading = (id, sgv, minutes) => { const instant = Date.now() - minutes * 60000;
-      return { _id: id, type: 'sgv', sgv, date: instant, dateString: new Date(instant).toISOString(), direction: 'Flat' }; };
+      return { _id: toObjectId(id), type: 'sgv', sgv, date: instant, dateString: new Date(instant).toISOString(), direction: 'Flat' }; };
     const value = reply => reply && reply.result && reply.result.properties.bgnow?.mean;
     async function seed (tenant = lab.A, id = 'preview-reading', sgv = 111) {
       return lab.writeCanonical({ tenant, planned: { op: 'create', docs: [runtimeReading(id, sgv, 2)] } });
@@ -306,7 +308,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       assert.equal(value(first), 111); assert.equal(first.eligible, true);
       assert.equal(value(await worker.call('last', lab.B)), 333);
       const stopped = await lab.stopWorker(worker); assert.equal(stopped.code, 0);
-      const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: 'preview-reading' } } });
+      const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: oid('preview-reading') } } });
       const activity = await lab.writeCanonical({ logical: 'activity', planned: { op: 'create', docs: [
         { _id: 'preview-activity', created_at: new Date().toISOString(), steps: 1 }
       ] } });
@@ -335,7 +337,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       const worker = await startExisting([lab.A], lab.configure(d => { d.timeIntervalMs = 60000; }));
       await seed();
       const first = await waitForReading(worker), foreignBefore = (await lab.previewPhysical()).B;
-      const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: 'preview-reading' } } });
+      const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: oid('preview-reading') } } });
       const activity = await lab.writeCanonical({ logical: 'activity', planned: { op: 'create', docs: [
         { _id: 'quiet-activity', created_at: new Date().toISOString(), steps: 2 }
       ] } });
@@ -358,7 +360,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         const last = await worker.call('last'), completed = await lab.previewCompleted();
         const row = (await lab.admin.query('SELECT work_observed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
         const work = require('../lib/pgstream/work-state');
-        return completed.projection?.[0]?.output?.frame?.sgvs.some(row=>row._id==='preview-reading'&&row.mgdl===111) &&
+        return completed.projection?.[0]?.output?.frame?.sgvs.some(row=>row._id===hex('preview-reading')&&row.mgdl===111) &&
           version(work.map(completed.work_completed).clock)>=version(work.map(row.work_observed).clock) && row.work_pending_at===null &&
           last?.eligible === true && value(last) === 111 ? { first: last } : null;
       });
@@ -378,7 +380,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       lab.tracePreview('preview-pending-acquired', { first, tick, written, acquired, physical: await lab.previewPhysical() });
       assert.equal(acquired.result.properties.bgnow.last, 222, 'M5_EVAL_ACQUIRED_NEWEST_LAST');
       assert.deepEqual(acquired.result.properties.bgnow.sgvs.map(row => [row._id, row.mgdl]).sort((x, y) => x[0].localeCompare(y[0])),
-        [['new-physical', 222], ['preview-reading', 111]], 'M5_EVAL_ACQUIRED_EXACT_BUCKET_INPUT');
+        [[hex('new-physical'), 222], [hex('preview-reading'), 111]].sort((x, y) => x[0].localeCompare(y[0])), 'M5_EVAL_ACQUIRED_EXACT_BUCKET_INPUT');
       assert.ok(acquired.inputCheckpoint > first.inputCheckpoint, 'M5_EVAL_INPUT_ADVANCED without explicit acquire/wake');
     });
     lifecycle('refuses the removed static tenant product configuration before a role starts', async function () {

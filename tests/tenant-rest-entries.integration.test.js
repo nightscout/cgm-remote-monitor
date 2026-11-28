@@ -3,11 +3,14 @@
 const assert = require('node:assert/strict');
 const crudHTTP = require('./fixtures/entries-crud-http');
 const { optInSuite } = require('./support/opt-in');
+const { ObjectId } = require('mongodb');
+// record-identity-parity: multitenant entries hold ObjectIds only; stable synthetic ones by name.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
 
 const time = require('./fixtures/legacy-rest-time').capture();
 const BASE = time.base;
 const ID = '000000000000000000000101';
-const record = extra => ({ _id: ID, date: BASE, dateString: new Date(BASE).toISOString(),
+const record = extra => ({ _id: new ObjectId(ID), date: BASE, dateString: new Date(BASE).toISOString(),
   sysTime: new Date(BASE).toISOString(), type: 'sgv', sgv: 123, device: 'synthetic', ...extra });
 function comparable (value) {
   if (Array.isArray(value)) return value.map(comparable);
@@ -62,21 +65,20 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       }
     });
 
-    if (layout === 'lean') it('reads both ID types from the physical rows and resolves their device label at HTTP', async function () {
-      const { ObjectId } = require('mongodb');
-      const ids = [new ObjectId(ID), ID];
-      await lab.seed(ids.map((_id, index) => record({ _id, identifier: 'external-label-' + index, sgv: 110 + index })));
+    // record-identity-parity, retired-layout-test-arms-deleted: the string-_id arm of this test (typed twins) is gone.
+    if (layout === 'lean') it('reads ObjectId rows from the physical rows and resolves their device label at HTTP', async function () {
+      const ids = [oid('external-label-0'), oid('external-label-1')];
+      await lab.seed(ids.map((_id, index) => record({ _id, identifier: 'external-label-' + index, sgv: 110 + index,
+        date: BASE + index, dateString: new Date(BASE + index).toISOString() })));
       const response = await lab.legacyHttp('get', '/api/v1/entries.json?count=2').expect(200);
       assert.deepEqual(response.body.map(d => [d.identifier, d.device]), [
         ['external-label-1', 'synthetic'], ['external-label-0', 'synthetic']
       ]);
-      const physical = await lab.admin.query('SELECT get_byte(r.tagged_id,0) AS tag,r.identifier,l.value FROM ' +
+      const physical = await lab.admin.query("SELECT encode(r.object_id,'hex') AS id,r.identifier,l.value FROM " +
         lab.name + '.entries_rows r JOIN ' + lab.name + '_keys.storage_labels l ON l.label_key=r.device JOIN ' +
-        lab.name + '_keys.storage_tenant_keys t ON t.tenant_key=r.tenant WHERE t.tenant_id=$1 ORDER BY tag', [lab.A]);
-      assert.deepEqual(physical.rows, [
-        { tag: 0, identifier: 'external-label-1', value: 'synthetic' },
-        { tag: 1, identifier: 'external-label-0', value: 'synthetic' }
-      ]);
+        lab.name + '_keys.storage_tenant_keys t ON t.tenant_key=r.tenant WHERE t.tenant_id=$1 ORDER BY r.identifier', [lab.A]);
+      assert.deepEqual(physical.rows, ids.map((id, index) =>
+        ({ id: id.toHexString(), identifier: 'external-label-' + index, value: 'synthetic' })));
     });
 
     if (layout === 'lean') it('seeks the physical date, identifier and history indexes on actual HTTP pages', async function () {
@@ -91,8 +93,8 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
             keys.internLabel + "('type','sgv') AS type");
           const { tenant: id, type } = binding.rows[0];
           await lab.admin.query('INSERT INTO ' + lab.name +
-            ".entries_rows (tenant, tagged_id, identifier, date, type, srv_modified) SELECT $1, decode('00','hex') || " +
-            "convert_to('sample-' || i,'UTF8'), 'sample-' || i, $2::bigint+i, $3, $2::bigint+i " +
+            ".entries_rows (tenant, object_id, identifier, date, type, srv_modified) SELECT $1, " +
+            "decode(lpad(to_hex(i), 24, '0'), 'hex'), 'sample-' || i, $2::bigint+i, $3, $2::bigint+i " +
             'FROM generate_series($4::int,$5::int) i', [id, BASE, type, first, last]);
         });
         await lab.admin.query('ANALYZE ' + lab.name + '.entries_rows');
@@ -105,7 +107,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
         const byDate = await explain(connection, lab.A, 'entries', () => lab.legacyHttp('get',
           '/api/v1/entries.json?find[date][$gte]=' + (BASE + 586) + '&find[type]=sgv&count=10').expect(200));
         assert.equal(byDate.reply.body.length, 10);
-        assert(byDate.indexes.some(([index, cond]) => index === 'entries_tenant_time' && cond?.includes('date >=')));
+        assert(byDate.indexes.some(([index, cond]) => index === 'entries_tenant_date_type' && cond?.includes('date >=')));
         const search = await explain(connection, lab.A, 'entries', () =>
           lab.http('get', '/entries?sort$desc=date&limit=10&fields=identifier').expect(200));
         assert.deepEqual(search.reply.body.result.map(d => d.identifier),
@@ -121,8 +123,9 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
     it('preserves stored UTC and offset spellings and independent server stamps in v1 and v3 reads', async function () {
       const utc = '2024-02-29T17:00:00.000Z', offset = '2024-02-29T09:00:00.000-08:00';
       const date = Date.parse(utc), receipt = date + 7200000;
-      const docs = [offset, utc].map((dateString, i) => record({ _id: 'time-' + i, identifier: 'time-' + i,
-        date, dateString, sysTime: utc, srvCreated: receipt, srvModified: receipt + i }));
+      // entries_tenant_date_type: the two spellings are two records only with distinct dates (1 ms apart).
+      const docs = [offset, utc].map((dateString, i) => record({ _id: oid('time-' + i), identifier: 'time-' + i,
+        date: date + i, dateString, sysTime: utc, srvCreated: receipt, srvModified: receipt + i }));
       await lab.seed(docs);
       const v1 = await same('get', '/api/v1/entries.json?find[dateString]=' + encodeURIComponent(offset));
       assert.deepEqual(v1.body.map(d => d.dateString), [offset]);
@@ -131,7 +134,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       const actual = await lab.http('get', path).expect(200);
       assert.deepEqual(actual.body, expected.body);
       assert.deepEqual(actual.body.result.map(d => [d.dateString, d.date, d.srvCreated, d.srvModified]),
-        docs.map(d => [d.dateString, date, receipt, d.srvModified]));
+        docs.map(d => [d.dateString, d.date, receipt, d.srvModified]));
       assert.equal(actual.headers.etag, expected.headers.etag);
       assert.equal(actual.headers['last-modified'], expected.headers['last-modified']);
     });
@@ -150,14 +153,16 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       }
       assert.deepEqual(await matches('dateString', '2026-01-02T00:00:00.000Z'), []);
       const spellings = ['2026-01-01T00:00:00.000Z', '2025-12-31T16:00:00.000-08:00', '2026-01-01T00:00:00.0Z'];
-      await lab.seed(spellings.map((dateString, i) => record({ _id: 'spelling-'+i, device, date: start, dateString })));
-      assert.deepEqual(await matches('dateString', spellings[0]), ['spelling-0', 'spelling-2']);
-      assert.deepEqual(await matches('dateString', spellings[2]), ['spelling-2']);
-      assert.deepEqual(await matches('date', start), ['spelling-0', 'spelling-1', 'spelling-2']);
+      // entries_tenant_date_type: the three spellings are three records only with distinct dates (1 ms apart).
+      await lab.seed(spellings.map((dateString, i) => record({ _id: oid('spelling-'+i), device, date: start + i, dateString })));
+      const ids = (...names) => names.map(name => oid(name).toHexString()).sort();
+      assert.deepEqual(await matches('dateString', spellings[0]), ids('spelling-0', 'spelling-2'));
+      assert.deepEqual(await matches('dateString', spellings[2]), ids('spelling-2'));
+      assert.deepEqual(await matches('date', start), ids('spelling-0', 'spelling-1', 'spelling-2'));
     });
 
     it('calibrates the real default date window with independently stored recent and stale rows', async function () {
-      const stale = record({ _id: '000000000000000000000102', date: BASE - 5 * 86400000,
+      const stale = record({ _id: new ObjectId('000000000000000000000102'), date: BASE - 5 * 86400000,
         dateString: new Date(BASE - 5 * 86400000).toISOString(),
         sysTime: new Date(BASE - 5 * 86400000).toISOString(), sgv: 88 });
       await lab.seed([record(), stale]);
@@ -186,7 +191,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       const readings = (start, n) => Array.from({ length: n }, (_, i) => {
         const date = start - i * 60000;
         const iso = new Date(date).toISOString();
-        return record({ _id: String(date), date, sysTime: iso, dateString: iso });
+        return record({ _id: oid(date), date, sysTime: iso, dateString: iso });
       });
       const recent = readings(BASE, 15), history = readings(earlier, 102);
       await lab.seed([...recent, ...history]);
@@ -241,7 +246,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
     });
 
     it('translates bounded literal time/slice patterns and brace expansions without broad regex admission', async function () {
-      await lab.seed([record(), record({ _id: '000000000000000000000102', date: BASE + 3600000,
+      await lab.seed([record(), record({ _id: new ObjectId('000000000000000000000102'), date: BASE + 3600000,
         dateString: new Date(BASE + 3600000).toISOString(), sysTime: new Date(BASE + 3600000).toISOString() })]);
       for (const version of [1, 2]) {
         await same('get', '/api/v' + version + '/times/' + time.day() + '/T00:00');

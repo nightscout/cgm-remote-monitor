@@ -20,6 +20,9 @@ const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const EMPTY = '33333333-3333-4333-8333-333333333333';
+// record-identity-parity: every device-status _id is an ObjectId; a named synthetic record gets a stable one.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
+const counter = n => new ObjectId(n.toString(16).padStart(24, '0'));
 const dated = offset => new Date(Date.now() + offset).toISOString();
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status', function () {
@@ -102,13 +105,15 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
   });
 
   it('seeks the newest visible scalar, preserving soft deletes, empty results and tenant isolation', async function () {
-    const visible = { _id: 'current', created_at: dated(-100000) };
-    await insert(A, visible, { _id: 'older', created_at: dated(-200000) },
-      { _id: 'deleted', created_at: dated(-50000), isValid: false },
-      { _id: 'deleted-array', created_at: [dated(-50000)], isValid: [false] },
-      { _id: 'object', created_at: {} }, { _id: 'null', created_at: null },
-      { _id: 'array-without-strings', created_at: [null, 12] });
-    await insert(B, { _id: 'foreign-array', created_at: [dated(-10000)] });
+    const visible = { _id: oid('current'), created_at: dated(-100000) };
+    // devicestatus-created-at-canonical: a null created_at is no longer storable; the
+    // array and object shapes were already filtered as non-storable (declared-types-trusted).
+    await insert(A, visible, { _id: oid('older'), created_at: dated(-200000) },
+      { _id: oid('deleted'), created_at: dated(-50000), isValid: false },
+      { _id: oid('deleted-array'), created_at: [dated(-50000)], isValid: [false] },
+      { _id: oid('object'), created_at: {} },
+      { _id: oid('array-without-strings'), created_at: [null, 12] });
+    await insert(B, { _id: oid('foreign-array'), created_at: [dated(-10000)] });
     assert.deepEqual(await list(A), [visible]);
     assert.equal(seen.length, 1);
     assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
@@ -122,18 +127,20 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     assert.deepEqual(await list(EMPTY), []);
   });
 
-  it('orders a top tie by tagged identity in one read transaction and uses the generic reader on other shapes', async function () {
+  // record-identity-parity (supersedes tie-order-strings-first): the string and UTF-8/UTF-16 tie arm is
+  // retired; a tie orders by the ObjectId bytes, inserted here out of that order.
+  it('orders a top tie by ObjectId identity in one read transaction and uses the generic reader on other shapes', async function () {
     const created_at = dated(-1000);
-    const oid = new ObjectId('000000000000000000000001');
-    // The two non-ASCII strings sort in opposite orders under UTF-8 and UTF-16.
-    const ids = [oid, '\u{10000}', '\uE000', 'second', 'first'];
+    const ids = ['ff', '80', '00', '7f', '01'].map(prefix => new ObjectId(prefix + '0'.repeat(22)));
     await insert(A, ...ids.map(_id => ({ _id, created_at })));
     const full = await list(A, { count: ids.length });
-    assert.deepEqual(full.map(doc => doc._id), ['first', 'second', '\uE000', '\u{10000}', oid]);
+    const ascending = ids.map(String).sort();
+    assert.deepEqual(full.map(doc => String(doc._id)), ascending);
     assert.equal(seen.length, 1);
     assert.equal(transactions, 1);
+    assert.deepEqual(full, await list(A, { count: ids.length }, generic));
     const expected = await list(A, {}, generic);
-    assert.deepEqual(expected.map(doc => doc._id), ['first']);
+    assert.deepEqual(expected.map(doc => String(doc._id)), [ascending[0]]);
     assert.deepEqual(await list(A), expected);
     assert.equal(transactions, 1);
     assert.equal(seen.length, 1);
@@ -149,7 +156,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
   it('bounds the ordinary history scan under active RLS', async function () {
     for (const tenant of [A, B]) {
       await withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table} (tenant_id, id_kind, doc)
-        SELECT $1, 'string', jsonb_build_object('_id', 'history-' || n,
+        SELECT $1, 'objectid', jsonb_build_object('_id', lpad(to_hex(n), 24, '0'),
           'created_at', to_char((now() AT TIME ZONE 'UTC') - n * interval '5 minutes', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
         FROM generate_series(1, 576) AS n`, [tenant]));
     }
@@ -181,15 +188,15 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
     }
     const options = { count: 100 };
     const boundary = (await list(A, options, generic))[99];
-    await insert(A, { _id: 'tie-at-100', created_at: boundary.created_at });
+    await insert(A, { _id: oid('tie-at-100'), created_at: boundary.created_at });
     const tied = await list(A, options, generic);
-    assert.deepEqual(tied.map(doc => doc._id), Array.from({ length: 100 }, (_, i) => 'history-' + (i + 1)));
+    assert.deepEqual(tied.map(doc => String(doc._id)), Array.from({ length: 100 }, (_, i) => String(counter(i + 1))));
     assert.deepEqual(await list(A, options), tied);
     assert.equal(transactions, 1);
     assert.equal(seen.length, 1);
     assert.match(seen[0].text, /WITH bad AS MATERIALIZED/);
 
-    const historical = Array.from({ length: 120 }, (_, i) => ({ _id: 'historical-' + i,
+    const historical = Array.from({ length: 120 }, (_, i) => ({ _id: oid('historical-' + i),
       created_at: new Date(Date.UTC(2020, 0, 1, 0, i)).toISOString() }));
     await insert(A, ...historical);
     await admin.query('ANALYZE ' + table + '_rows');

@@ -87,9 +87,9 @@ async function ensurePartitions (owner, { namespace, now = Date.now(), aheadDays
     if (have.has(name)) continue;
     await inTransaction(owner, async () => {
       await owner.query('CREATE TEMP TABLE devicestatus_moving ON COMMIT DROP AS WITH moved AS (DELETE FROM ' + ns +
-        ".devicestatus_rows_default WHERE day='" + day + "'::date RETURNING tenant_id,id_kind,doc,day,resend_order) SELECT * FROM moved");
+        ".devicestatus_rows_default WHERE day='" + day + "'::date RETURNING tenant,doc,day,resend_order) SELECT * FROM moved");
       await owner.query('CREATE TABLE ' + ns + '.' + name + ' PARTITION OF ' + ns + ".devicestatus_rows FOR VALUES FROM ('" + day + "') TO ('" + dayText(ms + DAY) + "')");
-      await owner.query('INSERT INTO ' + ns + '.devicestatus_rows (tenant_id,id_kind,doc,day,resend_order) SELECT tenant_id,id_kind,doc,day,resend_order FROM devicestatus_moving');
+      await owner.query('INSERT INTO ' + ns + '.devicestatus_rows (tenant,doc,day,resend_order) SELECT tenant,doc,day,resend_order FROM devicestatus_moving');
     });
     created.push(day);
   }
@@ -118,8 +118,13 @@ async function sealAll ({ ownerConnectionString, connectionString, namespace, li
   const ns = checkNamespace(namespace);
   return withOwner(ownerConnectionString, async owner => {
     const created = await ensurePartitions(owner, { namespace, now, aheadDays });
-    const tenants = await inTransaction(owner, async () => (await owner.query('SELECT DISTINCT tenant_id::text AS tenant FROM ' + ns +
-      '.devicestatus_rows WHERE day < ' + HORIZON + ' ORDER BY 1')).rows.map(r => r.tenant));
+    // The tenant uuid set_config binds comes from the key the rows carry.
+    const keys = (await owner.query(`SELECT n.nspname FROM pg_constraint c JOIN pg_class t ON t.oid=c.confrelid
+      JOIN pg_namespace n ON n.oid=t.relnamespace WHERE c.conrelid=to_regclass($1) AND c.contype='f' AND t.relname='storage_tenant_keys'`,
+    [ns + '.devicestatus_rows'])).rows;
+    if (keys.length !== 1) throw new Error('DEVICE_STATUS_SEAL_KEYS_UNBOUND');
+    const tenants = await inTransaction(owner, async () => (await owner.query('SELECT DISTINCT k.tenant_id::text AS tenant FROM ' + ns +
+      '.devicestatus_rows r JOIN "' + keys[0].nspname + '".storage_tenant_keys k ON k.tenant_key=r.tenant WHERE r.day < ' + HORIZON + ' ORDER BY 1')).rows.map(r => r.tenant));
     let sealed = 0;
     for (const tenant of tenants) sealed += await sealTenant({ connectionString, namespace, lifecycleNamespace, tenant });
     const { dropped, kept } = await dropSealedPartitions(owner, { namespace, now });

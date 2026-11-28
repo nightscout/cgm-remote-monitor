@@ -104,9 +104,12 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       const written = await p.write(planned);
       return { planned, written };
     });
-    const stored = async (logical = 'treatments', tenant = lab.A) => (await lab.admin.query(
-      `SELECT id_kind, doc FROM "${lab.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 ORDER BY resend_order`,
-      [tenant])).rows;
+    // The device-status view's tenant_id is the bound tenant; the admin reads its hot rows by tenant key.
+    const stored = async (logical = 'treatments', tenant = lab.A) => (await lab.admin.query(logical === 'devicestatus'
+      ? `SELECT 'objectid' AS id_kind, r.doc FROM "${lab.namespaces.devicestatus}".devicestatus_rows r JOIN "${lab.storageKeys}".storage_tenant_keys k
+        ON k.tenant_key=r.tenant WHERE k.tenant_id=$1 ORDER BY r.resend_order`
+      : `SELECT id_kind, doc FROM "${lab.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 ORDER BY resend_order`,
+    [tenant])).rows;
 
     for (const on of [false, true]) {
       it((on ? 'on' : 'off') + ': a batch is stored with ordered stamps at or below the floor, and the caller sees the stored stamps', async function () {

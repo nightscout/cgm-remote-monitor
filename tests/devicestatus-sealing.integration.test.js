@@ -22,6 +22,11 @@ const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-2
 const raw = { options: { normalize: false } };
 const DAY = 86400000;
 const iso = ms => new Date(ms).toISOString();
+// record-identity-parity: every device-status _id is an ObjectId; a named
+// synthetic record gets a stable one.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
+// Two ids whose identity order is the reverse of their insertion order.
+const Z_FIRST = new ObjectId('ff' + '0'.repeat(22)), A_SECOND = new ObjectId('00' + '0'.repeat(22));
 const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', function () {
@@ -31,8 +36,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
   const ports = {};
   function port (options = {}) {
     const legacyPatterns = !!options.legacyPatterns;
-    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns });
-    const hotWriter = createWrite({ connection: conn, table, legacyPatterns });
+    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns, objectKeyed: true });
+    const hotWriter = createWrite({ connection: conn, table, legacyPatterns, objectKeyed: true });
     const store = days.create({ connection: conn, namespace: ns, legacyPatterns });
     if (options.withoutKeyShare) store.keyShare = async () => {};
     const reader = days.unionReader({ hot: hotReader, store, connection: conn, table });
@@ -42,18 +47,18 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
   const mutate = (tenant, fn, p = ports.main) => scope.withTenant(tenant, () => conn.transaction(() => fn(p.writer, p)));
   const sealTenant = (tenant, client = admin) => withTenant(client, tenant, () => days.create({ connection: client, namespace: ns }).sealTenant());
   const count = (sql, values = []) => admin.query(sql, values).then(r => Number(r.rows[0].n));
-  const hotCount = (tenant, day) => count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows WHERE tenant_id=$1 AND day=$2::date', [tenant, day]);
+  const hotCount = (tenant, day) => count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows r JOIN ' + keys + '.storage_tenant_keys k ON k.tenant_key=r.tenant WHERE k.tenant_id=$1 AND r.day=$2::date', [tenant, day]);
   const sealedCount = day => count('SELECT count(*) n FROM ' + ns + '.devicestatus_days WHERE day=$1::date', [day]);
   const withOwner = async fn => { const c = new Client({ connectionString: uri }); await c.connect(); try { return await fn(c); } finally { await c.end(); } };
   const all = tenant => read(tenant, r => r.findFiltered(fromMongo({}), { sort: { created_at: -1, _id: 1 }, ...raw }));
 
-  // Three old days and two recent ones; ids of both kinds and identifiers.
+  // Three old days and two recent ones; ObjectIds and identifiers.
   function documents (prefix) {
     const out = [];
     for (const age of [9, 8, 6, 1, 0]) {
       for (let i = 0; i < 6; i++) {
         const at = today - age * DAY + i * 3600000;
-        out.push({ _id: i % 2 ? new ObjectId() : prefix + '-' + age + '-' + i, identifier: i % 3 === 0 ? prefix + 'id' + age + i : undefined,
+        out.push({ _id: i % 2 ? new ObjectId() : oid(prefix + '-' + age + '-' + i), identifier: i % 3 === 0 ? prefix + 'id' + age + i : undefined,
           created_at: iso(at), device: 'loop://synthetic', srvModified: at + 1000, srvCreated: at + 1000,
           openaps: { iob: { iob: 1.25 + i, time: iso(at) }, suggested: { bg: 120 + i, reason: 'synthetic' } },
           precise: 1.0000000000000002, NSCLIENT_ID: prefix + 'nsc' + (i % 2) });
@@ -122,22 +127,22 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
     try {
       await check(null, null, 0);
-      await assert.rejects(write({ _id: 'bad-stamp', created_at: old, srvModified: 1.5 }),
+      await assert.rejects(write({ _id: oid('bad-stamp'), created_at: old, srvModified: 1.5 }),
         /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
-      await mutate(B, w => w.insertOne({ _id: 'foreign-sealed', created_at: old, srvModified: today + DAY }));
-      await mutate(B, w => w.insertOne({ _id: 'foreign-hot', created_at: iso(today + DAY), srvModified: today + DAY }));
+      await mutate(B, w => w.insertOne({ _id: oid('foreign-sealed'), created_at: old, srvModified: today + DAY }));
+      await mutate(B, w => w.insertOne({ _id: oid('foreign-hot'), created_at: iso(today + DAY), srvModified: today + DAY }));
       await check(null, null, 0);
-      await write({ _id: 'missing', created_at: oldest });
-      await write({ _id: 'null', created_at: old, srvModified: null });
+      await write({ _id: oid('missing'), created_at: oldest });
+      await write({ _id: oid('null'), created_at: old, srvModified: null });
       await check(null, old, 1);
-      await write({ _id: 'old-high', created_at: oldest, srvModified: today + 3 });
+      await write({ _id: oid('old-high'), created_at: oldest, srvModified: today + 3 });
       await check(today + 3, old, 1);
-      await write({ _id: 'hot', created_at: newest, srvModified: today + 1 });
+      await write({ _id: oid('hot'), created_at: newest, srvModified: today + 1 });
       await check(today + 3, newest, 1);
-      await write({ _id: 'tie', created_at: old, srvModified: today + 3 });
-      await write({ _id: 'hot-tie', created_at: newest, srvModified: today + 3 });
+      await write({ _id: oid('tie'), created_at: old, srvModified: today + 3 });
+      await write({ _id: oid('hot-tie'), created_at: newest, srvModified: today + 3 });
       await check(today + 3, newest, 1);
-      await write({ _id: 'hot-high', created_at: newest, srvModified: today + 4 });
+      await write({ _id: oid('hot-high'), created_at: newest, srvModified: today + 4 });
       await check(today + 4, newest, 1);
       await admin.query('TRUNCATE ' + ns + '.devicestatus_days');
       await check(today + 4, newest, 0);
@@ -175,31 +180,6 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     // Row-level security: a role bound to B sees only B's sealed days.
     assert.equal((await withTenant(admin, B, () => admin.query('SET LOCAL ROLE ' + role).then(() =>
       admin.query('SELECT count(*) n FROM ' + ns + '.devicestatus_days')))).rows[0].n, '3');
-  });
-
-  it('finds, orders, edits and deletes numeric identities separately from equal strings on sealed days', async function () {
-    const at = iso(today - 8 * DAY);
-    const hex = '65a1b2c3d4e5f60718293a4b';
-    const ids = [10, '7', 7, -2, new ObjectId(hex), hex];
-    await insertHot(A, ids.map(_id => ({ _id, created_at: at })));
-    await insertHot(B, [{ _id: 7, created_at: at, note: 'other tenant' }]);
-    const query = (tenant, filter) => read(tenant, r => r.findFiltered(fromMongo(filter), { sort: { _id: 1 }, ...raw }));
-    const expected = [-2, 7, 10, hex, '7', new ObjectId(hex)];
-    assert.deepEqual((await query(A, {})).map(d => d._id), expected);
-    assert.equal(await sealTenant(A), expected.length);
-    assert.deepEqual((await query(A, {})).map(d => d._id), expected);
-    assert.deepEqual((await query(A, { _id: { $gte: 7 } })).map(d => d._id), [7, 10]);
-    assert.deepEqual((await query(A, { _id: 7 })).map(d => d._id), [7]);
-
-    const edited = await mutate(A, w => w.updateMany(fromMongo({ _id: 7 }), { set: { note: 'edited' } }));
-    assert.equal(edited.modifiedCount, 1);
-    assert.equal((await query(A, { _id: 7 }))[0].note, 'edited');
-    assert.equal((await query(A, { _id: '7' }))[0].note, undefined);
-    assert.equal((await query(B, { _id: 7 }))[0].note, 'other tenant');
-    await mutate(A, w => w.deleteMany(fromMongo({ _id: 7 })));
-    assert.deepEqual(await query(A, { _id: 7 }), []);
-    assert.equal((await query(A, { _id: '7' }))[0]._id, '7');
-    assert.equal(await hotCount(A, oldDay(8)), 0);
   });
 
   it('the job creates day partitions, seals every tenant and drops a day partition only once it is empty', async function () {
@@ -252,7 +232,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert.equal((await windowRows()).length, before.length - 6);
   });
 
-  it('keeps typed identity unique across every hot and sealed day of one tenant', async function () {
+  it('keeps identity unique across the hot rows and the sealed day of the record\'s own created_at', async function () {
+    // devicestatus-identity-day-bound: an insert reads the hot rows and the
+    // one sealed day its created_at names, never the tenant's other days.
     const docs = await load(A);
     // An ObjectId created on its created_at day, and one created on another day.
     const sameDay = ObjectId.createFromTime(Math.floor((today - 8 * DAY + 600000) / 1000));
@@ -262,23 +244,18 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     // The created_at day of a resend names the sealed day.
     await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: sealedAt })), { code: 11000 });
     await assert.rejects(mutate(A, w => w.insertOne({ _id: otherDayOid, created_at: docs[1].created_at })), { code: 11000 });
-    // An ObjectId's creation day names it whatever the new created_at.
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: sameDay, created_at: iso(today) })), { code: 11000 });
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: 'fresh', identifier: 'aid90', created_at: iso(today) })), { code: 11000 });
+    // Every hot row is checked whatever the incoming created_at.
     await assert.rejects(mutate(A, w => w.insertOne({ _id: docs[29]._id, created_at: iso(today - 9 * DAY) })), { code: 11000 });
+    // An identifier is unique within the same bound: its own sealed day.
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: oid('fresh'), identifier: 'aid90', created_at: docs[0].created_at })), { code: 11000 });
     // The same ids remain free for another tenant.
     await mutate(B, w => w.insertOne({ _id: sealedId, identifier: 'aid90', created_at: iso(today) }));
-    // Neither incoming date names the original sealed day.
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) })), { code: 11000 });
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: otherDayOid, created_at: iso(today) })), { code: 11000 });
-    // A hex string and the ObjectId it spells remain distinct BSON keys.
-    await mutate(A, w => w.insertOne({ _id: sameDay.toHexString(), created_at: iso(today) }));
-    // Prefix bounds are inclusive and only prune days. Distinct long
-    // strings that share a prefix are still distinct full identities.
-    const prefix = 'shared-prefix-longer-than-one-objectid';
-    await mutate(A, w => w.insertOne({ _id: prefix + 'a', created_at: sealedAt }));
-    await mutate(A, w => w.insertOne({ _id: prefix + 'b', created_at: iso(today) }));
-    await assert.rejects(mutate(A, w => w.insertOne({ _id: prefix + 'a', created_at: iso(today) })), { code: 11000 });
+    // The accepted limit: a resend whose created_at names another day is not
+    // found among the sealed days and is stored again.
+    await mutate(A, w => w.insertOne({ _id: sameDay, created_at: iso(today) }));
+    await mutate(A, w => w.insertOne({ _id: oid('fresh'), identifier: 'aid90', created_at: iso(today) }));
+    // record-identity-parity: a hex string names the ObjectId it spells.
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sameDay.toHexString(), created_at: iso(today) })), { code: 11000 });
     // Control: without the trigger's sealed-id probe the duplicate is not a
     // client-visible duplicate-key refusal (11000); the row reaches the hot
     // table and only the fold's member check stops the transaction.
@@ -298,7 +275,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const docs = await load(A);
     const sameDay = ObjectId.createFromTime(Math.floor((today - 6 * DAY + 600000) / 1000));
     await insertHot(A, [{ _id: sameDay, created_at: iso(today - 6 * DAY + 600000), identifier: 'hinted' }]);
-    const lookups = [sameDay, docs[1]._id, docs[0]._id, docs[13]._id]; // same-day oid, other-day oid, string ids
+    const lookups = [sameDay, docs[1]._id, docs[0]._id, docs[13]._id]; // same-day oid, then oids created on other days
     const byId = () => Promise.all(lookups.map(id => read(A, r => r.findFiltered(fromMongo({ _id: id }), raw))));
     const one = () => Promise.all(lookups.map(id => read(A, r => r.findOne(typeof id === 'string' ? id : id.toHexString(), undefined, { normalize: false }))));
     const before = { byId: await byId(), one: await one() };
@@ -322,7 +299,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const docs = await load(A);
     await sealTenant(A);
     const day = oldDay(8);
-    const target = docs.find(d => d.created_at.startsWith(day) && typeof d._id === 'string');
+    const target = docs.find(d => d.created_at.startsWith(day));
     const body = async () => (await admin.query('SELECT body, count FROM ' + ns + '.devicestatus_days WHERE day=$1::date', [day])).rows[0];
     const first = await body();
     const edited = await mutate(A, w => w.updateMany(fromMongo({ _id: target._id }), { set: { note: 'corrected', srvModified: today + 10 * DAY } }));
@@ -337,10 +314,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const removed = await mutate(A, w => w.deleteMany(fromMongo({ _id: target._id })));
     assert.equal(removed.deletedCount, 1);
     assert.equal((await body()).count, 5);
-    await mutate(A, w => w.insertOne({ _id: 'late', created_at: day + 'T23:59:59.999Z', identifier: 'late' }));
+    await mutate(A, w => w.insertOne({ _id: oid('late'), created_at: day + 'T23:59:59.999Z', identifier: 'late' }));
     assert.equal((await body()).count, 6);
     assert.equal(await hotCount(A, day), 0);
-    assert.deepEqual((await read(A, r => r.findOne('late', undefined, { normalize: false }))).map(d => d._id), ['late']);
+    assert.deepEqual((await read(A, r => r.findOne('late', undefined, { normalize: false }))).map(d => d._id), [oid('late')]);
     // Deleting every member leaves no row for that tenant-day.
     await mutate(A, w => w.deleteMany(fromMongo({ created_at: { $gte: day, $lt: day + 'U' } })));
     assert.equal(await sealedCount(day), 0);
@@ -353,7 +330,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     ? 'red control: without the edit\'s KEY SHARE a correction racing a seal is lost'
     : 'keeps a correction that waits for publication of its day', async function () {
     const p = control ? port({ withoutKeyShare: true }) : ports.main;
-    const raceDoc = { _id: 'race', identifier: 'race', created_at: iso(today - 7 * DAY) };
+    const raceDoc = { _id: oid('race'), identifier: 'race', created_at: iso(today - 7 * DAY) };
     await insertHot(A, [raceDoc]);
     await insertHot(B, [raceDoc]);
     const sealer = new Client({ connectionString: uri }); await sealer.connect();
@@ -362,7 +339,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       await sealer.query('BEGIN');
       await sealer.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
       assert.equal(await days.create({ connection: sealer, namespace: ns }).sealTenant(), 1);
-      correction = mutate(A, w => w.updateMany(fromMongo({ _id: 'race' }), { set: { note: 'correction' } }), p);
+      correction = mutate(A, w => w.updateMany(fromMongo({ _id: oid('race') }), { set: { note: 'correction' } }), p);
       correction.catch(() => {});
       for (let i = 0; i < 100 && !waiting; i++) {
         waiting = (await admin.query(`SELECT EXISTS(SELECT FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'
@@ -372,7 +349,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       // Another tenant's correction of the same id is independent of A's seal.
       await mutate(B, async w => {
         await conn.query("SET LOCAL lock_timeout = '2s'");
-        assert.equal((await w.updateMany(fromMongo({ _id: 'race' }), { set: { note: 'independent' } })).modifiedCount, 1);
+        assert.equal((await w.updateMany(fromMongo({ _id: oid('race') }), { set: { note: 'independent' } })).modifiedCount, 1);
       });
       await sealer.query('COMMIT');
     } catch (error) {
@@ -382,7 +359,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       await sealer.end();
     }
     const outcome = (await correction).modifiedCount;
-    const stored = (await read(A, r => r.findFiltered(fromMongo({ _id: 'race' }), raw)))[0];
+    const stored = (await read(A, r => r.findFiltered(fromMongo({ _id: oid('race') }), raw)))[0];
     if (control) {
       assert.equal(outcome, 0);
       assert.equal(stored.note, undefined);
@@ -391,7 +368,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert.equal(waiting, true);
     assert.equal(outcome, 1);
     assert.deepEqual(stored, { ...raceDoc, note: 'correction' });
-    assert.deepEqual((await read(B, r => r.findFiltered(fromMongo({ _id: 'race' }), raw)))[0].note, 'independent');
+    assert.deepEqual((await read(B, r => r.findFiltered(fromMongo({ _id: oid('race') }), raw)))[0].note, 'independent');
   });
 
   it('leaves every document readable exactly once when a seal is interrupted', async function () {
@@ -413,7 +390,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const { zstdDecompressSync } = zlib;
     zlib.zstdDecompressSync = buffer => Buffer.from(zstdDecompressSync(buffer).toString().replace('synthetic', 'synthetiC'));
     try {
-      await mutate(A, w => w.insertOne({ _id: 'late9', created_at: iso(today - 9 * DAY) })).then(() => assert.fail('verified a corrupt body'),
+      await mutate(A, w => w.insertOne({ _id: oid('late9'), created_at: iso(today - 9 * DAY) })).then(() => assert.fail('verified a corrupt body'),
         error => assert.equal(error.message, 'DEVICE_STATUS_SEAL_VERIFY'));
     } finally { zlib.zstdDecompressSync = zstdDecompressSync; }
     assert.deepEqual(await all(A), before);
@@ -430,16 +407,16 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       for (let i = 0; i < PER; i++) {
         // Two members of a day share created_at; the oldest day is modified last.
         const at = today - age * DAY + Math.min(i, 2) * 3600000;
-        const d = { _id: 'b-' + age + '-' + i, created_at: iso(at), date: at, device: 'synthetic',
+        const d = { _id: oid('b-' + age + '-' + i), created_at: iso(at), date: at, device: 'synthetic',
           srvModified: age === DAYS + 3 ? today + i : at + 1000 + i };
         if (i === 1) d.identifier = 'idb-' + String(age).padStart(3, '0');
         if (i === 3) d.isValid = false;
         docs.push(d);
       }
     }
-    docs.push({ _id: 'b-hot', created_at: iso(today + 1000), date: today + 1000, srvModified: today + 2000, identifier: 'idb-hot' });
+    docs.push({ _id: oid('b-hot'), created_at: iso(today + 1000), date: today + 1000, srvModified: today + 2000, identifier: 'idb-hot' });
     await insertHot(A, docs);
-    await insertHot(B, docs.slice(0, 8).map(d => ({ ...d, _id: 'foreign-' + d._id, identifier: undefined })));
+    await insertHot(B, docs.slice(0, 8).map(d => ({ ...d, _id: oid('foreign-' + d._id), identifier: undefined })));
     assert.equal(await sealTenant(A), DAYS * PER);
     const { encodeDocument } = require('../lib/storage/postgres-identity');
     const whole = docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
@@ -489,7 +466,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
     // A sort value the SQL path refuses still refuses the page when it is
     // off the page: one such member is kept for the union's check.
-    await mutate(A, w => w.insertOne({ _id: 'b-array', created_at: iso(today - 42 * DAY + 5000), identifier: ['x'], srvModified: today - 42 * DAY }));
+    await mutate(A, w => w.insertOne({ _id: oid('b-array'), created_at: iso(today - 42 * DAY + 5000), identifier: ['x'], srvModified: today - 42 * DAY }));
     const page = sort => read(A, r => r.findMany({ sort: v3sort(sort), limit: 1, skip: 0, onlyValid: true, filter: [], options: { normalize: false } }));
     await assert.rejects(page({}), /array or subdocument/);
     await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
@@ -508,57 +485,24 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
 
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
     const key = { NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY) };
-    await insertHot(A, [{ ...key, _id: 'z-first' }, { ...key, _id: 'a-second' }]);
+    await insertHot(A, [{ ...key, _id: Z_FIRST }, { ...key, _id: A_SECOND }]);
     const first = () => read(A, r => r.findNatural(fromMongo({ NSCLIENT_ID: 'pair' }), { limit: 1, ...raw }, { resend: true })).then(d => d.map(x => x._id));
-    assert.deepEqual(await first(), ['z-first']);
+    assert.deepEqual(await first(), [Z_FIRST]);
     await sealTenant(A);
     assert.equal(await hotCount(A, oldDay(6)), 0);
-    assert.deepEqual(await first(), ['z-first']);
+    assert.deepEqual(await first(), [Z_FIRST]);
     // The socket port's first match resolves its target the same way.
     const socket = require('../lib/storage/postgres-collection-intent')({ connection: conn, table, logical: 'devicestatus', catalogue, source: 'socket', naturalOrder: true });
-    assert.deepEqual((await scope.withTenant(A, () => socket.storage.findFirstMatch(fromMongo({ NSCLIENT_ID: 'pair' }), { v1: true, limit: 1, options: { normalize: false } }))).map(d => d._id), ['z-first']);
+    assert.deepEqual((await scope.withTenant(A, () => socket.storage.findFirstMatch(fromMongo({ NSCLIENT_ID: 'pair' }), { v1: true, limit: 1, options: { normalize: false } }))).map(d => d._id), [Z_FIRST]);
     // Control: a sealed body that loses the members' insertion order picks the other one.
     const { rows } = await admin.query('SELECT body FROM ' + ns + '.devicestatus_days');
     const members = days.decode(rows[0].body).map((m, i, list) => ({ ...m, resend_order: String(list.length - i) }));
     await admin.query('UPDATE ' + ns + '.devicestatus_days SET body=$1', [days.encode(members).body]);
-    assert.deepEqual(await first(), ['a-second']);
+    assert.deepEqual(await first(), [A_SECOND]);
   });
-  it('bounds a socket NSCLIENT_ID first match to the sealed day of the write\'s created_at and the hot window', async function () {
-    // devicestatus-nsclient-id-day-bound. Six sealed days hold statuses; 'pair' twice on day 6 (insertion order
-    // z-first, a-second), 'moved' on day 8, 'recent' in the hot window.
-    const docs = [];
-    for (const age of [9, 8, 7, 6, 5, 4]) for (let i = 0; i < 3; i++) docs.push({ _id: 'd' + age + '-' + i, NSCLIENT_ID: 'n' + age + '-' + i, created_at: iso(today - age * DAY + i * 1000) });
-    docs.push({ _id: 'z-first', NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY + 5000) }, { _id: 'a-second', NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY + 6000) },
-      { _id: 'moved', NSCLIENT_ID: 'moved', created_at: iso(today - 8 * DAY + 7000) });
-    await insertHot(A, docs);
-    await sealTenant(A);
-    await insertHot(A, [{ _id: 'recent', NSCLIENT_ID: 'recent', created_at: iso(today) }]);
-    const socket = require('../lib/storage/postgres-collection-intent')({ connection: conn, table, logical: 'devicestatus', catalogue, source: 'socket', naturalOrder: true });
-    const zlib = require('node:zlib'), inflate = zlib.zstdDecompressSync;
-    const first = async (id, sealedDay) => {
-      let bodies = 0;
-      zlib.zstdDecompressSync = (...a) => { bodies++; return inflate(...a); };
-      try {
-        const found = await scope.withTenant(A, () => socket.storage.findFirstMatch(fromMongo({ NSCLIENT_ID: id }),
-          { v1: true, limit: 1, options: { normalize: false }, ...(sealedDay ? { sealedDay } : {}) }));
-        return { ids: found.map(d => d._id), bodies };
-      } finally { zlib.zstdDecompressSync = inflate; }
-    };
-    // The re-send carries the original created_at: one sealed day read, the earliest insertion wins.
-    assert.deepEqual(await first('pair', oldDay(6)), { ids: ['z-first'], bodies: 1 });
-    // Control: without the bound every sealed day is decoded for the same answer.
-    assert.deepEqual(await first('pair'), { ids: ['z-first'], bodies: 6 });
-    // The hot window is always searched; a miss reads one sealed day.
-    assert.deepEqual(await first('recent', oldDay(6)), { ids: ['recent'], bodies: 1 });
-    assert.deepEqual(await first('absent', oldDay(6)), { ids: [], bodies: 1 });
-    // The narrowing the ruling accepts: a status sealed on another day is not reached.
-    assert.deepEqual((await first('moved', oldDay(6))).ids, []);
-    assert.deepEqual((await first('moved')).ids, ['moved']);
-  });
-
   // Logical restore round trip (ported from the 0103 suite): export with
   // sealed days, restore into a fenced window, and seal again.
-  const eligible = { _id: 'old', identifier: 'resend', created_at: iso(today - 9 * DAY + 3600000), srvCreated: 1700000000000, srvModified: 1700000000001,
+  const eligible = { _id: oid('old'), identifier: 'resend', created_at: iso(today - 9 * DAY + 3600000), srvCreated: 1700000000000, srvModified: 1700000000001,
     unknown: { null: null, values: [null, false, 0, {}] }, predictions: [1, 2, 3] };
   // The logical identity of every document, sealed or hot (stored order).
   const stored = async () => {
@@ -615,10 +559,13 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
         } else await grant(admin, { namespace, domain: entry.kind, role: restorer, mode: 'restore', catalogue: entry.candidate });
       }
       const pairKinds = logical ? ['profile', 'treatments', 'devicestatus'] : [];
+      // Device-status ids are ObjectIds (record-identity-parity); the others keep string ids.
+      const pairId = (kind, name) => kind === 'devicestatus' ? (name === 'z-first' ? Z_FIRST : A_SECOND).toHexString() : name;
+      const chosenId = (kind, doc) => kind === 'devicestatus' ? (doc._id.toHexString() === Z_FIRST.toHexString() ? 'z-first' : 'a-second') : doc._id;
       async function putPair (ids) {
         for (const kind of pairKinds) {
           for (const id of ids) {
-            const doc = { _id: id, ...(kind === 'treatments' ? { syncIdentifier: 'pair', date: 12345 } : { identifier: id }),
+            const doc = { _id: pairId(kind, id), ...(kind === 'treatments' ? { syncIdentifier: 'pair', date: 12345 } : { identifier: id }),
               NSCLIENT_ID: 'pair', created_at: eligible.created_at,
               startDate: eligible.created_at, eventType: 'Note', store: { Synthetic: { dia: id === 'z-first' ? 3 : 9 } } };
             await withTenant(admin, A, () => admin.query('INSERT INTO '+namespaces[kind]+'.'+kind+"(tenant_id,id_kind,doc) VALUES($1,'string',$2)", [A, doc]));
@@ -631,20 +578,20 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       await admin.query(`INSERT INTO ${control}.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)`,[A,key]);
       await admin.query(`INSERT INTO ${control}.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)`,[A,restorer]);
       const runSealer=()=>require('../scripts/seal-devicestatus').sealTenant({namespace:ns,lifecycleNamespace:control,tenant:A,connectionString:u.toString()});
-      await insertHot(A,[{...eligible,_id:'restore',identifier:'restore',srvCreated:8000000000000000}]);
+      await insertHot(A,[{...eligible,_id:oid('restore'),identifier:'restore',srvCreated:8000000000000000}]);
       assert.equal(await runSealer(),logical ? 3 : 1);
       exportConn=await connect({connectionString:u.toString(),max:1});
       const artifact=await lifecycle.exportTenant(exportConn,{tenant:A,namespaces,sourceCommit:'8e43602ed292de993e48ee86e6ecd8ecda185667'});
       const before=await stored();
       const beforeRead=await all(A);
-      assert.equal(await count('SELECT count(*) n FROM '+ns+'.devicestatus_rows WHERE tenant_id=$1 AND day < now()::date - 3',[A]),0);
+      assert.equal(await count('SELECT count(*) n FROM '+ns+'.devicestatus_rows r JOIN '+keys+'.storage_tenant_keys k ON k.tenant_key=r.tenant WHERE k.tenant_id=$1 AND r.day < now()::date - 3',[A]),0);
       for (const kind of pairKinds) {
-        assert.equal((await firstMatch(kind))._id, 'z-first');
+        assert.equal(chosenId(kind, await firstMatch(kind)), 'z-first');
         if (kind === 'devicestatus') await mutate(A, w => w.deleteMany(fromMongo({ NSCLIENT_ID: 'pair' })));
         else await withTenant(admin, A, () => admin.query('DELETE FROM '+namespaces[kind]+'.'+kind+' WHERE doc->>$1=$2', ['NSCLIENT_ID', 'pair']));
       }
       await putPair(['a-second', 'z-first']);
-      for (const kind of pairKinds) assert.equal((await firstMatch(kind))._id, 'a-second');
+      for (const kind of pairKinds) assert.equal(chosenId(kind, await firstMatch(kind)), 'a-second');
       pool=new (require('pg').Pool)({connectionString:u.toString(),max:1});
       window=maintenance.create({namespace:control,pool,locks:[{tenant:A,key}],drainTimeoutMs:8000});
       await window.withRestore(A,{artifactDigest:artifact.digest},async ({connection,maintenanceClaim})=>{
@@ -658,7 +605,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       });
       for (const kind of pairKinds) {
         const chosen = await firstMatch(kind);
-        assert.equal(chosen._id, 'z-first');
+        assert.equal(chosenId(kind, chosen), 'z-first');
         assert.equal(chosen.store.Synthetic.dia, 3);
       }
       assert.deepEqual(await stored(),before);

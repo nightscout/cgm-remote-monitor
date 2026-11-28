@@ -4,15 +4,14 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { once, EventEmitter } = require('node:events');
-const { MongoClient } = require('mongodb');
+const { MongoClient, ObjectId } = require('mongodb');
 const ioClient = require('socket.io-client');
 const shiro = require('shiro-trie');
 const { run } = require('../lib/migrations/postgres');
 const createAuthority = require('../lib/tenant-authorization/postgres');
 const createOrderPort = require('../lib/server/tenant-socket-order-port');
 const scope = require('../lib/storage/tenant-scope');
-const dates = require('../lib/server/srv-dates');
-const { encodeDocument, decodeDocument } = require('../lib/storage/postgres-identity');
+const { decodeDocument } = require('../lib/storage/postgres-identity');
 const { createExecutor } = require('../lib/server/tenant-socket-write-executor');
 const { createApiReceiver, createForwarder } = require('../lib/server/tenant-socket-forwarding');
 const createLab = require('./fixtures/tenant-commit-clock-port');
@@ -163,13 +162,15 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       } finally { await lab.close(); }
     });
     it('matches same-head single Mongo acknowledgements and typed stored values for pinned treatment retry/update/unset/remove', async function () {
-      const treatment = pattern.addTreatment(); treatment.data._id = 'synthetic-stable-id';
+      // 24-hex ids: the multitenant socket applies v1's _id rule (record-identity-parity), so a custom string
+      // differs from single site by ruling; the recorded difference has its own case below.
+      const treatment = pattern.addTreatment(); treatment.data._id = '5f41abcdef00000000009f01';
       let id;
       const steps = [['dbAdd', () => structuredClone(treatment)], ['dbAdd', () => structuredClone(treatment)],
         ['dbUpdate', () => pattern.updateTreatment(id)],
         ['dbUpdateUnset', () => ({ collection: 'treatments', _id: id, data: { notes: true } })],
         ['dbRemove', () => ({ collection: 'treatments', _id: id })],
-        ['dbAdd', () => { const value = pattern.addDeviceStatus(); value.data._id = 'synthetic-device'; return value; }]];
+        ['dbAdd', () => { const value = pattern.addDeviceStatus(); value.data._id = '5f41abcdef00000000009f02'; return value; }]];
       for (const [index, [event, payload]] of steps.entries()) {
         const expected = await send(reference, event, payload());
         const actual = await send(forwarded, event, payload());
@@ -184,39 +185,45 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       }
       assert(events.length >= 6); assert(events.every(event => event.source === 'socket'));
       assert(await lab.floor(lab.A) > lab.initial, 'socket writes use the durable tenant clock');
-      // Characterize only this unindexed Mongo reference's fresh insertion order.
-      // Reverse lexical IDs make an arbitrary _id sort choose the wrong record.
-      await lab.admin.query(`TRUNCATE "${lab.namespaces.treatments}".treatments_rows`); // lean: the physical rows
-      await mongo.db(database).collection('treatments').deleteMany({});
-      let seeded;
-      await scope.withTenant(lab.A, () => lab.clocks[0].transaction(async () => {
-        const stamp = dates.next();
-        seeded = ['z-inserted-first', 'a-inserted-second'].map((_id, index) => ({
-          ...pattern.addTreatment().data, _id, notes: 'synthetic-choice-' + index,
-          srvCreated: stamp, srvModified: stamp
-        }));
-        // Lean treatments: raw typed rows, inserted in this order (resend order follows it).
-        await lab.upsertLean(lab.raw[0], 'treatments', seeded.map(doc => decodeDocument(encodeDocument(doc))));
-      }));
-      await mongo.db(database).collection('treatments').insertMany(structuredClone(seeded));
-      const beforeMatches = await rows();
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const submitted = pattern.addTreatment(); submitted.data._id = 'synthetic-unmatched-attempt';
-        const expected = await send(reference, 'dbAdd', structuredClone(submitted));
-        assert.equal(pattern.addedId(expected), 'z-inserted-first', 'actual Mongo reference selects first fresh insertion');
-        const actual = await send(forwarded, 'dbAdd', structuredClone(submitted));
-        assert.deepEqual(norm(actual), norm(expected), 'multiple-match initial/retry callback parity');
-        assert.equal(pattern.addedId(actual), 'z-inserted-first');
-        assert.deepEqual(norm(await rows()), norm(beforeMatches), 'dedup choice does not replace either stored identity');
-        assert.deepEqual(norm(await rows()), norm(await mongo.db(database).collection('treatments').find({}).sort({ _id: 1 }).toArray()));
+      // record-identity-parity, tie-order-strings-first superseded for multitenant (retired-layout-test-arms-deleted):
+      // the multiple-match arm seeded string _ids ('z-…', 'a-…') to order the reference by text; lean rows hold
+      // ObjectIds only, so that shape cannot be stored. Deleted 2026-11-28 (lane S).
+    });
+    it('records the ruled socket _id difference: single Mongo keeps a bad _id as given, multitenant applies v1', async function () {
+      // record-identity-parity (3) and its known difference (maintainer 2026-11-28): treatments drop a non-hex
+      // string or a number so the server assigns an ObjectId (the identifier needs UUID_HANDLING, which this
+      // fixture env leaves unset); device status refuses it in the reply slot, 400, and stores nothing.
+      const shapes = [['treatments', 'synthetic-custom-id'], ['treatments', '0f8fad5b-d9cb-469f-a165-70867728950e'],
+        ['treatments', 12345], ['devicestatus', 'synthetic-custom-id'], ['devicestatus', 12345]];
+      for (const [domain, id] of shapes) {
+        await lab.reset(); await singleReference.reset();
+        const body = domain === 'treatments' ? pattern.addTreatment() : pattern.addDeviceStatus();
+        body.data._id = id;
+        const expected = await send(reference, 'dbAdd', structuredClone(body));
+        const actual = await send(forwarded, 'dbAdd', structuredClone(body));
+        const single = await mongo.db(database).collection(domain).find({}).toArray();
+        assert.deepEqual(single.map(doc => doc._id), [id], 'single site stores ' + JSON.stringify(id) + ' as given');
+        assert.equal(expected[0][0]._id, id);
+        const stored = await rows(lab.A, domain);
+        if (domain === 'devicestatus') {
+          assert.deepEqual(actual[0][0].refused, { status: 400, message: 'Invalid _id format',
+            rules: [{ rule: 'objectid-format', field: '_id' }] }, 'multitenant refuses ' + JSON.stringify(id));
+          assert.equal(actual[0][0]._id, undefined);
+          assert.deepEqual(stored, []);
+        } else {
+          assert.equal(stored.length, 1);
+          assert(stored[0]._id instanceof ObjectId || stored[0]._id?._bsontype === 'ObjectId', 'a server ObjectId');
+          assert.equal(actual[0][0]._id, stored[0]._id.toHexString(), 'the reply names the server ObjectId');
+          assert.notEqual(actual[0][0]._id, id);
+        }
+        assert.deepEqual(await rows(lab.B, domain), [], 'foreign tenant unchanged');
       }
-
     });
     it('refuses array syncIdentifier adds and updates before changing tenant state', async function () {
       const scalar = pattern.addTreatment();
-      Object.assign(scalar.data, { _id: 'scalar-sync', syncIdentifier: 'loop-scalar' });
+      Object.assign(scalar.data, { _id: '5f41abcdef00000000009f03', syncIdentifier: 'loop-scalar' });
       for (const socket of [reference, forwarded]) {
-        for (let i = 0; i < 2; i++) assert.equal(pattern.addedId(await send(socket, 'dbAdd', scalar)), 'scalar-sync');
+        for (let i = 0; i < 2; i++) assert.equal(pattern.addedId(await send(socket, 'dbAdd', scalar)), scalar.data._id);
       }
       const before = await rows(), floor = await lab.floor(lab.A), committed = events.length;
       assert.equal(before.length, 1);
@@ -224,7 +231,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       const refusal = { status: 400, message: 'record: syncIdentifier must be a scalar value',
         rules: [{ rule: 'clinical-field', field: 'syncIdentifier' }] };
       for (const [event, body] of [['dbAdd', { collection: 'treatments', data: { ...pattern.addTreatment().data, ...invalid } }],
-        ['dbUpdate', { collection: 'treatments', _id: 'scalar-sync', data: invalid }]]) {
+        ['dbUpdate', { collection: 'treatments', _id: scalar.data._id, data: invalid }]]) {
         const expected = await send(reference, event, body);
         const actual = await send(forwarded, event, body);
         assert.deepEqual(actual, expected);
@@ -281,7 +288,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
     it('rolls back a post-write API failure without a success callback, intent event or clock advance', async function () {
       const transaction = lab.clocks[0].transaction;
       const before = await rows(), floor = await lab.floor(lab.A), count = events.length;
-      const submitted = pattern.addTreatment(); submitted.data._id = 'synthetic-rolled-back';
+      const submitted = pattern.addTreatment(); submitted.data._id = '5f41abcdef00000000009f04';
       let postWrite = false;
       lab.clocks[0].transaction = fn => transaction(async () => {
         await fn();

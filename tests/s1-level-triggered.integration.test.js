@@ -9,6 +9,7 @@
 const assert = require('node:assert/strict');
 const createLab = require('./fixtures/s1-level-lab');
 const { optInSuite } = require('./support/opt-in');
+const { oid } = require('./support/object-id');
 
 const DEADLINE_MS = 120000;
 const SWEEP_MS = Number(process.env.NS_S1_SWEEP_MS || 10000);
@@ -54,7 +55,7 @@ async function awaitReflected (lab, writes) {
 // A reading dated now: bgnow reports only recent readings, so an older date
 // would delay the oracle, not the evaluation. Per tenant the dates still rise.
 async function write (lab, tenant, id, value, date = Date.now() - 1000) {
-  await lab.writeDocs(tenant, 'entries', [lab.sgv(id, value, date)]);
+  await lab.writeDocs(tenant, 'entries', [lab.sgv(oid(id), value, date)]); // record-identity-parity: an ObjectId per named reading
   return { tenant, id, date, committedAt: Date.now() };
 }
 
@@ -208,7 +209,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       const newer = await write(lab, lab.base.A, 'x-newer', 111, Date.now() - 1000);
       assert.deepEqual((await awaitReflected(lab, [older, newer])).missing, []);
       const clockBefore = await lab.base.clock();
-      await lab.hardDelete(lab.base.A, 'entries', 'x-newer');
+      await lab.hardDelete(lab.base.A, 'entries', oid('x-newer'));
       assert.deepEqual(await lab.base.clock(), clockBefore, 'the hard delete took no clock stamp');
       const deadline = Date.now() + DEADLINE_MS; let row;
       do { await sleep(100); row = (await lab.outputs()).find(r => r.tenant === lab.base.A); } while (Number(row.last) !== older.date && Date.now() < deadline);

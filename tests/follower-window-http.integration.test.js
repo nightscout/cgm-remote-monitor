@@ -36,6 +36,9 @@ const SUBJECT = '000000000000000000000001';
 const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
 const GRANTS = domains.flatMap(d => ['read', 'create', 'update', 'delete'].map(a => 'api:' + d + ':' + a));
 const hash = value => crypto.createHash('sha1').update(value).digest('hex');
+// record-identity-parity: treatments and device status hold ObjectIds only; stable synthetic ones by name.
+const oid = name => new ObjectId(hash(String(name)).slice(0, 24));
+const hex = name => oid(name).toHexString();
 const MIN = 60000, HOUR = 3600000, DAY = 86400000;
 const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
 
@@ -249,8 +252,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       } finally { scope.setTenancyMode(mode); }
     });
 
-    const note = (id, offset, extra = {}) => ({ _id: id, eventType: 'Note', notes: id, created_at: iso(offset), ...extra });
-    const status = (id, offset, extra = {}) => ({ _id: id, device: 'synthetic', uploaderBattery: 50, created_at: iso(offset), ...extra });
+    const note = (id, offset, extra = {}) => ({ _id: oid(id), eventType: 'Note', notes: id, created_at: iso(offset), ...extra });
+    const status = (id, offset, extra = {}) => ({ _id: oid(id), device: 'synthetic', uploaderBattery: 50, created_at: iso(offset), ...extra });
     const counts = ['', '?count=', '?count=1', '?count=3', '?count=10', '?count=24', '?count=25', '?count=200'];
     // Spellings the handlers read in their own way; these keep the whole window.
     const spellings = ['?count=0', '?count=010', '?count=1e1', '?count=-5', '?count=%205', '?count=abc', '?count=2&count=3'];
@@ -286,18 +289,22 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         const docs = [make('newest', -10 * MIN), make('tie-c', 0, { created_at: tied }), make('tie-b', 0, { created_at: tied }),
           make('tie-a', 0, { created_at: tied }), make('older', -90 * MIN), make('oldest', -120 * MIN)];
         await seed(logical, docs);
-        const ids = ['newest', 'tie-a', 'tie-b', 'tie-c', 'older', 'oldest'];
+        // Equal times order by ObjectId.
+        const ids = ['newest', ...['tie-a', 'tie-b', 'tie-c'].map(hex).sort(), ...['older', 'oldest'].map(hex)];
         for (const count of [1, 2, 3, 4, 5, 6]) {
           const address = path + '?count=' + count;
           const whole = await call(control, A, address).expect(200);
           seen = [];
           const actual = await call(app, A, address).expect(200);
           assert.equal(actual.text, whole.text);
-          assert.deepEqual(actual.body.map(row => row._id), ids.slice(0, count));
+          assert.deepEqual(actual.body.map(row => row._id), ids.slice(0, count).map(id => id.length === 24 ? id : hex(id)));
           assert(usedPage(seen) && !usedWhole(seen, logical));
           // Compare complete tied cohorts with the single-site records.
           if (count === 1 || count >= 4) await same(address, { status: 200, tieOrder: false });
         }
+        // devicestatus-created-at-canonical, retired-layout-test-arms-deleted: a stored device status has
+        // only the canonical created_at, so the three-spellings arm is treatments only.
+        if (logical === 'devicestatus') return;
         // The same instant written three ways orders by instant, then storage order.
         const instant = now - 40 * MIN - (now % 1000);
         const z = new Date(instant).toISOString();
@@ -340,6 +347,14 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           'deleted, own mills': make('x', -100 * MIN, { mills: now - MIN, isValid: false }),
           'isValid true': make('x', -5 * MIN, { isValid: true })
         };
+        // devicestatus-created-at-canonical, retired-layout-test-arms-deleted: a stored device status has
+        // only the canonical created_at, so its non-canonical timestamp arms are gone.
+        const canonical = doc => typeof doc.created_at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(doc.created_at);
+        // Q-S9b (recorded difference): a device status carrying its own mills orders by created_at in the
+        // page, not by mills as the whole-window cache does, so those arms are gone as well.
+        if (logical === 'devicestatus') for (const label of Object.keys(cases)) {
+          if (!canonical(cases[label]) || cases[label].mills != null) delete cases[label];
+        }
         const fallbacks = [];
         for (const [label, doc] of Object.entries(cases)) {
           await seed(logical, [...base, doc]);
@@ -357,7 +372,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         }
         console.log('FOLLOWER_WINDOW_WHOLE_READS ' + JSON.stringify({ logical, cases: Object.keys(cases).length, wholeWindow: fallbacks }));
         assert.deepEqual(fallbacks, []);
-        // More exceptions than the page: the whole window decides.
+        // More exceptions than the page: the whole window decides. Treatments only (Q-S9b: device status has no exceptions).
+        if (logical === 'devicestatus') return;
         await seed(logical, [...base, ...Array.from({ length: 4 }, (_, i) => make('own-' + i, -100 * MIN, { mills: now - (i + 1) * 7 * MIN }))]);
         assert(usedWhole((await same(path + '?count=2')).statements, logical));
         assert(!usedWhole((await same(path + '?count=4')).statements, logical));
@@ -389,7 +405,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       // Cover three closed UTC days, the six newest sealed rows in the last
       // hour before the cutoff.
       const old = [1, 2, 3, 4, 5, 6, 25 * 6, 26 * 6, 49 * 6].map((tensBeforeCutoff, i) => ({
-        _id: 'old-' + i, device: 'synthetic', uploaderBattery: 40,
+        _id: oid('old-' + i), device: 'synthetic', uploaderBattery: 40,
         created_at: new Date(cutoff - tensBeforeCutoff * 10 * MIN).toISOString(), openaps: { iob: { iob: i } }
       }));
       await seed('devicestatus', [...recent, ...old]);
@@ -408,7 +424,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       // four days back, i.e. before the last hour of a UTC day.
       if (cutoff - HOUR > now - 4 * DAY) {
         const crossing = await same('/api/v1/devicestatus.json?count=12', { status: 200 });
-        assert.deepEqual(crossing.actual.body.map(doc => doc._id), [...recent, ...old.slice(0, 6)].map(doc => doc._id));
+        assert.deepEqual(crossing.actual.body.map(doc => doc._id), [...recent, ...old.slice(0, 6)].map(doc => doc._id.toHexString()));
         assert.deepEqual(crossing.actual.body[8].openaps, { iob: { iob: 2 } });
       }
 
@@ -418,16 +434,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       const read = from => scope.withTenant(A, () => connection.withTenant(A, () => port.storage.readFollowerWindow({ from, to: iso(0), count: 3 })));
       assert.equal(await read(new Date(cutoff - 1).toISOString()), null);
       assert.equal((await read(new Date(cutoff).toISOString())).docs.length, 3);
-      // A created_at with an offset is never sealed (its day is 'infinity'):
-      // on a closed day it stays a hot row with its own mills, and the page
-      // reads it as an exception.
-      const local = new Date(cutoff - HOUR + 2 * HOUR).toISOString().replace('Z', '+02:00');
-      await seed('devicestatus', [...recent, { _id: 'hot-offset', device: 'synthetic', created_at: local, mills: now - MIN, uploaderBattery: 7 }]);
-      assert.equal(await sealAll(), 0);
-      assert.equal(await sealed(), 0);
-      const stored = (await admin.query(`SELECT doc, day::text AS day FROM ${ns}.devicestatus_rows WHERE "_id"='hot-offset'`)).rows[0];
-      assert.equal(stored.day, 'infinity');
-      assert.equal(stored.doc.mills, now - MIN);
+      // devicestatus-created-at-canonical, retired-layout-test-arms-deleted: the offset created_at
+      // ('infinity' day) arm is gone; a stored device status has only the canonical created_at.
     });
 
     it('reads a page, not the window: rows examined and statements before and after', async () => {
@@ -437,7 +445,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         await seed(logical, []);
         const rows = logical === 'treatments' ? 6900 : 2000;
         for (const tenant of [A, B]) await withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table[logical]} (tenant_id,id_kind,doc)
-          SELECT $1,'string',jsonb_build_object('_id','deep-'||i,'device','synthetic','eventType','Temp Basal','duration',30,'created_at',
+          SELECT $1,'objectid',jsonb_build_object('_id',lpad(to_hex(i),24,'0'),'device','synthetic','eventType','Temp Basal','duration',30,'created_at',
             to_char(to_timestamp(($2::bigint - 60000 - i::bigint*$3::bigint)/1000.0) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
           FROM generate_series(0,$4::int) i`, [tenant, now, spacing, rows - 1]));
         if (logical === 'devicestatus') await withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
@@ -457,7 +465,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           };
           const before = await measure(control), after = await measure(app);
           assert.equal(after.response.text, before.response.text);
-          assert.deepEqual(after.response.body.map(doc => doc._id), Array.from({ length: count }, (_, i) => 'deep-' + i));
+          assert.deepEqual(after.response.body.map(doc => doc._id), Array.from({ length: count }, (_, i) => i.toString(16).padStart(24, '0')));
           assert(before.rows >= inWindow, 'the whole-window read examined ' + before.rows);
           assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
           assert.equal(after.statements, before.statements, 'statements per request');

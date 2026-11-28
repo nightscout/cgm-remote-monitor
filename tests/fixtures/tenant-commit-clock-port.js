@@ -40,13 +40,13 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
       const options = lab.lean(domain);
       if (!options) throw new TypeError('Fixture lean domain required');
       const write = leanWrite(connection, domain, options);
-      const columns = codec.columns[domain].map(col => col === '_id' ? 'tagged_id' : col);
+      const columns = codec.columns[domain].map(col => col === '_id' ? 'object_id' : col);
       const data = await write.payload(documents);
       await connection.query('INSERT INTO ' + write.rows + ' (tenant,' + columns.join(',') + ') SELECT ' +
         keys.functions(lab.storageKeys).tenantKey + '(),' + columns.map(col => 'p.' + col).join(',') +
         ' FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS x(v,ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::' +
-        write.rows + ', x.v) AS p ORDER BY x.ord ON CONFLICT (tenant,tagged_id) DO UPDATE SET ' +
-        columns.filter(col => col !== 'tagged_id').map(col => col + '=excluded.' + col).join(','), [data]);
+        write.rows + ', x.v) AS p ORDER BY x.ord ON CONFLICT (tenant,object_id) DO UPDATE SET ' +
+        columns.filter(col => col !== 'object_id').map(col => col + '=excluded.' + col).join(','), [data]);
     },
     async open () {
       mode = scope.getTenancyMode();

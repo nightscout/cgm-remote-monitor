@@ -81,13 +81,15 @@ describe('resident window plan and merge', function () {
   const planned = (r, m, extra = {}) => residentWindow.plan({ resident: r, tenant: A, generation: '3', policy: policy(T + MIN), mark: m,
     membership: windowPolicy.membership(policy(T + MIN)), ...extra });
 
-  it('keeps distinct numeric and string IDs through the fractional entry boundary', function () {
+  // id-kind-number-removed: the numeric-versus-string arm is retired; two ObjectIds at one fractional date keep the boundary.
+  it('keeps distinct ObjectIds through the fractional entry boundary', function () {
     const date = T + 0.25;
-    const input = ['number', 'string'].map(id_kind => ({
-      ...row('entries', '42', date), wt: String(date), id_kind
+    const ids = ['00000000000000000000002a', 'ff000000000000000000002a'];
+    const input = ids.map(id => ({
+      ...row('entries', id, date), wt: String(date), id_kind: 'objectid'
     }));
     const current = resident(input);
-    assert.deepEqual(current.rows.map(value => [value.id_kind, value.wt]), [['number', date], ['string', date]]);
+    assert.deepEqual(current.rows.map(value => [value.doc._id, value.wt]), [[ids[0], date], [ids[1], date]]);
     assert.equal(residentWindow.compare(current.rows, input), 0);
     assert.equal(residentWindow.nextExpiry(current.rows, policy(T + 2 * DAY)), T + 2 * DAY + 1);
     assert.equal(windowPolicy.nextExpiry(input, policy(T + 2 * DAY)), T + 2 * DAY + 1);

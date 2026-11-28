@@ -7,11 +7,10 @@ const createV3 = require('../lib/storage/postgres-entries-intent');
 const createLegacy = require('../lib/storage/postgres-collection-intent');
 const intent = require('../lib/storage/write-intent');
 const dates = require('../lib/server/srv-dates');
-const { fromMongo } = require('../lib/storage/filter');
 const postgresDomains = require('../lib/server/serve/postgres-domains');
 const createLab = require('./fixtures/tenant-commit-clock-port');
 const { optInSuite } = require('./support/opt-in');
-const { decodeDocument } = require('../lib/storage/postgres-identity');
+const { oid } = require('./support/object-id');
 
 const deferred = () => {
   let resolve;
@@ -331,52 +330,17 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       assert.deepEqual(await lab.rows(), []);
     });
 
-    it('pages both soft-deleted legacy identifier-absent typed twins across an exclusive history boundary', async function () {
-      // Preexisting typed twins are a seed, not concurrent raw-import coverage.
-      // A truthy identifier would address each row by that identifier instead
-      // of its legacy _id, so it would not exercise everyForm's twin selector.
-      const hex = '1234567890abcdef12345678';
-      for (const kind of ['objectid', 'string']) {
-        const doc = { _id: hex, ...document('unused'), device: kind, srvCreated: lab.initial, srvModified: lab.initial };
-        delete doc.identifier;
-        // Lean entries: raw typed rows behind the read view.
-        await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A, () =>
-          lab.upsertLean(lab.admin, 'entries', [decodeDocument({ id_kind: kind, doc })]));
-      }
-      await scope.withTenant(lab.A, () => port(0).write({ op: 'delete', form: 'mark', target: { identifier: hex } }));
-      const rows = await lab.rows();
-      assert.equal(rows.length, 2);
-      assert.ok(rows.every(row => row.isValid === false));
-      assert.deepEqual(rows.map(row => row.srvModified), [lab.initial + 1, lab.initial + 2]);
-      assert.equal(await lab.floor(lab.A), lab.initial + 2);
-      const page = await scope.withTenant(lab.A, () => port(0).storage.findFiltered(
-        fromMongo({ srvModified: { $gt: lab.initial } }),
-        { sort: { srvModified: 1 }, limit: 1, options: { normalize: false } }));
-      assert.equal(page.length, 1);
-      // One stamp per mutation previously hid the second stored identity.
-      const next = await lab.rows(lab.A, page[0].srvModified);
-      assert.equal(next.length, 1);
-      assert.equal(next[0].srvModified, lab.initial + 2);
-      assert.equal(next[0].isValid, false);
-      assert.deepEqual([page[0].device, next[0].device].sort(), ['objectid', 'string']);
-
-      // If the last member cannot fit, no part of the new mutation may commit.
-      const almostFull = 8640000000000000 - 2;
-      await lab.admin.query('UPDATE "' + lab.namespaces.clock +
-        '".tenant_write_clock SET last_stamp=$1 WHERE tenant_id=$2', [almostFull, lab.A]);
-      await assert.rejects(scope.withTenant(lab.A, () =>
-        port(0).write({ op: 'delete', form: 'mark', target: { identifier: hex } })), /Invalid tenant write clock floor/);
-      assert.equal(await lab.floor(lab.A), almostFull);
-      assert.deepEqual(await lab.rows(), rows);
-    });
+    // record-identity-parity: the ObjectId/string typed-twin paging arm is retired (a lean entry _id is an ObjectId, so no twins exist).
 
     it('admits valid floors across all seven catalogues and ignores nonnumeric or out-of-range legacy server dates', async function () {
       const config = { writeClock: true, domains: lab.domains, namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys },
         bindings: new Map([[lab.A, {}], [lab.B, {}]]) };
       // Lean entries/treatments: raw typed rows behind the read view; other domains: the document table.
-      const seed = (domain, tenant, doc) => lab.lean(domain) ? lab.upsertLean(lab.admin, domain, [doc])
+      // record-identity-parity: lean entries and treatments take an ObjectId; entries a date (entries-date-always-present).
+      const shaped = (domain, doc) => !lab.lean(domain) ? doc : { ...doc, _id: oid(doc._id), ...(domain === 'entries' ? { date: 1000 } : {}) };
+      const seed = (domain, tenant, named) => lab.lean(domain) ? lab.upsertLean(lab.admin, domain, [shaped(domain, named)])
         : lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
-          '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, 'string', doc]);
+          '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, 'string', named]);
       // Real catalogues, real serving grants and RLS. Profile has no physical
       // srvModified projection; its fractional JSON value is the highest.
       for (const domain of lab.domains) {
@@ -400,8 +364,8 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       assert.equal(await lab.floor(lab.A), 103, 'Readiness must not repair a stale floor');
       for (const domain of lab.domains) {
         if (lab.lean(domain)) await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
-          '_rows" WHERE tenant=(SELECT tenant_key FROM "' + lab.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1) AND tagged_id=$2',
-        [lab.A, require('../lib/storage/lean-clinical-codec').encodeId('legacy-date-0')]);
+          '_rows" WHERE tenant=(SELECT tenant_key FROM "' + lab.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1) AND object_id=$2',
+        [lab.A, require('../lib/storage/lean-clinical-codec').encodeId(oid('legacy-date-0'))]);
         else await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
           '" WHERE tenant_id=$1 AND doc->>\'_id\'=$2', [lab.A, 'legacy-date-0']);
       }

@@ -13,6 +13,9 @@ const { run } = require('../lib/migrations/postgres');
 const { optInSuite } = require('./support/opt-in');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
+// record-identity-parity: lean rows are keyed by an ObjectId; a named synthetic record gets a stable one.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
+const hex = name => oid(name).toHexString();
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 
 optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physical layout', function () {
@@ -37,7 +40,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
     await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
     await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role); // lean helpers are not PUBLIC
-    await admin.query('GRANT INSERT,UPDATE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
+    await admin.query('GRANT INSERT,UPDATE,DELETE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
     const url = new URL(uri); url.username = role; url.password = password;
     connection = new Client({ connectionString: url.toString() });
     await connection.connect();
@@ -65,7 +68,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
   async function insert (domain, doc) {
     const row = codec.encode(domain, doc);
     const cols = codec.columns[domain], labels = layout.labels[domain];
-    const names = cols.map(c => c === '_id' ? 'tagged_id' : c);
+    const names = cols.map(c => c === '_id' ? 'object_id' : c);
     const values = cols.map((col, i) => Object.hasOwn(labels, col)
       ? f.internLabel + "('" + labels[col] + "',$" + (i + 1) + ')' : '$' + (i + 1));
     await connection.query('SELECT ' + f.ensureTenantKey + '()');
@@ -84,7 +87,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       entries: [{ date: ms, dateString: iso, sysTime: iso, sgv: 100, srvModified: ms, isValid: false },
         { date: ms, dateString: '2026-01-01T01:00:00+01:00', sysTime: '2026-01-01T00:00:00.5Z', mbg: 7.5 },
         { date: ms + 0.5, dateString: iso, sgv: 1000000, created_at: iso, isValid: true },
-        { dateString: iso, sysTime: 'not a date', srvModified: 1.5 }, { date: 'text', sgv: 'x', mbg: 'y' }, {},
+        // entries-date-always-present: the shapes with a text date or no instant at all are refused by the codec.
+        { dateString: iso, sysTime: 'not a date', srvModified: 1.5 },
         { date: ms, dateString: new Date(ms + 999).toISOString(), sysTime: new Date(ms - 250).toISOString(), sgv: 99 },
         { date: ms + 1000, type: 'sgv', sysTime: new Date(ms + 1500).toISOString() },
         { date: ms, type: 'sgv', device: 'caf\u00e9 \u2603', direction: 'Flat', srvCreated: ms, srvModified: ms, utcOffset: -300,
@@ -112,9 +116,10 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const C = '55555555-5555-4555-8555-555555555555';
     for (const domain of ['entries', 'treatments']) {
       await bound(C, async () => {
-        for (const [i, doc] of shapes[domain].entries()) await insert(domain, { _id: 'view-shape-' + i, ...doc });
+        const ids = shapes[domain].map((doc, i) => hex(domain + '-view-shape-' + i));
+        for (const [i, doc] of shapes[domain].entries()) await insert(domain, { _id: new ObjectId(ids[i]), ...doc });
         const cols = expected[domain].map(([col, def], i) => `${col} IS NOT DISTINCT FROM (${def}) AS c${i}, ${col}::text AS v${i}, (${def})::text AS d${i}`);
-        const { rows } = await connection.query('SELECT "_id", ' + cols.join(', ') + ' FROM ' + ns + '.' + domain + " WHERE \"_id\" LIKE 'view-shape-%'");
+        const { rows } = await connection.query('SELECT "_id", ' + cols.join(', ') + ' FROM ' + ns + '.' + domain + ' WHERE "_id" = ANY($1::text[])', [ids]);
         assert.equal(rows.length, shapes[domain].length);
         for (const row of rows) expected[domain].forEach(([col], i) => assert.ok(row['c' + i], domain + ' ' + row._id + ' ' + col + ': ' + row['v' + i] + ' vs ' + row['d' + i]));
       });
@@ -126,17 +131,23 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const D = '66666666-6666-4666-8666-666666666666';
     const ms = Date.UTC(2026, 0, 1, 12), iso = new Date(ms).toISOString();
     const shapes = [{ date: ms, type: 'sgv', sgv: 100 }, { date: ms, type: 'mbg', sgv: 100 }, { date: ms, type: 'mbg', mbg: 90 },
-      { date: ms, type: 'sgv', mbg: 90 }, { date: ms + 0.5, type: 'sgv', sgv: 1 }, { date: 'text', type: 'sgv' }, { type: 'sgv' },
+      { date: ms, type: 'sgv', mbg: 90 }, { date: ms + 0.5, type: 'sgv', sgv: 1 }, // entries-date-always-present: no dateless or text-date shapes
       { date: -5, type: 'sgv' }, { date: ms, type: 'sgv', mills: ms }, { date: ms, type: 'sgv', mills: ms + 1 },
       { date: ms, type: 'sgv', created_at: iso }, { date: ms, type: 'sgv', created_at: '2026-01-01T13:00:00+01:00' },
       { date: ms, type: 'sgv', created_at: 5 }, { date: ms, type: 'sgv', sysTime: iso }, { date: ms, type: 'sgv', sysTime: 'x' },
       { date: ms, type: 'sgv', created_at: iso, sysTime: 'x' }, { date: ms, type: 'cal' }, { date: ms, sgv: null },
       { date: ms, type: 'sgv', sysTime: new Date(ms + 400).toISOString() }, { date: ms, type: 'sgv', dateString: new Date(ms + 400).toISOString() }];
     await bound(D, async () => {
-      for (const [i, doc] of shapes.entries()) await insert('entries', { _id: 'exception-' + i, ...doc });
-      const { rows } = await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
-        'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
-        ".entries WHERE \"_id\" LIKE 'exception-%') document_layout ORDER BY \"_id\"");
+      const ids = shapes.map((doc, i) => hex('exception-' + i));
+      // resend-match-declared-typed-key: the shapes share (date, type), so each is stored and decided alone.
+      const rows = [];
+      for (const [i, doc] of shapes.entries()) {
+        await insert('entries', { _id: new ObjectId(ids[i]), ...doc });
+        rows.push(...(await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
+          'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
+          '.entries WHERE "_id" = $1) document_layout', [ids[i]])).rows);
+        await connection.query('DELETE FROM ' + ns + '.entries_rows WHERE object_id = decode($1, \'hex\')', [ids[i]]);
+      }
       assert.equal(rows.length, shapes.length);
       for (const row of rows) assert.equal(row.lean, row.document, row._id);
       assert(rows.some(row => row.lean) && rows.some(row => !row.lean));
@@ -153,17 +164,17 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const tenant = '77777777-7777-4777-8777-777777777777';
     await bound(tenant, async () => {
       for (const [i, date] of [at - step, at, at + step, at + 2 * step, at + 3 * step].entries()) {
-        await insert('entries', { _id: 'edge-' + i, date, type: 'sgv', srvModified: clock(i) });
+        await insert('entries', { _id: oid('edge-' + i), date, type: 'sgv', srvModified: clock(i) });
       }
-      await connection.query('INSERT INTO ' + target + "_rows (tagged_id,date) SELECT decode('00','hex') || " +
-        "convert_to('entry-history-' || n::text,'UTF8'),$1::float8 - 300000 * n FROM generate_series(1,5000) n", [at]);
+      await connection.query('INSERT INTO ' + target + "_rows (object_id,date) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
+        '$1::float8 - 300000 * n FROM generate_series(1,5000) n', [at]);
     });
     await admin.query('ANALYZE ' + target + '_rows');
     const plans = [];
     const query = async (sql, params) => {
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, params);
       const inspect = plan => {
-        if (plan['Index Name'] === 'entries_tenant_time' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
+        if (plan['Index Name'] === 'entries_tenant_date_type' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
         (plan.Plans || []).forEach(inspect);
       };
       inspect(result.rows[0]['QUERY PLAN'][0].Plan);
@@ -172,18 +183,18 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const store = read({ connection: { query, readOnlyTransaction: fn => bound(tenant, fn) }, table: target,
       latestTimeDomain: 'entries', lean: opts('entries') });
     const from = at + step, to = at + 3 * step;
-    const expected = [['edge-3', at + 2 * step, clock(3)], ['edge-2', from, clock(2)]];
+    const expected = [[hex('edge-3'), at + 2 * step, clock(3)], [hex('edge-2'), from, clock(2)]];
     const raw = { normalize: false };
     const find = await store.findFiltered(fromMongo({ date: { $gte: from, $lt: to } }), { limit: 3, sort: { date: -1 }, options: raw });
     const search = await store.findMany({
       filter: [{ field: 'date', operator: 'gte', value: from }, { field: 'date', operator: 'lt', value: to }],
       limit: 3, skip: 0, sort: { date: -1, identifier: -1, created_at: -1, _id: -1 }, options: raw
     });
-    for (const result of [find, search]) assert.deepEqual(result.map(doc => [doc._id, doc.date, doc.srvModified]), expected);
+    for (const result of [find, search]) assert.deepEqual(result.map(doc => [String(doc._id), doc.date, doc.srvModified]), expected);
     assert.equal(plans.length, 2);
     assert(plans.every(cond => /date </.test(cond)), 'indexed inclusive/exclusive bounds');
     await bound(tenant, async () => {
-      const { rows } = await connection.query('SELECT doc,date FROM ' + target + ' WHERE "_id"=$1', ['edge-2']);
+      const { rows } = await connection.query('SELECT doc,date FROM ' + target + ' WHERE "_id"=$1', [hex('edge-2')]);
       assert.equal(rows[0].date, from);
       assert.equal(rows[0].doc.date, from);
     });
@@ -192,12 +203,13 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
   for (const domain of ['entries', 'treatments']) {
     it('reconstructs exact ' + domain + ' JSON and typed Node rows under the bound tenant, including a locked physical row', async function () {
       const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
-      const id = '010000000000000000000001';
+      const id = '010000000000000000000001', second = '010000000000000000000002';
       const docs = [
         { _id: new ObjectId(id), identifier: 'free-text', srvModified: ms + 10, srvCreated: ms + 10,
           ...(domain === 'entries' ? { date: ms, sysTime: iso, dateString: iso, type: 'sgv', sgv: 113, device: 'A' }
             : { created_at: iso, date: ms, timestamp: iso, eventType: 'Note', enteredBy: 'A', duration: 0, insulin: null }) },
-        { _id: id, srvModified: null, srvCreated: ms, isValid: false, extension: { keep: [null, false, 0] },
+        // record-identity-parity: the string twin of the same hex is a retired shape; the second row has its own ObjectId.
+        { _id: new ObjectId(second), srvModified: null, srvCreated: ms, isValid: false, extension: { keep: [null, false, 0] },
           ...(domain === 'entries' ? { date: ms, dateString: '2026-01-02T12:15:00-06:00', type: false, sgv: 11.25 }
             : { created_at: '2026-01-02T18:15:00.000Z', date: ms, timestamp: null, insulin: false }) }
       ];
@@ -208,31 +220,31 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
           const id = codec.encodeId(doc._id);
           const source = await connection.query('SELECT * FROM (' + layout.nodeProjection(opts(domain)) + ') native WHERE "_id"=$1', [id]);
           assert.deepEqual(codec.decode(domain, source.rows[0]), doc);
-          const logical = (await connection.query('SELECT * FROM ' + view + ' WHERE lean_tagged_id=$1', [id])).rows[0];
+          const logical = (await connection.query('SELECT * FROM ' + view + ' WHERE lean_object_id=$1', [id])).rows[0];
           assert.deepEqual(logical.doc, { ...doc, _id: String(doc._id) });
           assert.equal(logical.tenant_id, A);
           const key = domain === 'entries' ? 'lean_type_key' : 'lean_event_type_key';
           assert.equal(logical[key], source.rows[0][key]);
-          if (doc._id instanceof ObjectId) assert(Number.isInteger(logical[key]));
+          if (typeof doc[domain === 'entries' ? 'type' : 'eventType'] === 'string') assert(Number.isInteger(logical[key]));
           assert.equal('resend_order' in logical, domain === 'treatments');
           assert.ok(logical.resend_order !== null && !('received_ms' in logical));
           const projected = Object.fromEntries(codec.columns[domain].map(col =>
-            [col, logical[col === '_id' ? 'lean_tagged_id' : 'lean_' + col]]));
+            [col, logical[col === '_id' ? 'lean_object_id' : 'lean_' + col]]));
           assert.deepEqual(codec.decode(domain, projected), doc);
           const one = layout.logicalProjection({ ...opts(domain), rowAlias: 'target' });
           const locked = await connection.query('SELECT located.doc FROM ' + table + ' target CROSS JOIN LATERAL (' + one +
-            ') located WHERE target.tagged_id=$1 FOR UPDATE OF target', [id]);
+            ') located WHERE target.object_id=$1 FOR UPDATE OF target', [id]);
           assert.deepEqual(locked.rows, [{ doc: logical.doc }]);
         }
         // PostgreSQL JSONB can represent a nested number beyond JavaScript precision.
         const precise = '{"v":9007199254740993.076543210976543210,"nested":[null,false]}';
-        await connection.query("UPDATE " + table + " SET extras=jsonb_set(coalesce(extras,'{}'::jsonb),'{precise}',$2::jsonb) WHERE tagged_id=$1",
-          [codec.encodeId(id), precise]);
-        assert.equal((await connection.query("SELECT (doc->'precise')=$2::jsonb AS equal FROM " + view + ' WHERE lean_tagged_id=$1',
-          [codec.encodeId(id), precise])).rows[0].equal, true);
+        await connection.query("UPDATE " + table + " SET extras=jsonb_set(coalesce(extras,'{}'::jsonb),'{precise}',$2::jsonb) WHERE object_id=$1",
+          [codec.encodeId(new ObjectId(second)), precise]);
+        assert.equal((await connection.query("SELECT (doc->'precise')=$2::jsonb AS equal FROM " + view + ' WHERE lean_object_id=$1',
+          [codec.encodeId(new ObjectId(second)), precise])).rows[0].equal, true);
       });
       // The same public ID and identifier are independent under another UUID.
-      const other = { _id: new ObjectId(id), identifier: 'free-text', ...(domain === 'entries' ? { device: 'B' } : { enteredBy: 'B' }) };
+      const other = { _id: new ObjectId(id), identifier: 'free-text', ...(domain === 'entries' ? { date: ms, device: 'B' } : { enteredBy: 'B' }) }; // entries-date-always-present
       await bound(B, async () => {
         assert.equal((await connection.query('SELECT count(*)::int n FROM ' + view)).rows[0].n, 0);
         await insert(domain, other);
@@ -240,12 +252,12 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
           [{ tenant_id: B, doc: { ...other, _id: id } }]);
       });
       const { tenant, label_key } = await bound(A, async () => (await connection.query(
-        'SELECT tenant,' + (domain === 'entries' ? 'device' : 'entered_by') + ' AS label_key FROM ' + table + ' WHERE tagged_id=$1',
+        'SELECT tenant,' + (domain === 'entries' ? 'device' : 'entered_by') + ' AS label_key FROM ' + table + ' WHERE object_id=$1',
         [codec.encodeId(new ObjectId(id))])).rows[0]);
-      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(tenant,tagged_id) VALUES($1,$2)',
-        [tenant, codec.encodeId('forged-tenant')])), /row-level security/);
-      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(tagged_id,' +
-        (domain === 'entries' ? 'device' : 'entered_by') + ') VALUES($1,$2)', [codec.encodeId('forged-label'), label_key])), /row-level security/);
+      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(tenant,object_id) VALUES($1,$2)',
+        [tenant, codec.encodeId(oid('forged-tenant'))])), /row-level security/);
+      await assert.rejects(bound(B, () => connection.query('INSERT INTO ' + table + '(object_id,' +
+        (domain === 'entries' ? 'device' : 'entered_by') + ') VALUES($1,$2)', [codec.encodeId(oid('forged-label')), label_key])), /row-level security/);
       assert.equal((await connection.query('SELECT count(*)::int n FROM ' + view)).rows[0].n, 0);
     });
   }
@@ -256,12 +268,13 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const replay = require('../lib/storage/postgres-durable-replay');
     const policy = require('../lib/storage/clinical-working-set-policy').create({ extendedSettings: {} }, Date.UTC(2026, 0, 2));
     const at = policy.at, iso = n => new Date(at + n).toISOString();
-    const oid = new ObjectId('111111111111111111111111');
+    const first = new ObjectId('111111111111111111111111'), second = new ObjectId('111111111111111111111112');
+    // record-identity-parity: the second record was the string twin of the first; it is now its own ObjectId.
     const examples = {
-      entries: [{ _id: oid, type: 'sgv', date: at, dateString: iso(0), sysTime: iso(0), sgv: 103, srvModified: 7 },
-        { _id: String(oid), type: 'sgv', date: at - 1, sgv: 100, srvModified: 7 }],
-      treatments: [{ _id: oid, eventType: 'Note', created_at: iso(0), timestamp: iso(0), srvModified: 7, insulin: false },
-        { _id: String(oid), eventType: 'Note', created_at: '2026-01-01T04:00:00.000Z', srvModified: 7, note: { state: null } }]
+      entries: [{ _id: first, type: 'sgv', date: at, dateString: iso(0), sysTime: iso(0), sgv: 103, srvModified: 7 },
+        { _id: second, type: 'sgv', date: at - 1, sgv: 100, srvModified: 7 }],
+      treatments: [{ _id: first, eventType: 'Note', created_at: iso(0), timestamp: iso(0), srvModified: 7, insulin: false },
+        { _id: second, eventType: 'Note', created_at: '2026-01-01T04:00:00.000Z', srvModified: 7, note: { state: null } }]
     };
     const domains = Object.fromEntries(Object.keys(examples).map(domain => [domain, ns + '.' + domain]));
     const original = {};
@@ -280,7 +293,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       }
     }
     const precise = '{"precise":9007199254740993.125000000000000000}';
-    await admin.query('UPDATE ' + original.entries + ' SET doc=doc||$1::jsonb WHERE id_kind=$2', [precise, 'objectid']);
+    await admin.query("UPDATE " + original.entries + " SET doc=doc||$1::jsonb WHERE doc->>'_id'=$2", [precise, first.toHexString()]);
     const clockTable = ns + '.clock', checkpointTable = ns + '.checkpoint', lifecycleTable = ns + '.generation';
     await admin.query('CREATE TABLE ' + clockTable + '(tenant_id uuid, last_stamp bigint, last_delete_stamp bigint)');
     await admin.query('CREATE TABLE ' + lifecycleTable + '(tenant_id uuid, generation bigint)');
@@ -295,15 +308,15 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     await admin.query('GRANT UPDATE ON ' + checkpointTable + ' TO ' + role);
     await bound(tenant, async () => {
       for (const [domain, docs] of Object.entries(examples)) for (const doc of docs) await insert(domain, doc);
-      await connection.query("UPDATE " + domains.entries + "_rows SET extras=$2::jsonb WHERE tagged_id=$1",
-        [codec.encodeId(oid), precise]);
+      await connection.query("UPDATE " + domains.entries + "_rows SET extras=$2::jsonb WHERE object_id=$1",
+        [codec.encodeId(first), precise]);
     });
     let refusedRawRows, nativeRows = 0;
     const transport = {
       snapshotTransaction: fn => bound(tenant, fn), readOnlyTransaction: fn => bound(tenant, fn),
       async query (sql, values) {
         const result = await connection.query(sql, values);
-        for (const row of result.rows) if (Buffer.isBuffer(row.lean_tagged_id)) {
+        for (const row of result.rows) if (Buffer.isBuffer(row.lean_object_id)) {
           assert.equal(row.doc ?? null, null);
           assert.equal(row.doc_text ?? null, null);
           ++nativeRows;
@@ -332,7 +345,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       await assert.rejects(handle.window({ maxRows: 8, maxBytes: bytes - 1, policy }), /REPLAY_SNAPSHOT_BYTE_BOUND/);
       assert.equal(refusedRawRows.length, 1);
       assert.equal(refusedRawRows[0].domain, null);
-      assert.equal(refusedRawRows[0].lean_tagged_id ?? null, null);
+      assert.equal(refusedRawRows[0].lean_object_id ?? null, null);
       const window = await handle.window({ maxRows: 8, maxBytes: bytes, policy });
       assert.equal(window.rows.length, 4);
       assert.equal(nativeRows - initialNativeRows, 2 * lean.length);
@@ -371,12 +384,13 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const tenant = '44444444-4444-4444-8444-444444444444';
     const at = Date.UTC(2026, 0, 2), hour = 3600000;
     const table = ns + '.treatments';
+    const history = n => n.toString(16).padStart(24, '0');
     await bound(tenant, async () => {
       await connection.query('SELECT ' + f.ensureTenantKey + '()');
-      await connection.query('INSERT INTO ' + table + "_rows (tagged_id,created_ms,flags) SELECT decode('00','hex') || " +
-        "convert_to('history-' || n::text,'UTF8'),$1::bigint - n::bigint * 7200000,1 FROM generate_series(0,16000) n", [at]);
-      await insert('treatments', { _id: 'offset', created_at: '2026-01-01T20:00:00.000Z', eventType: 'Note' });
-      await insert('treatments', { _id: 'own-mills', created_at: new Date(at - 120000).toISOString(), mills: at - 60000 });
+      await connection.query('INSERT INTO ' + table + "_rows (object_id,created_ms,flags) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
+        '$1::bigint - n::bigint * 7200000,1 FROM generate_series(0,16000) n', [at]);
+      await insert('treatments', { _id: oid('offset'), created_at: '2026-01-01T20:00:00.000Z', eventType: 'Note' });
+      await insert('treatments', { _id: oid('own-mills'), created_at: new Date(at - 120000).toISOString(), mills: at - 60000 });
     });
     await admin.query('ANALYZE ' + table + '_rows');
     const worker = require('../lib/storage/clinical-working-set-policy'), { Params } = require('../lib/storage/postgres-filter');
@@ -399,15 +413,15 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       const data = rule.branches.map(where => 'SELECT "_id" FROM ' + table + ' WHERE ' + where).join(' UNION ALL ');
       await explain(data, params.values);
       const found = (await connection.query(data, params.values)).rows.map(row => row._id);
-      assert(found.includes('offset') && found.includes('own-mills') && found.includes('history-0'));
-      assert(!found.includes('history-16000'));
+      assert(found.includes(hex('offset')) && found.includes(hex('own-mills')) && found.includes(history(0)));
+      assert(!found.includes(history(16000)));
     });
     const follower = require('../lib/storage/postgres-follower-window').followerWindow({
       readOnlyTransaction: fn => bound(tenant, fn),
       async query (sql, values) { await explain(sql, values); return connection.query(sql, values); }
     }, table, opts('treatments'));
     const page = await follower({ from: new Date(at - hour).toISOString(), to: new Date(at).toISOString(), count: 2 });
-    assert.deepEqual(page.docs.map(doc => doc._id).sort(), ['history-0', 'own-mills']);
+    assert.deepEqual(page.docs.map(doc => String(doc._id)).sort(), [history(0), hex('own-mills')].sort());
     assert.equal(plans.length, 2);
     for (const conditions of plans) {
       assert(conditions.some(cond => /created_ms >=/.test(cond)), 'typed time range: ' + JSON.stringify(conditions));

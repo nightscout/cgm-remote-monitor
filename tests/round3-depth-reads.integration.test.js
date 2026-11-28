@@ -1,0 +1,179 @@
+'use strict';
+// covers: lib/storage/postgres-filter.js, lib/storage/postgres-entries-read.js
+
+// Maintainer 2026-11-28, read-side only before the freeze: v1 entries
+// find[dateString][$gte/$lte] (Trio NightscoutAPI.swift:77, NightscoutKit
+// NightscoutClient.swift:302) reads a (tenant, date) window and rechecks the
+// text; v3 treatments sort$desc=created_at pages through (tenant, created_ms).
+// Each: the answer equals the whole-tenant answer, and the rows read stay
+// flat from a 2-day to a deep tenant, where the control (the bound made
+// vacuous, or the generic order) reads the tenant.
+const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
+const { Client } = require('pg');
+const { ObjectId } = require('mongodb');
+const connect = require('../lib/storage/postgres-connection');
+const scope = require('../lib/storage/tenant-scope');
+const keys = require('../lib/storage/lean-storage-keys');
+const layout = require('../lib/storage/lean-clinical-layout');
+const encoder = require('../lib/storage/catalogue-encoder');
+const { fromMongo } = require('../lib/storage/filter');
+const { selectRows } = require('../lib/storage/projection-memory-read');
+const { run } = require('../lib/migrations/postgres');
+const { optInSuite } = require('./support/opt-in');
+const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
+const SHALLOW = '33333333-3333-4333-8333-333333333333', DEEP = '44444444-4444-4444-8444-444444444444';
+const DAY = 86400000, FIVE = 300000;
+const NOW = Math.floor(Date.now() / FIVE) * FIVE;
+
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client reads', function () {
+  this.timeout(300000);
+  const ns = 'r3dr_' + randomBytes(5).toString('hex'), kn = ns + '_keys', role = ns + '_app';
+  const lean = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
+  let admin, conn, previousMode;
+  const docs = { [SHALLOW]: { entries: [], treatments: [] }, [DEEP]: { entries: [], treatments: [] } };
+
+  function entriesOf (days) {
+    const out = [];
+    for (let t = NOW - days * DAY; t <= NOW; t += FIVE) {
+      const i = out.length;
+      const doc = { _id: new ObjectId(Math.floor(t / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex')), type: 'sgv', sgv: 100 + i % 50, date: t };
+      // Loop's fractional date (text kept in extras), a +offset spelling and a sysTime-only entry, among canonical ones.
+      if (i % 97 === 1) { doc.date = t + 0.25; doc.dateString = new Date(t).toISOString(); }
+      else if (i % 89 === 2) doc.dateString = new Date(t).toISOString().replace('Z', '+00:00');
+      else if (i % 83 === 3) doc.sysTime = new Date(t).toISOString();
+      else doc.dateString = new Date(t).toISOString();
+      out.push(doc);
+    }
+    return out;
+  }
+  function treatmentsOf (days) {
+    const out = [];
+    for (let t = NOW - days * DAY; t <= NOW; t += 36 * 60000) {
+      const i = out.length;
+      out.push({ _id: new ObjectId(Math.floor(t / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex')),
+        created_at: new Date(t - (t % (i % 3 === 0 ? 120000 : 1))).toISOString(), // ties every third record
+        eventType: ['Temp Basal', 'Correction Bolus', 'Carb Correction'][i % 3], identifier: 'tr-' + i, insulin: i % 5 ? 0.5 : undefined });
+    }
+    return out.map(d => JSON.parse(JSON.stringify(d), (k, v) => k === '_id' ? new ObjectId(v) : v));
+  }
+
+  before(async function () {
+    assert.match(new URL(uri).pathname, /test/i);
+    previousMode = scope.getTenancyMode();
+    scope.setTenancyMode('multi');
+    admin = new Client({ connectionString: uri });
+    await admin.connect();
+    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
+    await admin.query('CREATE SCHEMA ' + ns);
+    const pw = randomBytes(18).toString('hex');
+    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${pw}'`);
+    for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
+    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
+    for (const domain of ['entries', 'treatments']) {
+      for (const sql of layout.build(lean(domain))) await admin.query(sql);
+      await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ', ' + ns + '.' + domain + '_rows TO ' + role);
+    }
+    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
+    for (const [tenant, days] of [[SHALLOW, 2], [DEEP, 400]]) {
+      const key = (await admin.query('INSERT INTO ' + kn + '.storage_tenant_keys (tenant_id) VALUES ($1) RETURNING tenant_key', [tenant])).rows[0].tenant_key;
+      const labels = new Map();
+      const label = (kind, value) => labels.get(kind + '\0' + value);
+      docs[tenant].entries = entriesOf(days);
+      docs[tenant].treatments = treatmentsOf(days);
+      for (const [kind, value] of [['type', 'sgv'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
+        labels.set(kind + '\0' + value, (await admin.query('INSERT INTO ' + kn + '.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
+      }
+      for (const domain of ['entries', 'treatments']) {
+        const heap = encoder.heaps[domain];
+        const rows = docs[tenant][domain].map(d => heap.encode(d, { tenantKey: key, label }));
+        for (let i = 0; i < rows.length; i += 2000) {
+          const chunk = rows.slice(i, i + 2000);
+          await admin.query('INSERT INTO ' + heap.heap(ns) + ' (' + heap.columns.join(',') + ') SELECT * FROM unnest(' +
+            heap.columns.map((c, j) => '$' + (j + 1) + '::' + (c === 'object_id' ? 'bytea' : c === 'extras' ? 'jsonb' : ['date', 'insulin', 'carbs', 'duration', 'rate', 'absolute'].includes(c) ? 'float8' : ['srv_modified', 'srv_created', 'created_ms'].includes(c) ? 'bigint' : ['identifier'].includes(c) ? 'text' : 'int') + '[]').join(',') + ')',
+          heap.columns.map((c, j) => chunk.map(r => c === 'extras' && r[j] !== null ? JSON.stringify(r[j]) : r[j])));
+        }
+      }
+    }
+    await admin.query('VACUUM ANALYZE ' + ns + '.entries_rows, ' + ns + '.treatments_rows');
+    const u = new URL(uri); u.username = role; u.password = pw;
+    conn = await connect({ connectionString: u.toString(), max: 2 });
+  });
+  after(async function () {
+    if (conn) await conn.end();
+    if (admin) {
+      try {
+        for (const schema of [ns, kn]) await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
+        await admin.query('DROP ROLE IF EXISTS ' + role);
+      } finally { await admin.end(); }
+    }
+    scope.setTenancyMode(previousMode);
+  });
+
+  // The rows of `domain`_rows each statement of `work` reads (EXPLAIN ANALYZE of exactly what it sent).
+  async function measured (tenant, domain, work, rewrite = text => text) {
+    const sent = [];
+    const reader = require('../lib/storage/postgres-entries-read')({
+      connection: { query: (text, values) => { sent.push({ text: rewrite(text), values }); return conn.query(rewrite(text), values); },
+        readOnlyTransaction: fn => fn() },
+      table: ns + '.' + domain, lean: lean(domain)
+    });
+    const reply = await scope.withTenant(tenant, () => conn.transaction(() => work(reader)));
+    let examined = 0;
+    for (const s of sent.filter(x => x.text.includes(domain))) {
+      const plan = await scope.withTenant(tenant, () => conn.transaction(async () =>
+        (await conn.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + s.text, s.values)).rows[0]['QUERY PLAN'][0].Plan));
+      const walk = n => [n, ...(n.Plans || []).flatMap(walk)];
+      for (const n of walk(plan)) if (n['Relation Name'] === domain + '_rows') examined += n['Actual Loops'] * (n['Actual Rows'] + (n['Rows Removed by Filter'] || 0));
+    }
+    return { reply, examined };
+  }
+  const ids = list => list.map(d => String(d._id));
+  const plain = list => list.map(d => ({ ...d, _id: String(d._id) }));
+
+  it('reads v1 entries find[dateString][$gte/$lte] by the date window, answering as the whole tenant does', async function () {
+    const read = { $gte: [], window: [] };
+    const iso = ms => new Date(ms).toISOString();
+    for (const tenant of [SHALLOW, DEEP]) {
+      // Trio: dateString >= now - 1 h, count 1600; NightscoutKit: a $gte/$lte window.
+      for (const [op, filter] of [['$gte', { $gte: iso(NOW - 3600000) }], ['window', { $gte: iso(NOW - DAY - 7200000), $lte: iso(NOW - DAY - 3600000) }]]) {
+        const ast = fromMongo({ dateString: filter });
+        const { reply, examined } = await measured(tenant, 'entries', r => r.findFiltered(ast, { sort: { date: -1 }, limit: 1600, options: { normalize: false } }));
+        const expected = selectRows(plain(docs[tenant].entries).map(doc => ({ id_kind: 'objectid', doc })), ast, { sort: { date: -1 }, limit: 1600 }).map(r => r.doc._id);
+        assert.deepEqual(ids(reply), expected, 'parity ' + op + ' ' + tenant);
+        read[op].push(examined);
+        if (tenant === DEEP && op === '$gte') {
+          // Control: the window made vacuous reads the tenant.
+          const control = await measured(tenant, 'entries', r => r.findFiltered(ast, { sort: { date: -1 }, limit: 1600, options: { normalize: false } }),
+            text => text.replace(/lean_date >= (\$\d+)::double precision/, (m, p) => '(lean_date >= ' + p + '::double precision OR true)'));
+          assert.deepEqual(ids(control.reply), expected);
+          assert(control.examined >= docs[DEEP].entries.length, 'control reads the tenant: ' + control.examined);
+        }
+      }
+    }
+    // The asked range plus the one-day window: flat from 2 days to 400.
+    assert(read.$gte[1] <= read.$gte[0] + 50 && read.window[1] <= read.window[0] + 50, JSON.stringify(read));
+    console.log('DEPTH_READ dateString', JSON.stringify(read));
+  });
+
+  it('pages v3 treatments sort$desc=created_at through (tenant, created_ms), answering as the generic order does', async function () {
+    const read = [];
+    const sort = { created_at: -1, identifier: -1, _id: -1 };
+    for (const tenant of [SHALLOW, DEEP]) {
+      const args = { filter: [], limit: 10, skip: 0, sort, onlyValid: true, options: { normalize: false } };
+      const { reply, examined } = await measured(tenant, 'treatments', r => r.findMany(args));
+      const ast = fromMongo({ isValid: { $ne: false } });
+      const expected = selectRows(plain(docs[tenant].treatments).map(doc => ({ id_kind: 'objectid', doc })), ast, { sort, limit: 10 }).map(r => r.doc._id);
+      assert.deepEqual(ids(reply), expected, 'parity ' + tenant);
+      read.push(examined);
+      if (tenant === DEEP) {
+        // Control: the generic read (an ORDER BY over every row's type rank) reads the tenant.
+        const generic = await measured(tenant, 'treatments', r => r.findFiltered(ast, { sort, limit: 10, options: { normalize: false } }));
+        assert.deepEqual(ids(generic.reply), expected);
+        assert(generic.examined >= docs[DEEP].treatments.length, 'generic order reads the tenant: ' + generic.examined);
+      }
+    }
+    assert(read[1] <= read[0] + 20, JSON.stringify(read));
+    console.log('DEPTH_READ treatments', JSON.stringify(read));
+  });
+});

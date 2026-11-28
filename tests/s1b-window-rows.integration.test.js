@@ -1,5 +1,11 @@
 'use strict';
 const { storable } = require('./lib/declared-shape');
+// record-identity-parity: lean entries and treatments are keyed by an ObjectId. Named
+// synthetic records get stable ones; assertions read the names back.
+const { oid } = require('./support/object-id');
+const names = new Map();
+const named = name => { const id = oid(name); names.set(id.toHexString(), name); return id; };
+const nameOf = id => names.get(String(id)) ?? id;
 // Lean entries/treatments are seeded as raw typed rows, so they hold only what a
 // supported write could store: every transport refuses a time field outside its
 // declared type (strict-clinical-dates, e.g. a fractional or out-of-range entries
@@ -7,7 +13,7 @@ const { storable } = require('./lib/declared-shape');
 const leanStorable = (domain, doc) => {
   if (!['entries', 'treatments'].includes(domain)) return true;
   if (require('../lib/server/clinical-fields').normalize(structuredClone(doc), domain).length) return false;
-  try { require('../lib/storage/lean-clinical-codec').encode(domain, { _id: 'probe', ...doc }); return true; } catch (error) { if (error.unsupported) return false; throw error; }
+  try { require('../lib/storage/lean-clinical-codec').encode(domain, { _id: oid('probe'), ...doc }); return true; } catch (error) { if (error.unsupported) return false; throw error; }
 };
 
 // Spike S1b: the level window read returns exactly the rows single-tenant
@@ -121,7 +127,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       for (const [domain, docs] of Object.entries(data)) {
         // Lean entries/treatments: raw typed rows behind the read view.
         if (lab.base.lean(domain)) {
-          await lab.base.upsertLean(lab.admin, domain, Object.entries(docs).map(([id, doc]) => ({ _id: prefix + id, ...doc })));
+          await lab.base.upsertLean(lab.admin, domain, Object.entries(docs).map(([id, doc]) => ({ _id: named(prefix + id), ...doc })));
           continue;
         }
         for (const [id, doc] of Object.entries(docs)) {
@@ -136,7 +142,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     const finds = singleTenantFinds(at, lab.base.env), actual = {}, expected = {};
     for (const domain of Object.keys(data)) {
       expected[domain] = Object.entries(data[domain]).filter(([id, doc]) => finds[domain].some(find => matches({ _id: id, ...doc }, find))).map(([id]) => id).sort();
-      actual[domain] = read.rows.filter(row => row.domain === domain).map(row => row.document._id).sort();
+      actual[domain] = read.rows.filter(row => row.domain === domain).map(row => nameOf(row.document._id)).sort();
       assert.ok(expected[domain].length > 2, domain + ' reference is not vacuous');
     }
     assert.deepEqual(actual, expected);
@@ -149,12 +155,13 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     const anchor = at;
     const iso = millis => new Date(millis).toISOString();
     const treatment = (_id, eventType, age, fields = {}) =>
-      ({ _id, eventType, created_at: iso(anchor - age), ...fields });
+      ({ _id: named(_id), eventType, created_at: iso(anchor - age), ...fields });
     const status = (_id, age, battery) =>
       ({ _id, created_at: iso(anchor - age), device: _id, uploader: { battery } });
-    const stable = lab.sgv('stable', 120, at - 120000);
-    await lab.writeDocs(tenant, 'entries', [stable, lab.sgv('edge', 110, at - 2 * DAY + 1000)]);
-    await lab.writeDocs(other, 'entries', [lab.sgv('stable', 210, stable.date)]);
+    const sgv = (name, ...rest) => lab.sgv(named(name), ...rest);
+    const stable = sgv('stable', 120, at - 120000);
+    await lab.writeDocs(tenant, 'entries', [stable, sgv('edge', 110, at - 2 * DAY + 1000)]);
+    await lab.writeDocs(other, 'entries', [sgv('stable', 210, stable.date)]);
     await lab.writeDocs(tenant, 'treatments', [
       treatment('recent', 'Meal Bolus', 60 * HOUR - 1000, { carbs: 10 }),
       treatment('site', 'Site Change', 4 * DAY), treatment('older-site', 'Site Change', 20 * DAY),
@@ -182,8 +189,8 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
         });
       } finally { cold.close(); }
     }
-    const ids = rows => rows.map(row => row._id);
-    const stableRow = () => [...history.current.values()].find(row => row._id === 'stable');
+    const ids = rows => rows.map(row => nameOf(row._id));
+    const stableRow = () => [...history.current.values()].find(row => nameOf(row._id) === 'stable');
     try {
       const first = await compare();
       assert.deepEqual(ids(first.sgvs), ['edge', 'stable']);
@@ -201,7 +208,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
         const independent = await lab.base.at(at, () => peer.evaluate({ at }));
         assert.deepEqual(independent.frame.sgvs.map(x => x.mgdl), [210]);
       } finally { peer.close(); }
-      await lab.writeDocs(tenant, 'entries', [lab.sgv('ordinary', 125, at - 30000), lab.sgv('late', 119, at - HOUR)]);
+      await lab.writeDocs(tenant, 'entries', [sgv('ordinary', 125, at - 30000), sgv('late', 119, at - HOUR)]);
       let frame = await compare();
       assert.deepEqual(ids(frame.sgvs), ['edge', 'late', 'stable', 'ordinary']);
       assert.equal(stableRow(), original, 'an unchanged row is the same normalized object across acquisitions');
@@ -210,15 +217,15 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       await lab.writeDocs(tenant, 'devicestatus', [status('one-day', DAY - 1000, 33)]);
       frame = await compare();
       assert.notEqual(stableRow(), original, 'editing the same ID requires a fresh normalization');
-      assert.equal(frame.sgvs.find(r => r._id === 'stable').mgdl, 175);
+      assert.equal(frame.sgvs.find(r => nameOf(r._id) === 'stable').mgdl, 175);
       assert.equal(frame.devicestatus[0].uploader.battery, 33);
       frame.devicestatus[0].uploader.battery = 0;
 
-      for (const id of ['site', 'switch']) await lab.hardDelete(tenant, 'treatments', id);
-      await lab.hardDelete(tenant, 'entries', 'ordinary');
+      for (const id of ['site', 'switch']) await lab.hardDelete(tenant, 'treatments', named(id));
+      await lab.hardDelete(tenant, 'entries', named('ordinary'));
       frame = await compare();
       assert.deepEqual(ids(frame.treatments), ['older-switch', 'older-site', 'recent']);
-      assert.equal(frame.sgvs.at(-1)._id, 'stable');
+      assert.equal(nameOf(frame.sgvs.at(-1)._id), 'stable');
       assert.equal(frame.devicestatus[0].uploader.battery, 33);
 
       at += 1001;
