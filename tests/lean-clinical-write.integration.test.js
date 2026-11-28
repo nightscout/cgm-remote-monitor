@@ -225,4 +225,41 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.equal(rows.length, N - 2);
     assert(!rows.some(d => d.identifier === 'drop-id-301' || d.syncIdentifier === 'drop-304'));
   });
+
+  it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
+    const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
+    const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
+    const shapes = [
+      { date: ms }, { date: ms - 32767 }, { date: ms + 32768 },            // derived: offsets at the smallint edges
+      { date: ms - 32768 }, { date: ms + 32769 }, {},                       // explicit: one past each edge, and no date
+      { date: ms, text: T.replace('Z', '+00:00') }, { date: ms + 1, text: iso(ms + 1) }, // other text, other instant
+      { date: 253402300800000 + 5, text: iso(253402300800000 + 5) }         // a derived text in a six-digit year
+    ];
+    for (const field of ['sysTime', 'dateString']) {
+      const docs = shapes.map((shape, i) => ({ _id: 'time-' + field + '-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
+        [field]: shape.text || T }));
+      await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      await tx(B, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      const flags = await tx(A, async () => (await conn.query('SELECT (lean_flags & $1) <> 0 AS derived FROM ' + ns + ".entries WHERE doc->>'_id' LIKE $2 ORDER BY doc->>'_id'",
+        [field === 'sysTime' ? 2 : 1, 'time-' + field + '-%'])).rows.map(r => r.derived));
+      assert(flags.includes(true) && flags.includes(false), 'both stored forms are present');
+      for (const operand of [T, iso(ms + 1), iso(253402300800000 + 5)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ [field]: operand }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + where, params.values)).rows.map(r => r.doc._id).sort());
+        const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".entries WHERE doc->>'_id' LIKE $1", ['time-' + field + '-%'])).rows.map(r => r.doc));
+        assert.deepEqual(matched, all.filter(d => d[field] === operand).map(d => d._id).sort(), field + ' = ' + operand);
+        // The seek a locked write adds keeps every match.
+        const seekParams = new Params();
+        const seek = compileLeanSeek(fromMongo({ [field]: operand }), seekParams, { leanDomain: 'entries' });
+        if (/^\d{4}-/.test(operand)) assert(seek, 'canonical text seeks');
+        if (seek) {
+          const sought = await tx(A, async () => (await conn.query('SELECT tagged_id FROM ' + ns + '.entries_rows r WHERE ' + seek, seekParams.values)).rows.length);
+          assert(sought >= matched.length, 'the seek is a superset');
+        }
+      }
+      // The explicit arm is needed: rows stored as their own text match the canonical operand too.
+      assert(shapes.filter((s, i) => !flags[i] && !s.text).length >= 3);
+    }
+  });
 });
