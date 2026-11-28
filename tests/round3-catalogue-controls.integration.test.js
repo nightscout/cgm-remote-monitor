@@ -97,7 +97,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 catalogue controls', fu
     const { compileFilter, Params, indexedColumns } = require('../lib/storage/postgres-filter');
     const { fromMongo } = require('../lib/storage/filter');
     const params = new Params();
-    const where = compileFilter(fromMongo({ _id: new ObjectId(docs[7]._id) }), params, { columns: indexedColumns(ds + '.devicestatus') });
+    const where = compileFilter(fromMongo({ _id: new ObjectId(docs[7]._id) }), params, { columns: indexedColumns(ds + '.devicestatus', { objectKeyed: true }) });
+    // Control: the document-layout catalogue of the same table name keeps the text _id.
+    assert.doesNotMatch(compileFilter(fromMongo({ _id: new ObjectId(docs[7]._id) }), new Params(), { columns: indexedColumns(ds + '.devicestatus') }), /object_id/);
     assert.match(where, /^object_id = \$1::bytea$/);
     // Control: the document-table form (id_kind and the text _id) is not served by the primary key.
     const byId = await plan("SELECT doc FROM " + ds + ".devicestatus WHERE object_id = decode('" + docs[7]._id + "','hex')");

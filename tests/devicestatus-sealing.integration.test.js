@@ -36,8 +36,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
   const ports = {};
   function port (options = {}) {
     const legacyPatterns = !!options.legacyPatterns;
-    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns });
-    const hotWriter = createWrite({ connection: conn, table, legacyPatterns });
+    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns, objectKeyed: true });
+    const hotWriter = createWrite({ connection: conn, table, legacyPatterns, objectKeyed: true });
     const store = days.create({ connection: conn, namespace: ns, legacyPatterns });
     if (options.withoutKeyShare) store.keyShare = async () => {};
     const reader = days.unionReader({ hot: hotReader, store, connection: conn, table });
