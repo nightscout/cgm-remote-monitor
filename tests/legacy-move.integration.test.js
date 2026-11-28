@@ -141,7 +141,7 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
     assert.deepEqual(provisioned.map(row => row.id).sort(), tenants);
     for (const row of provisioned) assert.equal(row.rootSecret, roots[row.id]);
     assert.equal(imported.length, 3);
-    const subject = require('../lib/legacy-move/connector-subject');
+    const subject = require('../lib/tenant-connector/connector-subject');
     assert.deepEqual(imported[0].subjects, [{ id: '5f0000000000000000000001', name: 'synthetic-follower', roles: ['readable'], notes: 'synthetic' },
       { id: subject.SUBJECT.id, name: subject.SUBJECT.name, roles: [subject.ROLE.name], notes: subject.SUBJECT.notes }]);
     assert.deepEqual(imported[0].roles.map(row => row.name), ['admin', 'readable', 'connector-writer']);

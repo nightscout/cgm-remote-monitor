@@ -19,11 +19,14 @@ const STEPS = ['vault', 'database', 'registry', 'hosts', 'secret', 'authorizatio
 // Every provisioning table, with the row count one tenant gets.
 const COMPLETE = {
   'registry.tenant_registry': 1, 'registry.tenant_registry_changes': 1, 'registry.tenant_registry_hosts': 2, 'registry.tenant_registry_keys': 3,
-  'legacy.legacy_credential_config': 1, 'legacy.legacy_data_keys': 1, 'secrets.secret_records': 1, 'secrets.secret_audit': 1,
+  'legacy.legacy_credential_config': 1, 'legacy.legacy_data_keys': 1, 'secrets.secret_records': 2, 'secrets.secret_audit': 2,
   'authorization.tenant_authorization_config': 1, 'authorization.tenant_owner_policy': 1,
   'access.access_tenants': 1, 'access.access_keys': 3, 'clock.tenant_write_clock': 1, 'checkpoint.tenant_consumer_checkpoint': 1,
   'control.tenant_lifecycle_windows': 1, 'control.tenant_activity': 1, 'control.tenant_activity_audit': 1,
-  'settings.tenant_settings': 1, 'settings.tenant_settings_history': 1, 'operatorPolicy.tenant_operator_policy': 1
+  'settings.tenant_settings': 1, 'settings.tenant_settings_history': 1, 'operatorPolicy.tenant_operator_policy': 1,
+  // The connector subject (lib/tenant-connector/connector-subject.js): role, subject, link, credential row, two audit rows, its token.
+  'authorization.tenant_authorization_roles': 1, 'authorization.tenant_authorization_subjects': 1, 'authorization.tenant_authorization_subject_roles': 1,
+  'authorization.tenant_subject_admin_audit': 2, 'legacy.legacy_credential_subjects': 1
 };
 
 optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER_TEST=1 (or NS_TEST_VAULT_ADDR)')('tenant provisioning (actual PostgreSQL and Vault)', function () {
@@ -207,9 +210,10 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
   // usable on return, in the provisioning transaction.
   const BOOTSTRAP = () => ({ owner: { consumer: 'lab-owner', name: 'Synthetic lab owner' },
     subject: { name: 'Synthetic lab uploader', role: { name: 'lab', permissions: ['api:*:read', 'api:*:create,update,delete'] } } });
-  const BOOTSTRAP_ROWS = { 'authorization.tenant_authorization_roles': 1, 'authorization.tenant_authorization_subjects': 2,
-    'authorization.tenant_authorization_subject_roles': 1, 'authorization.tenant_owner_actors': 1, 'authorization.tenant_subject_admin_audit': 4,
-    'legacy.legacy_credential_subjects': 2, 'ownerConfiguration.tenant_owner_configuration_authority': 1 };
+  // Totals with the connector subject's rows (COMPLETE) included.
+  const BOOTSTRAP_ROWS = { 'authorization.tenant_authorization_roles': 2, 'authorization.tenant_authorization_subjects': 3,
+    'authorization.tenant_authorization_subject_roles': 2, 'authorization.tenant_owner_actors': 1, 'authorization.tenant_subject_admin_audit': 6,
+    'legacy.legacy_credential_subjects': 3, 'ownerConfiguration.tenant_owner_configuration_authority': 1 };
   async function verifyAccessToken (tenant, token) {
     const ns = lab.namespaces.legacy, who = '"' + lab.roles.api + '"';
     await lab.admin.query('GRANT USAGE ON SCHEMA "' + ns + '" TO ' + who);
@@ -257,7 +261,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const owner = (await lab.admin.query(`SELECT a.principal, a.consumer, a.active, a.can_update, a.delegable, s.display_name FROM "${a}".tenant_owner_actors a
       JOIN "${a}".tenant_authorization_subjects s ON s.tenant_id = a.tenant_id AND s.subject_id = a.principal WHERE a.tenant_id = $1`, [request.id])).rows;
     assert.deepEqual(owner, [{ principal: result.bootstrap.ownerSubject, consumer: 'lab-owner', active: true, can_update: true, delegable: ['*'], display_name: 'Synthetic lab owner' }]);
-    const links = (await lab.admin.query(`SELECT subject_id, role_name FROM "${a}".tenant_authorization_subject_roles WHERE tenant_id = $1`, [request.id])).rows;
+    const links = (await lab.admin.query(`SELECT subject_id, role_name FROM "${a}".tenant_authorization_subject_roles WHERE tenant_id = $1 AND role_name <> 'connector-writer'`, [request.id])).rows;
     assert.deepEqual(links, [{ subject_id: result.bootstrap.subject, role_name: 'lab' }]);
     // Retry: the same ids and a fresh data JWT, no access token, nothing written, no post-commit call.
     const rows = await lab.rowsFor(request.id);

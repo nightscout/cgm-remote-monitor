@@ -27,8 +27,8 @@ const runtime = require('../lib/tenant-connector/runtime');
 const A = '22222222-2222-4222-8222-222222222222';
 const HOST = 'share2.dexcom.com';
 const ROOT = 'synthetic-root-secret-0000000000';
-// The connector subject's token as enroll enters it (lib/legacy-move/connector-subject.js); the root itself is never decrypted.
-const WRITER = require('../lib/legacy-move/connector-subject').token(ROOT);
+// The connector subject's token as enroll enters it (lib/tenant-connector/connector-subject.js); the root itself is never decrypted.
+const WRITER = require('../lib/tenant-connector/connector-subject').token(ROOT);
 const NEWEST = Math.floor(Date.now() / 300000) * 300000 - 300000;
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const readBody = req => new Promise(resolve => { let b = ''; req.on('data', c => { b += c; }); req.on('end', () => resolve(b)); });
