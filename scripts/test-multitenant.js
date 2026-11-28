@@ -54,6 +54,9 @@ const IMAGES = {
 const PENDING = 'pending opt-in';
 const CRUD = { NS_ENTRIES_CRUD_HTTP_TEST: '1' };
 const INVENTORY = [
+  { file: 'tests/tenant-archive.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
+  { file: 'tests/tenant-connector-subject.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING },
+  { file: 'tests/legacy-move-credential-import.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING },
   { file: 'tests/role-readiness.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING },
   { file: 'tests/storage-hint.test.js', flags: { NS_S2_STORAGE_HINT_PG_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,
     note: 'spike S2: APIv3 /storage live events from the api post-commit hint, hint-removed and stale-generation controls, APIv1 parity' },
@@ -681,6 +684,7 @@ async function main (argv) {
       } else {
         env.CUSTOMCONNSTR_mongo = await provisionMongo(run);
         run.env.CUSTOMCONNSTR_mongo = 'disposable';
+        if (!env.NS_TEST_MONGO_ADMIN_URI) env.NS_TEST_MONGO_ADMIN_URI = env.CUSTOMCONNSTR_mongo;
       }
     }
     if (needs.has('vault')) {
