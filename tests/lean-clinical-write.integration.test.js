@@ -195,4 +195,34 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.equal(rows.find(d => d.syncIdentifier === 'seek-300').rate, 2);
     assert.equal(rows.filter(d => d.rate === 1).length, N - 1);
   });
+
+  it('deletes by identifier or _id joining the locked rows on their physical key', async function () {
+    this.timeout(60000);
+    const rollback = new Error('delete rollback');
+    const drop = identifier => tx(A, async () => write('treatments').deleteEveryForm(identifier));
+    // v1 / v3 DELETE: every stored form of an identifier, and of a 24-hex _id; captured, then rolled back.
+    const targets = docs => ['drop-id-301', docs[304]._id.toHexString()];
+    const { N, docs, seen } = await seededCapture('drop-', async docs => {
+      for (const identifier of targets(docs)) {
+        await assert.rejects(tx(A, async () => {
+          assert.equal((await write('treatments').deleteEveryForm(identifier)).deleted, 1);
+          throw rollback;
+        }), error => error === rollback);
+      }
+    });
+    assert.equal(seen.length, 2);
+    const rebuilt = "e.tagged_id=CASE WHEN t.id_kind='objectid' THEN decode('01'||t.\"_id\",'hex') ELSE decode('00','hex')||convert_to(t.\"_id\",'UTF8') END";
+    for (const statement of seen) {
+      assert(statement.text.includes('e.tagged_id=t.lean_tagged_id'), 'joined on the physical key');
+      assert((await examined(A, 'treatments', statement)) <= 4, 'the delete reads only the rows it removes');
+      // Control: a key rebuilt from text is not leakproof, so under row security it is no index condition.
+      const control = { text: statement.text.replace('e.tagged_id=t.lean_tagged_id', rebuilt), values: statement.values };
+      const read = await examined(A, 'treatments', control);
+      assert(read >= N, 'the control reads the tenant: ' + read);
+    }
+    for (const identifier of targets(docs)) assert.equal((await drop(identifier)).deleted, 1);
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'syncIdentifier' LIKE 'drop-%'")).rows.map(r => r.doc));
+    assert.equal(rows.length, N - 2);
+    assert(!rows.some(d => d.identifier === 'drop-id-301' || d.syncIdentifier === 'drop-304'));
+  });
 });
