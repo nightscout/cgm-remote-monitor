@@ -16,9 +16,11 @@
 // TEST_SHUFFLE_SEED=<integer> runs each tier's files in a seeded random order
 // (its first and last files stay in place); the seed is printed for replay.
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const MAP = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/tiers.json'), 'utf8'));
@@ -141,6 +143,136 @@ function command (name, files, ci, seed) {
   return [bin('mocha'), args.concat(ordered)];
 }
 
+function isolatedConfig (argv) {
+  const options = { jobs: 2, summary: null, files: [] };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--jobs') options.jobs = Number(argv[++i]);
+    else if (argv[i] === '--summary') options.summary = argv[++i];
+    else options.files.push(argv[i]);
+  }
+  if (!Number.isInteger(options.jobs) || options.jobs < 1 || options.jobs > 32) throw new Error('--jobs must be an integer from 1 to 32');
+  if (!options.summary) throw new Error('--summary is required');
+  return options;
+}
+
+function databaseUrl (source, name) {
+  const url = new URL(source);
+  url.pathname = '/' + name;
+  return url.toString();
+}
+
+async function isolatedDatabases (label) {
+  const postgresAdmin = process.env.NS_TEST_POSTGRES_ADMIN_URI;
+  const mongoAdmin = process.env.NS_TEST_MONGO_ADMIN_URI || process.env.CUSTOMCONNSTR_mongo;
+  if (!postgresAdmin || !mongoAdmin) {
+    throw new Error('isolated mode needs injected NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo)');
+  }
+  const suffix = crypto.createHash('sha256').update(label + process.pid + crypto.randomBytes(8).toString('hex')).digest('hex').slice(0, 16);
+  const pgName = 'nightscout_test_' + suffix;
+  const mongoName = 'nightscout_test_' + suffix;
+  const { Client } = require('pg');
+  const { MongoClient } = require('mongodb');
+  const pg = new Client({ connectionString: postgresAdmin });
+  const mongo = new MongoClient(mongoAdmin);
+  await pg.connect();
+  try { await pg.query('CREATE DATABASE "' + pgName + '"'); } finally { await pg.end(); }
+  const cleanup = async () => {
+    const errors = [];
+    try { await mongo.db(mongoName).dropDatabase(); } catch (error) { errors.push('MongoDB: ' + error.message); }
+    try { await mongo.close(); } catch (error) { errors.push('MongoDB close: ' + error.message); }
+    const admin = new Client({ connectionString: postgresAdmin });
+    try {
+      await admin.connect();
+      await admin.query('DROP DATABASE IF EXISTS "' + pgName + '" WITH (FORCE)');
+    } catch (error) { errors.push('PostgreSQL: ' + error.message); } finally { try { await admin.end(); } catch (_) {} }
+    return errors;
+  };
+  try { await mongo.connect(); } catch (error) { await cleanup(); throw error; }
+  return {
+    env: {
+      NS_TEST_POSTGRES_ADMIN_URI: databaseUrl(postgresAdmin, pgName),
+      NS_TEST_MONGO_ADMIN_URI: databaseUrl(mongoAdmin, mongoName),
+      CUSTOMCONNSTR_mongo: databaseUrl(mongoAdmin, mongoName),
+      MONGODB_URI: databaseUrl(mongoAdmin, mongoName)
+    },
+    cleanup
+  };
+}
+
+function isolatedMocha (name, file, ci, executionJson, databaseEnv) {
+  const tier = MAP.tiers[name];
+  const first = tier.first || [], last = tier.last || [];
+  const args = ['--fail-zero', '--reporter', './scripts/execution-reporter.js', '--timeout', String(tier.timeout)];
+  (tier.require || []).forEach(r => args.push('--require', r));
+  if (tier.exit) args.push('--exit');
+  args.push(...first.concat([file]).filter((value, index, list) => list.indexOf(value) === index).concat(last.filter(f => f !== file)).map(f => './' + f));
+  let env = { ...process.env };
+  if (tier.env) {
+    const parseEnv = require('../bin/with-env');
+    env = { ...env, ...parseEnv(fs.readFileSync(path.resolve(ROOT, envFile(ci)), 'utf8')) };
+  }
+  Object.assign(env, databaseEnv, { NS_TEST_EXECUTION_JSON: executionJson, NS_TEST_ISOLATED_FILE: file });
+  return [process.execPath, [path.join(ROOT, 'node_modules/mocha/bin/mocha.js'), ...args], env];
+}
+
+function spawnResult (executable, args, env, log) {
+  return new Promise(resolve => {
+    const output = fs.openSync(log, 'w');
+    const child = spawn(executable, args, { cwd: ROOT, env, stdio: ['ignore', output, output] });
+    child.once('error', error => { fs.closeSync(output); resolve({ status: 1, error: error.message }); });
+    child.once('exit', (code, signal) => { fs.closeSync(output); resolve({ status: code === 0 ? 0 : (code || 1), signal }); });
+  });
+}
+
+async function isolated (names, requested, ci, options) {
+  if (!validateTiers(names)) return 2;
+  const all = listTestFiles();
+  const support = new Set(names.flatMap(name => [].concat(MAP.tiers[name].first || [], MAP.tiers[name].last || [])));
+  const files = (requested.length ? requested : all.filter(file => names.includes(tierOf(file))))
+    .map(f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/'));
+  const problems = [];
+  files.forEach(file => {
+    if (!all.includes(file)) problems.push('unknown test file: ' + file);
+    else if (!names.includes(tierOf(file))) problems.push(file + ' does not belong to a requested tier');
+    else if (requested.length && support.has(file)) problems.push(file + ' is tier support and runs around each selected test file');
+  });
+  if (problems.length) { problems.forEach(p => console.error('# ' + p)); return 2; }
+  const units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  if (!units.length) { console.error('# isolated mode selected no test files'); return 2; }
+  const summaryPath = path.resolve(options.summary);
+  const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'nightscout-isolated-'));
+  const results = new Array(units.length);
+  let cursor = 0;
+  async function worker () {
+    while (cursor < units.length) {
+      const index = cursor++, file = units[index], tier = tierOf(file);
+      const executionJson = path.join(outputDir, index + '.json'), log = path.join(outputDir, index + '.log');
+      const started = new Date().toISOString();
+      let databases, run = { status: 1 }, cleanupErrors = [];
+      try {
+        databases = await isolatedDatabases(file);
+        const cmd = isolatedMocha(tier, file, ci, executionJson, databases.env);
+        run = await spawnResult(cmd[0], cmd[1], cmd[2], log);
+      } catch (error) { run.error = error.message; }
+      finally { if (databases) cleanupErrors = await databases.cleanup(); }
+      let measured = {};
+      try { measured = JSON.parse(fs.readFileSync(executionJson, 'utf8')); } catch (_) {}
+      results[index] = { file, tier, status: run.status ? 'fail' : 'pass', exitCode: run.status, signal: run.signal,
+        passes: measured.passes || 0, failures: measured.failures || 0, pending: measured.pending || 0,
+        failingTests: measured.failingTests || [], supportFailures: measured.supportFailures || [], executionFailures: measured.executionFailures || 0,
+        error: run.error, cleanupErrors, startedAt: started, finishedAt: new Date().toISOString(), log };
+      console.error('# isolated ' + (index + 1) + '/' + units.length + ' ' + file + ': ' + results[index].status);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(options.jobs, units.length) }, worker));
+  const totals = results.reduce((out, row) => { out.files++; out[row.status]++; out.passes += row.passes; out.failures += row.failures; out.pending += row.pending; return out; }, { files: 0, pass: 0, fail: 0, passes: 0, failures: 0, pending: 0 });
+  fs.mkdirSync(path.dirname(summaryPath), { recursive: true });
+  fs.writeFileSync(summaryPath, JSON.stringify({ version: 1, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim(),
+    supportFilesExcludedFromCounts: [...support], totals, files: results }, null, 2) + '\n');
+  console.error('# isolated summary ' + summaryPath + ': ' + JSON.stringify(totals));
+  return totals.fail ? 1 : 0;
+}
+
 // Share tier-name validation with the selection CLI before it samples files.
 function validateTiers (names) {
   const unknown = names.filter(name => !TIER_NAMES.includes(name));
@@ -258,7 +390,8 @@ function check () {
   return problems.length ? 1 : 0;
 }
 
-module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run };
+module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run,
+  isolatedConfig, databaseUrl, isolatedMocha };
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -268,13 +401,17 @@ if (require.main === module) {
   if (cmd === 'run' && rest.length) {
     const files = rest.length > 1 ? rest.slice(1).map(f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/')) : null;
     process.exit(run(rest[0].split(','), files, ci));
+  } else if (cmd === 'isolated' && rest.length) {
+    let options;
+    try { options = isolatedConfig(rest.slice(1)); } catch (error) { console.error('# ' + error.message); process.exit(2); }
+    isolated(rest[0].split(','), options.files, ci, options).then(status => { process.exitCode = status; }, error => { console.error('# ' + error.message); process.exitCode = 2; });
   } else if (cmd === 'list') {
     if (rest.length && !validateTiers([rest[0]])) process.exit(2);
     listTestFiles().filter(f => !rest[0] || tierOf(f) === rest[0]).forEach(f => console.log(f));
   } else if (cmd === 'check') {
     process.exit(check());
   } else {
-    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [files...] | list [tier] | check');
+    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [files...] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
     process.exit(2);
   }
 }

@@ -80,7 +80,7 @@ async function main () {
   if (dirty.length) throw new Error('HARNESS_SOURCE_TREE_DIRTY: ' + dirty.join(' | '));
   note('source ' + sourceCommit + ' (' + sourceBranch + ') porcelain=' + porcelain.length + ' (all under ' + HARNESS_REL + ')');
   const req = createRequire(path.join(ROOT, 'package.json'));
-  const oref0Root = path.resolve(ROOT, '../../oref0');
+  const oref0Root = path.resolve(process.env.OREF0_ROOT || path.resolve(ROOT, '../../oref0'));
   const oref0Commit = execFileSync('git', ['-C', oref0Root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
   if (oref0Commit !== template.OREF_COMMIT) throw new Error('OREF0_PIN_MISMATCH ' + oref0Commit);
   const services = serviceFacts();
