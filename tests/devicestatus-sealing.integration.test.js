@@ -470,6 +470,17 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
   });
 
+  it('counts sealed members without keeping them, and a match-all count from the stored cardinalities', async function () {
+    const { whole } = await deepSealed();
+    const { selectRows } = require('../lib/storage/projection-memory-read');
+    for (const filter of [{ isValid: { $ne: false } }, {}, { device: 'synthetic' }, { isValid: false }, { created_at: { $gte: iso(today - 10 * DAY) } }]) {
+      const { result, work } = await counted(() => read(A, r => r.count(fromMongo(filter))));
+      assert.equal(result, selectRows(whole, fromMongo(filter)).length, JSON.stringify(filter));
+      assert.equal(work.kept, 0, JSON.stringify(filter) + ' kept sealed members');
+      if (!Object.keys(filter).length) assert.equal(work.bodies, 0, 'a match-all count decoded ' + work.bodies + ' days');
+    }
+  });
+
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
     const key = { NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY) };
     await insertHot(A, [{ ...key, _id: 'z-first' }, { ...key, _id: 'a-second' }]);
