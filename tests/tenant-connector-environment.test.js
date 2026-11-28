@@ -27,6 +27,8 @@ const runtime = require('../lib/tenant-connector/runtime');
 const A = '22222222-2222-4222-8222-222222222222';
 const HOST = 'share2.dexcom.com';
 const ROOT = 'synthetic-root-secret-0000000000';
+// The connector subject's token as enroll enters it (lib/legacy-move/connector-subject.js); the root itself is never decrypted.
+const WRITER = require('../lib/legacy-move/connector-subject').token(ROOT);
 const NEWEST = Math.floor(Date.now() / 300000) * 300000 - 300000;
 const json = (res, status, body) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
 const readBody = req => new Promise(resolve => { let b = ''; req.on('data', c => { b += c; }); req.on('end', () => resolve(b)); });
@@ -34,7 +36,7 @@ const close = s => new Promise(resolve => { s.closeAllConnections(); s.close(res
 
 describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery on polls, delivery off stops)', function () {
   this.timeout(30000);
-  let TLS, restore = [], upstream, tenantApi, admin, logins, writes, document, secrets, version;
+  let TLS, restore = [], upstream, tenantApi, admin, logins, writes, document, secrets, version, decrypted;
 
   before(function () {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vcpool-env-'));
@@ -56,7 +58,7 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
   after(() => { for (const undo of restore) undo(); });
 
   beforeEach(async function () {
-    logins = 0; writes = []; document = {}; secrets = new Map(); version = 1; snapshots.clear();
+    logins = 0; writes = []; document = {}; secrets = new Map(); version = 1; decrypted = []; snapshots.clear();
     upstream = await new Promise(resolve => { const s = https.createServer(TLS, async (req, res) => {
       const body = await readBody(req);
       if (req.url.startsWith('/ShareWebServices/Services/General/AuthenticatePublisherAccount')) {
@@ -107,10 +109,11 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
     const member = { configured: { mode: 'standalone', members: 1, ordinal: 0 }, slice: async () => ({ eligible: true, includes: () => true }), heartbeat: async () => ({}),
       inspect: async () => ({ kind: 'vcpool', configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null }, observed: null }) };
     const activity = require('../lib/tenant-activity/eligibility').create({ read: async () => ({ state: 'active' }) });
-    // Decrypt only what the snapshot's references name (vcpool-preview.js authorizes the same set).
+    // Decrypt only what the snapshot's references name, never the root (vcpool-preview.js authorizes the same).
     const decrypt = async (tenant, ref) => {
-      if (!tenant.connector.refs.includes(ref)) throw Object.assign(new Error('SECRETS_FORBIDDEN'), { code: 'SECRETS_FORBIDDEN' });
-      return Buffer.from(ref === 'root' ? ROOT : secrets.get(ref));
+      decrypted.push(ref);
+      if (ref === require('../lib/tenant-connector/config').ROOT_REF || !tenant.connector.refs.includes(ref)) throw Object.assign(new Error('SECRETS_FORBIDDEN'), { code: 'SECRETS_FORBIDDEN' });
+      return Buffer.from(ref === 'connector-writer' ? WRITER : secrets.get(ref));
     };
     return runtime.create({ config, member, activity, decrypt, log: () => {}, now: () => clock.t, random: () => 0, observe: () => {} });
   }
@@ -138,7 +141,8 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
       assert.ok(logins >= 1, 'multitenant polled the vendor after delivery on');
       assert.equal(environmentSource.sourceOf(document).sourceKind, 'dexcomshare');
       assert.ok(writes.some(row => row.url.startsWith('/api/v1/entries')), 'the readings were written to the tenant');
-      assert.ok(writes.every(row => row.apiSecret === require('node:crypto').createHash('sha1').update(ROOT).digest('hex')), 'written with the root');
+      assert.ok(writes.every(row => row.apiSecret === require('node:crypto').createHash('sha1').update(WRITER).digest('hex')), 'written as the connector subject');
+      assert.equal(decrypted.includes('root'), false, 'the root is never decrypted');
       const view = await rt.inspect();
       assert.equal(view.tenants[0].status, 'polling', JSON.stringify(view.tenants[0]));
       assert.deepEqual(view.member.outcomes, [{ source: 'dexcomshare', class: 'ok', count: 1 }]);
@@ -155,11 +159,18 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
   it('LMK2_VENDOR_SCOPE: the source reads only its own names; a Nightscout or unknown CONNECT_SOURCE runs nothing', function () {
     const found = environmentSource.sourceOf({ ENABLE: 'connect', CONNECT_SOURCE: 'dexcomshare', CONNECT_SHARE_ACCOUNT_NAME: { secret: 'env-CONNECT_SHARE_ACCOUNT_NAME-v2' },
       CONNECT_SHARE_PASSWORD: { secret: 'env-CONNECT_SHARE_PASSWORD-v2' }, PUSHOVER_API_TOKEN: { secret: 'env-PUSHOVER_API_TOKEN-v2' }, BG_HIGH: '250' });
-    assert.deepEqual([...found.refs].sort(), ['env-CONNECT_SHARE_ACCOUNT_NAME-v2', 'env-CONNECT_SHARE_PASSWORD-v2', 'root']);
+    assert.deepEqual([...found.refs].sort(), ['connector-writer', 'env-CONNECT_SHARE_ACCOUNT_NAME-v2', 'env-CONNECT_SHARE_PASSWORD-v2']);
     assert.deepEqual(Object.keys(found.environment).sort(), ['CONNECT_SHARE_ACCOUNT_NAME', 'CONNECT_SHARE_PASSWORD', 'CONNECT_SOURCE', 'ENABLE']);
     assert.equal(environmentSource.sourceOf({ ENABLE: 'connect', CONNECT_SOURCE: 'nightscout', CONNECT_SOURCE_ENDPOINT: 'https://x.example.test' }), null);
     assert.equal(environmentSource.sourceOf({ ENABLE: 'connect', CONNECT_SOURCE: 'testImpl' }), null);
     assert.equal(environmentSource.sourceOf({ ENABLE: 'careportal', CONNECT_SOURCE: 'dexcomshare', CONNECT_SHARE_ACCOUNT_NAME: 'a', CONNECT_SHARE_PASSWORD: 'b' }), null,
       'CONNECT_* without connect in ENABLE runs nothing, as on a single site');
+  });
+
+  it('LMK2_NO_ROOT: a connector definition naming the root secret is refused (RED CONTROL)', function () {
+    const connectorOf = require('../lib/tenant-connector/config').connectorOf;
+    const base = { collections: ['entries'], sourceEndpoint: 'connector-a', sourceCredential: 'connector-b', sourceCredentialKind: 'token', writeCredential: 'connector-writer' };
+    assert.equal(connectorOf(base).writeCredential, 'connector-writer');
+    for (const field of ['sourceEndpoint', 'sourceCredential', 'writeCredential']) assert.throws(() => connectorOf({ ...base, [field]: 'root' }), { code: 'CONNECTOR_CONFIG_INVALID' }, field);
   });
 });
