@@ -449,6 +449,27 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
   });
 
+  it('keeps only limit + skip sealed members for any other v3 page and for a history page', async function () {
+    const { whole } = await deepSealed();
+    const pages = [];
+    for (const query of [{}, { sort$desc: 'srvModified' }, { sort: 'identifier' }]) {
+      for (const [limit, skip] of [[1, 0], [2, 0], [3, 1], [9, 2]]) pages.push({ sort: v3sort(query), limit, skip, onlyValid: true, filter: [] });
+    }
+    for (const cursor of [0, today - 30 * DAY + 1000]) {
+      for (const limit of [1, 5]) pages.push({ sort: { srvModified: 1 }, limit, skip: 0, onlyValid: false, logicalOperator: 'or', filter: [{ field: 'srvModified', operator: 'gt', value: cursor }] });
+    }
+    for (const args of pages) {
+      const work = await samePage(whole, args);
+      assert(work.kept <= args.limit + args.skip, 'page kept ' + work.kept + ' sealed members for ' + (args.limit + args.skip));
+    }
+    // A sort value the SQL path refuses still refuses the page when it is
+    // off the page: one such member is kept for the union's check.
+    await mutate(A, w => w.insertOne({ _id: 'b-array', created_at: iso(today - 42 * DAY + 5000), identifier: ['x'], srvModified: today - 42 * DAY }));
+    const page = sort => read(A, r => r.findMany({ sort: v3sort(sort), limit: 1, skip: 0, onlyValid: true, filter: [], options: { normalize: false } }));
+    await assert.rejects(page({}), /array or subdocument/);
+    await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
+  });
+
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
     const key = { NSCLIENT_ID: 'pair', created_at: iso(today - 6 * DAY) };
     await insertHot(A, [{ ...key, _id: 'z-first' }, { ...key, _id: 'a-second' }]);
