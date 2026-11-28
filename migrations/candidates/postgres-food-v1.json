@@ -32,39 +32,6 @@
         "CREATE INDEX \"food_tenant_identifier_array\" ON \"nightscout_migration_namespace\".\"food\" (tenant_id) WHERE jsonb_typeof(doc -> 'identifier') = 'array'"
       ],
       "checksum": "40d3be6ab7de5cae0ce4d8d73eb441fb5d7c52cb69d6ab64105880e06a65cbdd"
-    },
-    {
-      "name": "0099_food_storage_bytes",
-      "operation": {
-        "kind": "clinical-storage-size-v1",
-        "domain": "food"
-      },
-      "up": [
-        "LOCK TABLE \"nightscout_migration_namespace\".\"food\" IN ACCESS EXCLUSIVE MODE",
-        "SET LOCAL row_security = off",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"food\" ADD COLUMN storage_bytes bigint CHECK (storage_bytes>=0)",
-        "DO $clinical_size_backfill$\nDECLARE original_binding text := current_setting('app.current_tenant_id',true); selected_tenant uuid;\nBEGIN\n  FOR selected_tenant IN SELECT DISTINCT tenant_id FROM \"nightscout_migration_namespace\".\"food\" LOOP\n    PERFORM set_config('app.current_tenant_id',selected_tenant::text,true);\n    UPDATE \"nightscout_migration_namespace\".\"food\" SET storage_bytes=pg_column_size(doc) WHERE tenant_id=selected_tenant;\n  END LOOP;\n  PERFORM set_config('app.current_tenant_id',COALESCE(original_binding,''),true);\nEND\n$clinical_size_backfill$",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"food\" ALTER COLUMN storage_bytes SET NOT NULL",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"food\" ALTER COLUMN storage_bytes SET DEFAULT 0",
-        "CREATE FUNCTION \"nightscout_migration_namespace\".clinical_storage_size() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $clinical_size$\nDECLARE measured bigint;\nBEGIN\n  SELECT pg_column_size(doc) INTO STRICT measured FROM \"nightscout_migration_namespace\".\"food\" WHERE tenant_id=NEW.tenant_id AND id_kind=NEW.id_kind AND \"_id\"=NEW.\"_id\";\n  UPDATE \"nightscout_migration_namespace\".\"food\" SET storage_bytes=measured WHERE tenant_id=NEW.tenant_id AND id_kind=NEW.id_kind AND \"_id\"=NEW.\"_id\" AND storage_bytes IS DISTINCT FROM measured;\n  RETURN NULL;\nEND\n$clinical_size$",
-        "REVOKE ALL ON FUNCTION \"nightscout_migration_namespace\".clinical_storage_size() FROM PUBLIC",
-        "CREATE TRIGGER clinical_storage_size AFTER INSERT OR UPDATE OF doc ON \"nightscout_migration_namespace\".\"food\" FOR EACH ROW EXECUTE FUNCTION \"nightscout_migration_namespace\".clinical_storage_size()",
-        "SET LOCAL row_security = on"
-      ],
-      "checksum": "fbdd361b388825cc92534ad316058f8d4cd4859677a8256a2e470b3bbdc40b47"
-    },
-    {
-      "name": "0100_food_storage_bytes_removed",
-      "operation": {
-        "kind": "clinical-storage-size-removal-v1",
-        "domain": "food"
-      },
-      "up": [
-        "DROP TRIGGER clinical_storage_size ON \"nightscout_migration_namespace\".\"food\"",
-        "DROP FUNCTION \"nightscout_migration_namespace\".clinical_storage_size()",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"food\" DROP COLUMN storage_bytes"
-      ],
-      "checksum": "3f14688f06a5f3933b62f03f3f236ce1deaccd9fa6c575d409cbe1f1c88df9f6"
     }
   ]
 }

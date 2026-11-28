@@ -15,8 +15,8 @@ function database (rows) {
 }
 describe('explicit profile socket insertion-order source contract', function () {
   it('keeps exact reviewed base migration/checksum as the validated successor prefix', function () {
-    const tails=old.migrations.filter(m=>m.name==='0098_profile_identifier_arrays'||m.name==='0099_profile_storage_bytes'||m.name==='0100_profile_storage_bytes_removed');
-    assert.deepEqual(tails.map(m=>m.operation),[{kind:'identifier-array-index-v1',domain:'profile'},{kind:'clinical-storage-size-v1',domain:'profile'},{kind:'clinical-storage-size-removal-v1',domain:'profile'}]);
+    const tails=old.migrations.filter(m=>m.name==='0098_profile_identifier_arrays');
+    assert.deepEqual(tails.map(m=>m.operation),[{kind:'identifier-array-index-v1',domain:'profile'}]);
     // The start-time indexes of the working-set profile read follow the tails in both catalogues.
     const indexes=old.migrations.filter(m=>m.name==='0101_profile_start_text'||m.name==='0102_profile_start_exception');
     assert.equal(indexes.length,2);

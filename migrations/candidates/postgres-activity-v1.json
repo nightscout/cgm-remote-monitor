@@ -26,41 +26,10 @@
         "kind": "identifier-array-index-v1",
         "domain": "activity"
       },
-      "up": ["CREATE INDEX \"activity_tenant_identifier_array\" ON \"nightscout_migration_namespace\".\"activity\" (tenant_id) WHERE jsonb_typeof(doc -> 'identifier') = 'array'"],
+      "up": [
+        "CREATE INDEX \"activity_tenant_identifier_array\" ON \"nightscout_migration_namespace\".\"activity\" (tenant_id) WHERE jsonb_typeof(doc -> 'identifier') = 'array'"
+      ],
       "checksum": "cbea6bf9c84706b6c7861305108ee5723a22957b30a19c447000d34846d30f91"
-    },
-    {
-      "name": "0099_activity_storage_bytes",
-      "operation": {
-        "kind": "clinical-storage-size-v1",
-        "domain": "activity"
-      },
-      "up": [
-        "LOCK TABLE \"nightscout_migration_namespace\".\"activity\" IN ACCESS EXCLUSIVE MODE",
-        "SET LOCAL row_security = off",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"activity\" ADD COLUMN storage_bytes bigint CHECK (storage_bytes>=0)",
-        "DO $clinical_size_backfill$\nDECLARE original_binding text := current_setting('app.current_tenant_id',true); selected_tenant uuid;\nBEGIN\n  FOR selected_tenant IN SELECT DISTINCT tenant_id FROM \"nightscout_migration_namespace\".\"activity\" LOOP\n    PERFORM set_config('app.current_tenant_id',selected_tenant::text,true);\n    UPDATE \"nightscout_migration_namespace\".\"activity\" SET storage_bytes=pg_column_size(doc) WHERE tenant_id=selected_tenant;\n  END LOOP;\n  PERFORM set_config('app.current_tenant_id',COALESCE(original_binding,''),true);\nEND\n$clinical_size_backfill$",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"activity\" ALTER COLUMN storage_bytes SET NOT NULL",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"activity\" ALTER COLUMN storage_bytes SET DEFAULT 0",
-        "CREATE FUNCTION \"nightscout_migration_namespace\".clinical_storage_size() RETURNS trigger LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog AS $clinical_size$\nDECLARE measured bigint;\nBEGIN\n  SELECT pg_column_size(doc) INTO STRICT measured FROM \"nightscout_migration_namespace\".\"activity\" WHERE tenant_id=NEW.tenant_id AND id_kind=NEW.id_kind AND \"_id\"=NEW.\"_id\";\n  UPDATE \"nightscout_migration_namespace\".\"activity\" SET storage_bytes=measured WHERE tenant_id=NEW.tenant_id AND id_kind=NEW.id_kind AND \"_id\"=NEW.\"_id\" AND storage_bytes IS DISTINCT FROM measured;\n  RETURN NULL;\nEND\n$clinical_size$",
-        "REVOKE ALL ON FUNCTION \"nightscout_migration_namespace\".clinical_storage_size() FROM PUBLIC",
-        "CREATE TRIGGER clinical_storage_size AFTER INSERT OR UPDATE OF doc ON \"nightscout_migration_namespace\".\"activity\" FOR EACH ROW EXECUTE FUNCTION \"nightscout_migration_namespace\".clinical_storage_size()",
-        "SET LOCAL row_security = on"
-      ],
-      "checksum": "e31ce1c322ca6c8543ca9c571a5e3c6fa974503b9b18654924fddfac18f133c5"
-    },
-    {
-      "name": "0100_activity_storage_bytes_removed",
-      "operation": {
-        "kind": "clinical-storage-size-removal-v1",
-        "domain": "activity"
-      },
-      "up": [
-        "DROP TRIGGER clinical_storage_size ON \"nightscout_migration_namespace\".\"activity\"",
-        "DROP FUNCTION \"nightscout_migration_namespace\".clinical_storage_size()",
-        "ALTER TABLE \"nightscout_migration_namespace\".\"activity\" DROP COLUMN storage_bytes"
-      ],
-      "checksum": "68ef9e50c978ab2d41de69b9c765f85cd093fec1e65077713ad70d09e0b0e8b8"
     }
   ]
 }

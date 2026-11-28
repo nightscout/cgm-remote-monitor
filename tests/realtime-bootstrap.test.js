@@ -172,9 +172,9 @@ describe('parent-owned realtime bootstrap source contract',function(){
     const missingLock=plan.resetTables();missingLock.devicestatus=missingLock.devicestatus.filter(name=>name!=='tenant_seal_lock');
     assert.throws(()=>plan.resetPlan(layout,catalogues,missingLock),/RESET_TABLE_COVERAGE/);
     const alteredOperation = structuredClone(catalogues);
-    const operation = alteredOperation.entries.migrations.find(row => row.name === '0100_entries_storage_bytes_removed');
-    assert.equal(operation?.operation?.kind, 'clinical-storage-size-removal-v1');
-    operation.up[1]='SET LOCAL row_security = on';operation.checksum=require('../lib/migrations/catalogue').checksum(operation.up);
+    const operation = alteredOperation.entries.migrations.find(row => row.name === '0098_entries_identifier_arrays');
+    assert.equal(operation?.operation?.kind, 'identifier-array-index-v1');
+    operation.up.push('SET LOCAL row_security = on');operation.checksum=require('../lib/migrations/catalogue').checksum(operation.up);
     assert.throws(()=>plan.resetPlan(layout,alteredOperation),error=>error.code==='MIG_OPERATION_SQL','rehashed unknown typed SQL never becomes reset inventory');
     const changed=structuredClone(catalogues);changed.authorization.migrations[0].up.push('CREATE TABLE unknown_new_table (tenant_id uuid)');
     assert.throws(()=>plan.resetPlan(layout,changed),/RESET_TABLE_COVERAGE/,'new catalogue data table needs explicit review, never dynamic adoption');

@@ -94,7 +94,6 @@ optInSuite(process.env.NS_TENANT_INSERTION_UPGRADE_TEST === '1' && !!process.env
       if(populated){
         await assert.rejects(run('up',{...options,...bound,catalogue:catalogues[domain]}),/socket_order_requires_empty|check constraint/);
         assert.deepEqual(await history(),before,'POPULATED_ORDERING_REFUSAL_RETAINS_LEDGER');
-        assert.equal((await admin.query('SELECT count(*)::int AS n FROM pg_attribute WHERE attrelid=$1::regclass AND attname=$2 AND NOT attisdropped',[namespace+'.'+domain,'storage_bytes'])).rows[0].n,0,'STORAGE_BYTES_REMOVED');
       }else{
         const upgraded=await run('up',{...options,...bound,catalogue:catalogues[domain]});
         assert.deepEqual(upgraded.done,catalogues[domain].migrations.filter(m=>!before.some(row=>row.name===m.name)).map(m=>m.name));

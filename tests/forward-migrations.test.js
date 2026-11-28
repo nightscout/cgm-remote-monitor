@@ -16,7 +16,6 @@ const typed = () => files.flatMap(file => read(file).migrations.filter(m => m.op
 // Every builder that renders a typed operation, made to emit different SQL,
 // as an edit to the builder after the baseline would.
 const BUILDERS = [['../lib/storage/lean-clinical-layout', 'build'], ['../lib/storage/devicestatus-sealing', 'build'],
-  ['../lib/storage/clinical-storage-size-sql', 'build'], ['../lib/storage/clinical-storage-size-sql', 'removal'],
   ['../lib/storage/identifier-array-index-sql', 'build'], ['../lib/tenant-lifecycle/tenant-insertion-sql', 'build'],
   ['../lib/tenant-lifecycle/tenant-insertion-sql', 'bindingCorrectionUp'], ['../lib/pgstream/realtime-receipt-removal-sql', 'build']];
 function editBuilders () {
