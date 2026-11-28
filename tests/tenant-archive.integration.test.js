@@ -239,6 +239,88 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     });
   });
 
+  // Lane LF (item 3): Codex d0bf159a2 makes the logical writer refuse a typed
+  // device-status id that already exists in another hot or sealed day of the
+  // tenant; the loader's COPY bypasses that view, so the import checks the
+  // staged rows, and on window repair the retained rows, in SQL before applying.
+  describe('device-status identity under direct COPY', function () {
+    let archive;
+    const ids = r => (check(r, 'import').detail.detail || {}).ids || [];
+    before(async function () {
+      await clearTenant(B);
+      const out = dir();
+      const r = await load({ tenant: B, source: 'mongodb://' + mongoHost + '/' + database, out, exportOnly: true }, mongoEnv(creds.tenantCredential));
+      assert.equal(check(r, 'export').ok, true);
+      archive = path.join(out, 'archive');
+    });
+    afterEach(async function () { await clearTenant(B); });
+    // A copy of one device status `days` later (identifier dropped), with its own id or a fresh one.
+    async function withCopy (src, pick, { days = 1, freshId = false, created } = {}) {
+      const d = path.join(dir(), 'archive');
+      fs.cpSync(src, d, { recursive: true });
+      const f = path.join(d, 'devicestatus.csv.zst');
+      const lines = zlib.zstdDecompressSync(fs.readFileSync(f)).toString('utf8').split('\n').filter(Boolean);
+      const rows = lines.map(line => { const m = /^(\d+),"([^"]*)","(.*)"$/.exec(line); return { ord: Number(m[1]), kind: m[2], doc: JSON.parse(m[3].replaceAll('""', '"')) }; });
+      const original = pick(rows);
+      const doc = { ...original.doc, created_at: created || new Date(Date.parse(original.doc.created_at) + days * DAY).toISOString() };
+      delete doc.identifier;
+      if (freshId) doc._id = 'f'.repeat(24);
+      lines.push(format.csvRow([Math.max(...rows.map(r => r.ord)) + 1, original.kind, doc]).trimEnd());
+      fs.writeFileSync(f, zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n')));
+      const manifest = JSON.parse(fs.readFileSync(path.join(d, 'MANIFEST.json')));
+      manifest.domains.devicestatus.rows++;
+      fs.writeFileSync(path.join(d, 'MANIFEST.json'), JSON.stringify(manifest));
+      await format.writeSums(d, [...format.DOMAINS.map(x => x + '.csv.zst'), 'refused.jsonl']);
+      return { dir: d, id: original.doc._id };
+    }
+    const sealedDay = rows => rows.find(r => Date.parse(r.doc.created_at) < end - 4 * DAY);
+    const countsB = async () => {
+      const c = new Client({ connectionString: env.roleUri }); await c.connect();
+      try {
+        await c.query('BEGIN'); await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [B]);
+        return await require('../lib/tenant-archive/import').targetCounts((sql, v) => c.query(sql, v), quoted(env.namespaces), B, '"' + env.namespaces.storageKeys + '".storage_tenant_key()');
+      } finally { await c.query('ROLLBACK'); await c.end(); }
+    };
+
+    it('LF_DS_REPEAT: an archive repeating a device-status id across two days is refused with the id listed', async function () {
+      const { dir: d, id } = await withCopy(archive, sealedDay);
+      const r = await load({ tenant: B, archive: d, out: dir() }, targetEnv());
+      assert.equal(check(r, 'import').ok, false, JSON.stringify(check(r, 'import').detail));
+      assert.equal(check(r, 'import').detail.code, 'IMPORT_DUPLICATE_IDENTITY');
+      assert.deepEqual(ids(r), [id]);
+      assert.equal(Object.values(await countsB()).reduce((a, b) => a + b, 0), 0, 'nothing applied');
+    });
+    it('LF_DS_FRESH (control): the same edit with a fresh id loads', async function () {
+      const { dir: d } = await withCopy(archive, sealedDay, { freshId: true });
+      const r = await load({ tenant: B, archive: d, out: dir() }, targetEnv());
+      assert.equal(check(r, 'import').ok, true, JSON.stringify(check(r, 'import').detail));
+    });
+    it('LF_DS_WINDOW: a window repair whose device status repeats a retained id outside the window is refused with the id listed; the target is unchanged', async function () {
+      assert.equal(check(await load({ tenant: B, archive, out: dir() }, targetEnv()), 'import').ok, true);
+      const before = await countsB();
+      const from = Math.floor((end - 6 * DAY) / DAY) * DAY, to = from + 2 * DAY;
+      const out = dir();
+      const w = await load({ tenant: B, source: 'mongodb://' + mongoHost + '/' + database, out, window: { from, to }, exportOnly: true }, mongoEnv(creds.tenantCredential));
+      assert.equal(check(w, 'export').ok, true);
+      const retained = zlib.zstdDecompressSync(fs.readFileSync(path.join(archive, 'devicestatus.csv.zst'))).toString('utf8').split('\n').filter(Boolean)
+        .map(line => JSON.parse(/^(\d+),"([^"]*)","(.*)"$/.exec(line)[3].replaceAll('""', '"'))).find(doc => Date.parse(doc.created_at) < from - DAY);
+      const { dir: d } = await withCopy(path.join(out, 'archive'), rows => rows[0], { created: new Date(from + 3600000).toISOString() });
+      // The copy carries the retained document's id, not the window row's.
+      const f = path.join(d, 'devicestatus.csv.zst');
+      const lines = zlib.zstdDecompressSync(fs.readFileSync(f)).toString('utf8').split('\n').filter(Boolean);
+      const last = lines.pop(), m = /^(\d+),"([^"]*)","(.*)"$/.exec(last), doc = JSON.parse(m[3].replaceAll('""', '"'));
+      doc._id = retained._id;
+      lines.push(format.csvRow([Number(m[1]), m[2], doc]).trimEnd());
+      fs.writeFileSync(f, zlib.zstdCompressSync(Buffer.from(lines.join('\n') + '\n')));
+      await format.writeSums(d, [...format.DOMAINS.map(x => x + '.csv.zst'), 'refused.jsonl']);
+      const r = await load({ tenant: B, archive: d, out: dir() }, targetEnv());
+      assert.equal(check(r, 'import').ok, false, JSON.stringify(check(r, 'import').detail));
+      assert.equal(check(r, 'import').detail.code, 'IMPORT_DUPLICATE_IDENTITY');
+      assert.deepEqual(ids(r), [doc._id]);
+      assert.deepEqual(await countsB(), before, 'the target is unchanged');
+    });
+  });
+
   async function clearTenant (tenant) {
     const c = new Client({ connectionString: pg }); await c.connect();
     try {
