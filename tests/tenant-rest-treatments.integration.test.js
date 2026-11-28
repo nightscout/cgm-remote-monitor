@@ -65,7 +65,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
     const workers = [];
     const local = require('./fixtures/local-data-credentials').memory();
     const roots = [A, B].map(() => crypto.randomBytes(24).toString('hex'));
-    let mode, admin, mongo, mongoCollection, referenceApp, referenceEnv, tokens, jwt;
+    let mode, admin, mongo, mongoCollection, referenceApp, referenceEnv, tokens, jwt, uri;
     let mongoName = 'Current Exact Name', mongoGrants = GRANTS;
     const referenceEvents = [];
     const verifierContext = async tenant => ({ tenant, principal: 'verifier', consumer: 'api' });
@@ -194,6 +194,59 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       }
     }
 
+    // One api worker: its own pool (`pool`: driver options such as the api's
+    // DATA_CONNECTION deadlines), the shipping tenant app and domain wiring.
+    async function addWorker (pool = {}) {
+      const worker = { envs: [], events: [], visible: [], ports: new Map(), collections: new Map() };
+      workers.push(worker);
+      worker.connection = await connect({ connectionString: uri.toString(), max: 1, ...pool });
+      worker.authority = { ...await createAuthority({ connectionString: uri.toString(), namespace: auth }) };
+      // The api's DATA verifier (one-way verifiers, decision deployment-signing-secret).
+      worker.secrets = local.verifier;
+      const data = express.Router();
+      data.use((req, res, next) => scope.withTenant(req.tenantContext.tenant, next));
+      const legacyRouter = express.Router();
+      for (const tenant of [A, B]) {
+        const env = environment();
+        worker.envs.push(env);
+        const bus = new EventEmitter();
+        for (const event of EVENTS) bus.on(event, value => {
+          worker.events.push({ tenant, event, value });
+          worker.visible.push(rows(tenant));
+        });
+        const options = Object.fromEntries(['v3', 'v1/internal'].map(source => [
+          source, treatmentsOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: name + '.treatments', lean, env, bus, source })
+        ]));
+        worker.ports.set(tenant, options);
+        const ctx = graph(env, bus, require('../lib/server/tenant-app/legacy-authorization')(), undefined, {
+          resolve ({ logical, source }) {
+            assert.equal(logical, 'treatments');
+            return options[source];
+          }
+        });
+        const mapped = api3(env, ctx, options.v3);
+        worker.collections.set(tenant, mapped.col);
+        data.use((req, res, next) => req.tenantContext.tenant === tenant ? mapped.app(req, res, next) : next());
+        const inherited = require('../lib/api')(env, ctx);
+        legacyRouter.use((req, res, next) =>
+          scope.requireTenant('treatments fixture') === tenant ? inherited(req, res, next) : next());
+      }
+      const unavailable = async () => { throw new Error('unused owner capability'); };
+      worker.server = createTenantApp({
+        resolver: createResolver({ aliases: [
+          { host: 'one.example.test', tenant: A }, { host: 'two.example.test', tenant: B }
+        ] }),
+        dataAccess: createDataAccess({ secrets: worker.secrets, authority: worker.authority, verifierContext,
+          collections: ['treatments'], legacyCollections: ['treatments'] }),
+        verifyCredential: async () => null, authorizeRequest: async () => false,
+        tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable },
+        subjectPolicy: { read: unavailable, replace: unavailable }, dataRouter: data, legacyRouter
+      }).listen(0, '127.0.0.1');
+      await once(worker.server, 'listening');
+      assert.equal(worker.server.address().address, '127.0.0.1');
+      return worker;
+    }
+
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
@@ -212,7 +265,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
       await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: name + '_clock', role, tenants: [A, B] });
-      const uri = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
+      uri = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
       uri.username = role;
       uri.password = password;
       for (const tenant of [A, B]) {
@@ -222,55 +275,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
         await admin.query(`INSERT INTO "${auth}".tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
         await admin.query(`INSERT INTO "${auth}".tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
       }
-      for (let index = 0; index < 2; index++) {
-        const worker = { envs: [], events: [], visible: [], ports: new Map(), collections: new Map() };
-        workers.push(worker);
-        worker.connection = await connect({ connectionString: uri.toString(), max: 1 });
-        worker.authority = { ...await createAuthority({ connectionString: uri.toString(), namespace: auth }) };
-        // The api's DATA verifier (one-way verifiers, decision deployment-signing-secret).
-        worker.secrets = local.verifier;
-        const data = express.Router();
-        data.use((req, res, next) => scope.withTenant(req.tenantContext.tenant, next));
-        const legacyRouter = express.Router();
-        for (const tenant of [A, B]) {
-          const env = environment();
-          worker.envs.push(env);
-          const bus = new EventEmitter();
-          for (const event of EVENTS) bus.on(event, value => {
-            worker.events.push({ tenant, event, value });
-            worker.visible.push(rows(tenant));
-          });
-          const options = Object.fromEntries(['v3', 'v1/internal'].map(source => [
-            source, treatmentsOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: name + '.treatments', lean, env, bus, source })
-          ]));
-          worker.ports.set(tenant, options);
-          const ctx = graph(env, bus, require('../lib/server/tenant-app/legacy-authorization')(), undefined, {
-            resolve ({ logical, source }) {
-              assert.equal(logical, 'treatments');
-              return options[source];
-            }
-          });
-          const mapped = api3(env, ctx, options.v3);
-          worker.collections.set(tenant, mapped.col);
-          data.use((req, res, next) => req.tenantContext.tenant === tenant ? mapped.app(req, res, next) : next());
-          const inherited = require('../lib/api')(env, ctx);
-          legacyRouter.use((req, res, next) =>
-            scope.requireTenant('treatments fixture') === tenant ? inherited(req, res, next) : next());
-        }
-        const unavailable = async () => { throw new Error('unused owner capability'); };
-        worker.server = createTenantApp({
-          resolver: createResolver({ aliases: [
-            { host: 'one.example.test', tenant: A }, { host: 'two.example.test', tenant: B }
-          ] }),
-          dataAccess: createDataAccess({ secrets: worker.secrets, authority: worker.authority, verifierContext,
-            collections: ['treatments'], legacyCollections: ['treatments'] }),
-          verifyCredential: async () => null, authorizeRequest: async () => false,
-          tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable },
-          subjectPolicy: { read: unavailable, replace: unavailable }, dataRouter: data, legacyRouter
-        }).listen(0, '127.0.0.1');
-        await once(worker.server, 'listening');
-        assert.equal(worker.server.address().address, '127.0.0.1');
-      }
+      for (let index = 0; index < 2; index++) await addWorker();
       for (const [index, tenant] of [A, B].entries()) {
         local.set(tenant, { root: roots[index], subjects: [{ subjectId: SUBJECT, tokenPrefix: 'synthetic' }] });
       }
@@ -397,6 +402,53 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
         if (ties.length) assert.deepEqual(ties, ['tie-a', 'tie-b']);
         assert(page.examined <= 11 + historical.length, 'examined ' + page.examined + ' physical treatment rows');
       }
+    });
+
+    // Decision commit-unknown-503: a COMMIT whose reply is lost answers 503
+    // STORAGE_COMMIT_UNKNOWN (no server retry); the write may have committed and
+    // a client resend is matched. The reply is lost for real: PostgreSQL holds
+    // this worker's COMMIT for a synchronous standby that does not exist, past
+    // the api's 1 s deadline (DATA_CONNECTION); other sessions commit locally.
+    it('answers a v1 treatments POST whose COMMIT reply is lost with 503 STORAGE_COMMIT_UNKNOWN, and a resend is matched', async function () {
+      const { DATA_CONNECTION } = require('../lib/server/serve/preview-api');
+      const doc = { created_at: CREATED, eventType: 'Carb Correction', carbs: 12, app: 'synthetic', enteredBy: 'commit-unknown' };
+      const reload = async (standby, commit) => {
+        for (const [key, value] of [['synchronous_standby_names', standby], ['synchronous_commit', commit]]) {
+          await admin.query(value === null ? `ALTER SYSTEM RESET ${key}` : `ALTER SYSTEM SET ${key} = '${value}'`);
+        }
+        await admin.query('SELECT pg_reload_conf()');
+        for (const until = Date.now() + 5000; ; await new Promise(resolve => setTimeout(resolve, 20))) {
+          if ((await admin.query("SELECT current_setting('synchronous_standby_names') AS s")).rows[0].s === (standby || '')) break;
+          if (Date.now() > until) throw new Error('RELOAD_NOT_APPLIED');
+        }
+      };
+      await admin.query('DELETE FROM "' + name + '".' + (lean ? 'treatments_rows' : 'treatments'));
+      let held;
+      try {
+        await reload('ec_absent_standby', 'local');
+        held = await addWorker({ ...DATA_CONNECTION, options: DATA_CONNECTION.options + ' -c synchronous_commit=on' });
+        const started = Date.now();
+        const reply = await http('post', '/api/v1/treatments', { worker: workers.indexOf(held) }).send(doc);
+        assert.equal(reply.status, 503, reply.text);
+        assert.deepEqual(reply.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
+        assert.equal(reply.headers['retry-after'], '1');
+        assert(Date.now() - started < 3000, 'answered at the deadline');
+      } finally {
+        await reload(null, null);
+        if (held) {
+          workers.splice(workers.indexOf(held), 1);
+          await new Promise(resolve => held.server.close(resolve));
+          await held.connection.end(); await held.authority.close();
+        }
+      }
+      // Released by the reload: the unknown COMMIT did commit here.
+      let stored = [];
+      for (const until = Date.now() + 5000; !stored.length && Date.now() < until; await new Promise(resolve => setTimeout(resolve, 20))) {
+        stored = (await rows()).filter(row => row.enteredBy === 'commit-unknown');
+      }
+      assert.equal(stored.length, 1, 'UNKNOWN_OUTCOME_COMMITTED');
+      await http('post', '/api/v1/treatments').send(doc).expect(200);
+      assert.equal((await rows()).filter(row => row.enteredBy === 'commit-unknown').length, 1, 'RESEND_MATCHED');
     });
 
     it('refuses new syncIdentifier arrays, preserves historical arrays and accepts scalar resends', async function () {

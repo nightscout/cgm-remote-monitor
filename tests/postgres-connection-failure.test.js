@@ -366,10 +366,12 @@ describe('checked-out PostgreSQL client failure propagation', function () {
     } finally { await f.store.end(); }
   });
 
-  it('returns no successful snapshot when its COMMIT fails', async function () {
+  it('returns no successful snapshot when the server refuses its COMMIT', async function () {
     const f = await fixture();
     f.setAction(async (client, text) => {
-      if (text === 'COMMIT') throw new Error('synthetic snapshot commit failure');
+      // A server reply (pg DatabaseError carries a severity); a lost reply is
+      // STORAGE_COMMIT_UNKNOWN (below).
+      if (text === 'COMMIT') throw Object.assign(new Error('synthetic snapshot commit failure'), { severity: 'ERROR', code: '40001' });
     });
     try {
       await scope.withTenant(TENANT, () => assert.rejects(f.store.snapshotTransaction(async () => 'uncommitted projection'),
@@ -396,7 +398,10 @@ describe('checked-out PostgreSQL client failure propagation', function () {
       try {
         await scope.withTenant(TENANT, () => assert.rejects(f.store.transaction(() => f.store.query('SELECT synthetic_work')), error => {
           assert.equal(error.cause, failure);
-          assert.match(error.rollbackError.message, /closed/);
+          // COMMIT without a usable reply: outcome unknown, no ROLLBACK
+          // (decision commit-unknown-503).
+          if (phase === 'COMMIT') { assert.equal(error.code, 'STORAGE_COMMIT_UNKNOWN'); assert.equal(error.rollbackError, undefined); }
+          else assert.match(error.rollbackError.message, /closed/);
           return true;
         }));
         assert.ok(broken);
@@ -541,18 +546,38 @@ describe('checked-out PostgreSQL client failure propagation', function () {
     });
   }
 
-  it('leaves a COMMIT that missed its deadline an unknown outcome: no refusal code, no ROLLBACK, evicted', async function () {
+  // Decision commit-unknown-503: STORAGE_COMMIT_UNKNOWN, never STORAGE_TIMEOUT
+  // (which says nothing was written) and never an uncoded error (500).
+  it('refuses a COMMIT that missed its deadline as STORAGE_COMMIT_UNKNOWN: no ROLLBACK, no retry, evicted', async function () {
     const f = await fixture();
     let used;
     f.setAction(async (client, text) => { if (text === 'COMMIT') { used = client; throw missedDeadline(); } });
     try {
       await scope.withTenant(TENANT, () => assert.rejects(f.store.query('SELECT work'), error => {
-        assert.equal(error.code, undefined, 'a COMMIT without reply is not reported as nothing written');
-        assert.match(error.message, /Query read timeout/);
+        assert.equal(error.code, 'STORAGE_COMMIT_UNKNOWN', 'a COMMIT without reply is neither nothing written nor uncoded');
+        assert.equal(error.retryAfter, 1);
+        assert.equal(error.phase, 'statement');
+        assert.match(error.cause.message, /Query read timeout/);
         return true;
       }));
       assert.equal(f.calls.some(call => call.client === used && call.text === 'ROLLBACK'), false);
+      assert.equal(f.calls.filter(call => call.text === 'COMMIT').length, 1, 'NO_SERVER_RETRY');
       assert.equal(used._ending, true);
+    } finally { await f.store.end(); }
+  });
+
+  it('keeps a server reply to COMMIT and an aborted-transaction reply as they were, and a read-only COMMIT without reply uncoded', async function () {
+    const f = await fixture();
+    const server = Object.assign(new Error('synthetic deferred constraint'), { severity: 'ERROR', code: '23505' });
+    try {
+      f.setAction(async (client, text) => { if (text === 'COMMIT') throw server; });
+      await scope.withTenant(TENANT, () => assert.rejects(f.store.query('SELECT work'), error => error === server));
+      assert.equal(f.calls.at(-1).text, 'ROLLBACK');
+      f.setAction(async (client, text) => text === 'COMMIT' ? { command: 'ROLLBACK', rows: [] } : undefined);
+      await scope.withTenant(TENANT, () => assert.rejects(f.store.query('SELECT work'), error =>
+        error.code === undefined && /transaction was aborted/.test(error.message)));
+      f.setAction(async (client, text) => { if (text === 'COMMIT') throw missedDeadline(); });
+      await scope.withTenant(TENANT, () => assert.rejects(f.store.readOnly('SELECT work'), error => error.code !== 'STORAGE_COMMIT_UNKNOWN'));
     } finally { await f.store.end(); }
   });
 
