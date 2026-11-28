@@ -253,6 +253,7 @@
         "tests/write-intent.socket.test.js",
         "tests/nsclient-id-out-of-client-ids.test.js",
         "tests/record-identity-parity.socket-id.test.js",
+        "tests/batch-chunks.test.js",
         "tests/write-intent.identifier-match.test.js",
         "tests/write-intent.identifier-format.test.js",
         "tests/write-settings.resend.test.js",

@@ -45,12 +45,15 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       assert.fail('application backends did not settle');
     }
 
-    it('refuses a batch whose statement misses the local deadline with 503, writes nothing and recovers', async function () {
+    it('refuses an interactive write whose statement misses the local deadline with 503, writes nothing and recovers', async function () {
       // A competing transaction holds the tenant's write clock row longer than
       // the 1 s query deadline plus a queued ROLLBACK's own 1 s deadline.
+      // One entry: an interactive write keeps the per-statement 1 s deadline
+      // (batch-partial-commit gives only arrays of more than one the
+      // per-transaction deadline, below).
       const holder = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
       await holder.connect();
-      const docs = batch(Date.now() - 60000, 3);
+      const docs = batch(Date.now() - 60000, 1);
       try {
         await holder.query('BEGIN');
         await holder.query(`SELECT 1 FROM "${lab.name}_clock".tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
@@ -69,8 +72,57 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       await settled();
       assert.equal(await stored(lab.A), 0, 'NOTHING_COMMITTED');
       const retry = await lab.legacyHttp('post', '/api/v1/entries').send(docs).expect(200);
-      assert.equal(retry.body.length, 3);
-      assert.equal(await stored(lab.A), 3, 'POOL_USABLE_AFTER_EVICTION');
+      assert.equal(retry.body.length, 1);
+      assert.equal(await stored(lab.A), 1, 'POOL_USABLE_AFTER_EVICTION');
+    });
+
+    it('batch-partial-commit: a batch statement that waits past 1 s finishes under the per-transaction deadline', async function () {
+      const holder = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
+      await holder.connect();
+      const docs = batch(Date.now() - 60000, 3);
+      let reply;
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM "${lab.name}_clock".tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
+        const pending = lab.legacyHttp('post', '/api/v1/entries').send(docs).then(r => r);
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        await holder.query('COMMIT');
+        reply = await pending;
+      } finally { await holder.end(); }
+      assert.equal(reply.status, 200, 'BATCH_WAITS_FOR_THE_CLOCK ' + reply.text);
+      assert.deepEqual(reply.body.map(doc => doc.date), docs.map(doc => doc.date), 'one slot per sent item, in sent order');
+      assert.equal(await stored(lab.A), 3);
+    });
+
+    it('batch-partial-commit: chunks commit oldest first; a later chunk failing answers STORAGE_COMMIT_UNKNOWN with no gap', async function () {
+      const anchor = Date.now() - 60000;
+      // 120 entries sent newest first, as Share catch-up sends them: chunks of 50 in ascending time.
+      const ok = batch(anchor, 120).map(doc => ({ ...doc, device: 'synthetic-chunks' }));
+      const whole = await lab.legacyHttp('post', '/api/v1/entries').send(ok);
+      assert.equal(whole.status, 200, whole.text);
+      assert.deepEqual(whole.body.map(doc => doc.date), ok.map(doc => doc.date), 'slots in sent order across chunks');
+      assert.equal(await stored(lab.A, 'synthetic-chunks'), 120);
+      // A storage failure injected into the middle chunk (sent index 40; ascending chunks hold 119..70, 69..20, 19..0).
+      const failing = batch(anchor - 1000 * STEP, 120).map((doc, index) => ({ ...doc, device: 'synthetic-partial', sgv: index === 40 ? 401 : doc.sgv }));
+      await lab.admin.query(`CREATE FUNCTION "${lab.name}".o4_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN IF NEW.doc->>'sgv' = '401' THEN RAISE EXCEPTION 'synthetic chunk failure'; END IF; RETURN NEW; END $$`);
+      await lab.admin.query(`CREATE TRIGGER o4_refuse BEFORE INSERT ON "${lab.name}".entries FOR EACH ROW EXECUTE FUNCTION "${lab.name}".o4_refuse()`);
+      let reply;
+      try { reply = await lab.legacyHttp('post', '/api/v1/entries').send(failing); }
+      finally {
+        await lab.admin.query(`DROP TRIGGER o4_refuse ON "${lab.name}".entries`);
+        await lab.admin.query(`DROP FUNCTION "${lab.name}".o4_refuse()`);
+      }
+      assert.equal(reply.status, 503, 'PARTIAL_COMMIT_503 ' + reply.text);
+      assert.deepEqual(reply.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
+      assert.equal(reply.headers['retry-after'], '1');
+      const dates = (await lab.admin.query(`SELECT (doc->>'date')::bigint AS date FROM "${lab.name}".entries
+        WHERE tenant_id = $1 AND doc->>'device' = 'synthetic-partial' ORDER BY 1`, [lab.A])).rows.map(row => Number(row.date));
+      assert.deepEqual(dates, failing.slice(70).map(doc => doc.date).sort((a, b) => a - b), 'exactly the oldest chunk is stored: no gap below it');
+      // The resend is matched: nothing stored twice, the rest stored.
+      const resend = await lab.legacyHttp('post', '/api/v1/entries').send(failing.map(doc => ({ ...doc, sgv: doc.sgv === 401 ? 101 : doc.sgv })));
+      assert.equal(resend.status, 200, resend.text);
+      assert.equal(await stored(lab.A, 'synthetic-partial'), 120);
     });
 
     it('finishes a day batch for a tenant that already holds a few thousand entries', async function () {
