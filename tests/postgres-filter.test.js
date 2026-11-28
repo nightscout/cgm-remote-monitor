@@ -151,15 +151,14 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     // Non-canonical text matches no lean treatment, as the filter compiles it.
     assert.equal(seek(fromMongo({ created_at: at.replace('Z', '+00:00') }), 'treatments').sql, 'false');
     // Every stored form of an identifier: an OR seeks only when every branch does.
-    const forms = seek(or(cmp('eq', 'identifier', 'x'), and(cmp('in', '_id', ['x']), cmp('in', 'identifier', [null, '', 0, false]))), 'treatments');
-    assert.equal(forms.sql, "((r.identifier = ANY($1::text[]) AND r.identifier <> '') OR (r.tagged_id = ANY($2::bytea[])))");
-    assert.deepEqual(forms.values[1], [Buffer.from('0078', 'hex')]);
     const oid = new ObjectId('1234567890abcdef12345678');
-    assert.deepEqual(seek(cmp('eq', '_id', oid), 'entries').values[0], [Buffer.from('011234567890abcdef12345678', 'hex')]);
-    assert.deepEqual(seek(cmp('in', '_id', [5, null, '5']), 'entries'), {
-      sql: 'r.tagged_id = ANY($1::bytea[])',
-      values: [[Buffer.from('0235', 'hex'), Buffer.from('0035', 'hex')]]
-    });
+    const forms = seek(or(cmp('eq', 'identifier', 'x'), and(cmp('in', '_id', [oid]), cmp('in', 'identifier', [null, '', 0, false]))), 'treatments');
+    assert.equal(forms.sql, "((r.identifier = ANY($1::text[]) AND r.identifier <> '') OR (r.object_id = ANY($2::bytea[])))");
+    assert.deepEqual(forms.values[1], [Buffer.from('1234567890abcdef12345678', 'hex')]);
+    assert.deepEqual(seek(cmp('eq', '_id', oid), 'entries').values[0], [Buffer.from('1234567890abcdef12345678', 'hex')]);
+    // record-identity-parity, id-kind-number-removed: a lean row is keyed by its 12-byte ObjectId, so a
+    // string or numeric _id operand names no physical key and seeks nothing.
+    assert.deepEqual(seek(cmp('in', '_id', [5, null, '5']), 'entries'), { sql: 'false', values: [] });
     assert.equal(seek(cmp('eq', 'date', 1700000000000), 'entries').sql, 'r.date = $1::double precision');
     const fractional = 1700000000000 + 2 ** -12;
     assert.deepEqual(seek(cmp('eq', 'date', fractional), 'entries'), { sql: 'r.date = $1::double precision', values: [fractional] });

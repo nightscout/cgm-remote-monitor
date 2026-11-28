@@ -32,7 +32,7 @@ describe('dormant durable replay source protocol', function () {
     const calls = [];
     let saved, floor = 0, deletedFloor = 0, source = [], failUpdate = false, failCommit = false;
     const compareText = (a, b) => Buffer.from(a).compare(Buffer.from(b));
-    const orderedKinds = ['number', 'string', 'objectid'];
+    const orderedKinds = ['string', 'objectid']; // id-kind-number-removed: ID_KIND_RANK has no number kind
     const compareIdentity = (a, b) => compareText(a.domain, b.domain) ||
       orderedKinds.indexOf(a.id_kind) - orderedKinds.indexOf(b.id_kind) || compareText(a.doc._id, b.doc._id);
     const compare = (a, b) => a.stamp - b.stamp || compareIdentity(a, b);
@@ -153,14 +153,16 @@ describe('dormant durable replay source protocol', function () {
     assert.equal(f.calls.at(-1), 'COMMIT');
   });
 
-  it('continues past tied numeric and string identities in both replay modes', async function () {
+  // id-kind-number-removed: the numeric-versus-string tie arm is retired; a tie of two ObjectIds keeps the continuation.
+  it('continues past tied identities in both replay modes', async function () {
+    const low = '00000000000000000000002a', high = 'ff000000000000000000002a';
     for (const method of ['reconcile', 'run']) {
       const f = fixture();
       f.provision();
-      f.setSource([f.row('42', 'string', 2, 101), f.row('42', 'number', 2, 102)], 2);
+      f.setSource([f.row(high, 'objectid', 2, 101), f.row(low, 'objectid', 2, 102)], 2);
       const result = await f[method]();
-      assert.deepEqual(result.rows.map(row => row.document._id), [42, '42']);
-      assert.deepEqual(f.saved().projection.map(row => row.id_kind), ['number', 'string']);
+      assert.deepEqual(result.rows.map(row => String(row.document._id)), [low, high]);
+      assert.deepEqual(f.saved().projection.map(row => row.doc._id), [low, high]);
     }
   });
 
