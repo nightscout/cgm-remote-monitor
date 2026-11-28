@@ -296,4 +296,38 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     const read = await examined(A, 'entries', statement);
     assert(read <= 4, 'the list is read by the date index: ' + read);
   });
+
+  it('answers lastModified from the typed column maxima, as the generic newest-first read does', async function () {
+    const base = Date.UTC(2021, 0, 1), N = 600;
+    const reader = domain => require('../lib/storage/postgres-entries-read')({ connection: conn, table: ns + '.' + domain,
+      lean: { domain, namespace: ns, storageKeysNamespace: kn } });
+    const generic = (domain, field) => reader(domain).findFiltered(null, { sort: { [field]: -1 }, limit: 1, projection: { [field]: 1 }, options: { normalize: false } }).then(d => d[0]);
+    const C = '33333333-3333-4333-8333-333333333333';
+    await admin.query('INSERT INTO ' + clockNs + '.tenant_write_clock (tenant_id,last_stamp) VALUES($1,$2) ON CONFLICT DO NOTHING', [C, Date.now()]);
+    // An empty tenant answers nothing; then rows without the fields; then a history.
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at']]) {
+      assert.equal(await scope.withTenant(C, () => conn.readOnlyTransaction(() => reader(domain).getLastModified(field))), undefined);
+    }
+    await tx(C, () => write('entries').insertOne({ _id: 'lm-bare', type: 'note' }));
+    assert.deepEqual(await scope.withTenant(C, () => reader('entries').getLastModified('date')), {});
+    await tx(C, () => write('entries').insertMany(Array.from({ length: N }, (_, i) => ({ _id: 'lm-e-' + i, type: 'sgv', sgv: 90, date: base + i * 300000, srvModified: base + ((i * 7919) % N) * 1000 }))));
+    await tx(C, () => write('treatments').insertMany(Array.from({ length: N }, (_, i) => ({ _id: 'lm-t-' + i, eventType: 'Note', created_at: new Date(base + ((i * 7919) % N) * 600000).toISOString(), srvModified: base + i * 1000 }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows, ' + ns + '.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at'], ['entries', 'sgv']]) {
+      conn.query = function (text, values) { seen.push({ text, values }); return query.apply(this, arguments); };
+      let fast;
+      try { fast = await scope.withTenant(C, () => reader(domain).getLastModified(field)); } finally { conn.query = query; }
+      const slow = await scope.withTenant(C, () => generic(domain, field));
+      assert.deepEqual(fast[field], slow[field], domain + ' ' + field);
+      assert.notEqual(fast[field], undefined, domain + ' ' + field + ' has a value');
+    }
+    // Each typed maximum is an index read, not a pass over the tenant's rows.
+    for (const statement of seen.slice(0, 4)) {
+      const domain = statement.text.includes('treatments_rows') ? 'treatments' : 'entries';
+      const read = await examined(C, domain, statement);
+      assert(read <= 4, 'lastModified reads ' + read + ' rows: ' + statement.text.slice(0, 60));
+    }
+  });
 });
