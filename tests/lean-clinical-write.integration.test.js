@@ -272,4 +272,28 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       }
     }
   });
+
+  it('reads a numeric date list by the date index and answers it as each equality does', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    const base = Date.UTC(2021, 0, 1), N = 600;
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: 'date-in-' + i, type: 'sgv', sgv: 100, date: base + i * 300000 }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('entries').insertMany(docs.slice(0, 20).map(d => ({ ...d, _id: d._id + '-b' }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows');
+    // xDrip4iOS: DELETE /api/v1/entries.json?find[date][$in][]=..&find[date][$in][]=..&find[type]=sgv
+    const list = [base + 7 * 300000, base + 300 * 300000, base + 1, base + 300 * 300000 + 0.5];
+    const params = new Params();
+    const where = compileFilter(fromMongo({ date: { $in: list }, type: 'sgv' }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+    const statement = { text: 'SELECT doc FROM ' + ns + '.entries WHERE ' + where, values: params.values };
+    const found = await tx(A, async () => (await conn.query(statement.text, statement.values)).rows.map(r => r.doc._id).sort());
+    assert.deepEqual(found, ['date-in-300', 'date-in-7']);
+    for (const value of list) {
+      const p = new Params();
+      const one = compileFilter(fromMongo({ date: value, type: 'sgv' }), p, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+      const each = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + one, p.values)).rows.map(r => r.doc._id));
+      assert.deepEqual(each, found.filter(id => docs.find(d => d._id === id).date === value), 'as the equality on ' + value);
+    }
+    const read = await examined(A, 'entries', statement);
+    assert(read <= 4, 'the list is read by the date index: ' + read);
+  });
 });
