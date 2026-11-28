@@ -572,6 +572,76 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await same('delete','/api/v3/devicestatus/sealed-5?permanent=true');
     });
 
+    // Pages over hot rows and sealed days keep single tenant's order, ties,
+    // cursors and headers while reading only what the page needs: crossed
+    // modification order (an old day modified last), a tombstone, created_at
+    // and srvModified ties that fall on page edges, identifiers on some members.
+    if (sealed) it('pages v3 search, history and counts over hot and sealed days as single tenant does', async function () {
+      const old = Date.parse('2020-01-02T00:00:00Z'), older = Date.parse('2020-01-05T00:00:00Z');
+      const hot = Date.now() - 3600000, M = Date.parse('2024-06-01T00:00:00Z');
+      const doc = (_id, at, srvModified, extra = {}) => ({ _id, created_at: new Date(at).toISOString(), date: at,
+        device: 'synthetic', srvCreated: srvModified, srvModified, ...extra });
+      // Insertion order is _id order within each srvModified tie, as MongoDB's index returns it.
+      const docs = [
+        doc('vr-a1', old + 3600000, M + 5, { identifier: 'id-c' }),
+        doc('vr-a2', old + 7200000, M + 1),
+        doc('vr-a3', old + 7200000, M + 1),
+        doc('vr-a4', old + 10800000, M + 2, { isValid: false }),
+        doc('vr-b1', older, M + 0, { identifier: 'id-a' }),
+        doc('vr-b2', older + 18000000, M + 3, { identifier: 'id-b' }),
+        doc('vr-b3', older + 18000000, M + 4),
+        doc('vr-h1', hot, M + 6, { identifier: 'id-d' }),
+        doc('vr-h2', hot, M + 6),
+        doc('vr-h3', hot + 1000, M + 7)
+      ];
+      await seed('devicestatus', docs);
+      const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
+        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+      assert.equal(await seal(), 7);
+      const paths = [];
+      for (const sort of ['', 'sort=created_at&', 'sort$desc=created_at&', 'sort$desc=srvModified&']) {
+        for (const limit of [1, 2, 3, 4, 6, 10]) paths.push('/api/v3/devicestatus?' + sort + 'limit=' + limit);
+        paths.push('/api/v3/devicestatus?' + sort + 'limit=2&skip=3');
+      }
+      paths.push('/api/v3/devicestatus?created_at$lt=2020-01-06&sort$desc=created_at&limit=2');
+      for (const path of paths) await same('get', path);
+      // History: the URL cursor (strict) continues from each page's last
+      // stamp; the header cursor (second granularity) is inclusive. Which of
+      // two records sharing a stamp comes first is not defined by single
+      // tenant (BF-248 owns that contract), so a page holding a stamp tie is
+      // compared by its stamps and as a set; every other page exactly.
+      const history = async (path, headers = {}) => {
+        const actual = await http('get', path).set(headers).expect(200);
+        const expected = await reference('get', path).set(headers).expect(200);
+        const stamps = reply => reply.body.result.map(d => d.srvModified);
+        assert.deepEqual(stamps(actual), stamps(expected), path);
+        // A tie split by the page edge leaves either record on the page:
+        // compare such a page without the tied stamp's records.
+        const shared = new Set(docs.map(d => d.srvModified).filter((s, i, all) => all.indexOf(s) !== i));
+        const tied = stamps(expected).some(s => shared.has(s));
+        const untied = reply => comparable(reply.body.result.filter(d => !shared.has(d.srvModified)));
+        if (tied) assert.deepEqual(untied(actual), untied(expected), path);
+        else assert.deepEqual(comparable(actual.body), comparable(expected.body), path);
+        // An empty page has no watermark; each fixture app's own default ETag differs there.
+        if (expected.body.result.length) for (const header of ['etag', 'last-modified']) assert.equal(actual.headers[header], expected.headers[header], header);
+        return expected.body.result;
+      };
+      for (const limit of [1, 2, 3, 4, 10]) {
+        let cursor = M - 1000, pages = 0;
+        for (let page; (page = await history('/api/v3/devicestatus/history/' + cursor + '?limit=' + limit)).length && ++pages < 20;) cursor = page.at(-1).srvModified;
+        assert(pages > 0 && pages < 20);
+      }
+      for (const since of [M - 1000, M + 1000]) await history('/api/v3/devicestatus/history?limit=3', { 'Last-Modified': new Date(since).toUTCString() });
+      // Counts through the shared v1 count module: default visibility, a
+      // filter, an explicit tombstone match and everything.
+      const count = (ctx, query) => new Promise((resolve, reject) => ctx.devicestatus.aggregate(query, (e, r) => e ? reject(e) : resolve(r)));
+      for (const query of [{}, { find: { device: 'synthetic' } }, { find: { isValid: false } }, { find: { created_at: { $lt: '2020-01-04' } } }]) {
+        const expected = await scope.withTenant(A, () => count(mongoContext, query));
+        const actual = await scope.withTenant(A, () => count(contexts.get(A), query));
+        assert.deepEqual(actual, expected, JSON.stringify(query));
+      }
+    });
+
     it('API3 device addressed writes, search, tombstone history and permanent delete retain their own responses', async function () {
       await seed('devicestatus', [{ _id: new ObjectId(ID), identifier: 'device-record', device: 'rig',
         created_at: CREATED, date: BASE, utcOffset: 0, app: 'synthetic', srvCreated: BASE, srvModified: BASE }]);
