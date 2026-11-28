@@ -251,3 +251,16 @@ describe('legacy-move comparator: command line', function () {
     assert.equal(JSON.parse(out.stdout).checked[0].detail.code, 'COMPARE_CREDENTIAL');
   });
 });
+
+describe('legacy-move comparator: empty numbers (decision empty-number-absent)', function () {
+  it('LMK2_EMPTY_NUMBER_ABSENT: null, "" or false carbs and insulin from a v1 read equal an absent field; a real amount still differs (RED CONTROL)', function () {
+    const spec = comparator.COLLECTIONS.treatments;
+    const base = { _id: 't1', eventType: 'Note', created_at: '2026-11-01T00:00:00.000Z' };
+    for (const empty of [null, '', false]) {
+      assert.equal(comparator.diffRecords([{ ...base, carbs: empty, insulin: empty }], [base], spec).ok, true, JSON.stringify(empty));
+    }
+    const red = comparator.diffRecords([{ ...base, carbs: 20 }], [base], spec);
+    assert.equal(red.ok, false);
+    assert.deepEqual(red.full['2026-11-01'].changed, [{ _id: 't1', fields: ['carbs'] }]);
+  });
+});
