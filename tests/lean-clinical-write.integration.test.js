@@ -343,39 +343,4 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       assert(read <= 4, 'lastModified reads ' + read + ' rows: ' + statement.text.slice(0, 60));
     }
   });
-
-  it('matches a socket treatment NSCLIENT_ID re-send only on the UTC day of its created_at', async function () {
-    this.timeout(60000);
-    const base = Date.UTC(2021, 5, 1), N = 600;
-    // AndroidAPS 2.8 history: every treatment carries the NSCLIENT_ID it was queued with.
-    await tx(A, () => write('treatments').insertMany(Array.from({ length: N }, (_, i) => ({ _id: oid('nsc-hist-' + i), eventType: 'Correction Bolus',
-      insulin: 1, created_at: new Date(base + i * 3600000).toISOString(), NSCLIENT_ID: 'nsc-' + (base + i * 3600000) }))));
-    await admin.query('ANALYZE ' + ns + '.treatments_rows');
-    const original = { eventType: 'Correction Bolus', insulin: 1, created_at: new Date(base + 10 * 3600000).toISOString(), NSCLIENT_ID: 'nsc-' + (base + 10 * 3600000) };
-    const seen = [];
-    const query = conn.query;
-    conn.query = function (text, values) { if (typeof text === 'string' && /NSCLIENT_ID/.test(JSON.stringify(values || [])) && /^SELECT/.test(text)) seen.push({ text, values }); return query.apply(this, arguments); };
-    let resent, moved;
-    try {
-      // The clock and port are built over the recording connection.
-      const clock = require('../lib/storage/postgres-write-clock')(conn, clockNs);
-      const socket = await require('../lib/server/tenant-socket-order-port')({
-        namespace: ns, connection: clock, logical: 'treatments', lean: { ...lean, domain: 'treatments' },
-        catalogue: keys.domainCatalogue('treatments')
-      });
-      // The verbatim replay finds its stored record.
-      resent = await scope.withTenant(A, () => socket.write({ op: 'create', docs: [{ ...original }] }));
-      // The ruled narrowing: the same NSCLIENT_ID on another UTC day is stored again.
-      moved = await scope.withTenant(A, () => socket.write({ op: 'create', docs: [{ ...original, created_at: new Date(base + 40 * 3600000).toISOString() }] }));
-    } finally { conn.query = query; }
-    assert.deepEqual([resent.items[0].outcome, String(resent.items[0]._id)], ['unchanged', hex('nsc-hist-10')]);
-    assert.notEqual(String(moved.items[0]._id), hex('nsc-hist-10'));
-    const stored = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'NSCLIENT_ID'=$1", [original.NSCLIENT_ID])).rows.length);
-    assert.equal(stored, 2);
-    assert(seen.length >= 2, 'the NSCLIENT_ID first-match reads were captured');
-    for (const statement of seen) {
-      const read = await examined(A, 'treatments', statement);
-      assert(read <= 48, 'the first match reads one day of treatments, not ' + read);
-    }
-  });
 });

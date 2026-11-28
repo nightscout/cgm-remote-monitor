@@ -71,7 +71,9 @@ async function sequence (send, collections) {
   assert.equal(collections.treatments.documents[0].notes, 'synthetic-update');
   replies.push(await send('dbUpdateUnset', { collection: 'treatments', _id: id, data: { notes: true } }));
   assert.equal(collections.treatments.documents[0].notes, undefined);
-  const device = pattern.addDeviceStatus(); device.data._id = 'synthetic-device';
+  // A 24-hex _id: the multitenant path refuses any other device-status _id,
+  // as v1 does (record-identity-parity); both paths store this as its ObjectId.
+  const device = pattern.addDeviceStatus(); device.data._id = '5f41abcdef00000000009d01';
   replies.push(await send('dbAdd', device));
   assert.equal(collections.devicestatus.documents.length, 1);
   const beforeRemove = norm({ treatments: collections.treatments.documents, devicestatus: collections.devicestatus.documents });
