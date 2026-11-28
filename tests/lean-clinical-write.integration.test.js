@@ -229,13 +229,16 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
   it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
     const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
     const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
-    const shapes = [
-      { date: ms }, { date: ms - 32767 }, { date: ms + 32768 },            // derived: offsets at the smallint edges
-      { date: ms - 32768 }, { date: ms + 32769 }, {},                       // explicit: one past each edge, and no date
+    // The offset's reach: sysTime and dateString within one day of date (integer, CHECKed).
+    const edges = { sysTime: [-86400000, 86400000], dateString: [-86400000, 86400000] };
+    const shapesOf = field => { const [low, high] = edges[field]; return [
+      { date: ms }, { date: ms - high }, { date: ms - low },                // derived: offsets at the edges
+      { date: ms - high - 1 }, { date: ms - low + 1 }, {},                  // explicit: one past each edge, and no date
       { date: ms, text: T.replace('Z', '+00:00') }, { date: ms + 1, text: iso(ms + 1) }, // other text, other instant
       { date: 253402300800000 + 5, text: iso(253402300800000 + 5) }         // a derived text in a six-digit year
-    ];
+    ]; };
     for (const field of ['sysTime', 'dateString']) {
+      const shapes = shapesOf(field);
       const docs = shapes.map((shape, i) => ({ _id: 'time-' + field + '-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
         [field]: shape.text || T }));
       await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
@@ -289,6 +292,131 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
       assert.equal((await tx(A, () => writer.updateMany(fromMongo({ _id: 7 }), { set: { value: 'updated' } }))).modifiedCount, 1);
       assert.equal((await docs({ _id: 7 }))[0].value, 'updated');
       assert.equal((await docs({ _id: '7' }))[0].value, undefined);
+    }
+  });
+
+  it('answers a dateString range as stored text compares, bounds its derived arm by date, and refuses an offset past a day', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    const base = Date.UTC(2022, 5, 1), day = 86400000, iso = x => new Date(x).toISOString();
+    const T = iso(base + 40 * day);
+    const shapes = [{ date: base + 40 * day }, { date: base + 40 * day - day }, { date: base + 40 * day + day },       // derived at the edges
+      { date: base + 40 * day - day - 1 }, { date: base + 40 * day + day + 1 }, {},                                  // explicit: one past, no date
+      { date: base + 40 * day, text: T.replace('Z', '+00:00') }, { date: base + 10 * day }, { date: base + 90 * day }];
+    const docs = shapes.map((shape, i) => ({ _id: 'range-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
+      dateString: shape.text || (i < 6 ? T : iso(shape.date)) }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows');
+    const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".entries WHERE doc->>'_id' LIKE 'range-%'")).rows.map(r => r.doc));
+    assert.deepEqual(all.map(d => [d._id, d.dateString]).sort(), docs.map(d => [d._id, d.dateString]).sort(), 'dateString reads back byte for byte, in and out of the bound');
+    for (const [op, test] of [['$gte', (a, b) => a >= b], ['$gt', (a, b) => a > b], ['$lte', (a, b) => a <= b], ['$lt', (a, b) => a < b]]) {
+      for (const operand of [T, iso(base + 41 * day), iso(base + 39 * day)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ dateString: { [op]: operand } }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + where + " AND doc->>'_id' LIKE 'range-%'", params.values)).rows.map(r => r.doc._id).sort());
+        assert.deepEqual(matched, all.filter(d => test(d.dateString, operand)).map(d => d._id).sort(), 'dateString ' + op + ' ' + operand);
+      }
+    }
+    // The derived arm names the date window (the (tenant, date) index), not only the offset sum.
+    const params = new Params();
+    const where = compileFilter(fromMongo({ dateString: { $gte: T } }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+    assert(params.values.includes(base + 40 * day - day), 'the window bound is the operand less one day');
+    assert(/lean_date >= /.test(where), where);
+    // The CHECK refuses an offset of one day and a millisecond, written directly.
+    const refused = await admin.query('UPDATE ' + ns + ".entries_rows SET date_string_offset = 86400001 WHERE (flags & 1) <> 0 AND tagged_id = (SELECT tagged_id FROM " + ns + ".entries_rows WHERE (flags & 1) <> 0 AND date_string_offset IS NOT NULL LIMIT 1)").then(() => null, error => error);
+    assert(refused && refused.code === '23514', 'check violation: ' + (refused && refused.message));
+    await assert.doesNotReject(admin.query('UPDATE ' + ns + '.entries_rows SET date_string_offset = 86400000 WHERE tagged_id = (SELECT tagged_id FROM ' + ns + ".entries_rows WHERE (flags & 1) <> 0 AND date_string_offset IS NOT NULL LIMIT 1)"));
+  });
+
+  it('reads a numeric date list by the date index and answers it as each equality does', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    const base = Date.UTC(2021, 0, 1), N = 600;
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: 'date-in-' + i, type: 'sgv', sgv: 100, date: base + i * 300000 }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('entries').insertMany(docs.slice(0, 20).map(d => ({ ...d, _id: d._id + '-b' }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows');
+    // xDrip4iOS: DELETE /api/v1/entries.json?find[date][$in][]=..&find[date][$in][]=..&find[type]=sgv
+    const list = [base + 7 * 300000, base + 300 * 300000, base + 1, base + 300 * 300000 + 0.5];
+    const params = new Params();
+    const where = compileFilter(fromMongo({ date: { $in: list }, type: 'sgv' }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+    const statement = { text: 'SELECT doc FROM ' + ns + '.entries WHERE ' + where, values: params.values };
+    const found = await tx(A, async () => (await conn.query(statement.text, statement.values)).rows.map(r => r.doc._id).sort());
+    assert.deepEqual(found, ['date-in-300', 'date-in-7']);
+    for (const value of list) {
+      const p = new Params();
+      const one = compileFilter(fromMongo({ date: value, type: 'sgv' }), p, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+      const each = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + one, p.values)).rows.map(r => r.doc._id));
+      assert.deepEqual(each, found.filter(id => docs.find(d => d._id === id).date === value), 'as the equality on ' + value);
+    }
+    const read = await examined(A, 'entries', statement);
+    assert(read <= 4, 'the list is read by the date index: ' + read);
+  });
+
+  it('answers lastModified from the typed column maxima, as the generic newest-first read does', async function () {
+    const base = Date.UTC(2021, 0, 1), N = 600;
+    const reader = domain => require('../lib/storage/postgres-entries-read')({ connection: conn, table: ns + '.' + domain,
+      lean: { domain, namespace: ns, storageKeysNamespace: kn } });
+    const generic = (domain, field) => reader(domain).findFiltered(null, { sort: { [field]: -1 }, limit: 1, projection: { [field]: 1 }, options: { normalize: false } }).then(d => d[0]);
+    const C = '33333333-3333-4333-8333-333333333333';
+    await admin.query('INSERT INTO ' + clockNs + '.tenant_write_clock (tenant_id,last_stamp) VALUES($1,$2) ON CONFLICT DO NOTHING', [C, Date.now()]);
+    // An empty tenant answers nothing; then rows without the fields; then a history.
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at']]) {
+      assert.equal(await scope.withTenant(C, () => conn.readOnlyTransaction(() => reader(domain).getLastModified(field))), undefined);
+    }
+    await tx(C, () => write('entries').insertOne({ _id: 'lm-bare', type: 'note' }));
+    assert.deepEqual(await scope.withTenant(C, () => reader('entries').getLastModified('date')), {});
+    await tx(C, () => write('entries').insertMany(Array.from({ length: N }, (_, i) => ({ _id: 'lm-e-' + i, type: 'sgv', sgv: 90, date: base + i * 300000, srvModified: base + ((i * 7919) % N) * 1000 }))));
+    await tx(C, () => write('treatments').insertMany(Array.from({ length: N }, (_, i) => ({ _id: 'lm-t-' + i, eventType: 'Note', created_at: new Date(base + ((i * 7919) % N) * 600000).toISOString(), srvModified: base + i * 1000 }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows, ' + ns + '.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at'], ['entries', 'sgv']]) {
+      conn.query = function (text, values) { seen.push({ text, values }); return query.apply(this, arguments); };
+      let fast;
+      try { fast = await scope.withTenant(C, () => reader(domain).getLastModified(field)); } finally { conn.query = query; }
+      const slow = await scope.withTenant(C, () => generic(domain, field));
+      assert.deepEqual(fast[field], slow[field], domain + ' ' + field);
+      assert.notEqual(fast[field], undefined, domain + ' ' + field + ' has a value');
+    }
+    // Each typed maximum is an index read, not a pass over the tenant's rows.
+    for (const statement of seen.slice(0, 4)) {
+      const domain = statement.text.includes('treatments_rows') ? 'treatments' : 'entries';
+      const read = await examined(C, domain, statement);
+      assert(read <= 4, 'lastModified reads ' + read + ' rows: ' + statement.text.slice(0, 60));
+    }
+  });
+
+  it('matches a socket treatment NSCLIENT_ID re-send only on the UTC day of its created_at', async function () {
+    this.timeout(60000);
+    const base = Date.UTC(2021, 5, 1), N = 600;
+    // AndroidAPS 2.8 history: every treatment carries the NSCLIENT_ID it was queued with.
+    await tx(A, () => write('treatments').insertMany(Array.from({ length: N }, (_, i) => ({ _id: 'nsc-hist-' + i, eventType: 'Correction Bolus',
+      insulin: 1, created_at: new Date(base + i * 3600000).toISOString(), NSCLIENT_ID: 'nsc-' + (base + i * 3600000) }))));
+    await admin.query('ANALYZE ' + ns + '.treatments_rows');
+    const original = { eventType: 'Correction Bolus', insulin: 1, created_at: new Date(base + 10 * 3600000).toISOString(), NSCLIENT_ID: 'nsc-' + (base + 10 * 3600000) };
+    const seen = [];
+    const query = conn.query;
+    conn.query = function (text, values) { if (typeof text === 'string' && /NSCLIENT_ID/.test(JSON.stringify(values || [])) && /^SELECT/.test(text)) seen.push({ text, values }); return query.apply(this, arguments); };
+    let resent, moved;
+    try {
+      // The clock and port are built over the recording connection.
+      const clock = require('../lib/storage/postgres-write-clock')(conn, clockNs);
+      const socket = await require('../lib/server/tenant-socket-order-port')({
+        namespace: ns, connection: clock, logical: 'treatments', lean: { ...lean, domain: 'treatments' },
+        catalogue: keys.domainCatalogue('treatments')
+      });
+      // The verbatim replay finds its stored record.
+      resent = await scope.withTenant(A, () => socket.write({ op: 'create', docs: [{ ...original }] }));
+      // The ruled narrowing: the same NSCLIENT_ID on another UTC day is stored again.
+      moved = await scope.withTenant(A, () => socket.write({ op: 'create', docs: [{ ...original, created_at: new Date(base + 40 * 3600000).toISOString() }] }));
+    } finally { conn.query = query; }
+    assert.deepEqual([resent.items[0].outcome, String(resent.items[0]._id)], ['unchanged', 'nsc-hist-10']);
+    assert.notEqual(String(moved.items[0]._id), 'nsc-hist-10');
+    const stored = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'NSCLIENT_ID'=$1", [original.NSCLIENT_ID])).rows.length);
+    assert.equal(stored, 2);
+    assert(seen.length >= 2, 'the NSCLIENT_ID first-match reads were captured');
+    for (const statement of seen) {
+      const read = await examined(A, 'treatments', statement);
+      assert(read <= 48, 'the first match reads one day of treatments, not ' + read);
     }
   });
 });

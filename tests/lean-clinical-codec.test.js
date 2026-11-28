@@ -14,7 +14,7 @@ const cases = {
   entries: [
     { _id: hex, date: ms, dateString: iso, sysTime: iso, srvModified: ms + 10, srvCreated: ms + 10,
       type: 'sgv', device: 'drż', direction: 'Flat', utcOffset: 330, sgv: 137, identifier: 'public-id', extension },
-    { _id: new ObjectId(hex), date: ms - 86400000, dateString: iso, sysTime: '2026-01-03T18:04:56.789+05:30',
+    { _id: new ObjectId(hex), date: ms - 2 * 86400000, dateString: iso, sysTime: '2026-01-03T18:04:56.789+05:30',
       created_at: null, srvModified: ms + 15, sgv: 125.25, device: false, identifier: '', isValid: false },
     { _id: 'fractional', date: ms + 0.000244140625, dateString: iso, sysTime: '2026-01-03T18:04:56.789+05:30',
       utcOffset: 330, srvModified: 24 },
@@ -84,12 +84,25 @@ describe('lean clinical document codec', function () {
     assert.equal(offset.extras.date, ms - 60000);
     assert.deepEqual([offset.extras.carbs, offset.extras.insulin], [null, false]);
     assert.equal(encode('treatments', cases.treatments[2]).created_ms, Date.UTC(2026, 0, 3));
-    // A canonical dateString/sysTime within a smallint of date is a flag and an offset.
+    // A canonical dateString/sysTime within one day of date is a flag and an offset.
     const near = { _id: 'near', date: ms, dateString: new Date(ms + 999).toISOString(), sysTime: new Date(ms - 250).toISOString() };
     const nearRow = encode('entries', near);
     assert.deepEqual([nearRow.flags & 3, nearRow.date_string_offset, nearRow.sys_time_offset, nearRow.extras], [3, 999, -250, null]);
     assert.deepEqual(decode('entries', nearRow), near);
-    assert.equal(encode('entries', { _id: 'far', date: ms, dateString: new Date(ms + 40000).toISOString() }).extras.dateString, new Date(ms + 40000).toISOString());
+    // sysTime and dateString reach one day from date (integer offsets, CHECKed); one millisecond more is its own text.
+    const day = 86400000;
+    for (const [field, flag, column] of [['sysTime', 2, 'sys_time_offset'], ['dateString', 1, 'date_string_offset']]) {
+      for (const offset of [-day, day, 40000]) {
+        const doc = { _id: 'day', date: ms, [field]: new Date(ms + offset).toISOString() };
+        const row = encode('entries', doc);
+        assert.deepEqual([row.flags & flag, row[column], row.extras], [flag, offset, null]);
+        assert.deepEqual(decode('entries', row), doc);
+      }
+      for (const offset of [-day - 1, day + 1]) {
+        const text = new Date(ms + offset).toISOString();
+        assert.equal(encode('entries', { _id: 'past', date: ms, [field]: text }).extras[field], text);
+      }
+    }
     assert.throws(() => decode('entries', { ...entry, flags: 4 }), /flags/);
     assert.throws(() => decode('entries', { ...entry, date: '9007199254740993' }), /milliseconds/);
   });
@@ -120,7 +133,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical rows read back fr
   const labelFields = { entries: ['device', 'type', 'direction'], treatments: ['event_type', 'entered_by'] };
   const types = {
     _id: 'bytea', flags: 'smallint', extras: 'jsonb', identifier: 'text', utc_offset: 'smallint',
-    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'double precision', created_ms: 'bigint', date_string_offset: 'smallint', sys_time_offset: 'smallint',
+    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'double precision', created_ms: 'bigint', date_string_offset: 'integer', sys_time_offset: 'integer',
     insulin: 'double precision', carbs: 'double precision', rate: 'double precision', absolute: 'double precision', duration: 'double precision'
   };
   let pg;
