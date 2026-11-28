@@ -35,7 +35,12 @@ const GRANTS = ['read', 'create', 'update', 'delete'].map(action => 'api:treatme
 const EVENTS = ['storage-intent-committed', 'storage-socket-create', 'storage-socket-update',
   'storage-socket-delete', 'data-update', 'data-received'];
 const hash = value => crypto.createHash('sha1').update(value).digest('hex');
-const treatment = extra => ({ _id: 'same-id', identifier: 'same-treatment', created_at: CREATED,
+// record-identity-parity: multitenant treatments hold ObjectIds only; stable synthetic ones by name.
+const oid = name => new ObjectId(hash(String(name)).slice(0, 24));
+const SAME_ID = oid('same-id').toHexString();
+// The ObjectId the lean row generator below gives row i.
+const rowId = i => new ObjectId(i.toString(16).padStart(24, '0'));
+const treatment = extra => ({ _id: new ObjectId(SAME_ID), identifier: 'same-treatment', created_at: CREATED,
   eventType: 'Carb Correction', carbs: 10, utcOffset: 0, date: BASE, app: 'synthetic',
   srvCreated: BASE, srvModified: BASE, ...extra });
 const submitted = extra => ({ identifier: 'same-treatment', created_at: CREATED,
@@ -347,8 +352,8 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
           keys.internLabel + "('eventType','Profile Switch') AS profile, " + keys.internLabel + "('eventType','Note') AS note");
         const { tenant: id, profile, note } = result.rows[0];
         await admin.query('INSERT INTO ' + name +
-          ".treatments_rows (tenant, tagged_id, event_type, created_ms, flags) SELECT $1, decode('00','hex') || " +
-          "convert_to('profile-' || i,'UTF8'), CASE WHEN i % 100 = 0 THEN $2::int ELSE $3::int END, $4::bigint+i, 1 " +
+          ".treatments_rows (tenant, object_id, event_type, created_ms, flags) SELECT $1, " +
+          "decode(lpad(to_hex(i), 24, '0'), 'hex'), CASE WHEN i % 100 = 0 THEN $2::int ELSE $3::int END, $4::bigint+i, 1 " +
           'FROM generate_series(1,1800) i', [id, profile, note, BASE]);
       });
       await admin.query('ANALYZE ' + name + '.treatments_rows');
@@ -360,15 +365,15 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       assert.equal(found.reply.body.length, 10);
       assert(found.reply.body.every(doc => doc.eventType === 'Profile Switch'));
       assert(found.indexes.some(([index, cond]) => index === 'treatments_tenant_event_time' && cond?.includes('event_type =')));
-      const reportDoc = { _id: 'profile-1700', boluscalc: { foods: [{ _id: 'report-food' }] } };
+      const reportDoc = { _id: rowId(1700), boluscalc: { foods: [{ _id: 'report-food' }] } };
       await scope.withTenant(A, () => workers[0].connection.transaction(() => workers[0].connection.query(
-        'UPDATE ' + name + '.treatments_rows SET extras=$1 WHERE tagged_id=$2',
+        'UPDATE ' + name + '.treatments_rows SET extras=$1 WHERE object_id=$2',
         [{ boluscalc: reportDoc.boluscalc }, require('../lib/storage/lean-clinical-codec').encodeId(reportDoc._id)])));
       const reportQuery = new URLSearchParams({ 'find[boluscalc.foods._id]': 'report-food',
         'find[created_at][$gte]': new Date(BASE + 1695).toISOString(), 'find[created_at][$lt]': new Date(BASE + 1705).toISOString() });
       const reportPlan = await explain(workers[0].connection, A, 'treatments', () =>
         http('get', '/api/v1/treatments.json?' + reportQuery).expect(200));
-      assert.deepEqual(reportPlan.reply.body.map(d => d._id), [reportDoc._id]);
+      assert.deepEqual(reportPlan.reply.body.map(d => d._id), [reportDoc._id.toHexString()]);
       assert(reportPlan.indexes.some(([i, cond]) => i === 'treatments_tenant_time' &&
         cond?.includes('created_ms >=') && cond.includes('created_ms <')));
       assert(reportPlan.examined <= 10);
@@ -382,12 +387,13 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       // canonical-date-text: stored created_at is the instant's ISO text.
       const historical = [
         ['earlier', day + 'T22:59:59.999Z'], ['tie-a', day + 'T23:00:00.000Z'], ['tie-b', day + 'T23:00:00.000Z']
-      ].map(([_id, created_at]) => ({ _id, created_at, eventType: 'Profile Switch' }));
+      ].map(([name, created_at]) => ({ _id: oid(name), created_at, eventType: 'Profile Switch' }));
+      const tieIds = ['tie-a', 'tie-b'].map(name => oid(name).toHexString());
       const connection = workers[0].connection;
       const writer = require('../lib/storage/postgres-entries-write')({ connection, table: name + '.treatments', lean });
       await scope.withTenant(A, () => connection.transaction(() => writer.insertMany(historical)));
       await mongoCollection.insertMany(Array.from({ length: 1800 }, (_, i) => ({
-        _id: 'profile-' + (i + 1), created_at: new Date(BASE + i + 1).toISOString(),
+        _id: rowId(i + 1), created_at: new Date(BASE + i + 1).toISOString(),
         eventType: (i + 1) % 100 ? 'Note' : 'Profile Switch'
       })).concat(historical));
       for (const extra of [{}, { 'find[created_at][$lt]': day + 'T23:00:00Z' },
@@ -397,9 +403,9 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
         const reference = await request(referenceApp).get(path).set('Accept', 'application/json').expect(200);
         assert.deepEqual(page.reply.body.map(d => d.created_at), reference.body.map(d => d.created_at));
         assert.deepEqual(page.reply.body.map(d => d._id).sort(), reference.body.map(d => d._id).sort());
-        // Ordinary read ties in the selected catalogue use tagged ID order.
-        const ties = page.reply.body.filter(d => d._id.startsWith('tie-')).map(d => d._id);
-        if (ties.length) assert.deepEqual(ties, ['tie-a', 'tie-b']);
+        // Ordinary read ties in the selected catalogue use object_id order.
+        const ties = page.reply.body.filter(d => tieIds.includes(d._id)).map(d => d._id);
+        if (ties.length) assert.deepEqual(ties, [...tieIds].sort());
         assert(page.examined <= 11 + historical.length, 'examined ' + page.examined + ' physical treatment rows');
       }
     });
@@ -525,7 +531,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const variants = [undefined, null, {}, { foods: [] }, { foods: [3, false] }, { foods: [{}] },
         { foods: [{ _id: null }] }, { foods: [{ _id: 'sample' }, {}] }, { foods: [{ _id: ['sample', 7] }] },
         { foods: [[{ _id: 'sample' }]] }, [{ foods: { _id: true } }], { foods: { _id: '7' } }];
-      const docs = variants.map((value, i) => treatment({ _id: 'food-' + i, identifier: 'food-' + i,
+      const docs = variants.map((value, i) => treatment({ _id: oid('food-' + i), identifier: 'food-' + i,
         ...(value === undefined ? {} : { boluscalc: value }), extra: { other: { nested: i } } }));
       await seed(docs);
       const limits = { maxRows: 30, maxBytes: 100000 };
@@ -579,7 +585,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
 
     it('matches the token-based ten-treatment HTTP page and its conditional header', async function () {
       const docs = Array.from({ length: 14 }, (_, i) => treatment({
-        _id: 'page-' + i, identifier: 'treatment-' + i, created_at: time.iso(i * 60000)
+        _id: oid('page-' + i), identifier: 'treatment-' + i, created_at: time.iso(i * 60000)
       }));
       docs[13].isValid = false;
       await seed(docs);
@@ -587,7 +593,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const expected = await request(referenceApp).get(path).set('Accept', 'application/json').expect(200);
       const actual = await http('get', path, { credential: null }).expect(200);
       assert.deepEqual(actual.body, expected.body);
-      assert.deepEqual(actual.body.map(doc => doc._id), docs.slice(3, 13).reverse().map(doc => doc._id));
+      assert.deepEqual(actual.body.map(doc => doc._id), docs.slice(3, 13).reverse().map(doc => doc._id.toHexString()));
       assert.equal(actual.headers['last-modified'], expected.headers['last-modified']);
       const later = new Date(BASE + 86400000).toUTCString();
       await request(referenceApp).get(path).set('If-Modified-Since', later).expect(304);
@@ -595,7 +601,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
     });
 
     it('serves legacy inheritance, query defaults, created_at order, suffixes and conditional responses', async function () {
-      await seed([treatment(), treatment({ _id: 'older', identifier: 'older', created_at: time.day(-1) + 'T00:00:00.000Z' })]);
+      await seed([treatment(), treatment({ _id: oid('older'), identifier: 'older', created_at: time.day(-1) + 'T00:00:00.000Z' })]);
       for (const version of [1, 2]) {
         for (const suffix of ['', '.json', '.csv', '.txt', '.xml']) {
           // Legacy treatments always answers JSON for recognized suffixes.
@@ -667,7 +673,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const utc = '2024-02-29T17:00:00.000Z', offset = utc;
       const receipt = Date.parse(utc) + 7200000, stamp = receipt + 1000;
       const docs = [offset, utc, utc].map((created_at, i) => treatment({
-        _id: 'time-' + i, identifier: 'time-' + i, date: Date.parse(utc), created_at,
+        _id: oid('time-' + i), identifier: 'time-' + i, date: Date.parse(utc), created_at,
         srvCreated: receipt, srvModified: i === 2 ? stamp + 1000 : stamp
       }));
       await seed(docs);
@@ -721,7 +727,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
     });
 
     it('preserves identifier collision and failed immutable/date preconditions without writes', async function () {
-      await seed([treatment(), treatment({ _id: 'second', identifier: 'held-treatment' })]);
+      await seed([treatment(), treatment({ _id: oid('second'), identifier: 'held-treatment' })]);
       const before = await rows();
       await same('patch', '/api/v3/treatments/same-treatment', { identifier: 'held-treatment' }, 409);
       await same('patch', '/api/v3/treatments/same-treatment', { identifier: 'unheld-treatment' }, 400);
@@ -743,7 +749,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const ordered = docs => docs.map(workflowDocument).sort((a, b) => a.identifier.localeCompare(b.identifier));
       assert.deepEqual(ordered(actual), ordered(expected), 'whole stored documents, including IDs and nested metadata');
       assert.equal(actual.length, 1);
-      assert.equal(actual[0]._id, 'same-id');
+      assert.equal(actual[0]._id, SAME_ID);
       assert.equal(actual[0].identifier, 'same-treatment');
       return actual[0];
     }
@@ -762,7 +768,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       const replacement = { ...submitted({ carbs: 0, notes: null, nullableExtension: null, extension: {
         _id: 'nested-identity', srvCreated: 7, lastModified: 'extension-value',
         keep: false, remove: 'explicit-null', nested: { keep: 0, remove: 'explicit-null' }, list: [1, null]
-      } }), _id: 'same-id' };
+      } }), _id: SAME_ID };
       await same('put', '/api/v2/treatments', replacement, 200);
       let stored = await workflowRows();
       // Legacy treatment preparation deliberately removes empty notes and
@@ -867,10 +873,10 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       assert.deepEqual(await rows(), before);
     });
 
-    it('legacy delete by query and ID preserves typed ObjectId/string handling and missing results', async function () {
+    // record-identity-parity, retired-layout-test-arms-deleted: the string twin of the ObjectId (typed twins) is gone.
+    it('legacy delete by query and ID removes the ObjectId record and retains missing results', async function () {
       const hex = '65a1b2c3d4e5f60718293a4b';
-      await seed([treatment({ _id: hex, identifier: 'string' }),
-        treatment({ _id: new ObjectId(hex), identifier: 'object' })]);
+      await seed([treatment({ _id: new ObjectId(hex), identifier: 'object' })]);
       await same('delete', '/api/v1/treatments/' + hex, undefined, 200);
       assert.equal((await rows()).length, 0);
       await seed();
@@ -895,11 +901,11 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       if (lean) {
         const { tenantKey } = storageKeys.functions(lean.storageKeysNamespace);
         const binding = await scope.withTenant(B, () => conn.query('SELECT ' + tenantKey + '() AS id'));
-        sql = `INSERT INTO "${name}".treatments_rows (tenant, tagged_id) VALUES ($1, $2)`;
-        params = [binding.rows[0].id, require('../lib/storage/lean-clinical-codec').encodeId('foreign-write')];
+        sql = `INSERT INTO "${name}".treatments_rows (tenant, object_id) VALUES ($1, $2)`;
+        params = [binding.rows[0].id, require('../lib/storage/lean-clinical-codec').encodeId(oid('foreign-write'))];
       } else {
-        sql = `INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, 'string', $2)`;
-        params = [B, { _id: 'foreign-write', eventType: 'Note' }];
+        sql = `INSERT INTO "${name}".treatments (tenant_id, id_kind, doc) VALUES ($1, 'objectid', $2)`;
+        params = [B, { _id: oid('foreign-write').toHexString(), eventType: 'Note' }];
       }
       await assert.rejects(scope.withTenant(A, () => conn.query(sql, params)), error => error.code === '42501');
     });
@@ -934,7 +940,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       connection.transaction = fn => original(async () => { await fn(); throw new Error('synthetic post-write failure'); });
       try {
         await http('patch', '/api/v3/treatments/same-treatment').send({ carbs: 41 }).expect(500);
-        await http('put', '/api/v1/treatments').send({ ...submitted({ carbs: 42 }), _id: 'same-id' }).expect(500);
+        await http('put', '/api/v1/treatments').send({ ...submitted({ carbs: 42 }), _id: SAME_ID }).expect(500);
         await http('post', '/api/v2/treatments').send(submitted({ preBolus: 15, carbs: 30 })).expect(500);
         assert.deepEqual(await rows(), before);
         assert.deepEqual(workers[0].events, []);
@@ -958,8 +964,8 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       ]) {
         connection.transaction = async () => { throw error; };
         try {
-          await http('put', '/api/v1/treatments').send({ ...submitted(), _id: 'same-id' }).expect(status);
-          await http('delete', '/api/v2/treatments/same-id').expect(status);
+          await http('put', '/api/v1/treatments').send({ ...submitted(), _id: SAME_ID }).expect(status);
+          await http('delete', '/api/v2/treatments/' + SAME_ID).expect(status);
           await http('patch', '/api/v3/treatments/same-treatment').send({ carbs: 44 }).expect(status);
         } finally { connection.transaction = original; }
       }
