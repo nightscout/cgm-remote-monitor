@@ -105,6 +105,45 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     return docs;
   }
 
+  it('reads device-status lastModified from tenant-local maxima, decoding at most the latest sealed day', async function () {
+    const newest = iso(today + 1200), old = iso(today - 8 * DAY), oldest = iso(today - 9 * DAY);
+    const port = require('../lib/server/tenant-app/devicestatus')({ connection: conn, catalogue, table }).storage;
+    const latest = field => scope.withTenant(A, () => port.getLastModified(field));
+    const write = doc => mutate(A, w => w.insertOne(doc));
+    const inflate = require('node:zlib').zstdDecompressSync;
+    let decoded = 0;
+    require('node:zlib').zstdDecompressSync = (...args) => { decoded++; return inflate(...args); };
+    async function check (stamp, at, dayCount) {
+      decoded = 0;
+      assert.equal((await latest('srvModified'))?.srvModified ?? null, stamp);
+      assert.equal(decoded, 0);
+      assert.equal((await latest('created_at'))?.created_at ?? null, at);
+      assert.equal(decoded, dayCount);
+    }
+    try {
+      await check(null, null, 0);
+      await assert.rejects(write({ _id: 'bad-stamp', created_at: old, srvModified: 1.5 }),
+        /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
+      await mutate(B, w => w.insertOne({ _id: 'foreign-sealed', created_at: old, srvModified: today + DAY }));
+      await mutate(B, w => w.insertOne({ _id: 'foreign-hot', created_at: iso(today + DAY), srvModified: today + DAY }));
+      await check(null, null, 0);
+      await write({ _id: 'missing', created_at: oldest });
+      await write({ _id: 'null', created_at: old, srvModified: null });
+      await check(null, old, 1);
+      await write({ _id: 'old-high', created_at: oldest, srvModified: today + 3 });
+      await check(today + 3, old, 1);
+      await write({ _id: 'hot', created_at: newest, srvModified: today + 1 });
+      await check(today + 3, newest, 1);
+      await write({ _id: 'tie', created_at: old, srvModified: today + 3 });
+      await write({ _id: 'hot-tie', created_at: newest, srvModified: today + 3 });
+      await check(today + 3, newest, 1);
+      await write({ _id: 'hot-high', created_at: newest, srvModified: today + 4 });
+      await check(today + 4, newest, 1);
+      await admin.query('TRUNCATE ' + ns + '.devicestatus_days');
+      await check(today + 4, newest, 0);
+    } finally { require('node:zlib').zstdDecompressSync = inflate; }
+  });
+
   it('seals each old tenant-day once and answers every read the same', async function () {
     await load(A); await load(B, 'b');
     const reads = async () => ({
@@ -188,7 +227,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert.equal((await windowRows()).length, before.length - 6);
   });
 
-  it('keeps identity unique across partitions and the sealed day a duplicate names', async function () {
+  it('keeps typed identity unique across every hot and sealed day of one tenant', async function () {
     const docs = await load(A);
     // An ObjectId created on its created_at day, and one created on another day.
     const sameDay = ObjectId.createFromTime(Math.floor((today - 8 * DAY + 600000) / 1000));
@@ -204,10 +243,17 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     await assert.rejects(mutate(A, w => w.insertOne({ _id: docs[29]._id, created_at: iso(today - 9 * DAY) })), { code: 11000 });
     // The same ids remain free for another tenant.
     await mutate(B, w => w.insertOne({ _id: sealedId, identifier: 'aid90', created_at: iso(today) }));
-    // Accepted by the amendment: a string id resent on another day is not
-    // looked for in its sealed day; readers show the identity once.
-    await mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) }));
-    assert.equal((await read(A, r => r.findFiltered(fromMongo({ _id: sealedId }), raw))).length, 1);
+    // Neither incoming date names the original sealed day.
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: sealedId, created_at: iso(today) })), { code: 11000 });
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: otherDayOid, created_at: iso(today) })), { code: 11000 });
+    // A hex string and the ObjectId it spells remain distinct BSON keys.
+    await mutate(A, w => w.insertOne({ _id: sameDay.toHexString(), created_at: iso(today) }));
+    // Prefix bounds are inclusive and only prune days. Distinct long
+    // strings that share a prefix are still distinct full identities.
+    const prefix = 'shared-prefix-longer-than-one-objectid';
+    await mutate(A, w => w.insertOne({ _id: prefix + 'a', created_at: sealedAt }));
+    await mutate(A, w => w.insertOne({ _id: prefix + 'b', created_at: iso(today) }));
+    await assert.rejects(mutate(A, w => w.insertOne({ _id: prefix + 'a', created_at: iso(today) })), { code: 11000 });
     // Control: without the trigger's sealed-id probe the duplicate is not a
     // client-visible duplicate-key refusal (11000); the row reaches the hot
     // table and only the fold's member check stops the transaction.
