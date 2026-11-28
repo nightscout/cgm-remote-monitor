@@ -229,13 +229,16 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
   it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
     const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
     const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
-    const shapes = [
-      { date: ms }, { date: ms - 32767 }, { date: ms + 32768 },            // derived: offsets at the smallint edges
-      { date: ms - 32768 }, { date: ms + 32769 }, {},                       // explicit: one past each edge, and no date
+    // The offset's reach: sysTime within one day of date (integer, CHECKed), dateString a smallint.
+    const edges = { sysTime: [-86400000, 86400000], dateString: [-32768, 32767] };
+    const shapesOf = field => { const [low, high] = edges[field]; return [
+      { date: ms }, { date: ms - high }, { date: ms - low },                // derived: offsets at the edges
+      { date: ms - high - 1 }, { date: ms - low + 1 }, {},                  // explicit: one past each edge, and no date
       { date: ms, text: T.replace('Z', '+00:00') }, { date: ms + 1, text: iso(ms + 1) }, // other text, other instant
       { date: 253402300800000 + 5, text: iso(253402300800000 + 5) }         // a derived text in a six-digit year
-    ];
+    ]; };
     for (const field of ['sysTime', 'dateString']) {
+      const shapes = shapesOf(field);
       const docs = shapes.map((shape, i) => ({ _id: 'time-' + field + '-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
         [field]: shape.text || T }));
       await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));

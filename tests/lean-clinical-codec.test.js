@@ -84,6 +84,18 @@ describe('lean clinical document codec', function () {
     assert.deepEqual([nearRow.flags & 3, nearRow.date_string_offset, nearRow.sys_time_offset, nearRow.extras], [3, 999, -250, null]);
     assert.deepEqual(decode('entries', nearRow), near);
     assert.equal(encode('entries', { _id: 'far', date: ms, dateString: new Date(ms + 40000).toISOString() }).extras.dateString, new Date(ms + 40000).toISOString());
+    // sysTime reaches one day from date (integer offset, CHECKed); one millisecond more is its own text.
+    const day = 86400000;
+    for (const offset of [-day, day, 40000]) {
+      const doc = { _id: 'day', date: ms, sysTime: new Date(ms + offset).toISOString() };
+      const row = encode('entries', doc);
+      assert.deepEqual([row.flags & 2, row.sys_time_offset, row.extras], [2, offset, null]);
+      assert.deepEqual(decode('entries', row), doc);
+    }
+    for (const offset of [-day - 1, day + 1]) {
+      const sysTime = new Date(ms + offset).toISOString();
+      assert.equal(encode('entries', { _id: 'past', date: ms, sysTime }).extras.sysTime, sysTime);
+    }
     assert.throws(() => decode('entries', { ...entry, flags: 4 }), /flags/);
     assert.throws(() => decode('entries', { ...entry, date: '9007199254740993' }), /milliseconds/);
   });
@@ -94,7 +106,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical rows read back fr
   const labelFields = { entries: ['device', 'type', 'direction'], treatments: ['event_type', 'entered_by'] };
   const types = {
     _id: 'bytea', flags: 'smallint', extras: 'jsonb', identifier: 'text', utc_offset: 'smallint',
-    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'bigint', created_ms: 'bigint', date_string_offset: 'smallint', sys_time_offset: 'smallint',
+    srv_modified: 'bigint', srv_created: 'bigint', sgv: 'smallint', date: 'bigint', created_ms: 'bigint', date_string_offset: 'smallint', sys_time_offset: 'integer',
     insulin: 'double precision', carbs: 'double precision', rate: 'double precision', absolute: 'double precision', duration: 'double precision'
   };
   let pg;
