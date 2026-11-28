@@ -14,6 +14,14 @@
 // Red at 894f48d36: provisioning stores no `connector-writer` secret, so the
 // connector is refused at build (SECRETS_NOT_FOUND) and nothing is written.
 // Control: the root reference is refused before any read of its record.
+//
+// Item 4 (decision connector-nightscout-source-single-site-parity): a tenant
+// whose settings name CONNECT_SOURCE=nightscout follows a synthetic Nightscout
+// source: nightscout-connect turns CONNECT_SOURCE_API_SECRET into the source's
+// reader subject, created once and reused when the connector is built again;
+// the readings are written as the tenant's connector subject. Red at
+// 894f48d36: the environment runs no Nightscout source. Control: a reader
+// deleted at the source is created again on the next build.
 // covers: lib/tenant-registry/provision.js, lib/tenant-connector/connector-subject.js
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -73,7 +81,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     }); s.listen(0, '127.0.0.1', () => resolve(s)); });
     tenantApi = await new Promise(resolve => { const s = http.createServer(async (req, res) => {
       const body = await readBody(req);
-      if (req.method === 'POST' || req.method === 'PUT') { writes.push({ url: req.url, apiSecret: req.headers['api-secret'] }); return json(res, 200, JSON.parse(body)); }
+      if (req.method === 'POST' || req.method === 'PUT') { writes.push({ url: req.url, apiSecret: req.headers['api-secret'], host: req.headers.host }); return json(res, 200, JSON.parse(body)); }
       return json(res, 200, []);
     }); s.listen(0, '127.0.0.1', () => resolve(s)); });
 
@@ -180,5 +188,89 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.match(imported.checked.find(row => row.name === 'written').detail, /^0 subjects .* 1 subjects already present$/);
     const entered = await provisioning.enterSecret(A, connectorSubject.WRITE_REF, connectorSubject.token(root));
     assert.equal(entered.code, 'TENANT_SECRET_EXISTS', 'enroll accepts the existing reference (credentials.js)');
+  });
+  describe('a Nightscout source in the tenant settings (item 4)', function () {
+    const B = randomUUID(), HOST_B = 'subject-b.example.test', SOURCE_SECRET = 'synthetic-source-api-secret';
+    let source, rootB, readers, creations, dataReads;
+    const sha1 = value => createHash('sha1').update(value).digest('hex');
+    before(async function () {
+      readers = new Map(); creations = 0; dataReads = [];
+      source = await new Promise(resolve => { const s = http.createServer(async (req, res) => {
+        const body = await readBody(req), url = new URL(req.url, 'http://source');
+        if (url.pathname === '/api/v1/verifyauth') return json(res, 200, { status: 200, message: { canRead: false } });
+        if (url.pathname === '/api/v2/authorization/subjects') {
+          if (req.headers['api-secret'] !== sha1(SOURCE_SECRET)) return json(res, 401, {});
+          if (req.method === 'POST') {
+            const subject = JSON.parse(body); creations++;
+            readers.set(subject.name, { ...subject, _id: 'reader' + creations, accessToken: 'nightscoutc-' + randomBytes(8).toString('hex') });
+            return json(res, 200, {});
+          }
+          return json(res, 200, [...readers.values()]);
+        }
+        const request = /^\/api\/v2\/authorization\/request\/(.+)$/.exec(url.pathname);
+        if (request) {
+          if (![...readers.values()].some(r => r.accessToken === request[1])) return json(res, 401, {});
+          return json(res, 200, { token: 'jwt-' + request[1], iat: 1, exp: 3601 });
+        }
+        const bearer = (req.headers.authorization || '').replace(/^Bearer jwt-/, '');
+        if (![...readers.values()].some(r => r.accessToken === bearer)) return json(res, 401, {});
+        dataReads.push(url.pathname);
+        if (url.pathname === '/api/v1/entries.json') {
+          return json(res, 200, [0, 5].map((n, i) => { const ms = NEWEST - n * 60000; return { type: 'sgv', sgv: 120 + i, date: ms, dateString: new Date(ms).toISOString(), direction: 'Flat' }; }));
+        }
+        return json(res, 200, []);
+      }); s.listen(0, '127.0.0.1', () => resolve(s)); });
+      const created = await provisioning.provision({ id: B, hosts: [HOST_B], issueRootSecret: true });
+      assert.equal(created.outcome, 'created'); rootB = created.rootSecret;
+      assert.equal((await provisioning.writeEnvironment(B, 'clinical', { ENABLE: 'connect careportal' })).outcome, 'applied');
+      assert.equal((await provisioning.writeEnvironment(B, 'delivery', { CONNECT_SOURCE: 'nightscout', CONNECT_SOURCE_ENDPOINT: 'http://127.0.0.1:' + source.address().port,
+        CONNECT_SOURCE_API_SECRET: SOURCE_SECRET })).outcome, 'applied');
+      await view.refresh();
+    });
+    after(async function () { if (source) await close(source); });
+
+    // One vcpool build: a fresh runtime builds the tenant's connector and polls once.
+    async function build () {
+      const secrets = vcpoolSecrets(), clock = { t: 2e12 };
+      const member = { configured: { mode: 'standalone', members: 1, ordinal: 0 }, slice: async () => ({ eligible: true, includes: id => id === B }), heartbeat: async () => ({}),
+        inspect: async () => ({ kind: 'vcpool', configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null }, observed: null }) };
+      const activity = require('../lib/tenant-activity/eligibility').create({ read: async () => ({ state: 'active' }) });
+      const current = () => new Map([...view.current()].filter(([key]) => key.startsWith(B + '/')));
+      const rt = require('../lib/tenant-connector/runtime').create({ member, activity, log: () => {}, now: () => clock.t, random: () => 0, observe: () => {},
+        config: { tenants: current(), currentTenants: current, api: 'http://127.0.0.1:' + tenantApi.address().port + '/',
+          sources: { allowHosts: ['127.0.0.1'], allowInsecureHttp: true }, egress: { proxy: null }, cycleMs: 100, pollIntervalMs: 300000, retryMs: 100 },
+        decrypt: (tenant, id) => secrets.decrypt(tenant.binding, { tenant: tenant.id, id }) });
+      try {
+        await rt.cycle(); clock.t += 300001; await rt.cycle();
+        return (await rt.inspect()).tenants.find(row => row.tenant === B);
+      } finally { await rt.close(); }
+    }
+
+    it('LF_NIGHTSCOUT_SOURCE: follows a synthetic Nightscout source, creating the reader once and reusing it on rebuild; writes as the connector subject', async function () {
+      const selected = view.current().get(B + '/environment');
+      assert.ok(selected, 'the stored environment runs a Nightscout source');
+      assert.equal(selected.connector.sourceKind, 'nightscout');
+      const first = await build();
+      assert.equal(first && first.status, 'polling', JSON.stringify(first));
+      assert.equal(creations, 1, 'the reader subject was created at the source');
+      assert.deepEqual([...readers.values()].map(r => [r.name, r.roles]), [['nightscout-connect-reader', ['readable']]]);
+      const mine = () => writes.filter(row => row.host === HOST_B);
+      assert.ok(mine().some(row => row.url.startsWith('/api/v1/entries')), 'the readings were written to the tenant');
+      assert.ok(mine().every(row => row.apiSecret === sha1(connectorSubject.token(rootB))), 'written as the connector subject');
+      assert.ok(mine().every(row => row.apiSecret !== sha1(rootB) && row.apiSecret !== sha1(SOURCE_SECRET)), 'never as the root or the source secret');
+      const second = await build();
+      assert.equal(second && second.status, 'polling', JSON.stringify(second));
+      assert.equal(creations, 1, 'a rebuild reuses the reader');
+      assert.equal(reads.includes('root'), false, 'the root record is never read');
+    });
+
+    it('LF_NIGHTSCOUT_READER_RECREATED (control): a reader deleted at the source is created again on the next build', async function () {
+      readers.clear();
+      const before = creations;
+      const rebuilt = await build();
+      assert.equal(rebuilt && rebuilt.status, 'polling', JSON.stringify(rebuilt));
+      assert.equal(creations, before + 1);
+      assert.ok(dataReads.length > 0);
+    });
   });
 });
