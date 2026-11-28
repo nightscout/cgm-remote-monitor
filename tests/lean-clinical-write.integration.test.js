@@ -137,4 +137,139 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.equal((await stored(B))[0].notes, 'other tenant');
   });
 
+  // Rows of <domain>_rows a captured statement reads, from its executed plan
+  // (rolled back: the statements lock, update or delete).
+  const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
+  async function examined (tenant, domain, statement) {
+    const rollback = new Error('examined rollback');
+    let plan;
+    await assert.rejects(tx(tenant, async () => {
+      plan = (await conn.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + statement.text, statement.values)).rows[0]['QUERY PLAN'][0].Plan;
+      throw rollback;
+    }), error => error === rollback);
+    return walk(plan).filter(node => node['Relation Name'] === domain + '_rows')
+      .reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0)), 0);
+  }
+  // The same statement with its seek made vacuous (`seek OR true`, its parameters
+  // still bound): the read the locked form made before it.
+  const unseeked = statement => {
+    const at = statement.text.indexOf('_rows" r WHERE ') + '_rows" r WHERE '.length;
+    const end = statement.text.indexOf(') AS row_source CROSS JOIN LATERAL', at);
+    assert(at > '_rows" r WHERE '.length && end > at, 'the statement seeks its locked rows');
+    return { text: statement.text.slice(0, at) + '(' + statement.text.slice(at, end) + ') OR true' + statement.text.slice(end), values: statement.values };
+  };
+
+  // A tenant with N treatments (and another tenant beside it), and the locked
+  // write statements `work` sends, captured.
+  async function seededCapture (prefix, work) {
+    const N = 600, base = Date.UTC(2020, 0, 1);
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: new ObjectId(), eventType: 'Temp Basal', rate: 1,
+      created_at: new Date(base + i * 60000).toISOString(), syncIdentifier: prefix + i, ...(i % 2 ? { identifier: prefix + 'id-' + i } : {}) }));
+    await tx(A, () => write('treatments').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('treatments').insertMany(docs.slice(0, 50).map(d => ({ ...d, _id: new ObjectId() }))));
+    await admin.query('ANALYZE ' + ns + '.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    conn.query = function (text, values) { if (typeof text === 'string' && text.includes('AS row_source')) seen.push({ text, values }); return query.apply(this, arguments); };
+    try { await work(docs); } finally { conn.query = query; }
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'syncIdentifier' LIKE $1", [prefix + '%'])).rows.map(r => r.doc));
+    return { N, docs, seen, rows };
+  }
+
+  it('locks only the rows a re-sent treatment\'s fallback key names, however many the tenant holds', async function () {
+    this.timeout(60000);
+    const key = d => fromMongo({ created_at: d.created_at, eventType: d.eventType, syncIdentifier: d.syncIdentifier });
+    const { N, seen, rows } = await seededCapture('seek-', async docs => {
+      const { _id, ...resent } = docs[300]; void _id;
+      // A re-send matched by its fallback key (v1 POST, socket dbAdd), and one that names nothing.
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key(docs[300]), { ...resent, rate: 2 }))).matchedCount, 1);
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key({ ...docs[302], syncIdentifier: 'absent' }), { rate: 3 }))).matchedCount, 0);
+    });
+    assert.equal(seen.length, 2);
+    for (const statement of seen) {
+      assert((await examined(A, 'treatments', statement)) <= 2, 'the locked read seeks');
+      // Control: without the seek the same statement reads every row the tenant holds.
+      assert((await examined(A, 'treatments', unseeked(statement))) >= N, 'the control reads the tenant');
+    }
+    assert.equal(rows.length, N);
+    assert.equal(rows.find(d => d.syncIdentifier === 'seek-300').rate, 2);
+    assert.equal(rows.filter(d => d.rate === 1).length, N - 1);
+  });
+
+  it('deletes by identifier or _id joining the locked rows on their physical key', async function () {
+    this.timeout(60000);
+    const rollback = new Error('delete rollback');
+    const drop = identifier => tx(A, async () => write('treatments').deleteEveryForm(identifier));
+    // v1 / v3 DELETE: every stored form of an identifier, and of a 24-hex _id; captured, then rolled back.
+    const targets = docs => ['drop-id-301', docs[304]._id.toHexString()];
+    const { N, docs, seen } = await seededCapture('drop-', async docs => {
+      for (const identifier of targets(docs)) {
+        await assert.rejects(tx(A, async () => {
+          assert.equal((await write('treatments').deleteEveryForm(identifier)).deleted, 1);
+          throw rollback;
+        }), error => error === rollback);
+      }
+    });
+    assert.equal(seen.length, 2);
+    const rebuilt = "e.tagged_id=CASE WHEN t.id_kind='objectid' THEN decode('01'||t.\"_id\",'hex') ELSE decode('00','hex')||convert_to(t.\"_id\",'UTF8') END";
+    for (const statement of seen) {
+      assert(statement.text.includes('e.tagged_id=t.lean_tagged_id'), 'joined on the physical key');
+      assert((await examined(A, 'treatments', statement)) <= 4, 'the delete reads only the rows it removes');
+      // Control: a key rebuilt from text is not leakproof, so under row security it is no index condition.
+      const control = { text: statement.text.replace('e.tagged_id=t.lean_tagged_id', rebuilt), values: statement.values };
+      const read = await examined(A, 'treatments', control);
+      assert(read >= N, 'the control reads the tenant: ' + read);
+    }
+    for (const identifier of targets(docs)) assert.equal((await drop(identifier)).deleted, 1);
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".treatments WHERE doc->>'syncIdentifier' LIKE 'drop-%'")).rows.map(r => r.doc));
+    assert.equal(rows.length, N - 2);
+    assert(!rows.some(d => d.identifier === 'drop-id-301' || d.syncIdentifier === 'drop-304'));
+  });
+
+  it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
+    const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
+    const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
+    const shapes = [
+      { date: ms }, { date: ms - 32767 }, { date: ms + 32768 },            // derived: offsets at the smallint edges
+      { date: ms - 32768 }, { date: ms + 32769 }, {},                       // explicit: one past each edge, and no date
+      { date: ms, text: T.replace('Z', '+00:00') }, { date: ms + 1, text: iso(ms + 1) }, // other text, other instant
+      { date: 253402300800000 + 5, text: iso(253402300800000 + 5) }         // a derived text in a six-digit year
+    ];
+    for (const field of ['sysTime', 'dateString']) {
+      const docs = shapes.map((shape, i) => ({ _id: 'time-' + field + '-' + i, type: 'sgv', sgv: 100 + i, ...(shape.date === undefined ? {} : { date: shape.date }),
+        [field]: shape.text || T }));
+      await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      await tx(B, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      const flags = await tx(A, async () => (await conn.query('SELECT (lean_flags & $1) <> 0 AS derived FROM ' + ns + ".entries WHERE doc->>'_id' LIKE $2 ORDER BY doc->>'_id'",
+        [field === 'sysTime' ? 2 : 1, 'time-' + field + '-%'])).rows.map(r => r.derived));
+      assert(flags.includes(true) && flags.includes(false), 'both stored forms are present');
+      for (const operand of [T, iso(ms + 1), iso(253402300800000 + 5)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ [field]: operand }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + '.entries WHERE ' + where, params.values)).rows.map(r => r.doc._id).sort());
+        const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + ns + ".entries WHERE doc->>'_id' LIKE $1", ['time-' + field + '-%'])).rows.map(r => r.doc));
+        assert.deepEqual(matched, all.filter(d => d[field] === operand).map(d => d._id).sort(), field + ' = ' + operand);
+        // The seek a locked write adds keeps every match.
+        const seekParams = new Params();
+        const seek = compileLeanSeek(fromMongo({ [field]: operand }), seekParams, { leanDomain: 'entries' });
+        if (/^\d{4}-/.test(operand)) assert(seek, 'canonical text seeks');
+        if (seek) {
+          const sought = await tx(A, async () => (await conn.query('SELECT tagged_id FROM ' + ns + '.entries_rows r WHERE ' + seek, seekParams.values)).rows.length);
+          assert(sought >= matched.length, 'the seek is a superset');
+        }
+      }
+      // The explicit arm is needed: rows stored as their own text match the canonical operand too.
+      assert(shapes.filter((s, i) => !flags[i] && !s.text).length >= 3);
+      if (field === 'sysTime') {
+        // entries-systime-text-index: the explicit arm is served by the partial index, not a tenant scan.
+        await admin.query('ANALYZE ' + ns + '.entries_rows');
+        const params = new Params();
+        const where = compileFilter(fromMongo({ sysTime: T, type: 'sgv' }), params, { leanDomain: 'entries', leanNamespace: ns, storageKeysNamespace: kn });
+        // A few rows: the planner would read the heap anyway. Off, it shows whether an index can serve each arm.
+        const plan = await tx(A, async () => { await conn.query('SET LOCAL enable_seqscan = off');
+          return JSON.stringify((await conn.query('EXPLAIN (FORMAT JSON) SELECT doc FROM ' + ns + '.entries WHERE ' + where, params.values)).rows[0]); });
+        assert.match(plan, /entries_explicit_sys_time/, 'the explicit sysTime arm uses its partial index');
+      }
+    }
+  });
 });

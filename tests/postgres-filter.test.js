@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
 const { and, or, cmp, fromMongo } = require('../lib/storage/filter');
-const { compileFilter, compileSort, Params } = require('../lib/storage/postgres-filter');
+const { compileFilter, compileSort, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
 const entriesRead = require('../lib/storage/postgres-entries-read');
 
 // The PostgreSQL read slice refuses what it does not reproduce BEFORE a query
@@ -139,6 +139,30 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     assert.ok(params.values.includes(hostile));
     assert.ok(params.values.includes('1234567890abcdef12345678'));
     assert.ok(['type', 'sgv', 'dateString', 'date'].every(field => params.values.includes(field)));
+  });
+
+  it('seeks a lean locked write by the physical columns its filter pins, and by nothing else', function () {
+    const seek = (ast, leanDomain) => { const params = new Params(); return { sql: compileLeanSeek(ast, params, { leanDomain }), values: params.values }; };
+    const at = '2026-11-27T10:00:00.123Z';
+    // The v1 treatments fallback key: created_at (canonical text is its instant) + eventType + client identity.
+    const key = seek(fromMongo({ created_at: at, eventType: 'Temp Basal', syncIdentifier: 'abc' }), 'treatments');
+    assert.equal(key.sql, '(r.created_ms = $1::bigint)');
+    assert.deepEqual(key.values, [Date.parse(at)]);
+    // Non-canonical text matches no lean treatment, as the filter compiles it.
+    assert.equal(seek(fromMongo({ created_at: at.replace('Z', '+00:00') }), 'treatments').sql, 'false');
+    // Every stored form of an identifier: an OR seeks only when every branch does.
+    const forms = seek(or(cmp('eq', 'identifier', 'x'), and(cmp('in', '_id', ['x']), cmp('in', 'identifier', [null, '', 0, false]))), 'treatments');
+    assert.equal(forms.sql, "((r.identifier = ANY($1::text[]) AND r.identifier <> '') OR (r.tagged_id = ANY($2::bytea[])))");
+    assert.deepEqual(forms.values[1], [Buffer.from('0078', 'hex')]);
+    const oid = new ObjectId('1234567890abcdef12345678');
+    assert.deepEqual(seek(cmp('eq', '_id', oid), 'entries').values[0], [Buffer.from('011234567890abcdef12345678', 'hex')]);
+    assert.equal(seek(cmp('in', '_id', [5, null]), 'entries').sql, 'false');
+    assert.equal(seek(cmp('eq', 'date', 1700000000000), 'entries').sql, 'r.date = $1::bigint');
+    // No seek: another domain's field, an unbounded branch, a range, a negation, an empty identifier, no lean table.
+    for (const [ast, domain] of [[fromMongo({ created_at: at }), 'entries'], [or(cmp('eq', 'identifier', 'x'), cmp('eq', 'notes', 'n')), 'treatments'],
+      [cmp('gte', 'date', 1), 'entries'], [cmp('ne', '_id', 'x'), 'entries'], [cmp('eq', 'identifier', ''), 'entries'], [cmp('eq', '_id', 'x'), undefined]]) {
+      assert.equal(seek(ast, domain).sql, null, JSON.stringify(ast));
+    }
   });
 
   it('requires an explicit connection and a plain table name', function () {
