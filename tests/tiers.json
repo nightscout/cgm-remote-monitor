@@ -658,6 +658,7 @@
         "tests/postgres-tenant-scan.integration.test.js",
         "tests/tenant-registry.integration.test.js",
         "tests/tenant-registry-provision.integration.test.js",
+        "tests/tenant-connector-subject.integration.test.js",
         "tests/legacy-move-settings.integration.test.js",
         "tests/admin-provisioning.integration.test.js",
         "tests/tenant-registry-operator.integration.test.js",

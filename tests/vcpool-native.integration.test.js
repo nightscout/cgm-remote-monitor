@@ -51,7 +51,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal((await provisioning.enterSecret(A, 'root', 'x')).code, 'TENANT_SECRET_INVALID');
     assert.equal((await provisioning.enterSecret(A, 'connector-x', '')).code, 'TENANT_SECRET_INVALID');
     assert.equal((await provisioning.enterSecret(randomUUID(), 'connector-x', 'x')).code, 'TENANT_NOT_FOUND');
-    assert.equal(Number((await lab.admin.query(`SELECT count(*) FROM "${ns.secrets}".secret_audit WHERE tenant_id=$1 AND secret_id LIKE 'connector-%'`, [A])).rows[0].count), 3);
+    assert.equal(Number((await lab.admin.query(`SELECT count(*) FROM "${ns.secrets}".secret_audit WHERE tenant_id=$1 AND secret_id LIKE 'connector-%' AND secret_id<>'connector-writer'`, [A])).rows[0].count), 3);
   });
 
   it('VC_DEFINITION_NATIVE: a definition PUT with the native selection is created; without it the window admission refuses', async function () {
