@@ -145,12 +145,22 @@ describe('durable secret audit and record read', function () {
     } finally { await f.close(); }
   });
   it('withholds records and redacts driver detail when INSERT or COMMIT fails', async function () {
-    for (const stage of ['WITH receipt', 'COMMIT']) {
+    for (const [stage, expectedEnd] of [['WITH receipt', 'ROLLBACK'], ['COMMIT', 'COMMIT']]) {
       const f = await fixture();
+      let failedClient;
       try {
-        f.action(async (client, text) => { if (text.startsWith(stage)) throw new Error('sensitive synthetic driver detail'); });
+        f.action(async (client, text) => {
+          if (text.startsWith(stage)) {
+            failedClient = client;
+            throw new Error('sensitive synthetic driver detail');
+          }
+        });
         await assert.rejects(f.persistence.auditRead(event()), error => error.code === 'SECRETS_STORE_UNAVAILABLE' && !error.message.includes('sensitive'));
-        assert.equal(f.durable.length, 0); assert(f.calls.some(call => call.text === 'ROLLBACK'));
+        // This fixture throws before applying the simulated COMMIT.
+        assert.equal(f.durable.length, 0);
+        const transactionEnd = f.calls.map(call => call.text).filter(text => text === 'COMMIT' || text === 'ROLLBACK');
+        assert.deepEqual(transactionEnd, [expectedEnd], stage);
+        if (stage === 'COMMIT') assert.equal(failedClient._ending, true, 'retire the client after an unconfirmed COMMIT');
       } finally { await f.close(); }
     }
   });

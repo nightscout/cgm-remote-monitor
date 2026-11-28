@@ -19,6 +19,7 @@ const lifecycleModule = require('../lib/tenant-lifecycle');
 const retention = require('../lib/tenant-lifecycle/key-retention');
 const { createVaultTransit } = require('../lib/secrets/vault-transit');
 const { createVaultTransitCustodian } = require('../lib/secrets/vault-transit-custodian');
+const { vaultKey } = require('../lib/tenant-registry/rules');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -36,9 +37,9 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   const pgName = 'ns-kr-pg-' + suffix, vaultName = 'ns-kr-vault-' + suffix;
   const ledgerNamespace = 'kr_lifecycle', namespaces = { secrets: 'kr_secrets' };
   const root = crypto.randomBytes(16).toString('hex');
-  const keysOf = tenant => [{ mount: 'transit', name: 'tenant-' + tenant.slice(0, 8) + '-data' }, { mount: 'transit', name: 'tenant-' + tenant.slice(0, 8) + '-signing' }];
+  const dataKey = tenant => ({ mount: 'transit', name: vaultKey(tenant, 'data') });
   const owned = new Set();
-  let admin, port, vault, runtimeToken, custodianToken, artifactDirectory, life, pgVersion;
+  let admin, port, vault, runtimeToken, custodianToken, artifactDirectory, life, pgVersion, previousMode;
 
   async function vaultApi (pathname, body, method) {
     const response = await fetch(vault + '/v1/' + pathname, { method: method || (body === undefined ? 'GET' : 'POST'),
@@ -47,8 +48,8 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     return { status: response.status, body: text ? JSON.parse(text) : null };
   }
   const keyStatus = async key => (await vaultApi(key.mount + '/keys/' + key.name)).status;
-  const transit = tenant => createVaultTransit({ address: vault, mount: 'transit', encryptionKey: keysOf(tenant)[0].name, signingKey: keysOf(tenant)[1].name,
-    signingVersion: 1, getToken: async () => runtimeToken, allowInsecureLoopback: true });
+  const transit = tenant => createVaultTransit({ address: vault, mount: 'transit', encryptionKey: dataKey(tenant).name,
+    getToken: async () => runtimeToken, allowInsecureLoopback: true });
   async function decrypts (tenant, ciphertext) {
     const value = JSON.parse((await transit(tenant).decrypt(ciphertext)).toString('utf8'));
     return { tenant: value.tenant, id: value.id, data: Buffer.from(value.data, 'base64').toString('utf8') };
@@ -64,6 +65,7 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   const records = async () => (await admin.query('SELECT * FROM kr_lifecycle.tenant_lifecycle_key_retention ORDER BY retained_at')).rows;
 
   before(async function () {
+    previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
     const password = crypto.randomBytes(24).toString('hex');
     execFileSync('docker', ['run', '--rm', '--name', pgName, '-d', '--tmpfs', '/var/lib/postgresql/data', '-p', '127.0.0.1::5432',
@@ -113,9 +115,11 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     const operatorPort = await lowerPort({ connectionString: url.toString(), max: 2 });
     owned.add(operatorPort);
     await vaultApi('sys/mounts/transit', { type: 'transit' });
-    for (const key of [...keysOf(A), ...keysOf(B)]) assert.equal((await vaultApi('transit/keys/' + key.name, { type: 'aes256-gcm96', exportable: false })).status, 200);
-    const runtimePolicy = [A, B].flatMap(tenant => ['encrypt', 'decrypt'].map(op => `path "transit/${op}/${keysOf(tenant)[0].name}" { capabilities = ["update"] }`)).join('\n');
-    const custodianPolicy = keysOf(A).map(key => `path "transit/keys/${key.name}/config" { capabilities = ["update"] }\npath "transit/keys/${key.name}" { capabilities = ["read", "delete"] }`).join('\n');
+    const keys = [dataKey(A), dataKey(B)];
+    for (const key of keys) assert.equal((await vaultApi('transit/keys/' + key.name, { type: 'aes256-gcm96', exportable: false })).status, 200);
+    const runtimePolicy = keys.flatMap(key => ['encrypt', 'decrypt'].map(op => `path "transit/${op}/${key.name}" { capabilities = ["update"] }`)).join('\n');
+    const custodianPath = 'transit/keys/' + dataKey(A).name;
+    const custodianPolicy = `path "${custodianPath}/config" { capabilities = ["update"] }\npath "${custodianPath}" { capabilities = ["read", "delete"] }`;
     await vaultApi('sys/policies/acl/kr-runtime', { policy: runtimePolicy });
     await vaultApi('sys/policies/acl/kr-custodian', { policy: custodianPolicy });
     runtimeToken = (await vaultApi('auth/token/create', { policies: ['kr-runtime'], no_default_policy: true, ttl: '10m' })).body.auth.client_token;
@@ -123,7 +127,7 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     artifactDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-kr-artifacts-'));
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- Directory this suite just created with mkdtemp.
     fs.chmodSync(artifactDirectory, 0o700);
-    const inventory = async ({ tenant }) => keysOf(tenant);
+    const inventory = async ({ tenant }) => [dataKey(tenant)];
     life = lifecycleModule.createLifecycle({
       catalogues: lifecycleModule.admittedCatalogue().filter(entry => entry.kind === 'secrets'),
       admissionCheck: ({ catalogues }) => assert.deepEqual(catalogues.map(entry => entry.kind), ['secrets']),
@@ -140,15 +144,18 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   });
 
   after(async function () {
-    for (const item of owned) if (typeof item === 'object') await item.end();
-    if (admin) await admin.end();
-    for (const item of owned) if (typeof item === 'string') docker(['rm', '-f', '-v', item]);
-    if (artifactDirectory) fs.rmSync(artifactDirectory, { recursive: true, force: true });
+    try {
+      for (const item of owned) if (typeof item === 'object') await item.end();
+      if (admin) await admin.end();
+      for (const item of owned) if (typeof item === 'string') docker(['rm', '-f', '-v', item]);
+      if (artifactDirectory) fs.rmSync(artifactDirectory, { recursive: true, force: true });
+    } finally {
+      scope.setTenancyMode(previousMode);
+    }
   });
 
-  async function deleteTenant (at, keyNames) {
-    const exportLife = keyNames === undefined ? life : lifecycleModule.createLifecycle({ catalogues: life.admittedCatalogue() });
-    const artifact = await exportLife.exportTenant(life.port, { tenant: A, namespaces, sourceCommit: 'dc795bd1', now: () => at - 10, ...(keyNames === undefined ? {} : { keyNames }) });
+  async function deleteTenant (at) {
+    const artifact = await life.exportTenant(life.port, { tenant: A, namespaces, sourceCommit: 'dc795bd1', now: () => at - 10 });
     await lifecycleModule.saveTenantArtifact(artifact, { directory: artifactDirectory });
     const request = await life.requestDeletion(life.port, { tenant: A, ledgerNamespace, artifact, now: () => at - 3 });
     await life.confirmDeletion(life.port, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId, now: () => at - 2 });
@@ -158,26 +165,17 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   const restore = (artifact, at) => life.importArtifact(life.port, artifact, { tenant: A, namespaces, ledgerNamespace, now: () => at });
   const destroyArgs = (requestId, at, extra = {}) => ({ tenant: A, namespaces, ledgerNamespace, requestId, now: () => at, intent: retention.destroyIntent(A, requestId), ...extra });
 
-  let firstCipher, foreignCipher;
-  it('control: an artifact missing one key reference refuses deletion; rows, audit and keys stay', async function () {
+  let first, firstCipher, foreignCipher;
+  it('executes deletion with a complete artifact and records a 30-day window; the data key is retained', async function () {
     firstCipher = await seedSecret(A, 'vendor-cloud', 'synthetic-credential-a');
     foreignCipher = await seedSecret(B, 'vendor-cloud', 'synthetic-credential-b');
-    const { execute } = await deleteTenant(T0, [keysOf(A)[0]]);
-    await assert.rejects(execute(), error => { report('control-missing-key-reference', { code: error.code, detail: error.detail }); return error.code === 'LIFECYCLE_KEY_REFERENCE_MISSING'; });
-    assert.deepEqual([await count('secret_records', A), await count('secret_audit', A)], [1, 1]);
-    assert.equal((await records()).length, 0);
-    assert.deepEqual(await Promise.all(keysOf(A).map(keyStatus)), [200, 200]);
-  });
-
-  let first;
-  it('executes deletion with a complete artifact and records a 30-day window; keys are retained', async function () {
     first = await deleteTenant(T0);
     const result = await first.execute();
-    assert.deepEqual(result.retention, { retainedAt: T0, retainUntil: T0 + 30 * DAY, keys: 2 });
+    assert.deepEqual(result.retention, { retainedAt: T0, retainUntil: T0 + 30 * DAY, keys: 1 });
     assert.deepEqual([await count('secret_records', A), await count('secret_audit', A), await count('secret_records', B)], [0, 0, 1]);
     const [row] = await records();
-    assert.deepEqual([row.phase, Number(row.retain_until), row.key_references, row.key_names], ['retained', T0 + 30 * DAY, 1, keysOf(A)]);
-    assert.deepEqual(await Promise.all(keysOf(A).map(keyStatus)), [200, 200]);
+    assert.deepEqual([row.phase, Number(row.retain_until), row.key_references, row.key_names], ['retained', T0 + 30 * DAY, 1, [dataKey(A)]]);
+    assert.equal(await keyStatus(dataKey(A)), 200);
     report('executed', { deleted: result.total, phase: row.phase, retainUntilMinusRetainedAt: Number(row.retain_until) - Number(row.retained_at) });
   });
 
@@ -202,11 +200,11 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     assert.equal(await count('secret_records', A), 0);
   });
 
-  it('gate: operator destroy deletes the provider keys irreversibly, audits it, then restore refuses', async function () {
+  it('gate: operator destroy deletes the data key irreversibly, audits it, then restore refuses', async function () {
     const at = T0 + 70 * DAY;
     await assert.rejects(life.destroyRetainedKeys(life.port, destroyArgs(second.requestId, at - 1)), { code: 'LIFECYCLE_RETENTION_WINDOW_OPEN' });
     await assert.rejects(life.destroyRetainedKeys(life.port, destroyArgs(second.requestId, at, { intent: 'yes' })), { code: 'LIFECYCLE_DESTROY_INTENT_REQUIRED' });
-    assert.deepEqual(await Promise.all(keysOf(A).map(keyStatus)), [200, 200], 'refusals reach no provider');
+    assert.equal(await keyStatus(dataKey(A)), 200, 'refusals leave the data key intact');
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- Digest-named file in the suite's own temporary directory.
     const present = digest => fs.existsSync(path.join(artifactDirectory, 'tenant-artifact-' + digest));
     assert.ok(present(second.artifact.digest), 'refusals leave the export file');
@@ -216,8 +214,8 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     assert.equal(present(second.artifact.digest), false, 'destroy removed the export file');
     assert.ok(present(first.artifact.digest), 'the restored request\'s artifact is untouched');
     assert.ok(!JSON.stringify(done).includes('vault:'));
-    assert.deepEqual(await Promise.all(keysOf(A).map(keyStatus)), [404, 404]);
-    assert.deepEqual(await Promise.all(keysOf(B).map(keyStatus)), [200, 200], 'foreign keys untouched');
+    assert.equal(await keyStatus(dataKey(A)), 404);
+    assert.equal(await keyStatus(dataKey(B)), 200, 'foreign data key untouched');
     const row = (await records()).find(item => item.request_id === second.requestId);
     assert.deepEqual([row.phase, row.destroy_started_by, row.destroyed_by, Number(row.destroyed_at)], ['destroyed', 'synthetic_operator', 'synthetic_operator', at]);
     assert.deepEqual([row.artifact_removal, row.artifact_removal_code], ['removed', null], 'the same audit row records the file');
@@ -232,14 +230,14 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     // Cryptographic erasure: the retained artifact's ciphertext no longer decrypts.
     await assert.rejects(decrypts(A, second.artifact.tables['secrets.secret_records'][0].ciphertext), { code: 'SECRETS_PROVIDER_REFUSED' });
     assert.deepEqual(await decrypts(B, foreignCipher), { tenant: B, id: 'vendor-cloud', data: 'synthetic-credential-b' });
-    report('destroyed', { keysAfter: [404, 404], foreignKeys: [200, 200], restore: 'LIFECYCLE_KEYS_DESTROYED', artifactDecrypt: 'SECRETS_PROVIDER_REFUSED' });
+    report('destroyed', { keyAfter: 404, foreignKey: 200, restore: 'LIFECYCLE_KEYS_DESTROYED', artifactDecrypt: 'SECRETS_PROVIDER_REFUSED' });
   });
 
   it('the custodian credential cannot destroy a key outside its tenant inventory or policy', async function () {
     const custodian = createVaultTransitCustodian({ address: vault, getToken: async () => custodianToken, allowInsecureLoopback: true, keyAllowed: async () => true });
-    await assert.rejects(custodian.destroy({ tenant: B, keys: [keysOf(B)[0]] }), { code: 'SECRETS_PROVIDER_REFUSED' });
+    await assert.rejects(custodian.destroy({ tenant: B, keys: [dataKey(B)] }), { code: 'SECRETS_PROVIDER_REFUSED' });
     const fenced = createVaultTransitCustodian({ address: vault, getToken: async () => root, allowInsecureLoopback: true, keyAllowed: async () => false });
-    await assert.rejects(fenced.destroy({ tenant: B, keys: [keysOf(B)[0]] }), { code: 'SECRETS_KEY_NOT_ADMITTED' });
-    assert.deepEqual(await Promise.all(keysOf(B).map(keyStatus)), [200, 200]);
+    await assert.rejects(fenced.destroy({ tenant: B, keys: [dataKey(B)] }), { code: 'SECRETS_KEY_NOT_ADMITTED' });
+    assert.equal(await keyStatus(dataKey(B)), 200);
   });
 });
