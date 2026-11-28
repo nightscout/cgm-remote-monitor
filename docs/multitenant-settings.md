@@ -48,16 +48,13 @@ their contract digests are keyed by them.
 | `NS_VCPOOL_API_URL` | vcpool | none (required) | the api origin vcpool writes to |
 | `NS_VCPOOL_ALLOW_HOSTS` | vcpool | none (required) | comma list of source host names |
 | `NS_VCPOOL_ALLOW_INSECURE_HTTP` | vcpool | `false` | admit `http://` sources |
-| `NS_MIGRATION_MULTITENANT_URL` | admin with `NS_MIGRATION_PG` | none (required) | the multitenant api service origin the comparator and rollback's catch-up read (with the tenant's public `Host`) |
+| `NS_MIGRATION_MULTITENANT_URL` | admin with `NS_MIGRATION_PG` | none (required) | the multitenant api service origin the comparator, the catch-up and the follower-lag signal read (with the tenant's public `Host`) |
 | `NS_MIGRATION_LOADER`, `NS_MIGRATION_COMPARATOR` | same | none | the loader and comparator commands, space-separated; unset, `load` and `compare` answer `MIGRATION_TOOL_UNCONFIGURED` |
 | `NS_MIGRATION_OUTPUT_DIR` | same | `/tmp/nightscout-migration` | where the tools write, one directory per tenant and run |
 | `NS_MIGRATION_CREDENTIALS_DIR` | same | `<NS_SECRETS_DIR>/migration` | one file per tenant id holding the legacy site's root secret (credential carry, the tenant connector's source, the catch-up) |
-| `NS_MIGRATION_SETTINGS_DIR` | same | `<NS_SECRETS_DIR>/migration-settings` | one file per tenant id holding the legacy site's environment, `<id>.json` (an object of strings or a ConfigMap with `data`) or `<id>.env` (`NAME=value` lines); enroll applies its clinical part, flip its delivery part, rollback removes the delivery part |
-| `NS_MIGRATION_CLEAN_PERIOD_S` | same | `86400` | clean comparison period before a flip, no minimum; `0` flips on the flip's own clean final comparison |
-| `NS_MIGRATION_DRAIN_S` | same | `900` | how long the tenant connector keeps following legacy after a flip |
-| `NS_MIGRATION_ROLLBACK_WINDOW_H` | same | `72` | rollback window, 24 to 72 hours; then `retire` |
-| `NS_MIGRATION_LEGACY_COMMAND` | same | none | the legacy adapter: `<cmd> scale --tenant ID --hostname H --replicas N` and `<cmd> remove --tenant ID --hostname H`, exit 0 on success; unset refuses flip, rollback and retire |
-| `NS_MIGRATION_CATCHUP` | same | `nightscout legacy-catchup` | rollback's one-shot multitenant -> legacy catch-up command |
+| `NS_MIGRATION_SETTINGS_DIR` | same | `<NS_SECRETS_DIR>/migration-settings` | one file per tenant id holding the legacy site's environment, `<id>.json` (an object of strings or a ConfigMap with `data`) or `<id>.env` (`NAME=value` lines); `enroll` applies its clinical part, `delivery-on` its delivery part, `delivery-off` removes the delivery part |
+| `NS_MIGRATION_LEGACY_COMMAND` | same | none | the legacy adapter: `<cmd> scale --tenant ID --hostname H --replicas N` and `<cmd> remove --tenant ID --hostname H`, exit 0 on success; unset refuses `legacy-active`, `legacy-inactive` and `retire` |
+| `NS_MIGRATION_CATCHUP` | same | `nightscout legacy-catchup` | the `catch-up` step's one-shot multitenant -> legacy command |
 | `NS_METRICS` | api, evaluator, realtime, tenant-admin, vcpool | `false` | `true` serves Prometheus metrics at `GET /metrics` on the private listener ([below](#metrics)) |
 | `PREDICTIONS_MAX_SIZE` | api | `288` | the single-site setting with the single-site rules (`lib/server/env.js`): the cap on each OpenAPS prediction curve (`predBGs` IOB, COB, UAM, ZT) an API v1 devicestatus stores; `0` stores curves uncapped; unset or invalid is `288`. One value for every tenant, never a tenant setting. API v3 and socket writes are uncapped, as on a single site |
 

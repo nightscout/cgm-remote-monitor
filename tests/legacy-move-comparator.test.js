@@ -109,6 +109,20 @@ describe('legacy-move comparator: settings', function () {
     assert.deepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(shadow).enable);
     assert.notDeepEqual(comparator.tenantSettings(legacy).enable, comparator.tenantSettings(status(['careportal', 'pushover', 'treatmentnotify'])).enable);
   });
+
+  it('LMK2_NO_DELIVERY_COMPARED: delivery settings never make shadow red; a changed clinical setting does (RED CONTROL)', function () {
+    const thresholds = { bgHigh: 260, bgTargetTop: 180, bgTargetBottom: 80, bgLow: 55 };
+    const status = (enable, extendedSettings) => ({ settings: { units: 'mg/dl', enable, thresholds }, extendedSettings });
+    // A single site with Connect, Bridge, MMConnect, Maker and Loop APNs; shadow holds only the clinical part.
+    const legacy = status(['careportal', 'iob', 'loop', 'connect', 'bridge', 'mmconnect', 'maker', 'pushover'],
+      { loop: { apnsKeyId: 'synthetic', developerTeamId: 'synthetic', pushServerEnvironment: 'production', enableAlerts: true },
+        connect: { source: 'dexcomshare', shareRegion: 'us' }, bridge: { interval: 150000 }, maker: { key: 'synthetic' } });
+    const shadow = status(['careportal', 'iob', 'loop'], { loop: { enableAlerts: true } });
+    assert.deepEqual(comparator.compareSettings(legacy, shadow), { ok: true, detail: { differing: [] } });
+    const changed = status(['careportal', 'iob', 'loop'], { loop: { enableAlerts: false } });
+    assert.deepEqual(comparator.compareSettings(legacy, changed), { ok: false, detail: { differing: ['extendedSettings'] } });
+    assert.equal(comparator.compareSettings(legacy, status(['careportal', 'loop'], { loop: { enableAlerts: true } })).ok, false, 'a clinical feature still counts');
+  });
 });
 
 describe('legacy-move comparator: evaluator properties', function () {
@@ -235,5 +249,18 @@ describe('legacy-move comparator: command line', function () {
       '--window', '2026-11-01T00:00:00Z/2026-11-02T00:00:00Z'], streams);
     assert.equal(code, 64);
     assert.equal(JSON.parse(out.stdout).checked[0].detail.code, 'COMPARE_CREDENTIAL');
+  });
+});
+
+describe('legacy-move comparator: empty numbers (decision empty-number-absent)', function () {
+  it('LMK2_EMPTY_NUMBER_ABSENT: null, "" or false carbs and insulin from a v1 read equal an absent field; a real amount still differs (RED CONTROL)', function () {
+    const spec = comparator.COLLECTIONS.treatments;
+    const base = { _id: 't1', eventType: 'Note', created_at: '2026-11-01T00:00:00.000Z' };
+    for (const empty of [null, '', false]) {
+      assert.equal(comparator.diffRecords([{ ...base, carbs: empty, insulin: empty }], [base], spec).ok, true, JSON.stringify(empty));
+    }
+    const red = comparator.diffRecords([{ ...base, carbs: 20 }], [base], spec);
+    assert.equal(red.ok, false);
+    assert.deepEqual(red.full['2026-11-01'].changed, [{ _id: 't1', fields: ['carbs'] }]);
   });
 });

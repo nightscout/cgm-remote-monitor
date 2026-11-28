@@ -1,7 +1,7 @@
 'use strict';
 
-// Fakes for the legacy move controller's ports (lane LM-K gate, roadmap 4.6
-// and 4.7): a clock; a multitenant side (activity flags under the shipping
+// Fakes for the legacy move controller's ports (lanes LM-K and LM-K2, roadmap
+// 4.6, 4.7 and 4.10): a clock; a multitenant side (activity flags under the shipping
 // policy, clinical and delivery settings, the tenant's connector
 // configuration, and per tick the uploads it stores, the evaluator outputs it
 // produces and the notifications it sends, which need delivery settings); a
@@ -26,12 +26,21 @@ function multitenant () {
   const tenants = new Map();
   const of = tenant => {
     if (!tenants.has(tenant)) tenants.set(tenant, { paused: false, suspended: false, connector: false, clinical: null, delivery: null,
-      stored: 0, outputs: 0, sends: 0, activity: [] });
+      stored: 0, outputs: 0, sends: 0, activity: [], generation: 1, digests: [] });
     return tenants.get(tenant);
   };
   const state = row => policy.stateOf(row);
   return {
     of,
+    // The restore window's generation: advanced by a load; never the activity state.
+    generation: {
+      fail: new Set(),
+      async advance (tenant, { artifactDigest }) {
+        if (this.fail.has(tenant)) throw Object.assign(new Error('LIFECYCLE_RESTORE_DRAIN_TIMEOUT'), { code: 'LIFECYCLE_RESTORE_DRAIN_TIMEOUT' });
+        const row = of(tenant); row.generation += 1; row.digests.push(artifactDigest);
+        return { generation: String(row.generation), state: 'activated' };
+      }
+    },
     activity: {
       // Every activity write is logged: migration may write it once, at enroll.
       async carry (tenant, target) {
@@ -44,7 +53,11 @@ function multitenant () {
     },
     settings: {
       async applyClinical (tenant, source) { of(tenant).clinical = source; return 'applied'; },
-      async applyDelivery (tenant, source) { const row = of(tenant); const was = row.delivery; row.delivery = source; return was ? 'already applied' : 'applied'; },
+      fail: new Set(),
+      async applyDelivery (tenant, source) {
+        if (this.fail.has(tenant)) throw Object.assign(new Error('MIGRATION_SETTINGS_REFUSED'), { code: 'MIGRATION_SETTINGS_REFUSED', detail: 'TENANT_ENVIRONMENT_REQUIRES_ACTIVE' });
+        const row = of(tenant); const was = row.delivery; row.delivery = source; return was ? 'already applied' : 'applied';
+      },
       async removeDelivery (tenant) { const row = of(tenant); const was = row.delivery; row.delivery = null; return was ? 'removed' : 'already removed'; }
     },
     connector: {
@@ -99,6 +112,14 @@ let verdict = 'clean'; try { verdict = fs.readFileSync(path.join(${JSON.stringif
 // A plan: one verdict per line, consumed one run at a time.
 const plan = path.join(${JSON.stringify(dir)}, ${JSON.stringify(verb)} + '-plan-' + tenant);
 try { const lines = fs.readFileSync(plan, 'utf8').split('\\n').filter(Boolean); if (lines.length) { verdict = lines.shift(); fs.writeFileSync(plan, lines.join('\\n')); } } catch {}
+// A partial import (the loader's shape, lib/cli/commands/load.js): rows imported, values refused, ok false.
+let refused = null; try { refused = JSON.parse(fs.readFileSync(path.join(${JSON.stringify(dir)}, 'refused-' + tenant), 'utf8')); } catch {}
+if (${JSON.stringify(verb)} === 'load' && refused) {
+  process.stdout.write(JSON.stringify({ verb: 'load', tenant, ok: false, before: null, after: null, checked: [
+    { name: 'transform', ok: false, detail: { refused: refused.length, first: refused } },
+    { name: 'import', ok: true, detail: { mode: 'initial', manifestSha256: 'a'.repeat(64), rows: { entries: 12 } } }], next: 'inspect', at: new Date().toISOString() }) + '\\n');
+  process.exit(1);
+}
 const ok = verdict !== 'red';
 const detail = ok ? { same: 12 } : { collection: 'entries', day: '2026-11-01', legacyOnly: 1, multitenantOnly: 0 };
 process.stdout.write('progress line\\n' + JSON.stringify({ verb: ${JSON.stringify(verb)}, tenant, ok, before: null, after: null,
@@ -110,6 +131,7 @@ process.exit(ok ? 0 : 1);
   return {
     dir, loader: script('loader', 'load'), comparator: script('comparator', 'compare'), catchup: script('catchup', 'catchup'),
     verdict (tenant, value, tool = 'compare') { fs.writeFileSync(path.join(dir, tool + '-' + tenant), value); },
+    refuse (tenant, values) { fs.writeFileSync(path.join(dir, 'refused-' + tenant), JSON.stringify(values)); },
     plan (tenant, verdicts, tool = 'catchup') { fs.writeFileSync(path.join(dir, tool + '-plan-' + tenant), verdicts.join('\n')); },
     mark (verb, phase) { fs.appendFileSync(journal, JSON.stringify({ verb, phase }) + '\n'); },
     journal () { try { return fs.readFileSync(journal, 'utf8').trim().split('\n').filter(Boolean).map(line => JSON.parse(line)); } catch { return []; } },
@@ -117,23 +139,23 @@ process.exit(ok ? 0 : 1);
   };
 }
 
-const SETTINGS = Object.freeze({ cleanPeriodMs: 24 * HOUR, drainMs: HOUR / 4, rollbackWindowMs: 72 * HOUR, multitenantUrl: 'http://127.0.0.1:9' });
+const SETTINGS = Object.freeze({ multitenantUrl: 'http://127.0.0.1:9' });
 
 function ports (lab) {
-  return { activity: lab.mt.activity, settingsPort: lab.mt.settings, connector: lab.mt.connector, legacy: lab.legacy, credentials: lab.credentials };
+  return { activity: lab.mt.activity, settingsPort: lab.mt.settings, connector: lab.mt.connector, legacy: lab.legacy, credentials: lab.credentials, generation: lab.mt.generation };
 }
 
-// The LMOVE-CONTROLLER gate (roadmap 4.6 and 4.7): a cohort of synthetic
-// tenants through every verb in order; every verb repeated is idempotent; a
-// fresh controller, or a re-run after a failure, continues from the record;
-// red controls: a flip whose final comparison is red refuses; the reverse
-// catch-up runs only inside rollback; a shadow tenant has no delivery
-// settings and sends nothing while the connector's writes are stored; and no
-// verb after enroll writes activity state. `drive` reaches the controller directly or over
-// HTTP: { one(verb, tenant, input), many(verb, body), routes(), restart() }.
+// The steps gate (roadmap 4.10): a cohort of synthetic tenants through every
+// step; every step repeated is idempotent; a fresh controller continues from
+// the record; no step refuses for being early or late, and what the bundled
+// sequences enforced is reported as signals instead. Red controls: a shadow
+// tenant has no delivery settings and sends nothing; "delivery on both sides"
+// shows in status; retire refuses while the hostname is routed to legacy; no
+// step after enroll writes activity state. `drive` reaches the controller
+// directly or over HTTP: { one(verb, tenant, input), many(verb, body), routes(), restart() }.
 async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf }) {
   const assert = require('node:assert/strict');
-  const { clock: time, tools, mt } = lab;
+  const { tools, mt } = lab;
   // Every verb is journalled around its run, so tool runs can be attributed.
   const drive = { ...raw,
     one: async (verb, tenant, input) => { tools.mark(verb, 'start'); try { return await raw.one(verb, tenant, input); } finally { tools.mark(verb, 'end'); } },
@@ -147,12 +169,15 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
     return receipt;
   };
   const refused = (receipt, code) => { assert.equal(receipt.ok, false, JSON.stringify(receipt)); assert.ok(codes(receipt).includes(code), code + ' in ' + JSON.stringify(receipt)); return receipt; };
+  const signal = (receipt, name) => receipt.checked.find(row => row.name === 'signals').detail[name];
+  const row = async (tenant, name) => (await drive.one('status', tenant)).checked.find(item => item.name === name);
   const [A, B, C] = tenants;
   const host = tenant => 'site-' + tenant.slice(0, 8) + '.example.test';
   const legacyUrl = legacyOf || (tenant => 'http://legacy-' + tenant.slice(0, 8) + '.example.test:1337');
-  const activeOf = async tenant => (await drive.routes()).routes.find(row => row.tenant === tenant).active;
+  const activeOf = async tenant => (await drive.routes()).routes.find(item => item.tenant === tenant).active;
+  const flipSteps = ['compare', 'route-multitenant', 'legacy-inactive', 'delivery-on', 'follow-off'];
 
-  // enroll: credentials carried, multitenant paused, record written; repeated is a no-op.
+  // enroll: credentials carried, activity carried, clinical settings, record written; repeated is a no-op.
   const generation0 = (await drive.routes()).generation;
   for (const tenant of tenants) ok(await drive.one('enroll', tenant, { hostname: host(tenant), legacyUpstream: legacyUrl(tenant), cohort, source: 'mongodb-tenant:' + tenant.slice(0, 8) }), null, 'enrolled');
   ok(await drive.one('enroll', A, { hostname: host(A), legacyUpstream: legacyUrl(A), cohort, source: 'mongodb-tenant:' + A.slice(0, 8) }), 'enrolled', 'enrolled');
@@ -161,21 +186,28 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
     assert.equal((await mt.activity.read(tenant)).state, 'active', 'the legacy state (default active) is carried over');
     assert.deepEqual(mt.of(tenant).clinical, { legacy: legacyUrl(tenant), hostname: host(tenant) }, 'clinical settings at enroll');
     assert.equal(mt.of(tenant).delivery, null, 'no delivery settings at enroll');
+    assert.equal((await drive.one('status', tenant)).ok, true, 'an enrolled tenant raises no signal');
   }
   const routes = await drive.routes();
   assert.ok(routes.generation >= generation0 + tenants.length);
-  assert.deepEqual(routes.routes.filter(row => tenants.includes(row.tenant)).map(row => [row.hostname, row.active, row.legacy_upstream, row.tenant]),
+  assert.deepEqual(routes.routes.filter(item => tenants.includes(item.tenant)).map(item => [item.hostname, item.active, item.legacy_upstream, item.tenant]),
     tenants.map(t => [host(t), 'legacy', legacyUrl(t), t]).sort((a, b) => a[0].localeCompare(b[0])));
 
-  // load (cohort), repeated: the loader runs once per tenant.
+  // load (cohort): every call runs the loader (a window replaces within it).
   ok(await drive.many('load', { cohort }));
-  ok(await drive.many('load', { cohort }));
-  assert.equal(tools.journal().filter(row => row.tool === 'load').length, tenants.length);
+  ok(await drive.many('load', { cohort, window: '2026-10-01T00:00:00Z/2026-10-02T00:00:00Z' }));
+  const loads = tools.journal().filter(item => item.tool === 'load');
+  assert.equal(loads.length, 2 * tenants.length);
+  assert.ok(loads.at(-1).args.includes('--window'), 'the window reaches the loader');
+  for (const tenant of tenants) {
+    assert.equal(mt.of(tenant).generation, 3, 'each load advances the generation');
+    assert.ok(mt.of(tenant).digests.every(digest => /^[a-f0-9]{64}$/.test(digest)));
+  }
 
-  // follow: the tenant's connector is set (shadow); repeated is a no-op.
-  ok(await drive.many('follow', { cohort }));
-  ok(await drive.many('follow', { cohort }));
-  for (const tenant of tenants) { assert.equal(mt.of(tenant).connector, legacyUrl(tenant)); assert.equal((await drive.one('status', tenant)).checked[0].detail, 'shadow'); }
+  // follow-on (cohort), repeated: the connector is set once.
+  ok(await drive.many('follow-on', { cohort }));
+  ok(await drive.one('follow-on', A), 'on', 'on');
+  for (const tenant of tenants) { assert.equal(mt.of(tenant).connector, legacyUrl(tenant)); assert.equal((await row(tenant, 'follow')).detail.on, true); }
 
   // RED CONTROL: a shadow tenant has no delivery settings and sends nothing,
   // while the connector's writes are stored (its evaluator runs: accepted cost).
@@ -187,111 +219,80 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
     assert.equal(mt.of(tenant).sends, 0, 'no notification sent in shadow');
   }
 
-  // Clean period: a red comparison restarts it; flip needs it held.
+  // compare: a verdict and a signal, never a gate.
   ok(await drive.many('compare', { cohort }));
-  time.advance(23 * HOUR);
-  refused(await drive.one('flip', A), 'MIGRATION_NOT_VERIFIED');
-  tools.verdict(B, 'red');
-  const red = refused(await drive.one('compare', B), 'comparator');
-  assert.equal(red.checked.find(row => row.name === 'comparator').detail.failed[0].detail.collection, 'entries', 'structured comparator detail is stored as given');
-  tools.verdict(B, 'clean');
-  time.advance(HOUR);
-  ok(await drive.one('compare', A), 'shadow', 'verified');
-  const period = (await drive.one('compare', C)).checked.find(row => row.name === 'clean period').detail;
-  assert.deepEqual(Object.keys(period).sort(), ['heldMs', 'periodMs']);
-  assert.equal(period.periodMs, 24 * HOUR, 'the receipt states the period used');
-
-  // RED CONTROL: flip with a red final comparison refuses; the route does not move.
   tools.verdict(C, 'red');
-  time.advance(HOUR);
-  refused(await drive.one('flip', C), 'MIGRATION_FINAL_COMPARE_RED');
-  assert.equal(await activeOf(C), 'legacy');
-  assert.equal(mt.of(C).delivery, null);
-  assert.equal(lab.legacy.calls.filter(call => call[1] === C).length, 0, 'no legacy scale on a refused flip');
+  const red = refused(await drive.one('compare', C), 'comparator');
+  assert.equal(red.before, 'clean'); assert.equal(red.after, 'red');
+  assert.equal(red.checked.find(item => item.name === 'comparator').detail.failed[0].detail.collection, 'entries', 'structured comparator detail is stored as given');
+  assert.equal((await row(C, 'comparison')).ok, false, 'a red comparison is a status signal');
+  // No ordering guard: the route moves with a red comparison; the signal says so.
+  const g0 = (await drive.routes()).generation;
+  const moved = ok(await drive.one('route-multitenant', C), 'legacy', 'multitenant');
+  assert.equal(signal(moved, 'comparison').verdict, 'red');
+  assert.equal((await drive.routes()).generation, g0 + 1);
+  ok(await drive.one('route-legacy', C), 'multitenant', 'legacy');
+  ok(await drive.one('route-legacy', C), 'legacy', 'legacy');
+  assert.equal((await drive.routes()).generation, g0 + 2, 'an unchanged route keeps its generation');
   tools.verdict(C, 'clean');
-  time.advance(25 * HOUR);
-  ok(await drive.one('compare', B));
-  ok(await drive.one('compare', C));
-  time.advance(24 * HOUR);
 
-  // flip (cohort): final comparison, route, legacy to 0, delivery settings; connector kept for the drain.
-  const g = (await drive.routes()).generation;
-  ok(await drive.many('flip', { cohort }));
-  assert.equal((await drive.routes()).generation, g + tenants.length);
+  // RED CONTROL: delivery on while legacy is active is "delivery on both sides".
+  const both = ok(await drive.one('delivery-on', B), 'off', 'on');
+  assert.equal(signal(both, 'delivery').problem, 'delivery on both sides');
+  const status = await drive.one('status', B);
+  assert.equal(status.ok, false);
+  assert.equal(status.checked.find(item => item.name === 'delivery').detail.problem, 'delivery on both sides');
+  ok(await drive.one('delivery-off', B), 'on', 'off');
+  assert.equal(mt.of(B).delivery, null);
+
+  // The flip as the runbook composes it, for the cohort; then repeated after a restart.
+  for (const verb of flipSteps) ok(await drive.many(verb, { cohort }));
+  const g1 = (await drive.routes()).generation;
   for (const tenant of tenants) {
     assert.equal(await activeOf(tenant), 'multitenant');
     assert.equal(lab.legacy.replicas.get(tenant), 0);
-    assert.ok(mt.of(tenant).delivery, 'delivery settings applied at the flip');
-    assert.ok(mt.of(tenant).connector, 'connector kept during the drain');
+    assert.ok(mt.of(tenant).delivery, 'delivery settings applied');
+    assert.equal(mt.of(tenant).connector, false, 'follow off');
+    assert.equal((await drive.one('status', tenant)).ok, true, 'a flipped tenant raises no signal');
   }
   mt.tick();
   for (const tenant of tenants) assert.equal(mt.of(tenant).sends, 1, 'multitenant delivers once it is active');
-  ok(await drive.many('flip', { cohort }));
-  assert.equal((await drive.routes()).generation, g + tenants.length, 'a repeated flip does not change the route');
-  for (const tenant of tenants) assert.ok(mt.of(tenant).connector, 'still draining');
-  time.advance(HOUR / 2);
   await drive.restart();
-  ok(await drive.many('flip', { cohort }));
-  for (const tenant of tenants) assert.equal(mt.of(tenant).connector, false, 'connector cleared after the drain');
-  // There is no reverse follow: follow on a flipped tenant sets nothing.
-  ok(await drive.one('follow', A), 'flipped', 'flipped');
-  assert.equal(mt.of(A).connector, false);
+  for (const verb of flipSteps) ok(await drive.many(verb, { cohort }));
+  assert.equal((await drive.routes()).generation, g1, 'repeated steps do not change the route');
 
-  // rollback A: red comparison after catch-up keeps multitenant active.
-  tools.verdict(A, 'red');
-  refused(await drive.one('rollback', A), 'MIGRATION_LEGACY_NOT_CURRENT');
-  assert.equal(await activeOf(A), 'multitenant');
-  assert.ok(mt.of(A).delivery, 'restored by data: delivery settings back');
-  assert.equal(lab.legacy.replicas.get(A), 0, 'restored by scaling: legacy back to 0');
-  tools.verdict(A, 'clean');
-  // The catch-up after the route change fails once (as a crash there would
-  // leave it): legacy is active, follow refuses, and re-running rollback repeats it.
-  tools.plan(A, ['clean', 'red']);
-  const partial = refused(await drive.one('rollback', A), 'MIGRATION_CATCHUP_FAILED');
-  assert.equal(partial.after, 'shadow');
+  // A failing provider operation changes nothing; running it again finishes it.
+  lab.legacy.fail.add(B);
+  refused(await drive.one('legacy-active', B), 'MIGRATION_LEGACY_FAILED');
+  assert.equal((await row(B, 'legacy')).detail, 'inactive');
+  lab.legacy.fail.delete(B);
+
+  // The rollback as the runbook composes it, for A.
+  for (const verb of ['delivery-off', 'legacy-active', 'catch-up', 'route-legacy', 'follow-on']) ok(await drive.one(verb, A));
   assert.equal(await activeOf(A), 'legacy');
   assert.equal(lab.legacy.replicas.get(A), 1);
   assert.equal(mt.of(A).delivery, null, 'delivery settings removed');
-  assert.equal(mt.of(A).connector, false, 'no connector before the catch-up completes');
-  refused(await drive.one('follow', A), 'MIGRATION_ROLLBACK_INCOMPLETE');
-  ok(await drive.one('rollback', A), 'shadow', 'shadow');
   assert.equal(mt.of(A).connector, legacyUrl(A), 'shadow again: connector set');
-  refused(await drive.one('rollback', A), 'MIGRATION_NOT_FLIPPED');
-  // Back to verified and flipped again.
-  ok(await drive.one('compare', A));
-  time.advance(24 * HOUR);
-  ok(await drive.one('compare', A), 'shadow', 'verified');
-  ok(await drive.one('flip', A), 'verified', 'flipped');
+  assert.equal((await drive.one('status', A)).ok, true, 'a rolled-back tenant raises no signal');
 
-  // suspend B and resume it.
-  ok(await drive.one('suspend', B), 'flipped', 'suspended');
-  ok(await drive.one('suspend', B), 'suspended', 'suspended');
-  refused(await drive.one('compare', B), 'MIGRATION_SUSPENDED');
-  assert.equal(await activeOf(B), 'multitenant', 'suspend keeps the active side');
-  ok(await drive.one('follow', B), 'suspended', 'flipped');
-
-  // retire: refused inside the window, then for the cohort; repeated is a no-op.
-  refused(await drive.one('retire', C), 'MIGRATION_ROLLBACK_WINDOW_OPEN');
-  time.advance(73 * HOUR);
-  refused(await drive.one('rollback', C), 'MIGRATION_ROLLBACK_WINDOW_CLOSED');
-  ok(await drive.many('retire', { cohort }));
-  ok(await drive.many('retire', { cohort }));
-  refused(await drive.one('follow', C), 'MIGRATION_RETIRED');
-  for (const tenant of tenants) { assert.ok(lab.legacy.removed.has(tenant)); assert.equal(mt.of(tenant).connector, false); assert.equal(await activeOf(tenant), 'multitenant'); }
-
-  // RED CONTROL: the reverse catch-up runs only inside rollback.
-  let current = null; const outside = [];
-  for (const row of tools.journal()) {
-    if (row.phase === 'start') current = row.verb; else if (row.phase === 'end') current = null;
-    else if (row.tool === 'catchup' && current !== 'rollback') outside.push(current);
+  // retire: no route check (the edge's concern; status flags a route to an inactive legacy); repeated is a no-op.
+  ok(await drive.one('retire', B), 'present', 'retired');
+  ok(await drive.one('retire', B), 'retired', 'retired');
+  ok(await drive.one('retire', C), 'present', 'retired');
+  refused(await drive.one('follow-on', C), 'MIGRATION_RETIRED');
+  refused(await drive.one('legacy-active', C), 'MIGRATION_RETIRED');
+  for (const tenant of [B, C]) {
+    assert.ok(lab.legacy.removed.has(tenant)); assert.equal(await activeOf(tenant), 'multitenant');
+    const retired = await drive.one('status', tenant);
+    assert.equal(retired.ok, true, JSON.stringify(retired));
+    assert.equal(retired.checked.find(item => item.name === 'legacy').detail, 'removed');
   }
-  assert.deepEqual(outside, [], 'catch-up outside rollback');
-  assert.equal(tools.journal().filter(row => row.tool === 'catchup').length, 4, 'rollback A: a catch-up refused by compare; catch-up and a failed after-route catch-up; its repeat');
-  // RED CONTROL: no verb after enroll writes activity state.
+
+  // No step after enroll writes activity state.
   for (const tenant of tenants) assert.deepEqual(mt.of(tenant).activity, ['active'], 'activity written once, at enroll');
-  const compare = tools.journal().find(row => row.tool === 'compare').args;
+  const compare = tools.journal().find(item => item.tool === 'compare').args;
   for (const flag of ['--tenant', '--legacy', '--multitenant', '--host', '--window', '--out']) assert.ok(compare.includes(flag), flag);
-  const catchup = tools.journal().find(row => row.tool === 'catchup').args;
+  const catchup = tools.journal().find(item => item.tool === 'catchup').args;
   for (const flag of ['--tenant', '--multitenant', '--host', '--legacy', '--credential-file']) assert.ok(catchup.includes(flag), flag);
 }
 

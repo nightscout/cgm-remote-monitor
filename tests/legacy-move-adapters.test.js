@@ -17,9 +17,18 @@ async function readJson (req) { const chunks = []; for await (const chunk of req
 describe('legacy move adapters and configuration', function () {
   this.timeout(20000);
 
-  it('LMK_CONNECTOR_CONFIG: set enters three secret references once and enables the connector; clear disables it; both repeat safely', async function () {
-    const tenant = randomUUID(), secrets = new Map(), calls = [];
-    let row = null;
+  it('LMK_CONNECTOR_CONFIG: set creates or reuses the legacy reader once, enters its token and the endpoint, writes as the connector subject; never the root', async function () {
+    const tenant = randomUUID(), secrets = new Map(), calls = [], root = 'synthetic-root-0001';
+    const sha1 = text => require('node:crypto').createHash('sha1').update(text).digest('hex');
+    let row = null, readers = [];
+    // The legacy site's API v2 subjects, as a single site answers them.
+    const legacySite = await listen(async (req, res) => {
+      const body = await readJson(req);
+      const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+      if (req.headers['api-secret'] !== sha1(root) || req.url !== '/api/v2/authorization/subjects') return send(401, {});
+      if (req.method === 'POST') { readers.push({ ...body, accessToken: 'nightscoutcon-0123456789abcdef' }); return send(201, {}); }
+      send(200, readers);
+    });
     const server = await listen(async (req, res) => {
       const body = await readJson(req); calls.push([req.method, req.url]);
       const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
@@ -34,18 +43,25 @@ describe('legacy move adapters and configuration', function () {
       send(404, {});
     });
     try {
-      const connector = require('../lib/legacy-move/connector').create({ adminUrl: 'http://127.0.0.1:' + server.address().port, rootSecret: async () => 'synthetic-root-0001' });
-      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'set');
-      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'already set');
-      assert.deepEqual([...secrets.keys()].sort(), ['connector-legacy-move-endpoint', 'connector-legacy-move-source', 'connector-legacy-move-write']);
+      const legacy = 'http://127.0.0.1:' + legacySite.address().port;
+      const connector = require('../lib/legacy-move/connector').create({ adminUrl: 'http://127.0.0.1:' + server.address().port, rootSecret: async () => root });
+      assert.equal(await connector.set({ tenant, legacy }), 'set');
+      assert.equal(await connector.set({ tenant, legacy }), 'already set');
+      assert.equal(readers.length, 1, 'the legacy reader is created once and reused');
+      assert.deepEqual(readers[0].roles, ['readable']); assert.equal(readers[0].name, 'nightscout-connect-reader');
+      assert.deepEqual([...secrets.keys()].sort(), ['connector-legacy-move-endpoint', 'connector-legacy-move-reader']);
       // Every reference is one provisioning's secret entry admits.
       for (const ref of secrets.keys()) assert.match(ref, require('../lib/tenant-registry/provision').SECRET_REF);
-      assert.equal(secrets.get('connector-legacy-move-endpoint'), 'http://legacy-a.example.test:1337/');
-      assert.equal(row.connector.sourceCredentialKind, 'api-secret'); assert.equal(row.enabled, true);
+      assert.equal(secrets.get('connector-legacy-move-endpoint'), legacy + '/');
+      assert.equal(secrets.get('connector-legacy-move-reader'), 'nightscoutcon-0123456789abcdef');
+      // RED CONTROL: no secret the connector holds is the root.
+      for (const value of secrets.values()) assert.notEqual(value, root);
+      assert.equal(row.connector.sourceCredentialKind, 'token'); assert.equal(row.connector.writeCredential, 'connector-writer'); assert.equal(row.enabled, true);
+      assert.doesNotThrow(() => require('../lib/tenant-connector/config').connectorOf(row.connector));
       assert.equal(await connector.clear(tenant), 'cleared'); assert.equal(row.enabled, false);
       assert.equal(await connector.clear(tenant), 'already clear');
-      assert.equal(await connector.set({ tenant, legacy: 'http://legacy-a.example.test:1337' }), 'set'); assert.equal(row.generation, 3);
-    } finally { await new Promise(resolve => server.close(resolve)); }
+      assert.equal(await connector.set({ tenant, legacy }), 'set'); assert.equal(row.generation, 3);
+    } finally { await new Promise(resolve => server.close(resolve)); await new Promise(resolve => legacySite.close(resolve)); }
   });
 
   it('LMK_CATCHUP: frames multitenant -> legacy with the public Host until one copies nothing; a failing frame is a failed receipt', async function () {
@@ -156,16 +172,15 @@ describe('legacy move adapters and configuration', function () {
     assert.deepEqual(value.migration.legacy, ['/opt/provider/legacy-adapter']);
     assert.deepEqual(value.migration.catchup, []);
     assert.equal(value.migration.activity.namespace, 'nsdemo_control');
-    assert.equal(value.migration.cleanPeriodSeconds, 86400); assert.equal(value.migration.rollbackWindowHours, 72);
-    assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }).migration.cleanPeriodSeconds, 0);
+    // LM-K2: the clean period, drain and rollback window served only the removed ordering guards.
+    for (const key of ['cleanPeriodSeconds', 'drainSeconds', 'rollbackWindowHours']) assert.equal(Object.hasOwn(value.migration, key), false, key);
     const parsed = require('../lib/server/serve/admin-config').parse(value, source);
     assert.equal(parsed.migration.adminUrl, 'http://127.0.0.1:9443');
     assert.equal(parsed.migration.settingsDir, '/run/ns-config/migration-settings');
     assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_SETTINGS_DIR: '/srv/legacy-env' }).migration.settingsDir, '/srv/legacy-env');
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, settingsDir: 'relative' } }, source));
     assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
-    assert.equal(require('../lib/server/serve/admin-config').parse(settings.configuration('admin', { ...source, NS_MIGRATION_CLEAN_PERIOD_S: '0' }), source).migration.cleanPeriodSeconds, 0);
-    assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_ROLLBACK_WINDOW_H: '12' }), /24 to 72/);
+    assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, cleanPeriodSeconds: 0 } }, source));
     assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_MULTITENANT_URL: '' }), /NS_MIGRATION_MULTITENANT_URL/);
   });
 });
