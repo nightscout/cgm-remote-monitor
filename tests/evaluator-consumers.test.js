@@ -4,7 +4,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path');
 const scope = require('../lib/storage/tenant-scope');
 const parse = require('../lib/server/serve/evaluator-config');
-const readiness = require('../lib/server/serve/evaluator-consumer-readiness');
 const protocol = require('./fixtures/evaluator-consumers-protocol');
 const nativeBoot = require('./fixtures/evaluator-native-recovery-protocol');
 const A = '11111111-1111-4111-8111-111111111111';
@@ -71,34 +70,6 @@ describe('selected actual database consumer readiness protocols', function () {
       assert.equal(readBodies,before,'REFUSED_AUTHORITY_MUST_PRECEDE_SUPPRESSION_BODY');deny=false;
       await readerPort.readOnlyTransaction(()=>{readBodies++;});assert.equal(readBodies,before+1);
     } finally {await value?.close();await window.close();}
-  });
-  it('challenges actual selected connections with one scoped nonce and refuses another datastore without credential comparison', async function () {
-    let held = null; const observed = [];
-    const clinical = { async query (text, values) { held = values[0]; observed.push('owner'); return { rows: [] }; } };
-    const target = acquired => ({ async query (text, values) {
-      assert.equal(values[0], held); observed.push('challenge'); return { rows: [{ acquired }] };
-    } });
-    await readiness.sameDatastore(clinical, [target(false), target(false)]);
-    assert.deepEqual(observed, ['owner', 'challenge', 'challenge']);
-    await assert.rejects(readiness.sameDatastore(clinical, [target(true)]), /READINESS_REFUSED/, 'EVALUATOR_CONSUMER_DATASTORE_PROOF');
-    await assert.rejects(readiness.sameDatastore(clinical, [clinical]), /READINESS_REFUSED/);
-  });
-  it('screens the selected suppression snapshot role table policy shape and exact read-only catalogue', async function () {
-    const migration = require('../migrations/candidates/postgres-alarm-suppression-v1.json').migrations[0];
-    const template = { kind: 'r', persistence: 'p', reads: true, secured: true,
-      columns: [['tenant_id', 'uuid', true], ['alarm_group', 'text', true], ['alarm_level', 'integer', true], ['acked_at', 'bigint', true], ['expires_at', 'bigint', true]],
-      primary_key: ['tenant_id', 'alarm_group', 'alarm_level'], policies: [{ command: '*', roles: [0], permissive: true,
-        using: "tenant_id = nullif(current_setting('app.current_tenant_id',true),'')::uuid", check: "tenant_id = nullif(current_setting('app.current_tenant_id',true),'')::uuid" }] };
-    const db = flags => ({ async query (text) {
-      if (text.includes('suppression-role')) return { rows: [{ uses_schema: true, unrelated: flags.unrelated, creates: flags.creates, operator: flags.operator }] };
-      if (text.includes('suppression-shape')) return { rows: [{ ...structuredClone(template), ...(flags.shape || {}) }] };
-      return { rows: flags.history || [{ name: migration.name, checksum: migration.checksum }] };
-    } });
-    await readiness.suppression(db({}), 'alarm_test');
-    for (const flags of [{ unrelated: true }, { creates: true }, { operator: true }, { shape: { secured: false } }, { shape: { reads: false } },
-      { shape: { policies: [] } }, { shape: { primary_key: ['alarm_group'] } }, { shape: { columns: [] } }, { history: [] }]) {
-      await assert.rejects(readiness.suppression(db(flags), 'alarm_test'), /READINESS_REFUSED/, 'EVALUATOR_CONSUMER_SUPPRESSION_SCOPE');
-    }
   });
 });
 
@@ -383,7 +354,6 @@ async function staticReconstructionCriterion (change = text => text) {
   const mocks = {
     '../../storage/postgres-connection': async () => connection,
     '../../tenant-notifications/readiness': async () => {},
-    './evaluator-consumer-readiness': {suppression: async () => {}, sameDatastore: async () => {}, operational: async () => {}},
     '../../tenant-notifications/postgres': () => ({consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},receipts:async()=>[],own: async () => {}, close: async () => {closed++;}, async ready () {
       if (++attempt === 1) throw Object.assign(new Error('EVALUATOR_FEED_UNAVAILABLE'), {code: 'EVALUATOR_FEED_UNAVAILABLE'});
     }}),

@@ -108,7 +108,6 @@ function fixture({registryRace,clinicalTenants=0,assignedTenants,sourceBlocked=f
    },
    '../../tenant-notifications/postgres':()=>notificationStore,
    '../../tenant-alarms/postgres':{createReader:()=>require('./fixtures/tenant-alarm-protocol')().reader},
-   './evaluator-consumer-readiness':{sameDatastore:async()=>{},suppression:async()=>{},operational:async()=>{}},
    '../realtime/alarm-transport':{createSliceAdapter:()=>({send:(request,callback)=>{assert(trace.includes('delivery-connection-open'),'DELIVERY_CONNECTION_MUST_BE_OPEN_BEFORE_SEND');notificationFiles.hooks.adapter.send(request,callback);}})}
   };
   consumerModule.require=name=>Object.hasOwn(overrides,name)?overrides[name]:Module.prototype.require.call(consumerModule,name);
