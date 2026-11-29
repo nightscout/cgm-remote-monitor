@@ -390,7 +390,8 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       const older = unmarkedWriters();
       {
         await write(p.tenant, async (w, m) => {
-          for (const doc of [sgv('a-latest', 49, T0 + MIN), sgv('a-backfill', 190, T0 - 25 * HOUR), sgv('a-archived', 270, T0 - 4 * DAY)]) {
+          // resend-match-declared-typed-key: one row per (date, type); these readings sit off the seed's and earlier cases' five-minute grid.
+          for (const doc of [sgv('a-latest', 49, T0 + MIN - 30000), sgv('a-backfill', 190, T0 - 25 * HOUR + 7000), sgv('a-archived', 270, T0 - 4 * DAY + 7000)]) {
             await w.entries.insertOne(stamped(doc, m()), { normalize: false });
           }
         }, undefined, older);

@@ -1,4 +1,8 @@
 'use strict';
+// resend-match-declared-typed-key: multitenant entries hold one row per (date, type),
+// so each synthetic identifier gets a date of its own (a resend of it keeps it).
+const entryDates = new Map();
+const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 1793664000000 + entryDates.size * 300000); return entryDates.get(id); };
 
 // covers: lib/server/serve/preview-api.js, lib/server/serve/preview-config.js, lib/cli/commands/multitenant.js, lib/server/serve/index.js, lib/tenant-authorization/access-token.js, lib/tenant-authorization/access-postgres.js
 const assert = require('node:assert/strict');
@@ -47,7 +51,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', a)).status, 200);
         assert.equal((await http(worker, B, 'GET', '/api/v3/entries', b)).status, 200);
         const write = await http(worker, A, 'POST', '/api/v3/entries', a, {
-          identifier: 'local-' + worker.port, date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 140, app: 'synthetic-local'
+          identifier: 'local-' + worker.port, date: dateFor('local-' + worker.port), utcOffset: 0, type: 'sgv', sgv: 140, app: 'synthetic-local'
         });
         assert.equal(write.status, 201, JSON.stringify(write.body));
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries/local-' + worker.port, a)).body.result.subject, 'Synthetic Viewer 0');
@@ -76,7 +80,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         await localToken(A, {}, { kid: 'unknown' }), await localToken(A, { exp: Math.floor(Date.now() / 1000) - 1 })];
       for (const credential of invalid) {
         const result = await http(worker, A, 'POST', '/api/v3/entries', credential, {
-          identifier: 'must-not-write-local', date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
+          identifier: 'must-not-write-local', date: dateFor('must-not-write-local'), utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
         });
         assert.equal(result.status, 401, 'invalid new token must refuse: ' + JSON.stringify(result.body));
       }
@@ -113,7 +117,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
           for (const worker of [first, second]) {
             assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 401, table);
             assert.equal((await http(worker, A, 'POST', '/api/v3/entries', token, {
-              identifier: 'local-revoked-' + table, date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
+              identifier: 'local-revoked-' + table, date: dateFor('local-revoked-' + table), utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
             })).status, 401, table + ' write');
           }
           assert.equal((await admin.query("SELECT count(*)::int n FROM preview_entries.entries WHERE doc->>'identifier'=$1", ['local-revoked-' + table])).rows[0].n, 0);
@@ -137,7 +141,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       const worker = start(); await ready(worker);
       const local = await localToken(A), exchanged = (await exchange(worker, A)).body.token;
       assert.equal((await http(worker, A, 'POST', '/api/v3/entries', local, {
-        identifier: 'local-null-name', date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 145, app: 'synthetic-local'
+        identifier: 'local-null-name', date: dateFor('local-null-name'), utcOffset: 0, type: 'sgv', sgv: 145, app: 'synthetic-local'
       })).status, 201);
       await admin.query('UPDATE preview_authorization.tenant_authorization_subjects SET display_name=NULL WHERE tenant_id=$1', [A]);
       try {
@@ -180,7 +184,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       await fixture.whilePaused('vault', async () => {
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 200);
         assert.equal((await http(worker, A, 'POST', '/api/v3/entries', token, {
-          identifier: 'local-vault-down', date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 142, app: 'synthetic-local'
+          identifier: 'local-vault-down', date: dateFor('local-vault-down'), utcOffset: 0, type: 'sgv', sgv: 142, app: 'synthetic-local'
         })).status, 201);
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', exchanged.body.token)).status, 200);
         await admin.query('UPDATE preview_legacy.legacy_credential_subjects SET credential_version=2 WHERE tenant_id=$1 AND subject_id=$2', [A, SUBJECT]);
@@ -194,7 +198,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         await refusedWithin(http(worker, A, 'GET', '/api/v3/entries', token));
         process.stdout.write('PREVIEW_OUTAGE_STAGE PG_GET_REFUSED_POST_STARTED\n');
         await refusedWithin(http(worker, A, 'POST', '/api/v3/entries', token, {
-          identifier: 'local-pg-down', date: 1793664000000, utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
+          identifier: 'local-pg-down', date: dateFor('local-pg-down'), utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
         }));
         // A further request now needs a new backend: the checkout bound answers it.
         await refusedWithin(http(worker, A, 'GET', '/api/v3/entries', token));
@@ -263,7 +267,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal(exchanged.status, 200);
         credentials[i] = exchanged.body.token;
         const created = await http(worker, tenant, 'POST', '/api/v3/entries', credentials[i], {
-          identifier: 'crud-overlap', type: 'sgv', date: 1793664000000,
+          identifier: 'crud-overlap', type: 'sgv', date: dateFor('crud-overlap'),
           utcOffset: 0, app: 'synthetic-crud', sgv: 111 + i
         });
         assert.equal(created.status, 201, JSON.stringify(created.body));
@@ -290,14 +294,14 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       try {
         await changeGrants(['api:entries:read', 'api:entries:create']);
         const deniedReplace = await http(worker, A, 'PUT', '/api/v3/entries/crud-overlap',
-          credentials[0], { identifier: 'body-identifier-is-ignored', type: 'sgv', date: 1793664000000,
+          credentials[0], { identifier: 'body-identifier-is-ignored', type: 'sgv', date: dateFor('crud-overlap'), // the addressed record's date (immutable)
             utcOffset: 0, app: 'synthetic-crud', sgv: 120 });
         assert.equal(deniedReplace.status, 403);
         assert.deepEqual(await rows(A), originalA);
 
         await changeGrants(baseGrants);
         const replaced = await http(worker, A, 'PUT', '/api/v3/entries/crud-overlap',
-          credentials[0], { identifier: 'body-identifier-is-ignored', type: 'sgv', date: 1793664000000,
+          credentials[0], { identifier: 'body-identifier-is-ignored', type: 'sgv', date: dateFor('crud-overlap'), // the addressed record's date (immutable)
             utcOffset: 0, app: 'synthetic-crud', sgv: 121 });
         assert.equal(replaced.status, 200, JSON.stringify(replaced.body));
         assert.ok(replaced.headers['last-modified']);

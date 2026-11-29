@@ -1,4 +1,8 @@
 'use strict';
+// resend-match-declared-typed-key: multitenant entries hold one row per (date, type),
+// so each synthetic identifier gets a date of its own (a resend of it keeps it).
+const entryDates = new Map();
+const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 1793664000000 + entryDates.size * 300000); return entryDates.get(id); };
 
 // covers: lib/server/serve/preview-api.js, lib/server/serve/postgres-domains.js, lib/storage/postgres-entries-intent.js, lib/storage/postgres-connection.js, lib/server/srv-dates.js
 // Source-prepared against the approved opt-in tenant commit-clock interface.
@@ -23,7 +27,7 @@ const { performance } = require('node:perf_hooks');
 const { optInSuite } = require('./support/opt-in');
 const createFixture = require('./fixtures/tenant-commit-clock-http');
 const enabled = process.env.NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST === '1';
-const entry = (identifier, sgv = 145) => ({ identifier, type: 'sgv', date: 1793664000000,
+const entry = (identifier, sgv = 145) => ({ identifier, type: 'sgv', date: dateFor(identifier),
   utcOffset: 0, app: 'synthetic-commit-clock', sgv });
 
 optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(

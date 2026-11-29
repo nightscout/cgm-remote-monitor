@@ -1,4 +1,8 @@
 'use strict';
+// resend-match-declared-typed-key: multitenant entries hold one row per (date, type),
+// so each synthetic identifier gets a date of its own (a resend of it keeps it).
+const entryDates = new Map();
+const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 1793664000000 + entryDates.size * 300000); return entryDates.get(id); };
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -333,7 +337,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await http(0, B, secret(subject.accessToken)).expect(401);
       await http(1, B, bearer(targetExchange.body.token)).expect(401);
       const created = await http(0, A, secret(subject.accessToken), 'post', '/api/v3/entries')
-        .send({ identifier: 'operator-fidelity-' + index, date: 1793664000000,
+        .send({ identifier: 'operator-fidelity-' + index, date: dateFor('operator-fidelity-' + index),
           utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 });
       assert.equal(created.status, expectedCreate);
       if (created.status === 201) {
@@ -347,7 +351,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     await http(0, A, secret(hash(roots[0])), 'get', '/api/v1/tenant/settings').expect(401);
     await http(0, A).expect(403);
     await http(0, A, {}, 'post', '/api/v3/entries')
-      .send({ identifier: 'operator-fidelity-anonymous', date: 1793664000000,
+      .send({ identifier: 'operator-fidelity-anonymous', date: dateFor('operator-fidelity-anonymous'),
         utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 }).expect(403);
 
     const name = uploader.name;
@@ -356,7 +360,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     try {
       await exchange(uploader.accessToken).expect(401);
       await http(0, A, secret(uploader.accessToken), 'post', '/api/v3/entries')
-        .send({ identifier: 'operator-fidelity-missing-name', date: 1793664000000,
+        .send({ identifier: 'operator-fidelity-missing-name', date: dateFor('operator-fidelity-missing-name'),
           utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 }).expect(401);
       await http(1, A, bearer(jwt[0])).expect(200);
     } finally {
@@ -428,7 +432,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   it('accepts actual POST with a separately verified root SHA1 header and returns the shipping contract', async function () {
     await http(0, A, secret(hash(roots[0]))).expect(200);
     const response = await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries')
-      .send({ identifier: 'packet-synthetic-entry', date: 1793664000000,
+      .send({ identifier: 'packet-synthetic-entry', date: dateFor('packet-synthetic-entry'),
         utcOffset: 0, app: 'synthetic-packet', type: 'sgv', sgv: 123 });
     assert.equal(response.status, 201, 'actual tenant API3 POST must reach the shipping create handler');
     assert.equal(response.body.identifier, 'packet-synthetic-entry');
@@ -439,7 +443,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
 
   it('accepts legitimate extension field names and JSON values through the actual PostgreSQL entries handler', async function () {
     const response = await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries').send({
-      identifier: 'extension-synthetic-entry', date: 1793664000000,
+      identifier: 'extension-synthetic-entry', date: dateFor('extension-synthetic-entry'),
       utcOffset: 0, app: 'synthetic-extensions', type: 'sgv', sgv: 123,
       'vendor-field': { '測定': [true, null, 2.5, 'synthetic'] }, '測定': 'synthetic'
     });
@@ -449,7 +453,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
 
   describe('actual entries POST mutations', function () {
       const doc = (identifier = 'mutation-entry', extra = {}) => ({
-        identifier, date: 1793664000000, utcOffset: 0, app: 'synthetic-mutations', type: 'sgv', sgv: 123, ...extra
+        identifier, date: dateFor(identifier), utcOffset: 0, app: 'synthetic-mutations', type: 'sgv', sgv: 123, ...extra
       });
       const post = (body, worker = 0, tenant = A, headers = secret(hash(roots[tenant === A ? 0 : 1]))) =>
         http(worker, tenant, headers, 'post', '/api/v3/entries').send(body);
