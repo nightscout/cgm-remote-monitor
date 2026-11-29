@@ -119,7 +119,8 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
   }
   const settingsPort = legacyEnv => require('../lib/legacy-move/settings').create({ adminUrl: 'http://127.0.0.1:' + admin.address().port + '/',
     reader: require('../lib/legacy-move/settings').memoryReader({ [A]: legacyEnv }) });
-  // A poll interval: one cycle places a new source at its phase, the next polls it.
+  // A poll interval: two cycles one interval apart. A source added while the pool runs is polled on the
+  // first (round 3, O3) and again on the second; one known before the pool's first cycle waits for its phase.
   const interval = async (rt, clock) => { await rt.cycle(); clock.t += 300001; await rt.cycle(); };
 
   const SOURCES = {
@@ -145,7 +146,8 @@ describe('vcpool vendor source from the tenant environment (LM-K2 gate: delivery
       assert.equal(decrypted.includes('root'), false, 'the root is never decrypted');
       const view = await rt.inspect();
       assert.equal(view.tenants[0].status, 'polling', JSON.stringify(view.tenants[0]));
-      assert.deepEqual(view.member.outcomes, [{ source: 'dexcomshare', class: 'ok', count: 1 }]);
+      // Delivery on adds the source while the pool runs: polled at once (O3), then one interval later.
+      assert.deepEqual(view.member.outcomes, [{ source: 'dexcomshare', class: 'ok', count: 2 }]);
 
       await port.removeDelivery(A);
       const after = logins;

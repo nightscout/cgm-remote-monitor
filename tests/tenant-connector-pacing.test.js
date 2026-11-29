@@ -27,7 +27,54 @@ function lab (count, { random = () => 0.5 } = {}) {
   return { r, firstPoll, polls, step: () => { t += CYCLE; } };
 }
 
+// O3 (round 3): a definition added while the pool runs is polled on the next cycle; an activation keeps
+// its spread offset. The tenant set comes from config.currentTenants, as the registry view supplies it.
+function liveLab () {
+  const connector = config.connectorOf({ collections: ['entries'], sourceEndpoint: 'a', sourceCredential: 'b', sourceCredentialKind: 'token', writeCredential: 'c' });
+  const definition = id => Object.freeze({ id, host: 'h', connector, binding: Object.freeze({ tenant: id, principal: 'vcpool', consumer: 'tenant-connector' }) });
+  // Tenants whose spread offset is late in the interval, so an offset poll and a next-cycle poll differ.
+  const late = ids(400).filter(id => phase(id) >= INTERVAL / 2);
+  const current = new Map([[late[0], definition(late[0])]]);
+  const states = new Map();
+  let t = 1e12;
+  const start = t, firstPoll = new Map();
+  const parsed = { tenants: new Map(current), currentTenants: () => current, api: 'http://127.0.0.1:1/', egress: { proxy: null },
+    sources: { allowHosts: ['x.example.test'], allowInsecureHttp: true }, cycleMs: CYCLE, pollIntervalMs: INTERVAL, retryMs: 150000 };
+  const member = { configured: { mode: 'standalone', members: 1, ordinal: 0 }, slice: async () => ({ eligible: true, includes: () => true }), heartbeat: async () => ({}),
+    inspect: async () => ({ kind: 'vcpool', configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null }, observed: null }) };
+  const activity = require('../lib/tenant-activity/eligibility').create({ read: async tenant => ({ state: states.get(tenant) || 'active' }) });
+  const frame = { create: options => ({ run: async () => { if (!firstPoll.has(options.tenant)) firstPoll.set(options.tenant, t - start);
+    return { counts: { entries: 1, treatments: 0, devicestatus: 0, profiles: 0 }, alignTo: null }; } }) };
+  const r = runtime.create({ config: parsed, member, activity, log: () => {}, now: () => t, random: () => 0.5, frame,
+    decrypt: async (tenant, ref) => Buffer.from(ref === 'a' ? 'http://x.example.test/' : 'synthetic') });
+  return { r, firstPoll, late, add: id => current.set(id, definition(id)), states, step: () => { t += CYCLE; }, at: () => t - start };
+}
+function phase (id) {
+  return require('node:crypto').createHash('sha256').update(String(id)).digest().readUInt32BE(0) % INTERVAL;
+}
+
 describe('vcpool poll pacing', function () {
+  it('polls a definition added while the pool runs on the next cycle, not at its spread offset', async function () {
+    const { r, firstPoll, late, add, step, at } = liveLab();
+    await r.cycle(); step();
+    add(late[1]);
+    const added = at();
+    await r.cycle();
+    assert.equal(firstPoll.get(late[1]), added, 'polled by the cycle after it was added (offset would be ' + phase(late[1]) + ' ms)');
+    assert.equal(firstPoll.has(late[0]), false, 'the cold-start tenant keeps its spread offset');
+  });
+  it('keeps the spread offset for an activation (skipped, then eligible)', async function () {
+    const { r, firstPoll, late, add, states, step } = liveLab();
+    await r.cycle(); step();
+    states.set(late[2], 'suspended');
+    add(late[2]);
+    await r.cycle(); step();
+    assert.equal(firstPoll.has(late[2]), false, 'a suspended definition is not polled');
+    states.delete(late[2]);
+    for (let i = 0; i < 3; i++) { await r.cycle(); step(); }
+    assert.equal(firstPoll.has(late[2]), false, 'the activation waits for its offset (' + phase(late[2]) + ' ms)');
+  });
+
   it('spreads the first polls of 100 tenants started at once across the interval', async function () {
     const { r, firstPoll, step } = lab(100);
     for (let i = 0; i <= INTERVAL / CYCLE + 1; i++) { await r.cycle(); step(); }

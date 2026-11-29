@@ -158,6 +158,9 @@ function recordingConnection (seed = seedRows(), legacy = false) {
       return;
     }
     if (text.includes('tenant-copy-format')) return { rows: [] };
+    // The device-status tenant-day probe (devicestatus-days.js present()):
+    // a relation exists when this recorder holds it.
+    if (text === 'SELECT to_regclass($1) IS NOT NULL AS present') return { rows: [{ present: tables.has(values[0]) }] };
     if (text.includes('reviewed-relation-inventory')) return { rows: [
       ...(ledgers.has(values[0]) ? [{ name: 'schema_migrations', kind: 'r', partition: false, inherited: false }] : []),
       ...[...tables].filter(([name]) => name.startsWith('"' + values[0] + '".')).map(([name, table]) => ({ name: name.split('"')[3], kind: table.kind || 'r', partition: table.partition || false, inherited: table.inherited || false }))

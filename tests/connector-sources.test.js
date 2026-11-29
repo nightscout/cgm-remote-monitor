@@ -45,7 +45,8 @@ describe('durable connector source configuration', function () {
       const first = f.decrypted.length, frames = f.callbacks.length; f.advance(); await f.runtime.cycle(); assert.equal(f.decrypted.length, first * 2);
       assert.equal(f.callbacks.length, frames, 'unchanged credentials preserve the driver bookmark/session');
       f.map.delete(A + '/two'); f.add(A, 'one', 2, 2); f.add(B, 'two'); await f.runtime.cycle();
-      assert.equal(f.runs.length, 7, 'an updated source is due at once; a new source waits for its phase offset');
+      // Round 3, O3: a source added while the pool runs is polled on the next cycle, as an updated one is.
+      assert.equal(f.runs.length, 8, 'an updated source and a new source are both due at once');
       const view = await f.runtime.inspect(); validate(contracts.connectorInspection.operations.inspectConnectors.response, view);
       assert.equal(view.tenants.find(row => row.tenant === A).definitionGeneration, 2); assert.equal(view.tenants.filter(row => row.tenant === A).length, 1);
       await assert.rejects(f.callbacks[0](), { code: 'CONNECTOR_CONFIGURATION_CHANGED' });

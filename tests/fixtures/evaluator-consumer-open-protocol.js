@@ -30,6 +30,11 @@ module.exports=function openProtocol({env,...options}={}) {
     if(text.startsWith('DROP ROLE')){const name=text.match(/"([^"]+)"/)[1];calls.push({kind:'drop-role',name});roles.delete(name);}
     if(text.startsWith('DROP SCHEMA')){const name=text.match(/"([^"]+)"/)[1];calls.push({kind:'drop-schema',name});schemas.delete(name);}
     if(text.includes('FROM pg_namespace'))return {rows:schemas.has(values[0])?[{exists:true}]:[]};
+    // A relation-existence probe (to_regclass): migrations are replaced here, so a
+    // relation is modelled as present when its schema was created and absent otherwise.
+    const regclass=text.match(/^SELECT to_regclass\(\$1\)( IS NOT NULL)? AS (\w+)$/);
+    if(regclass){const schema=String(values[0]).replace(/^"/,'').split(/"?\./)[0];const present=schemas.has(schema);
+      return {rows:[{[regclass[2]]:regclass[1]?present:(present?String(values[0]):null)}]};}
     if(/^UPDATE "/.test(text))return {rows:[],rowCount:2};
     return {rows:[],rowCount:0};
   }

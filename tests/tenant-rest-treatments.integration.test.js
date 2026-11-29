@@ -432,7 +432,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       let held;
       try {
         await reload('ec_absent_standby', 'local');
-        held = await addWorker({ ...DATA_CONNECTION, options: DATA_CONNECTION.options + ' -c synchronous_commit=on' });
+        held = await addWorker({ ...DATA_CONNECTION, options: '-c jit=off -c synchronous_commit=on' });
         const started = Date.now();
         const reply = await http('post', '/api/v1/treatments', { worker: workers.indexOf(held) }).send(doc);
         assert.equal(reply.status, 503, reply.text);
