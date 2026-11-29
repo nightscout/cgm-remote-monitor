@@ -685,6 +685,8 @@
         "tests/lean-clinical-write.integration.test.js",
         "tests/fractional-entry-date.integration.test.js",
         "tests/lean-storage-keys.integration.test.js",
+        "tests/realtime-window-role.integration.test.js",
+        "tests/cohort-tools.integration.test.js",
         "tests/lean-helper-grants.integration.test.js",
         "tests/devicestatus-sealing.integration.test.js",
         "tests/postgres-latest-devicestatus.integration.test.js",

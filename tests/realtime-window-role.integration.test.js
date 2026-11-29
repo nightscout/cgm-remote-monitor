@@ -1,5 +1,5 @@
 'use strict';
-// covers: lib/storage/realtime-window-role.js, lib/server/ordinary-deployment-grants.js (realtimeGrants)
+// covers: lib/storage/realtime-window-role.js, lib/server/ordinary-deployment-grants.js
 
 // The realtime window role (contracts C2(5), C6(3) amended 2026-11-29): the
 // realtime login reads what frame building reads, for its bound tenant only,
