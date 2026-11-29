@@ -81,7 +81,7 @@ describe('six-domain socket timestamp/physical oracle',function(){
     assert(restored[0]._id instanceof ObjectId);assert(restored[0].date instanceof Date);assert.deepEqual(restored[0].ordinary,{date:'ordinary-data'});
     const changed=JSON.parse(JSON.stringify(value));changed[0].date='2001-01-01T00:00:00.000Z';assert.throws(()=>oracle.restore(changed,tags),/TYPE_VALUE/);
   });
-  it('characterizes ALL six actual handler/write-intent first+retry timestamp paths with constrained storage/allocator protocols (not native DB)',async function(){
+  it('characterizes the six actual handler/write-intent timestamp paths, first write for each and the retry where a client resends, with constrained storage/allocator protocols (not native DB)',async function(){
     const scope=require('../lib/storage/tenant-scope'),srv=require('../lib/server/srv-dates'),old=scope.getTenancyMode(),A='11111111-1111-4111-8111-111111111111';
     const contexts=[0,1].map(()=>{const f=require('./fixtures/socket-forwarding/recording-context').context();
       for(const store of Object.values(f.collections)){const insert=store.insertOne;store.insertOne=function(doc,...args){
@@ -94,7 +94,10 @@ describe('six-domain socket timestamp/physical oracle',function(){
     const wireCall=require('./fixtures/realtime-preview/wire-call'),codec=require('./fixtures/realtime-preview/wire-response');let mongoClock={kind:'mongo',upper:0,observed:0};const replayState=oracle.initialState();
     try{scope.setTenancyMode('multi');
       for(const logical of Object.keys(docs)){let previous;
-        for(const attempt of [1,2]){
+        // A same-_id socket resend is a client path only for entries, treatments and device status;
+        // profile, food and activity are written once here (client-corpus-reference: a client that
+        // knows the _id uses dbUpdate, and AAPS <= 3.2 dbAdd sends no _id).
+        for(const attempt of (['profile','food','activity'].includes(logical)?[1]:[1,2])){
           const producer={collection:logical,data:clone(docs[logical])},before={mongoRaw:clone(contexts[0].f.collections[logical].documents),pgDocuments:clone(contexts[1].f.collections[logical].documents)},calls=[];
           const beforeFloor=contexts[1].allocator.floor;
           for(const context of contexts){const handlers=require('../lib/server/socket-write-handlers').createHandlers({env:context.f.env,ctx:context.f.ctx,authorizationFor:()=>({read:true,write:true,write_treatment:true})});
