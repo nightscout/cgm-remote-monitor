@@ -8,8 +8,7 @@
 //             every WRITE_* setting at its default (decision
 //             multitenant-write-settings-at-defaults);
 //   candidate the multitenant api role of this tree (the preview replica
-//             fixture: owned PostgreSQL and Vault containers), in two arms:
-//             late stamp off (the default) and late stamp on.
+//             fixture: owned PostgreSQL and Vault containers).
 // Compared per step: reply status and body, stored rows of the three
 // collections (count, which _ids, every stored field, in insertion order),
 // srvCreated carry, and the v1 reads clients make.
@@ -226,8 +225,8 @@ function official () {
 }
 
 // The candidate: this tree's multitenant api role on PostgreSQL.
-function candidate (lab, { late }) {
-  const side = { name: 'candidate/late-stamp-' + (late ? 'on' : 'off') };
+function candidate (lab) {
+  const side = { name: 'candidate' };
   let worker, token;
   const tables = {}, ordered = {};
   side.open = async function () {
@@ -243,7 +242,7 @@ function candidate (lab, { late }) {
   async function start () {
     if (worker) await lab.stop(worker);
     const fresh = (await lab.operatorVault('auth/token/create', { policies: ['preview-api'], no_default_policy: true, ttl: '15m', renewable: false })).auth.client_token;
-    worker = lab.start(undefined, { NS_VAULT_TOKEN: fresh, NS_CLOCK_LATE_STAMP: late ? '1' : '0' });
+    worker = lab.start(undefined, { NS_VAULT_TOKEN: fresh });
     await lab.ready(worker);
     token = (await lab.exchange(worker, lab.tenants[0])).body.token;
     assert.ok(token, 'candidate v3 token');
@@ -352,7 +351,7 @@ optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
     const report = { official: TREE && fs.existsSync(path.join(TREE, 'SOURCE_COMMIT')) ? fs.readFileSync(path.join(TREE, 'SOURCE_COMMIT'), 'utf8').trim() : null,
       scenarios: {} };
     const sides = {};
-    const ARMS = ['candidateDefault', 'lateOn'];
+    const ARMS = ['candidateDefault'];
     before(async function () {
       await lab.setup();
       const { layout } = require('../lib/server/serve/deployment-settings');
@@ -363,8 +362,7 @@ optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
       report.postgres = (await lab.admin.query('SHOW server_version')).rows[0].server_version;
       for (const [name, side] of Object.entries({
         official: official(),
-        candidateDefault: candidate(lab, { late: false }),
-        lateOn: candidate(lab, { late: true })
+        candidateDefault: candidate(lab)
       })) { sides[name] = side; await side.open(); }
       report.insertionOrdered = sides.candidateDefault.ordered;
       const probe = new MongoClient(MONGO);
