@@ -1,0 +1,5 @@
+[
+ {"key": "L3 predicate-ops|statement devicestatus-days.js:132|&&(anyarray,anyarray) arrayoverlap", "ruling": "devicestatus-identity-day-bound: the hinted day is the index condition (tenant, day); && rechecks the ids of that one row"},
+ {"key": "L3 predicate-ops|statement devicestatus-days.js:134|&&(anyarray,anyarray) arrayoverlap", "ruling": "devicestatus-identity-day-bound + devicestatus-id-lookup-not-built: the hint-miss fallback scan, counted by MT-R4-SCAN-COUNTER"},
+ {"key": "L4 text-bodies|function nsdemo_devicestatus.devicestatus_write()|@>", "ruling": "devicestatus-identity-day-bound: EXISTS on (tenant, day) with @> rechecking that day's ids"}
+]
