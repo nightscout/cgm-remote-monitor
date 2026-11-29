@@ -38,6 +38,7 @@
     "test:unit:ci": "node scripts/test-tiers.js run unit --ci",
     "test:integration": "node scripts/test-tiers.js run integration",
     "test:integration:ci": "node scripts/test-tiers.js run integration --ci",
+    "test:measurement": "node scripts/test-tiers.js run measurement",
     "test:stress": "node scripts/test-tiers.js run stress",
     "test:stress:ci": "node scripts/test-tiers.js run stress --ci",
     "test:all": "node scripts/test-tiers.js run unit,dom,dependency,core,harness,integration,stress",

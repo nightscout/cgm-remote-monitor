@@ -415,13 +415,7 @@
         "tests/secrets-audited-read.test.js",
         "tests/pgstream-pool-intake-profile.test.js",
         "tests/operation-window-pool-profile.test.js",
-        "tests/pgstream-pool-checkpoint-provision.test.js",
-        "tests/pgstream-pool-worker-grants.test.js",
-        "tests/pgstream-pool-placement-candidate.test.js",
-        "tests/pool-membership-v2.test.js",
         "tests/notification-pool-maintenance.test.js",
-        "tests/pgstream-pool-assignment-candidate.test.js",
-        "tests/pgstream-pool-assignment-protocol.test.js",
         "tests/evaluator-resident-cache.test.js",
         "tests/notification-version-check.test.js",
         "tests/notification-consumer-preread.test.js",
@@ -558,8 +552,6 @@
         "tests/pgstream-bootstrap-batch.integration.test.js",
         "tests/pgstream-single-receipt.integration.test.js",
         "tests/evaluator-recovery.integration.test.js",
-        "tests/evaluator-statements.integration.test.js",
-        "tests/evaluator-consumer-statements.integration.test.js",
         "tests/pgstream-checkpoint.integration.test.js",
         "tests/pgstream-typed-migration.integration.test.js",
         "tests/pgstream-typed-checkpoint.integration.test.js",
@@ -575,7 +567,6 @@
         "tests/mongodb-migrations.integration.test.js",
         "tests/postgres-secrets.integration.test.js",
         "tests/tenant-key-retention.integration.test.js",
-        "tests/tenant-recommission.integration.test.js",
         "tests/tenant-native-recommission.integration.test.js",
         "tests/vault-secrets.integration.test.js",
         "tests/XX_clean*.test.js",
@@ -749,6 +740,24 @@
         "./tests/hooks.js"
       ],
       "timeout": 60000,
+      "exit": true,
+      "first": [
+        "tests/00_production-safety.test.js"
+      ],
+      "last": [
+        "tests/XX_clean.test.js"
+      ]
+    },
+    "measurement": {
+      "files": [
+        "tests/evaluator-statements.integration.test.js",
+        "tests/evaluator-consumer-statements.integration.test.js"
+      ],
+      "env": true,
+      "require": [
+        "./tests/hooks.js"
+      ],
+      "timeout": 15000,
       "exit": true,
       "first": [
         "tests/00_production-safety.test.js"

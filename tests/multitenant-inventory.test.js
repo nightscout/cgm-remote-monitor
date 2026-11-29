@@ -18,7 +18,7 @@ describe('multitenant inventory executable environment consumption', function ()
   };
   for (const [tier, testFiles] of Object.entries(filesByTier)) {
     it(`checks opt-in inventory for the ${tier} tier`, function () {
-      const declarations = tier === 'integration' ? inventory.INVENTORY : [];
+      const declarations = inventory.INVENTORY.filter(row => tiers.tierOf(row.file) === tier);
       assert.deepEqual(inventory.checkInventory({inventory: declarations, testFiles}), []);
     });
   }
@@ -50,7 +50,7 @@ describe('multitenant inventory executable environment consumption', function ()
     for (const row of inventory.INVENTORY) assert(!Object.keys(row.flags).includes('NS_PGSTREAM_RECOVERY_TEST'), row.file + ' needs no stream recovery capability');
   });
   it('binds exact recovery source before allocation and refuses a caller mismatch', function () {
-    const selected = inventory.select(['tenant-recommission.integration']);
+    const selected = inventory.select(['tenant-native-recommission.integration']);
     assert.equal(selected.length, 1);
     assert.deepEqual(selected[0].shared, []);
     assert.deepEqual(selected[0].own, ['postgres', 'vault']);
