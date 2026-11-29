@@ -110,8 +110,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
   });
 
   it('returns the same committed key for concurrent first uses and the original full labels', async function () {
-    // A long incompressible label exceeds the size of a btree text index entry.
-    const value = crypto.randomBytes(4000).toString('hex');
+    // A long incompressible label, within the b-tree entry bound of the unique
+    // (tenant_id, kind, value) index (contract C3(4), P1; about 2.7 kB).
+    const value = crypto.randomBytes(1200).toString('hex');
     await begin(writer, tenantA);
     let waiting, key, id;
     try {
