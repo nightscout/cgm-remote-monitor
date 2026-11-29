@@ -295,6 +295,32 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     } finally { conn.query = original; }
   });
 
+  // C1(6), MT-R4-SCAN-COUNTER: each fallback scan counted once, by reason.
+  it('counts a fallback scan by reason: a hint miss, an absent ObjectId and a lookup by identifier, never a hinted hit', async function () {
+    const metrics = require('../lib/metrics');
+    const docs = await load(A);
+    const sameDay = ObjectId.createFromTime(Math.floor((today - 6 * DAY + 600000) / 1000));
+    await insertHot(A, [{ _id: sameDay, created_at: iso(today - 6 * DAY + 600000), identifier: 'hinted' }]);
+    await sealTenant(A);
+    const current = metrics.configure(['api'], { NS_METRICS: 'true' });
+    try {
+      const counts = async () => Object.fromEntries((await current.register.getSingleMetric('nightscout_devicestatus_fallback_scans_total').get())
+        .values.map(v => [v.labels.reason, v.value]));
+      const moved = async (fn) => {
+        const before = await counts();
+        await fn();
+        const after = await counts();
+        return Object.fromEntries(Object.keys(after).filter(k => after[k] !== before[k]).map(k => [k, after[k] - before[k]]));
+      };
+      const byId = id => read(A, r => r.findFiltered(fromMongo({ _id: id }), raw));
+      assert.deepEqual(await moved(() => byId(sameDay)), {});
+      assert.deepEqual(await moved(() => byId(docs[1]._id)), { 'hint-miss': 1 }); // created now, stored on an old day
+      assert.deepEqual(await moved(() => byId(ObjectId.createFromTime(Math.floor((today - 8 * DAY) / 1000)))), { absent: 1 });
+      assert.deepEqual(await moved(() => read(A, r => r.findFiltered(fromMongo({ identifier: 'hinted' }), raw))), { identifier: 1 });
+      assert.deepEqual(await moved(() => read(A, r => r.findFiltered(fromMongo({ identifier: 'hinted', created_at: { $gte: iso(today - 7 * DAY) } }), raw))), {});
+    } finally { metrics.reset(); }
+  });
+
   it('rewrites a sealed tenant-day for an edit, a delete and a late arrival', async function () {
     const docs = await load(A);
     await sealTenant(A);
