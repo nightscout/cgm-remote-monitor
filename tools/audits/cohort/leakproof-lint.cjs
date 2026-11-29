@@ -13,7 +13,7 @@
 // Operators come from the stored parse trees (`:opno`), because pg_depend records no dependency on built-in
 // (pinned) operators. A finding whose key is in the allow-list file names its ruling and does not fail.
 //
-//   node leakproof-lint.cjs --db=<admin uri> [--install] [--variant=freeze|labels-btree|red-func|red-gin[,...]]
+//   node leakproof-lint.cjs --db=<admin uri> [--install] [--variant=freeze|red-func|red-gin[,...]]
 //        [--statements=<file.json: [{sha,text}]>] [--allow=<file.json>] [--json=<out>]
 // --install creates the freeze catalogues in that (empty, *test*) database first; it is not timed.
 // Exit 1 when any finding is not allowed.
@@ -45,8 +45,6 @@ async function install (admin) {
 }
 const VARIANTS = {
   freeze: [],
-  // P1 from probes.cjs: unique b-tree (tenant_id, kind, value) instead of the composite hash exclusion.
-  'labels-btree': require('./probes.cjs').PROBES['labels-btree'].sql(NS),
   // Red controls: `&&` on devicestatus_days.ids used as a lookup.
   'red-func': [`CREATE FUNCTION "${NS.devicestatus}".s4p0_red_lookup(wanted bytea) RETURNS SETOF date LANGUAGE sql STABLE BEGIN ATOMIC SELECT day FROM "${NS.devicestatus}".devicestatus_days WHERE ids && ARRAY[wanted]; END`],
   'red-gin': [`CREATE INDEX s4p0_red_ids ON "${NS.devicestatus}".devicestatus_days USING gin (ids)`]

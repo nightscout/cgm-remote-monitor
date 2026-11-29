@@ -11,7 +11,11 @@
 // operation's COMMIT is sent as ROLLBACK). The warm (second) run is reported.
 //
 //   NS_COHORT_ADMIN_URI=postgres://.../<db with "test"> node tools/audits/cohort/cohort-sweep.cjs \
-//     --n=0,250,1000,3000,10000 [--clinical] [--probe=<name>] --out=<dir>
+//     --n=0,250,1000,3000,10000 [--clinical] [--probe=<name>] [--devicestatus] --out=<dir>
+//
+// --devicestatus (S4a step 2, C1(7)) adds the sealed device-status layout: every unrelated tenant holds the last
+// 2 h of device status (24 rows, packed or interleaved as --clinical), the target 2 days at 5 minutes (576 rows),
+// and the target's window reads are measured with the rows each examines.
 //
 // Pages are shared hit + read blocks at the plan root (signals, not gates).
 // Each statement also reports its plan nodes' exclusive pages, so the node
@@ -46,11 +50,12 @@ const NS_LIST = String(args.n || '0,250,1000,3000,10000').split(',').map(Number)
 const CLINICAL = args.clinical ? (args.clinical === true ? 'packed' : String(args.clinical)) : false;
 if (CLINICAL && !['packed', 'interleaved'].includes(CLINICAL)) throw new Error('--clinical=packed|interleaved');
 const PROBE = args.probe || 'freeze';
+const DEVICESTATUS = !!args.devicestatus;
 const OUT = args.out || process.cwd();
 const KEEP = !!args.keep;
 
 // The KL audit's namespace names, so statement shas compare with KL's results.json.
-const NS = { keys: 'nsdemo_storagekeys', entries: 'nsdemo_entries', treatments: 'nsdemo_treatments' };
+const NS = { keys: 'nsdemo_storagekeys', entries: 'nsdemo_entries', treatments: 'nsdemo_treatments', devicestatus: 'nsdemo_devicestatus' };
 const ROLE = 's4p0_api';
 const TARGET = 'a0000000-0000-4000-8000-000000000002';
 const OTHER = 'a0000000-0000-4000-8000-000000000003'; // cross-tenant control: provisioned, rows of its own
@@ -157,8 +162,28 @@ async function install (db, admin) {
     await admin.query(`GRANT USAGE ON SCHEMA "${NS[d]}" TO ${ROLE}`);
     await grant(admin, { namespace: NS[d], role: ROLE, domain: d, catalogue, storageKeysNamespace: NS.keys });
   }
+  if (DEVICESTATUS) {
+    const catalogue = app('migrations/candidates/postgres-devicestatus-socket-order-v1.json');
+    await run('up', { direct: true, connectionString: db.adminUri, namespace: NS.devicestatus, catalogue, storageKeysNamespace: NS.keys });
+    await admin.query(`GRANT USAGE ON SCHEMA "${NS.devicestatus}" TO ${ROLE}`);
+    await grant(admin, { namespace: NS.devicestatus, role: ROLE, domain: 'devicestatus', catalogue, storageKeysNamespace: NS.keys });
+  }
   await probes.apply(PROBE, admin, NS, ROLE);
 }
+
+// One 5-minute device-status slot (NOW - i*5 min) for every cohort tenant, straight into the hot rows.
+async function cohortStatusSlot (admin, i) {
+  await admin.query(`INSERT INTO ${NS.devicestatus}.devicestatus_rows (tenant, doc, day)
+    SELECT k.tenant_key, jsonb_build_object('_id', lpad(to_hex(k.tenant_key),12,'0')||lpad(to_hex(s.i),12,'0'), 'created_at', t.iso,
+      'device', 'loop://iPhone', 'utcOffset', 0, 'srvModified', $1::bigint - s.i*300000 + 3000,
+      'loop', jsonb_build_object('iob', jsonb_build_object('iob', 0.5), 'cob', jsonb_build_object('cob', 0), 'predicted', jsonb_build_object('values', to_jsonb(array_fill(110, ARRAY[48]))))),
+      substr(t.iso,1,10)::date
+    FROM ${NS.keys}.storage_tenant_keys k CROSS JOIN (SELECT $2::int AS i) s
+    CROSS JOIN LATERAL (SELECT to_char(to_timestamp(($1::bigint - s.i*300000)/1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso) t
+    WHERE k.tenant_id::text LIKE 'c0000000-%' ORDER BY k.tenant_key`, [NOW, i]);
+}
+const statusDoc = (ms, ordinal) => ({ _id: new ObjectId(oid(ms, ordinal, 3)).toHexString(), created_at: iso(ms), device: 'loop://iPhone', utcOffset: 0,
+  srvModified: ms + 3000, loop: { iob: { iob: 0.5 }, cob: { cob: 0 }, predicted: { values: Array(48).fill(110) } } });
 
 async function seedCohort (admin, n) {
   if (!n) return;
@@ -168,6 +193,7 @@ async function seedCohort (admin, n) {
     SELECT ('c0000000-0000-4000-8000-'||lpad(g::text,12,'0'))::uuid, l.kind, l.value
     FROM generate_series(1,$1) g CROSS JOIN unnest($2::text[], $3::text[]) WITH ORDINALITY l(kind, value, ord) ORDER BY g, l.ord`,
   [n, LABELS.map(l => l[0]), LABELS.map(l => l[1])]);
+  if (DEVICESTATUS && CLINICAL !== 'interleaved') for (let i = 24; i >= 1; i--) await cohortStatusSlot(admin, i);
   if (!CLINICAL) return;
   if (CLINICAL === 'packed') for (let i = 24; i >= 1; i--) await cohortEntrySlot(admin, i);
   await admin.query(`INSERT INTO ${NS.treatments}.treatments_rows (tenant, object_id, srv_modified, srv_created, utc_offset, entered_by, event_type, insulin, created_ms, flags, extras)
@@ -200,7 +226,9 @@ function ports (conn) {
   const write = d => createWrite({ connection: conn, table: NS[d] + '.' + d, lean: lean(d), windowDomain: d, naturalReplace: true, keyOrder: d === 'treatments', dottedDomain: d, legacyPatterns: true });
   const v1read = d => createRead({ connection: conn, table: NS[d] + '.' + d, lean: lean(d), dottedDomain: d, legacyPatterns: true, latestTimeDomain: d });
   const v3read = d => createRead({ connection: conn, table: NS[d] + '.' + d, lean: lean(d) });
-  return { write, v1read, v3read, follower: followerEntries(conn, NS.entries + '.entries', lean('entries')) };
+  const status = () => require(path.join(R, 'lib/storage/postgres-collection-intent'))({ connection: conn, logical: 'devicestatus', source: 'v3',
+    table: NS.devicestatus + '.devicestatus', catalogue: app('migrations/candidates/postgres-devicestatus-socket-order-v1.json'), storageKeysNamespace: NS.keys }).storage;
+  return { write, v1read, v3read, status, follower: followerEntries(conn, NS.entries + '.entries', lean('entries')) };
 }
 
 async function seedTenant (conn, tenant, ordinal, { only = false, admin = null } = {}) {
@@ -216,6 +244,17 @@ async function seedTenant (conn, tenant, ordinal, { only = false, admin = null }
   for (let k = last; k >= 1; k--) {   // slot NOW - k*5 min: the cohort's rows, then the target's
     await cohortEntrySlot(admin, k);
     await tx(() => p.write('entries').insertMany([entries[entries.length - k]]));
+  }
+  if (DEVICESTATUS) {
+    const statuses = [];
+    for (let t = NOW - 2 * DAY, i = 0; t <= NOW - 5 * MIN; t += 5 * MIN, i++) statuses.push(statusDoc(t, ordinal));
+    const recent = CLINICAL === 'interleaved' && admin ? 24 : 0;
+    const head = statuses.slice(0, statuses.length - recent);
+    for (let i = 0; i < head.length; i += 100) await tx(() => p.status().insertMany(head.slice(i, i + 100)));
+    for (let k = recent; k >= 1; k--) {
+      await cohortStatusSlot(admin, k);
+      await tx(() => p.status().insertMany([statuses[statuses.length - k]]));
+    }
   }
   // One row 3 days back carries a label only the target holds (the label-visibility control).
   if (tenant === TARGET) await tx(() => p.write('entries').insertMany([{ ...entryDoc(NOW - 3 * DAY, ordinal, 0), device: TARGET_ONLY }]));
@@ -233,8 +272,8 @@ const KL_INTERN = 'WITH binding AS MATERIALIZED (SELECT "nsdemo_storagekeys".ens
 const K = NS.keys, BOUND = "NULLIF(current_setting('app.current_tenant_id',true),'')::uuid";
 const INNER = {
   'inner: storage_tenant_key() body': [`SELECT tenant_key FROM ${K}.storage_tenant_keys WHERE tenant_id=${BOUND}`, []],
-  'inner: intern NOT EXISTS probe (composite row =)': [`SELECT NOT EXISTS (SELECT FROM ${K}.storage_labels WHERE ROW(tenant_id,kind,value)::${K}.storage_label_identity = ROW(${BOUND},$1,$2)::${K}.storage_label_identity)`, ['type', 'sgv']],
-  'inner: intern final SELECT (composite row =)': [`SELECT label_key FROM ${K}.storage_labels WHERE ROW(tenant_id,kind,value)::${K}.storage_label_identity = ROW(${BOUND},$1,$2)::${K}.storage_label_identity`, ['type', 'sgv']],
+  'inner: intern NOT EXISTS probe': [`SELECT NOT EXISTS (SELECT FROM ${K}.storage_labels WHERE tenant_id=${BOUND} AND kind=$1 AND value=$2)`, ['type', 'sgv']],
+  'inner: intern final SELECT': [`SELECT label_key FROM ${K}.storage_labels WHERE tenant_id=${BOUND} AND kind=$1 AND value=$2`, ['type', 'sgv']],
   'inner: label key lookup (tenant_id, kind, value)': [`SELECT label_key FROM ${K}.storage_labels WHERE tenant_id=${BOUND} AND kind='type' AND value=$1::text`, ['sgv']],
   'inner: storage_label(kind, key) body': [`SELECT value FROM ${K}.storage_labels WHERE label_key=$1::integer AND tenant_id=${BOUND} AND kind='type'`, ['TARGET_SGV_KEY']]
 };
@@ -266,6 +305,13 @@ function operations (conn, targetSgvKey) {
   ops['probe P3: the tenant label map, one statement'] = q(`SELECT label_key, kind, value FROM ${K}.storage_labels WHERE tenant_id=${BOUND}`, []);
   ops['probe P3: lean seek on entries_rows, bound key, label key from the map'] = q(`SELECT object_id, identifier, srv_modified, srv_created, utc_offset, date, sgv, type, direction, device, date_string_offset, sys_time_offset, flags, extras FROM ${NS.entries}.entries_rows WHERE tenant = ${K}.storage_tenant_key() AND date = $1::double precision AND type = $2::integer ORDER BY object_id`, [NOW - 5 * MIN, targetSgvKey]);
   ops['probe P3: sgv window 288 on entries_rows, bound key (Node decodes labels)'] = q(`SELECT object_id, identifier, srv_modified, srv_created, utc_offset, date, sgv, type, direction, device, date_string_offset, sys_time_offset, flags, extras FROM ${NS.entries}.entries_rows WHERE tenant = ${K}.storage_tenant_key() AND date BETWEEN $1::double precision AND $2::double precision AND type = $3::integer ORDER BY date DESC LIMIT 289`, [NOW - 2 * DAY, NOW, targetSgvKey]);
+  if (DEVICESTATUS) {
+    // The evaluator's and display's device-status window (dataloader rawQuery: created_at $gte, 1 day, newest first),
+    // the newest one, and the v3 history page (srvModified $gt, oldest first).
+    ops['port: devicestatus window 24 h, newest first'] = () => p.status().findFiltered(fromMongo({ created_at: { $gte: iso(NOW - DAY) } }), { sort: { created_at: -1 }, limit: 1000 });
+    ops['port: devicestatus newest 1'] = () => p.status().findFiltered(fromMongo({}), { sort: { created_at: -1 }, limit: 1 });
+    ops['port: devicestatus v3 history page (srvModified $gt, 100)'] = () => p.status().findFiltered(fromMongo({ srvModified: { $gt: NOW - 3 * HOUR } }), { sort: { srvModified: 1 }, limit: 100 });
+  }
   if (PROBE === 'shared-labels') ops['probe P4: shared dictionary lookup (kind, value)'] = q(`SELECT label_key FROM ${K}.s4p0_shared_labels WHERE kind='type' AND value=$1`, ['sgv']);
   for (const [name, [text, params]] of Object.entries(INNER)) ops[name] = q(text, params.map(v => v === 'TARGET_SGV_KEY' ? targetSgvKey : v));
   return ops;
@@ -337,6 +383,7 @@ async function controls (conn, apiUri) {
       pg_relation_size('${NS.entries}.entries_rows')/8192 AS entries_pages, pg_relation_size('${NS.treatments}.treatments_rows')/8192 AS treatments_pages
       FROM ${NS.keys}.storage_labels`)).rows[0];
     for (const t of [NS.keys + '.storage_tenant_keys', NS.keys + '.storage_labels', NS.entries + '.entries_rows', NS.treatments + '.treatments_rows',
+      ...(DEVICESTATUS ? [NS.devicestatus + '.devicestatus_rows'] : []),
       ...(PROBE === 'shared-labels' ? [NS.keys + '.s4p0_shared_labels'] : [])]) await admin.query('VACUUM ANALYZE ' + t);
     const point = { n, db: db.name, seedSeconds: (Date.now() - t0) / 1000, seeded, sizes: lastHeader, ops: {} };
     const targetSgvKey = (await admin.query(`SELECT label_key FROM ${NS.keys}.storage_labels WHERE tenant_id=$1 AND kind='type' AND value='sgv'`, [TARGET])).rows[0].label_key;
@@ -354,7 +401,7 @@ async function controls (conn, apiUri) {
     await admin.end();
     if (!KEEP) { const a = new pg.Client({ connectionString: ADMIN }); await a.connect(); await a.query('DROP DATABASE ' + db.name + ' WITH (FORCE)'); await a.end(); }
   }
-  const file = path.join(OUT, 'sweep-' + PROBE + (CLINICAL ? '-clinical-' + CLINICAL : '') + '.json');
+  const file = path.join(OUT, 'sweep-' + PROBE + (CLINICAL ? '-clinical-' + CLINICAL : '') + (DEVICESTATUS ? '-devicestatus' : '') + '.json');
   fs.writeFileSync(file, JSON.stringify(results, null, 1));
   fs.writeFileSync(path.join(OUT, 'statements-' + PROBE + '.json'), JSON.stringify([...fullTexts].map(([sha, text]) => ({ sha, text })), null, 1));
   log('wrote', file);

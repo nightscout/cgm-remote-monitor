@@ -4,27 +4,9 @@
 // (cross-tenant and unbound calls under FORCE ROW LEVEL SECURITY return nothing).
 const BOUND = "NULLIF(current_setting('app.current_tenant_id',true),'')::uuid";
 
-function labelsBtree (NS, { guard }) {
-  const K = NS.keys;
-  // The lookup is the policy column plus two text COLLATE "C" columns: every operator is leakproof, so the
-  // b-tree serves it under row security (leakproof-btree-lookups form 1).
-  const insert = guard
-    ? `INSERT INTO ${K}.storage_labels(tenant_id,kind,value) SELECT ${BOUND},label_kind,label_value WHERE NOT EXISTS (SELECT FROM ${K}.storage_labels WHERE tenant_id=${BOUND} AND kind=label_kind AND value=label_value) ON CONFLICT (tenant_id,kind,value) DO NOTHING;`
-    : `INSERT INTO ${K}.storage_labels(tenant_id,kind,value) VALUES (${BOUND},label_kind,label_value) ON CONFLICT (tenant_id,kind,value) DO NOTHING;`;
-  // The function is replaced before the constraint goes: its ON CONFLICT ON CONSTRAINT depends on it.
-  return [
-    `CREATE UNIQUE INDEX storage_labels_tenant_kind_value ON ${K}.storage_labels (tenant_id, kind, value)`,
-    `CREATE OR REPLACE FUNCTION ${K}.intern_storage_label(label_kind text, label_value text) RETURNS integer LANGUAGE sql VOLATILE STRICT SECURITY INVOKER BEGIN ATOMIC
-      SELECT ${K}.ensure_storage_tenant_key(); ${insert}
-      SELECT label_key FROM ${K}.storage_labels WHERE tenant_id=${BOUND} AND kind=label_kind AND value=label_value; END`,
-    `ALTER TABLE ${K}.storage_labels DROP CONSTRAINT storage_label_identity_unique`
-  ];
-}
-
+// P1 (labels b-tree, plain-predicate intern) is the round-4 catalogue (contract C3(4)); its probes are retired.
 const PROBES = {
   freeze: { about: 'the freeze catalogue as installed (no change)', sql: () => [] },
-  'labels-btree': { about: 'P1: unique b-tree (tenant_id, kind, value) replaces the composite hash exclusion; intern keeps its NOT EXISTS guard', sql: NS => labelsBtree(NS, { guard: true }) },
-  'labels-btree-noguard': { about: 'P1b: as P1, intern is a bare INSERT ... ON CONFLICT DO NOTHING then SELECT (identity burn check)', sql: NS => labelsBtree(NS, { guard: false }) },
   'shared-labels': {
     about: 'P4: one tenant-agnostic dictionary (kind, value) without tenant_id, readable by the api role (no row security)',
     sql: (NS, role) => [
