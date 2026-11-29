@@ -85,7 +85,6 @@
         "CREATE TABLE \"nightscout_migration_namespace\".devicestatus_days (\n      tenant integer NOT NULL REFERENCES \"nightscout_storage_keys_namespace\".storage_tenant_keys(tenant_key),\n      day date NOT NULL,\n      body bytea NOT NULL,\n      ids bytea[] NOT NULL,\n      identifiers text[] COLLATE \"C\",\n      max_srv_modified bigint,\n      count integer NOT NULL CHECK (count > 0 AND count = cardinality(ids)),\n      PRIMARY KEY (tenant, day))",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days ALTER COLUMN body SET STORAGE EXTERNAL",
         "CREATE INDEX devicestatus_days_history ON \"nightscout_migration_namespace\".devicestatus_days (tenant, max_srv_modified)",
-        "CREATE INDEX devicestatus_days_identifiers ON \"nightscout_migration_namespace\".devicestatus_days USING gin (identifiers)",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days FORCE ROW LEVEL SECURITY",
         "CREATE POLICY devicestatus_days_tenant ON \"nightscout_migration_namespace\".devicestatus_days USING (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key())) WITH CHECK (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key()))",
@@ -98,7 +97,7 @@
         "REVOKE ALL ON FUNCTION \"nightscout_migration_namespace\".devicestatus_write() FROM PUBLIC",
         "CREATE TRIGGER devicestatus_write INSTEAD OF INSERT OR UPDATE ON \"nightscout_migration_namespace\".devicestatus FOR EACH ROW EXECUTE FUNCTION \"nightscout_migration_namespace\".devicestatus_write()"
       ],
-      "checksum": "9162ce70d59d607754ca899956f05585084c33714e47965bfcf6c6e8cef553c5"
+      "checksum": "36ac78e523e5f6bb1983992f9c822790db2cab209690dca34cea53ac81f5d9c0"
     }
   ]
 }
