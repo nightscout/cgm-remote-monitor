@@ -47,15 +47,16 @@ async function ready (probe) {
   throw last;
 }
 
-module.exports = function registerRecommission ({native=false}={}) {
+// The native selection is the only lifecycle selection (legacy-topology-retirement).
+module.exports = function registerRecommission () {
 optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
   'NS_TENANT_RECOMMISSION_PG_VAULT_TEST=1 and NS_TENANT_RECOMMISSION_SOURCE_COMMIT=<exact joined HEAD>')(
-  (native ? 'maintained native source ' : '') + 'exact deletion artifact recommission (native PostgreSQL RLS and Vault)', function () {
+  'maintained native source exact deletion artifact recommission (native PostgreSQL RLS and Vault)', function () {
     this.timeout(180000);
-    const id = crypto.randomBytes(5).toString('hex'), prefix = (native?'nrc_':'rc_') + id;
-    const selectionOptions = () => native ? {nativeSelection:profile} : {intakeProfile:profile};
+    const id = crypto.randomBytes(5).toString('hex'), prefix = 'nrc_' + id;
+    const selectionOptions = () => ({nativeSelection:profile});
     const owner = prefix + '_owner', role = prefix + '_maintenance';
-    const peerRole = prefix + '_peer', assignmentRole = prefix + '_assignment', intakeRole = prefix + '_intake';
+    const peerRole = prefix + '_peer';
     let previousMode, sourceCommit, adminURI, roleURI, pool, controller, life, admission, profile, bindings, ns, registryNamespace;
     let artifactDirectory, socketDirectory, vault, runtimeToken, custodianToken, ownerURI, configMissing = false;
     const containers = [], roots = new Map();
@@ -116,9 +117,9 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         timeoutMs: 5000, getToken: async () => runtimeToken, encryptionKey: rules.vaultKey(tenant, 'data') });
     }
     const replay = () => ({ consumer: profile.binding.consumer, projectionVersion: 'native-recommission-v1',
-      checkpointTable: (native?ns.evaluator_checkpoint:ns.checkpoint) + '.tenant_consumer_checkpoint', clockTable: ns.clock + '.tenant_write_clock',
+      checkpointTable: ns.evaluator_checkpoint + '.tenant_consumer_checkpoint', clockTable: ns.clock + '.tenant_write_clock',
       domains: Object.fromEntries(clinical.map(kind => [kind, ns[kind] + '.' + kind])), pageSize: 100, maxRows: 1000 });
-    const replays=()=>native?[replay(),{...replay(),consumer:'realtime-native-recommission',checkpointTable:ns.checkpoint+'.tenant_consumer_checkpoint'}]:[replay()];
+    const replays=()=>[replay(),{...replay(),consumer:'realtime-native-recommission',checkpointTable:ns.checkpoint+'.tenant_consumer_checkpoint'}];
     async function currentConfiguration ({ tenant, connection }) {
       if (configMissing) return undefined;
       const keys = (await connection.query('SELECT purpose,kid,public_key FROM ' + q(registryNamespace) + '.tenant_registry_keys WHERE tenant_id=$1', [tenant])).rows;
@@ -202,7 +203,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         }
         const retained = (await client.query('SELECT phase,artifact_digest,retain_until FROM ' + table('lifecycle', 'tenant_lifecycle_key_retention') + ' WHERE request_id=$1', [request.requestId])).rows[0];
         assert.equal(retained.phase, 'retained'); assert.equal(retained.artifact_digest, artifact.digest);
-        if(native){const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[A])).rows[0];assert.equal(activity.suspended,true,'NATIVE_ERASURE_MUST_STAY_SUSPENDED');assert.equal(activity.deletion_request_id,request.requestId);}
+        {const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[A])).rows[0];assert.equal(activity.suspended,true,'NATIVE_ERASURE_MUST_STAY_SUSPENDED');assert.equal(activity.deletion_request_id,request.requestId);}
       });
       return { artifact, requestId: request.requestId, at };
     }
@@ -228,7 +229,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       ]) {
         const isVault = image === VAULT_IMAGE;
         const container = execFileSync('docker', ['run', '--name', name, '--label', 'nightscout.test=tenant-recommission', '--label', 'org.nightscout.test.owner=' + prefix,
-          '-d',...(native?['--memory','768m','--cpus','1','--pids-limit','192']:[]), '-p', '127.0.0.1::' + (isVault ? '8200' : '5432'), ...args, image, ...(isVault ? ['server', '-dev'] : ['-c','wal_level=logical','-c','max_replication_slots=16'])],
+          '-d','--memory','768m','--cpus','1','--pids-limit','192', '-p', '127.0.0.1::' + (isVault ? '8200' : '5432'), ...args, image, ...(isVault ? ['server', '-dev'] : ['-c','wal_level=logical','-c','max_replication_slots=16'])],
         { env: { ...process.env, ...env }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
         assert.match(container, /^[a-f0-9]{64}$/); containers.push(container);
         console.log('NATIVE_RECOMMISSION_RESOURCE '+JSON.stringify({id:container,name,image,owner:prefix}));
@@ -237,22 +238,18 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       adminURI = 'postgres://bootstrap:' + pgPassword + '@127.0.0.1:' + docker(['port', containers[0], '5432/tcp']).split(':').pop() + '/nightscout_recommission_test';
       vault = { address: 'http://127.0.0.1:' + docker(['port', containers[1], '8200/tcp']).split(':').pop() + '/', token: vaultToken };
       await ready(() => admin(async () => {})); await ready(() => vaultRequest('sys/health'));
-      const kinds = [...lifecycle.admittedCatalogue().map(entry => entry.kind), 'lifecycle', 'alarm_suppression', 'notification_outbox',...(native?['evaluator_checkpoint']:[])];
+      const kinds = [...lifecycle.admittedCatalogue().map(entry => entry.kind), 'lifecycle', 'alarm_suppression', 'notification_outbox','evaluator_checkpoint'];
       ns = { ...Object.fromEntries(kinds.map(kind => [kind, prefix + '_' + kind])), storageKeys: prefix + '_storage_keys' };
       // The native selection names no database identity (decision stream-source-identity-in-data).
-      profile = native ? require('../../lib/tenant-lifecycle/native-selection').create({namespace:ns.evaluator_checkpoint,lifecycleNamespace:ns.lifecycle,consumer:'evaluator-native-recommission'}) : require('../../lib/pgstream/pool-intake-profile').create({ namespace: ns.checkpoint, membershipNamespace: prefix + '_membership',
-        lifecycleNamespace: ns.lifecycle, role: intakeRole, operatorRole: assignmentRole, consumer: 'evaluator-native-recommission',
-        codec: require('../../lib/pgstream/pool-intake-profile').CODEC, generationDomain: require('../../lib/pgstream/pool-intake-profile').GENERATION_DOMAIN,
-        sliceRule: require('../../lib/pool-membership/slice').RULE });
-      bindings = native ? [{namespace:ns.notification_outbox,consumer:'synthetic_realtime'}] : [{ namespace: ns.notification_outbox, checkpointNamespace: ns.checkpoint, membershipNamespace: profile.binding.membershipNamespace,
-        lifecycleNamespace: ns.lifecycle, consumer: 'synthetic_realtime', evaluatorConsumer: profile.binding.consumer + '-completed' }];
+      profile = require('../../lib/tenant-lifecycle/native-selection').create({namespace:ns.evaluator_checkpoint,lifecycleNamespace:ns.lifecycle,consumer:'evaluator-native-recommission'});
+      bindings = [{namespace:ns.notification_outbox,consumer:'synthetic_realtime'}];
       const alarm = require('./tenant-deployment-alarm').alarmInputs({ tenants: [A, B], now: BASE, writerRole: prefix + '_alarm', readerRole: prefix + '_alarm_reader' });
       const outbox = require('./tenant-deployment-notifications').notificationInputs({ tenants: [A, B], now: BASE,
         outboxRole: prefix + '_outbox', checkpointWriterRole: prefix + '_checkpoint_writer', ackReaderRole: prefix + '_ack_reader' });
       const admissionOptions={ namespaces: ns, ...selectionOptions(), notificationBindings: bindings,
-        selection: {...Object.fromEntries(['devicestatus', 'profile'].map(kind => [kind, 'migrations/candidates/postgres-' + kind + '-socket-order-v1.json'])),...(native?{checkpoint:'migrations/candidates/postgres-realtime-output-v2.json',evaluator_checkpoint:'migrations/candidates/postgres-evaluator-work-v2.json'}:{})}, extensions: [alarm.extension, outbox.extension],...(native?{instances:[{kind:'evaluator_checkpoint',of:'checkpoint'}]}:{}) };
+        selection: {...Object.fromEntries(['devicestatus', 'profile'].map(kind => [kind, 'migrations/candidates/postgres-' + kind + '-socket-order-v1.json'])),checkpoint:'migrations/candidates/postgres-realtime-output-v2.json',evaluator_checkpoint:'migrations/candidates/postgres-evaluator-work-v2.json'}, extensions: [alarm.extension, outbox.extension],instances:[{kind:'evaluator_checkpoint',of:'checkpoint'}] };
       admission=require('../../lib/tenant-operations/catalogues').deploymentAdmission(admissionOptions);
-      if(native)assert.throws(()=>require('../../lib/tenant-operations/catalogues').deploymentAdmission({...admissionOptions,selection:{...admissionOptions.selection,evaluator_checkpoint:'migrations/candidates/postgres-realtime-output-v2.json'}}),{message:'LIFECYCLE_NATIVE_SELECTION_INVALID'});
+      assert.throws(()=>require('../../lib/tenant-operations/catalogues').deploymentAdmission({...admissionOptions,selection:{...admissionOptions.selection,evaluator_checkpoint:'migrations/candidates/postgres-realtime-output-v2.json'}}),{message:'LIFECYCLE_NATIVE_SELECTION_INVALID'});
       const rolePassword = crypto.randomBytes(24).toString('hex'), peerPassword = crypto.randomBytes(24).toString('hex');
       const url = new URL(adminURI); url.username = role; url.password = rolePassword; roleURI = url.toString();
       let peerURI;
@@ -261,9 +258,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         await client.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC'); await client.query('REVOKE CREATE ON DATABASE nightscout_recommission_test FROM PUBLIC');
         await client.query('CREATE ROLE ' + q(owner) + ' NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION');
         for (const [name, password] of [[role, rolePassword], [peerRole, peerPassword]]) await client.query('CREATE ROLE ' + q(name) + " LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD '" + password + "'");
-        for (const name of [intakeRole, assignmentRole]) await client.query('CREATE ROLE ' + q(name) + ' NOLOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT');
-        const migrations = [...(native?[]:[{ namespace: profile.binding.membershipNamespace, catalogue: require('../../lib/pool-membership/pool-candidate').build() }]),
-          ...admission.catalogues.slice().sort((a, b) => Number(b.kind === 'lifecycle') - Number(a.kind === 'lifecycle'))];
+        const migrations = [...admission.catalogues.slice().sort((a, b) => Number(b.kind === 'lifecycle') - Number(a.kind === 'lifecycle'))];
         for (const entry of migrations) {
           await client.query('CREATE SCHEMA ' + q(entry.namespace));
           await require('../../lib/migrations/postgres').run('up', { direct: true, connectionString: adminURI, namespace: entry.namespace, catalogue: entry.catalogue,
@@ -272,19 +267,6 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           for (const row of (await client.query('SELECT viewname FROM pg_views WHERE schemaname=$1', [entry.namespace])).rows) await client.query('ALTER VIEW ' + q(entry.namespace) + '.' + q(row.viewname) + ' OWNER TO ' + q(owner));
           for (const row of (await client.query('SELECT p.oid::regprocedure::text AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1', [entry.namespace])).rows) await client.query('ALTER FUNCTION ' + row.signature + ' OWNER TO ' + q(owner));
           await client.query('ALTER SCHEMA ' + q(entry.namespace) + ' OWNER TO ' + q(owner));
-        }
-        // Current pool mutations require a transaction-local cohort lock,
-        // including fixture initialization. The unlocked attempt is the control.
-        if(!native){
-        const desiredSQL = 'INSERT INTO ' + q(profile.binding.membershipNamespace) + ".pool_desired(pool_kind,members,slice_rule,revision,updated_at,partitioned) VALUES ('evaluator',1,$1,1,clock_timestamp(),false)";
-        const desiredValues = [require('../../lib/pool-membership/slice').RULE];
-        await assert.rejects(client.query(desiredSQL, desiredValues), /POOL_MUTATION_PROTOCOL_REQUIRED/);
-        await client.query('BEGIN');
-        try {
-          await require('../../lib/pool-membership/transaction-lock').lock(client.query.bind(client), profile.binding.membershipNamespace, 'evaluator');
-          await client.query(desiredSQL, desiredValues);
-          await client.query('COMMIT');
-        } catch (error) { await client.query('ROLLBACK'); throw error; }
         }
         const lab = await require('./provisioned-tenants').create({ admin: client, adminURI, owner, vault,
           namespaces: { ...Object.fromEntries(['authorization', 'secrets', 'legacy', 'access', 'clock'].map(kind => [kind, ns[kind]])),
@@ -347,7 +329,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       await vaultRequest('sys/policies/acl/native-recommission-custodian', { policy: keysOf(A).map(key => 'path "transit/keys/' + key.name + '" { capabilities=["read","delete"] }\npath "transit/keys/' + key.name + '/config" { capabilities=["update"] }').join('\n') });
       custodianToken = (await vaultRequest('auth/token/create', { policies: ['native-recommission-custodian'], no_default_policy: true, ttl: '1h' })).auth.client_token;
       const setup = new Client({ connectionString: roleURI }); await setup.connect();
-      try { await require('../../lib/tenant-lifecycle/operation-window-readiness').admit(setup, ns.lifecycle, {maintenance:true,intakeProfile:profile}); }
+      try { await require('../../lib/tenant-lifecycle/operation-window-readiness').admit(setup, ns.lifecycle, {maintenance:true,selection:profile}); }
       finally { await setup.end(); }
       // No lifecycle-participant peers or remote cohort census: restore is suspend,
       // drain in-flight transactions, replace, activate (decision restore-suspend-drain-replace).
@@ -373,11 +355,9 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       for (const tenant of [A, B]) await controller.withRestore(tenant, { artifactDigest: 'a'.repeat(64) }, async ({ connection, maintenanceClaim }) => {
         await maintenance.assertHeld(maintenanceClaim, { connection, tenant, artifactDigest: 'a'.repeat(64) });
         const generation = (await connection.query('SELECT generation::text AS generation FROM ' + table('lifecycle', 'tenant_lifecycle_windows') + ' WHERE tenant_id=$1', [tenant])).rows[0].generation;
-        if(native){
-          for(const entry of life.CATALOGUE.filter(value=>value.tables.includes('tenant_consumer_checkpoint')))await connection.query('DELETE FROM \"'+ns[entry.kind]+'\".tenant_consumer_checkpoint WHERE tenant_id=$1',[tenant]);
-          const descriptor=require('../../lib/tenant-lifecycle/recommission-checkpoints').describe({nativeSelection:profile,replays:replays(),namespaces:ns,catalogues:life.CATALOGUE});
-          await require('../../lib/tenant-lifecycle/recommission-checkpoints').provision(connection.query.bind(connection),descriptor,{tenant,generation,connection,maintenanceClaim,artifactDigest:'a'.repeat(64)});
-        }else await require('../../lib/pgstream/pool-checkpoint-provision').provisionCheckpoint(connection.query.bind(connection), profile, { tenant, generation, enabled: false });
+        for(const entry of life.CATALOGUE.filter(value=>value.tables.includes('tenant_consumer_checkpoint')))await connection.query('DELETE FROM \"'+ns[entry.kind]+'\".tenant_consumer_checkpoint WHERE tenant_id=$1',[tenant]);
+        const descriptor=require('../../lib/tenant-lifecycle/recommission-checkpoints').describe({nativeSelection:profile,replays:replays(),namespaces:ns,catalogues:life.CATALOGUE});
+        await require('../../lib/tenant-lifecycle/recommission-checkpoints').provision(connection.query.bind(connection),descriptor,{tenant,generation,connection,maintenanceClaim,artifactDigest:'a'.repeat(64)});
       });
     });
 
@@ -397,7 +377,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       }
     });
 
-    if(native)it('admits the selected native ledger to restricted physical serving ports and blocks replacement until COMMIT',async function(){
+    it('admits the selected native ledger to restricted physical serving ports and blocks replacement until COMMIT',async function(){
       const lifetime=prefix+'_life',data=prefix+'_data',password=crypto.randomBytes(24).toString('hex');
       const nativeSelection=require('../../lib/tenant-lifecycle/native-selection'),windows=require('../../lib/tenant-lifecycle/operation-window');
       await admin(async client=>{
@@ -434,7 +414,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       }finally{if(lower)await lower.end();await window.close();await lifetimePool.end();}
     });
 
-    if(native)it('restores seven clinical domains through the native source guard while preserving pending and accepted queue identities',async function(){
+    it('restores seven clinical domains through the native source guard while preserving pending and accepted queue identities',async function(){
       const beforeB=await snapshot(B);
       const values=require('./tenant-deployment-notifications').notificationInputs({tenants:[A,B],now:BASE,outboxRole:prefix+'_one',checkpointWriterRole:prefix+'_two',ackReaderRole:prefix+'_three'}).rows;
       await admin(async client=>{
@@ -480,7 +460,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       configMissing = true;
       try { await refusedRestore(first, { code: 'LIFECYCLE_RECOMMISSION_REPLAY_REQUIRED' }); }
       finally { configMissing = false; }
-      if(native)await refusedRestore(first,/NATIVE_BEFORE_DATA_INTERRUPT/,{onRow(){throw new Error('NATIVE_BEFORE_DATA_INTERRUPT');}});
+      await refusedRestore(first,/NATIVE_BEFORE_DATA_INTERRUPT/,{onRow(){throw new Error('NATIVE_BEFORE_DATA_INTERRUPT');}});
       for (let cycle = 0, record = first; cycle < 2; cycle++) {
         const captured = record.artifact, oldKey = captured.tables['legacy.legacy_data_keys'].find(key => key.signing), config = captured.tables['legacy.legacy_credential_config'][0];
         const subject = captured.tables['legacy.legacy_credential_subjects'][0];
@@ -488,7 +468,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         const oldToken = codec.issue(A, { kind: 'subject', subjectId: subject.subject_id, rootVersion: config.root_version, credentialVersion: subject.credential_version },
           signing.matching(A, 'data', { kid: oldKey.kid, publicKey: oldKey.public_key })).token;
         let commits = 0;
-        if(native&&!cycle){
+        if(!cycle){
           await assert.rejects(reconstruct(record,{onCommitted:()=>{commits++;throw new Error('NATIVE_AFTER_DATA_INTERRUPT');}}),/NATIVE_AFTER_DATA_INTERRUPT/);
           const held=await admin(client=>client.query('SELECT phase FROM '+table('lifecycle','tenant_lifecycle_key_retention')+' WHERE request_id=$1',[record.requestId]));assert.equal(held.rows[0].phase,'restored');
           const activity=await admin(client=>client.query('SELECT suspended FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[A]));assert.equal(activity.rows[0].suspended,true);
@@ -511,7 +491,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           const state = (await client.query('SELECT phase,generation::text FROM ' + table('lifecycle', 'tenant_lifecycle_windows') + ' WHERE tenant_id=$1', [A])).rows[0]; assert.equal(state.phase, 'active');
           const links = (await client.query('SELECT activated FROM ' + table('lifecycle', 'tenant_lifecycle_recommission') + ' WHERE tenant_id=$1', [A])).rows;
           assert.equal(links.length, cycle + 1); assert(links.every(link => link.activated));
-          if(native){
+          {
             const retained=(await client.query('SELECT phase FROM '+table('lifecycle','tenant_lifecycle_key_retention')+' WHERE tenant_id=$1',[A])).rows;assert.equal(retained.length,cycle+1);assert(retained.every(row=>row.phase==='restored'));
             assert.equal((await client.query('SELECT count(*)::int AS n FROM pg_tables WHERE schemaname=$1 AND tablename=\'pgstream_intake_profile\'',[profile.binding.namespace])).rows[0].n,0,'native successor installs no pool intake profile');
             const work=(await client.query('SELECT work_version,work_observed,work_completed FROM '+'\"'+profile.binding.namespace+'\".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[A,profile.binding.consumer+'-completed'])).rows[0];assert.equal(work.work_version,2);assert.equal(work.work_observed[5],'1');assert.equal(work.work_completed[5],null);
@@ -528,14 +508,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
             captured.tables['subject_policy.subject_policy'][0].version + 1);
           assert.equal(artifacts.digestRows((await client.query('SELECT * FROM ' + table('alarm_suppression', 'tenant_alarm_suppression') + ' WHERE tenant_id=$1', [A])).rows),
             artifacts.digestRows(captured.tables['alarm_suppression.tenant_alarm_suppression']), 'absolute ACK expiry was not extended');
-          if(!native){
-          const authority = await scope.withTenant(A, async () => {
-            await client.query('BEGIN'); await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-            try { return await require('../../lib/tenant-lifecycle/pool-authority').create({ namespace: ns.lifecycle }).read(client.query.bind(client), A); }
-            finally { await client.query('ROLLBACK'); }
-          });
-          assert.equal(authority.eligibility, 'active', 'historical activated deletion does not block the current lifetime');
-          }else{const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[A])).rows[0];assert.equal(activity.suspended,false);assert.equal(activity.deletion_request_id,null);}
+          const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[A])).rows[0];assert.equal(activity.suspended,false);assert.equal(activity.deletion_request_id,null);
         });
         const reader = async () => admin(async client => {
           const configRow = (await client.query('SELECT root_verifiers,root_version FROM ' + table('legacy', 'legacy_credential_config') + ' WHERE tenant_id=$1', [A])).rows[0];
@@ -577,7 +550,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       assert.deepEqual(await snapshot(A), beforeA); assert.deepEqual(await snapshot(B), beforeB);
     });
 
-    if(native)it('refuses prior owner and wrong current-generation native checkpoint completion before publication',async function(){
+    it('refuses prior owner and wrong current-generation native checkpoint completion before publication',async function(){
       const beforeB=await snapshot(B),beforeA=await snapshot(A),publicRows=value=>Object.fromEntries(Object.entries(value).filter(([key])=>!key.startsWith('lifecycle.')));
         const checkpoints=require('../../lib/tenant-lifecycle/recommission-checkpoints');
         const descriptor=checkpoints.describe({nativeSelection:profile,replays:replays(),namespaces:ns,catalogues:life.CATALOGUE});
@@ -598,7 +571,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       const bytes = await provider(B).decrypt((await admin(client => client.query('SELECT ciphertext FROM ' + table('secrets', 'secret_records') + ' WHERE tenant_id=$1', [B]))).rows[0].ciphertext);
       try { assert(Buffer.isBuffer(bytes) && bytes.length > 0); } finally { bytes.fill(0); }
     });
-    if(native)it('keeps an executed deletion suspended after ordinary logical-only restore and data-replaced resume',async function(){
+    it('keeps an executed deletion suspended after ordinary logical-only restore and data-replaced resume',async function(){
       const beforeA=await snapshot(A),at=BASE+4000;
       const artifact=await life.exportTenant(port,{tenant:B,namespaces:ns,sourceCommit,now:()=>at-10});
       await lifecycle.saveTenantArtifact(artifact,{directory:artifactDirectory});

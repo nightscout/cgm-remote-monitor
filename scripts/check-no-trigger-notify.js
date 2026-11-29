@@ -125,23 +125,7 @@ function scan (sources) {
 function shippedSources () {
   const files = execFileSync('git', ['ls-files', '--', ...SCOPE], { cwd: ROOT, encoding: 'utf8' }).split('\n')
     .filter(file => /\.(js|cjs|json|sql)$/.test(file) && file !== 'scripts/check-no-trigger-notify.js');
-  // This candidate assembles its named functions and bodies separately. Scan
-  // its emitted SQL as well as its source, so neither dynamic names nor body
-  // interpolation can hide a notification edge. Namespaces change identifiers,
-  // not the trigger bodies; these fixed bindings require no database or actor.
-  const assignment = require('../lib/pgstream/assignment-candidate').build({
-    membershipNamespace: 'notify_gate_membership', lifecycleNamespace: 'notify_gate_lifecycle'
-  }).catalogue;
-  const profiles = require('../lib/pgstream/pool-intake-profile');
-  const binding = { checkpointNamespace: 'notify_gate_checkpoint', membershipNamespace: 'notify_gate_membership',
-    lifecycleNamespace: 'notify_gate_lifecycle', consumer: 'gate_synthetic', evaluatorConsumer: 'evaluator-gate_synthetic-completed' };
-  const intakeProfile = profiles.create({ namespace: binding.checkpointNamespace, membershipNamespace: binding.membershipNamespace,
-    lifecycleNamespace: binding.lifecycleNamespace, consumer: 'evaluator-gate_synthetic', role: 'notify_gate_intake', operatorRole: 'notify_gate_operator',
-    codec: profiles.CODEC, generationDomain: profiles.GENERATION_DOMAIN, sliceRule: require('../lib/pool-membership/slice').RULE });
-  const notification = require('../lib/tenant-notifications/pool-partition-candidate').build({ binding, intakeProfile }).catalogue;
-  return [...files.map(file => ({ file, text: fs.readFileSync(path.join(ROOT, file), 'utf8') })),
-    { file: 'lib/tenant-notifications/pool-partition-candidate.js (generated catalogue).json', text: JSON.stringify(notification) },
-    { file: 'lib/pgstream/assignment-candidate.js (generated catalogue).json', text: JSON.stringify(assignment) }];
+  return files.map(file => ({ file, text: fs.readFileSync(path.join(ROOT, file), 'utf8') }));
 }
 
 if (require.main === module) {

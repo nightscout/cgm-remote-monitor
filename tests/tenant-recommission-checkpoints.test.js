@@ -2,12 +2,11 @@
 // Actual replay descriptor constructor; recording insert/provision boundary only.
 const assert = require('node:assert/strict');
 const checkpoint = require('../lib/tenant-lifecycle/recommission-checkpoints');
-const profiles = require('../lib/pgstream/pool-intake-profile');
 const replay = require('../lib/storage/postgres-durable-replay');
-const profile = profiles.create({ namespace: 'synthetic_checkpoint', membershipNamespace: 'synthetic_membership', lifecycleNamespace: 'synthetic_control', role: 'synthetic_intake', operatorRole: 'synthetic_operator', consumer: 'evaluator-synthetic', codec: profiles.CODEC, generationDomain: profiles.GENERATION_DOMAIN, sliceRule: require('../lib/pool-membership/slice').RULE });
+const profile = require('../lib/tenant-lifecycle/native-selection').create({ namespace: 'synthetic_checkpoint', lifecycleNamespace: 'synthetic_control', consumer: 'evaluator-synthetic' });
 const configuration = { checkpointTable: 'synthetic_checkpoint.tenant_consumer_checkpoint', clockTable: 'synthetic_clock.tenant_write_clock', consumer: profile.binding.consumer,
   domains: { entries: 'synthetic_entries.entries' }, projectionVersion: 'clinical-current-rows-v1', pageSize: 20, maxRows: 200 };
-const input = { intakeProfile: profile, replays: [configuration], namespaces: { checkpoint: 'synthetic_checkpoint', entries: 'synthetic_entries', clock: 'synthetic_clock' },
+const input = { nativeSelection: profile, replays: [configuration], namespaces: { checkpoint: 'synthetic_checkpoint', entries: 'synthetic_entries', clock: 'synthetic_clock' },
   catalogues: [{ kind: 'checkpoint', tables: ['tenant_consumer_checkpoint'] }, { kind: 'entries', tables: ['entries'] }, { kind: 'clock', tables: ['tenant_write_clock'] }] };
 describe('current recommission checkpoint descriptors', function () {
   it('uses the actual current replay factory digest with no artifact or data read', function () {
