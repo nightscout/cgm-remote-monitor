@@ -1,13 +1,12 @@
 'use strict';
 
 // One device-status copy per resident row (decision evaluator-memory-round4,
-// C2(a)). With the window levers on, a status fitStatuses leaves whole shares
+// C2(a)). A status the window levers' fitStatuses leaves whole shares
 // the evaluator's prepared document with the resident window row, as every
 // other domain does; a fitted status does not, because it can re-enter the
 // browser frame in full after a newer status is deleted.
 //
-// Gate: the level component through a resident, at the round-3 switch set,
-// gives the full read's cycle result byte for byte (tests/lib/resident-window
+// Gate: the level component through a resident gives the full read's cycle result byte for byte (tests/lib/resident-window
 // differential, the off arm reading in full every cycle), with whole statuses
 // shared and fitted ones not.
 // Controls: sharing fitted statuses too must fail the self-check and the
@@ -20,12 +19,8 @@ const brokenModule = require('./lib/clinical-working-set/control');
 const { TENANT, ENVS, replay, arms, cycle, gone, status } = require('./lib/resident-window/differential');
 const { MIN, HOUR } = require('./lib/views-equality/fixtures');
 
-// The round-3 switch set (k-base campaign evaluator roleEnv): levers all,
-// resident working set on, encode-delta on.
-const ROUND3 = { residentWorkingSet: true, encodeDelta: true };
-const FULL = { residentWorkingSet: false, encodeDelta: false };
 const what = 'the resident window with shared statuses gives the full read\'s cycle result';
-const NEEDLE = '            if (given !== null) sources.devicestatus = sources.devicestatus.filter((row, i) => groups.devicestatus[i] === given[i]);';
+const NEEDLE = '            sources.devicestatus = sources.devicestatus.filter((row, i) => groups.devicestatus[i] === given[i]);';
 const control = replacement => brokenModule('../lib/data/tenant-projection-evaluator', NEEDLE, replacement);
 
 // A factory whose replay hands back each resident it reads, so the test can count what is shared.
@@ -49,7 +44,7 @@ describe('evaluator resident window: one device-status copy per row (C2(a))', fu
   // whole, read from the resident (it is below the delete's mark).
   async function reentry (made, { checkMs = 86400000 } = {}) {
     const { seen, factory } = observed(made);
-    const pair = arms(() => ENVS.loop(), 'all', { factory, on: ROUND3, off: FULL, what, onDb: { checkMs }, offDb: { resident: false } });
+    const pair = arms(() => ENVS.loop(), { factory, what, onDb: { checkMs }, offDb: { resident: false } });
     const now = Math.floor(clock.RealDate.now() / MIN) * MIN, t0 = now - 10 * HOUR;
     try {
       const seed = [];
@@ -94,17 +89,17 @@ describe('evaluator resident window: one device-status copy per row (C2(a))', fu
     assert.ok(r.checks >= 1); assert.equal(r.differences, 0, 'SHARED_STATUS_EQUALS_THE_STORED_ROW');
   });
 
-  it('gives the full read\'s result on every minute of the replay at the round-3 switch set', async function () {
+  it('gives the full read\'s result on every minute of the replay', async function () {
     const { seen, factory } = observed();
     let pair;
-    assert.equal(await replay({ minutes: 1200, levers: 'all', on: ROUND3, off: FULL, what, factory, offDb: { resident: false }, seen: made => { pair = made; } }), 1201);
+    assert.equal(await replay({ minutes: 1200, what, factory, offDb: { resident: false }, seen: made => { pair = made; } }), 1201);
     assert.ok(statusRows(seen.resident).some(row => row.shared), 'statuses were shared');
     assert.equal(pair.on.db.counters.differences, 0);
   });
 
   it('gives the full read\'s result over the replay with the self-check on every read', async function () {
     let pair;
-    assert.equal(await replay({ minutes: 620, levers: 'all', on: ROUND3, off: FULL, what, onDb: { checkMs: 0 }, offDb: { resident: false }, seen: made => { pair = made; } }), 621);
+    assert.equal(await replay({ minutes: 620, what, onDb: { checkMs: 0 }, offDb: { resident: false }, seen: made => { pair = made; } }), 621);
     assert.ok(pair.on.db.counters.checks > 100, 'checks ' + pair.on.db.counters.checks); assert.equal(pair.on.db.counters.differences, 0);
   });
 
@@ -118,7 +113,7 @@ describe('evaluator resident window: one device-status copy per row (C2(a))', fu
       error => error instanceof assert.AssertionError && /byte for byte/.test(error.message));
   });
   it('control: sharing no status (the round-3 build) fails the sharing count', async function () {
-    const r = await reentry(control('            if (given !== null) sources.devicestatus = [];'));
+    const r = await reentry(control('            sources.devicestatus = [];'));
     assert.throws(() => assert.equal(r.wholeShared, r.wholeTotal, 'WHOLE_STATUSES_SHARE_THE_PREPARED_COPY'), assert.AssertionError);
     assert.equal(r.wholeShared, 0);
   });

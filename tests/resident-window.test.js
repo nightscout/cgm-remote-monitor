@@ -360,7 +360,14 @@ describe('resident window: the level component through a resident equals the ful
       }
       // After a completed cycle every resident document is the evaluator's prepared copy.
       const held = (await a.resident.db.replay.window({ policy, resident })).resident;
-      assert.equal(held.rows.filter(row => !row.shared).length, 0, 'the rows carried from the cycles above are shared');
+      // After a completed cycle every resident document is the evaluator's prepared copy, but for the
+      // device statuses the window levers fit: those keep their own whole copy (decision
+      // evaluator-memory-round4, C2(a)).
+      const statuses = held.rows.filter(row => row.domain === 'devicestatus').map(row => ({ id_kind: row.id_kind, doc: row.doc, row }));
+      const fitted = new Set(require('../lib/data/window-levers').fitStatuses(statuses, { at, env: env(), now: at })
+        .filter((out, i) => out !== statuses[i]).map(out => out.row));
+      assert.ok(fitted.size > 0 && fitted.size < statuses.length, 'some statuses are fitted: ' + fitted.size + ' of ' + statuses.length);
+      assert.deepEqual(held.rows.filter(row => !row.shared), held.rows.filter(row => fitted.has(row)), 'the rows carried from the cycles above are shared, but for the fitted statuses');
     } finally { close(a); }
   });
 
