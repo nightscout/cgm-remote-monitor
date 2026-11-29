@@ -120,7 +120,8 @@ describe('actual static realtime boot observations', function () {
         '../../trusted-worker/postgres': {create: () => ({scan: async () => new Map(), read: noop, current: () => null,
           state: () => ({available: true, generation: 1}), close: noop})},
         '../../trusted-worker/lifecycle': async () => ({close: noop, verify: noop}),
-        '../../pgstream/realtime-output': {revisions: () => Object.assign(noop, {stats: () => ({polls: 0, failures: 0})}), projection: () => ({})},
+        '../realtime/window-read': {FRAME_DOMAINS: ['entries'], changes: () => Object.assign(noop, {stats: () => ({polls: 0, failures: 0})}), projection: () => ({})},
+        '../../storage/postgres-durable-replay': () => ({}),
         '../realtime/runtime': async () => ({probe: () => ({live:true, readiness:'serve', ready:true, configured:2}),
           stats: () => ({ticks: 0, refreshes: 0, detected: 0, detectFailures: 0}), warm: tenant => tenant === A, close: noop,
           progress: () => ({entered: {fetch: 5, prepare: 1, send: 4}, inflight: {fetch: 1, prepare: 0, send: 0}, deadlines: 0, skippedPasses: 0, queued: 0}),
@@ -132,7 +133,7 @@ describe('actual static realtime boot observations', function () {
       const role = await sandbox.module.exports.boot({registry: {namespace: 'rt_registry', maxTenants: 10, refreshMs: 500},
         completedOutput: {namespace: 'ev_checkpoint', consumer: 'evaluator-test'}, trustedWorker: {},
         tenants: new Map(), operationTimeoutMs: 100, ownership: ownership.create({count: 2, ordinal: 0}),
-        consumer: 'realtime-static-observation', api: {}, admission: {}, namespaces: {}});
+        consumer: 'realtime-static-observation', api: {}, admission: {}, namespaces: {}, activity: {namespace: 'rt_control'}, maxRows: 100, maxBytes: 1000});
       roles.push(role); return role;
     }
     async function views (role) {

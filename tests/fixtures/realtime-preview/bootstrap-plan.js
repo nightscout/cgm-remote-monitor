@@ -154,7 +154,8 @@ function documents ({selected,layout: l,paths}) {
       route:{id:'realtime-joined-fixture',maxMessageBytes:o.maxMessageBytes,operationTimeoutMs:o.timeoutMs},
       maxPayloadBytes:o.maxPayloadBytes,maxInflight:o.maxInflight,attemptTimeoutMs:o.attemptTimeoutMs,retryDelayMs:o.retryDelayMs,
       pollIntervalMs:o.pollIntervalMs,retryIntervalMs:o.retryIntervalMs}}};
-  const realtime={version:1,postgres:{connectionEnv:'RT_BOOTSTRAP_RT_PG',namespaces:{clock:ns.clock,checkpoint:ns.rt_checkpoint}},
+  const realtime={version:1,postgres:{connectionEnv:'RT_BOOTSTRAP_RT_PG',namespaces:{clock:ns.clock,checkpoint:ns.rt_checkpoint,
+    entries:ns.entries,treatments:ns.treatments,devicestatus:ns.devicestatus,profile:ns.profile,storageKeys:ns.storageKeys}},
     consumer:'realtime-joined-fixture',maxRows:o.realtimeMaxRows,maxBytes:o.maxBytes,maxTenants:2,
     maxMessageBytes:o.maxMessageBytes,operationTimeoutMs:o.timeoutMs,authorizationRecheckMs:o.recoveryIntervalMs,
     registry,tenantSettings,trustedWorker,activity:{namespace:ns.control},completedOutput:{namespace:ns.eval_checkpoint,consumer:evaluator.consumer}};

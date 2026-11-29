@@ -51,14 +51,14 @@ async function lab ({ tenants, broken = new Set(), gate = new Map(), levelMs = 2
       authorizeSocket: async () => ({ permissions: { read: true, write: false, write_treatment: false, ack: false }, collections: ['entries'] }) } });
   runtime = await runtimeFactory({ operationWindow, readCurrent, concurrency: 2, levelMs, flushMs: 5,
     watched: () => protocol.watchedTenants(), isWatched: tenant => protocol.watched(tenant), lagging: () => protocol.lagging(),
-    readRevisions: async list => new Map(list.map(t => [t, { eligible: known.has(t), revision: '1' }])),
+    readRevisions: async list => new Map(list.map(t => [t, { eligible: known.has(t), clock: '1' }])),
     create: selected => ({ async acquire () {
       attempts.set(selected.tenant, (attempts.get(selected.tenant) || 0) + 1);
       if (broken.has(selected.tenant)) throw new Error('REPLAY_NOT_PROVISIONED');
       if (gate.has(selected.tenant) && !gate.get(selected.tenant).warm) throw Object.assign(new Error('TENANT_WARMING'), { code: 'TENANT_WARMING' });
       load.inFlight++; load.max = Math.max(load.max, load.inFlight);
       try { if (acquireMs) await sleep(acquireMs); } finally { load.inFlight--; }
-      return { tenant: selected.tenant, checkpoint: 1, rows: [], frame: { delta: false, lastUpdated: 1, sgvs: [{ mgdl: 100, mills: 1 }] } };
+      return { tenant: selected.tenant, checkpoint: 1, clock: '1', rows: [], frame: { delta: false, lastUpdated: 1, sgvs: [{ mgdl: 100, mills: 1 }] } };
     } }), fanout: protocol.fanout });
   return { runtime, protocol, attempts, load, broken,
     async socket (tenant) { const s = new Socket(tenant + '.test'); await protocol.prepare(s); protocol.bind(s, '/'); s.receive('authorize', { secret: 'synthetic' }); return s; },
@@ -76,9 +76,12 @@ describe('realtime readiness: serve at once, read when watched', function () {
       assert.equal(f.attempts.size, 0, 'no tenant is read before it is watched');
       const stuck = await f.socket(bad), sockets = await Promise.all(tenants.filter(t => t !== bad).map(t => f.socket(t)));
       assert.ok(await until(() => sockets.every(s => s.frames().length === 1), 5000), 'RD_ONE_BROKEN the other 99 tenants\' sockets get data');
+      // Counted over a fixed span after the others converged: cold reads are
+      // jittered (runtime COLD_JITTER_MS), so convergence takes a variable time.
+      const before = f.attempts.get(bad) || 0;
       await sleep(350);
       assert.equal(stuck.frames().length, 0); assert.notEqual(stuck.disconnected, true, 'an output that cannot be read withholds the frame and keeps the socket');
-      const tries = f.attempts.get(bad);
+      const tries = f.attempts.get(bad) - before;
       assert.ok(tries >= 2 && tries <= 8, 'the broken tenant is read again at the level interval, not faster: ' + tries);
       assert.ok(tenants.every(t => t === bad || f.attempts.get(t) === 1), 'a current tenant is not read again');
       f.broken.clear();

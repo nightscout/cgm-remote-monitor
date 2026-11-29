@@ -58,6 +58,9 @@ describe('deployment settings: the environment builds the deployment\'s document
     delete expected.api.postgres.namespaces.access;
     // The storage keys namespace is required (lean clinical layout only).
     expected.api.postgres.namespaces.storageKeys = expected.evaluator.postgres.namespaces.storageKeys = env.NS_STORAGE_KEYS_NAMESPACE;
+    // Realtime reads its own window through the window role (C2(5), C6(3)).
+    Object.assign(expected.realtime.postgres.namespaces, { entries: ns.entries, treatments: ns.treatments, devicestatus: ns.devicestatus,
+      profile: ns.profile, storageKeys: env.NS_STORAGE_KEYS_NAMESPACE });
     for (const role of ['api', 'realtime', 'evaluator', 'tenant-admin']) {
       assert.deepStrictEqual(settings.configuration(role, env), expected[role], role);
     }

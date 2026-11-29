@@ -59,10 +59,10 @@ async function fixture ({ recoveryIntervalMs = 20, authorizationRecheckMs = 6000
     current: () => true } : undefined;
   protocol = protocolFactory.create({ admission, api, readCurrent, runtime: () => runtime, domains: ['entries'],
     operationWindow, authorizationRecheckMs, retry: { minMs: 5, maxMs: 40 } });
-  // The level read: each asked tenant's eligibility and durable revision.
+  // The level read: each asked tenant's eligibility and write clock.
   const detector={polls:0,poll:async list=>{
     detector.polls++;
-    return new Map(list.map(t=>[t,activity&&state.activity.get(t)!=='active'?{eligible:false}:{eligible:true,revision:String(state.writes.get(t))}]));
+    return new Map(list.map(t=>[t,activity&&state.activity.get(t)!=='active'?{eligible:false}:{eligible:true,clock:String(state.writes.get(t))}]));
   }};
   runtime = await runtimeFactory({ tenants, readCurrent, levelMs:recoveryIntervalMs, flushMs:5, readRevisions: detector.poll, concurrency: 2,
     watched: () => protocol.watchedTenants(), isWatched: tenant => protocol.watched(tenant), lagging: () => protocol.lagging(),
@@ -71,7 +71,7 @@ async function fixture ({ recoveryIntervalMs = 20, authorizationRecheckMs = 6000
       state.acquisitions++;
       if (acquireMs) await sleep(acquireMs);
       const n = state.visible.get(selected.tenant);
-      return { tenant: selected.tenant, checkpoint: state.writes.get(selected.tenant), rows: [],
+      return { tenant: selected.tenant, checkpoint: state.writes.get(selected.tenant), clock: String(state.writes.get(selected.tenant)), rows: [],
         frame: { delta: false, lastUpdated: Date.now(), sgvs: Array.from({ length: n }, (_, i) => ({ mgdl: 100 + i, mills: 1000 + i })) } };
     } }), fanout: protocol.fanout });
   return { state, protocol, runtime, detector,

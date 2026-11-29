@@ -1,49 +1,10 @@
 'use strict';
 const assert = require('node:assert/strict');
-const runtime = require('../lib/server/realtime/runtime');
-const checkpoints = require('../lib/pgstream/checkpoint');
-const completed = require('../lib/pgstream/realtime-output');
 const scope = require('../lib/storage/tenant-scope');
-const A='11111111-1111-4111-8111-111111111111', B='22222222-2222-4222-8222-222222222222';
+const A='11111111-1111-4111-8111-111111111111';
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-describe('completed-output delivery reuse', function () {
-
-  it('reads typed result-free delivery in one revision snapshot and reuses only validated retained output', async function () {
-    const previous=scope.getTenancyMode();scope.setTenancyMode('multi');
-    let digest,enabled=true,completedVersion='1',restore='7',identity='current',revision='3',physicalReads=0,metadataReads=0,snapshot,publishDuringRead=false;
-    let body={tenant:A,inputCheckpoint:2,checkpoint:2,trigger:'input',result:{properties:{clinicalOnly:'must not transfer'}},rows:[],frame:{lastUpdated:100,sgvs:[{mgdl:100.5,mills:1234,extra:null}]}};
-    const copy=value=>JSON.parse(JSON.stringify(value));
-    const connection={async transaction(){throw new Error('WRITE_ONLY_CURSOR_MUST_NOT_RUN');},
-      async readOnlyTransaction(fn){assert.equal(snapshot,undefined,'NO_NESTED_OR_UPGRADED_SNAPSHOT');snapshot={enabled,completedVersion,restore,identity,revision,body:copy(body)};try{return await fn();}finally{snapshot=undefined;}},
-      async query(text,values){
-        assert.equal(scope.currentTenant(),A);assert.equal(values[0],A);assert(snapshot,'METADATA_AND_PHYSICAL_MUST_SHARE_SNAPSHOT');
-        if(text.includes(' AS output_summary')){
-          metadataReads++;assert.match(text,/\(projection->0->'output'\)-'rows'-'frame'-'result'/,'COMPACT_SUMMARY_MUST_EXCLUDE_CLINICAL_RESULT');
-          const summary=copy(snapshot.body);delete summary.rows;delete summary.frame;delete summary.result;
-          if(publishDuringRead){publishDuringRead=false;revision='4';body.frame.lastUpdated=200;body.frame.sgvs[0].mgdl=101.5;}
-          return {rows:[{output_read_isolation:'repeatable read',tenant:A,contract_digest:digest,work_version:2,work_observed:[null,null,null,null,'1',null],work_completed:[null,null,null,null,snapshot.completedVersion,null],work_enabled:snapshot.enabled,
-            output_identity:snapshot.identity,output_digest:'a'.repeat(64),output_revision:snapshot.revision,output_restore_generation:snapshot.restore,output_summary:summary,frame_at:snapshot.body.frame.lastUpdated}]};
-        }
-        physicalReads++;assert.match(text,/SELECT \(projection->0->'output'\)-'result'-'rows' AS output/,'PHYSICAL_TRANSFER_MUST_EXCLUDE_CLINICAL_RESULT');
-        const output=copy(snapshot.body);delete output.result;delete output.rows;return {rows:[{output}]};
-      }};
-    const config={consumer:'realtime-test',namespaces:{checkpoint:'rt_checkpoint'},completedOutput:{namespace:'test_completed',consumer:'evaluator-test'},maxBytes:100000,maxRows:1000};
-    digest=checkpoints.create({connection,namespace:'test_completed',consumer:'evaluator-test',maxBytes:200000,timeIntervalMs:1000,typed:true}).digest;
-    const projection=completed.projection({config,connection,current:{tenant:A,identity:'current'},operationWindow:{currentGeneration:()=>7}});
-    try {
-      const output=await projection.acquire();assert.equal(output.checkpoint,3);assert.deepEqual(output.frame,body.frame);assert.equal(physicalReads,1);
-      assert.equal(await projection.acquire(),output,'UNCHANGED_REVISION_REUSES_ONE_DECODED_RESULT');assert.equal(physicalReads,1);
-      output.frame.sgvs[0].mgdl=999;publishDuringRead=true;const repaired=await projection.acquire();assert.equal(repaired.checkpoint,3,'CONCURRENT_PUBLICATION_MUST_NOT_MIX_SNAPSHOT_REVISIONS');assert.equal(repaired.frame.sgvs[0].mgdl,100.5,'MUTATED_HINT_MUST_PHYSICALLY_RECOVER');assert.equal(physicalReads,2);
-      const changed=await projection.acquire();assert.equal(changed.checkpoint,4);assert.equal(changed.frame.sgvs[0].mgdl,101.5);assert.equal(physicalReads,3);
-      enabled=false;await assert.rejects(projection.acquire(),/OUTPUT_CONTROL_PENDING/);enabled=true;
-      completedVersion='0';await assert.rejects(projection.acquire(),/OUTPUT_CONTROL_PENDING/);completedVersion='1';
-      identity='other';await assert.rejects(projection.acquire(),/OUTPUT_CONFIG_CHANGED/);identity='current';
-      restore='6';await assert.rejects(projection.acquire(),/RESTORE_GENERATION/);
-      assert.equal(metadataReads,8,'EVERY_REUSE_RECHECKS_TYPED_CONTROL_AUTHORITY');
-    } finally {scope.setTenancyMode(previous);}
-  });
-});
-
+// The stored-frame delivery read this file covered is retired (C2(5): realtime
+// builds the frame from its own window, lib/server/realtime/window-read.js).
 describe('explicit post-bootstrap operational verification', function () {
   it('verifies once at startup, stays quiet after boot, and coalesces explicit recovery', async function () {
     let verifies=0, schedules=0, release;

@@ -143,7 +143,7 @@ module.exports=async function start({input,roles,admin,connect,realtimeConfig}){
         const doc={_id:marker,type:'sgv',sgv:444,date:Date.now(),device:'synthetic-revoked-storage'};doc.dateString=new Date(doc.date).toISOString();
         await mutate(false,stamp=>{doc.srvModified=stamp;return admin.query('INSERT INTO '+entries+' (tenant_id,id_kind,doc) VALUES($1,\'string\',$2::jsonb)',[config.tenant,JSON.stringify(doc)]);});
         const after=await floor();
-        const barrier=await projection(row=>String(row?.checkpoint)===String(after[0].last_stamp)&&row?.projection?.[0]?.kind==='evaluator-work-v2'&&row.projection[0].output?.frame?.sgvs?.some(item=>item._id===marker&&item.mgdl===444));
+        const barrier=await projection(row=>String(row?.checkpoint)===String(after[0].last_stamp)&&row?.projection?.[0]?.kind==='evaluator-work-v2');
         const rawTail=(await admin.query('SELECT projection->1 AS storage FROM '+checkpoint+' WHERE tenant_id=$1 AND consumer=$2',[config.tenant,realtimeConfig.completedOutput.consumer])).rows[0].storage;
         record({revocationPipelineBarrier:barrier,revocationRawTail:rawTail});await pause(config.observationMs);
         const physical={marker,grants:storedGrants,current,checkpoint:barrier,rawTail,floor:after[0].last_stamp,clockBefore:before,clockAfter:await floor(),rows:await rows(config.tenant),

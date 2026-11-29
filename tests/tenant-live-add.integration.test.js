@@ -1,6 +1,6 @@
 'use strict';
 // Actual provisioning/Vault, PostgreSQL registry, shipping clinical evaluator,
-// typed completed-output consumer, startup and dynamic runtime seams. Own container/ports;
+// typed completed-output consumer, realtime window read, startup and dynamic runtime seams. Own container/ports;
 // no existing database, Vault or real data is selected.
 const assert=require('node:assert/strict');
 const {execFileSync}=require('node:child_process');
@@ -69,8 +69,15 @@ suite('live tenant admission with actual clinical and frame computation',functio
     for(const sql of require('../lib/trusted-worker/postgres').grants({namespaces:trustedNamespaces,roles:[clinical.readerRole]}))await q(sql);
     trusted=require('../lib/trusted-worker/postgres').create({connection:clinical.reader,namespaces:trustedNamespaces,eventDriven:true});
     await trusted.verify();
-    const rtConfig={consumer:'live-realtime',maxRows:10000,maxBytes:4194304,namespaces:{clock:clinical.namespaces.clock,checkpoint:clinical.replayNamespace},completedOutput:{namespace:clinical.replayNamespace,consumer:'evaluator-live'}};
-    realtime=await require('../lib/server/realtime/runtime')({tenants:[...watcher.tenants.keys()],maxTenants:20,readCurrent:current,readRevisions:require('../lib/pgstream/realtime-output').revisions({config:rtConfig,connection:clinical.reader,trusted,owner:()=>{}}),create:ctx=>require('../lib/pgstream/realtime-output').projection({config:rtConfig,connection:clinical.reader,current:ctx,operationWindow:{currentGeneration:tenant=>generations.get(tenant)}}),fanout:async row=>frames.set(row.tenant,row.next.frame)});
+    // Realtime reads each tenant's own window when its write clock moves (C2(5),
+    // lib/server/realtime/window-read.js) through the clinical reader.
+    const windowRead=require('../lib/server/realtime/window-read'),lifecycle=registry.namespaces.control+'.tenant_lifecycle_windows';
+    await q('GRANT USAGE ON SCHEMA "'+registry.namespaces.control+'" TO "'+clinical.readerRole+'"');await q('GRANT SELECT ON "'+registry.namespaces.control+'".tenant_lifecycle_windows TO "'+clinical.readerRole+'"');
+    const replay=require('../lib/storage/postgres-durable-replay')({connection:clinical.reader,domains:Object.fromEntries(windowRead.FRAME_DOMAINS.map(domain=>[domain,clinical.tables[domain]])),
+      leanDomains:windowRead.FRAME_DOMAINS.filter(domain=>clinical.lean(domain)),storageKeysNamespace:clinical.storageKeys,checkpointTable:clinical.replayNamespace+'.tenant_consumer_checkpoint',
+      clockTable:clinical.namespaces.clock+'.tenant_write_clock',consumer:'live-realtime',projectionVersion:'clinical-current-rows-v1',pageSize:100,maxRows:10000,level:{lifecycleTable:lifecycle}});
+    realtime=await require('../lib/server/realtime/runtime')({tenants:[...watcher.tenants.keys()],maxTenants:20,readCurrent:current,readRevisions:windowRead.changes({trusted,owner:()=>{}}),
+      create:ctx=>windowRead.projection({replay,current:ctx,operationWindow:{currentGeneration:tenant=>generations.get(tenant)},maxRows:10000,maxBytes:4194304,language:clinical.language}),fanout:async row=>frames.set(row.tenant,row.next.frame)});
     await watcher.follow({prepare:async tenant=>{await held.get(tenant);if(!(await eligibility.check('evaluator',tenant)).eligible)throw Object.assign(new Error('deferred'),{code:'TENANT_ACTIVITY_DEFERRED'});startup.addTenant(tenant);try{if(failWarm){failWarm=false;throw new Error('synthetic failed warm');}await startup.ensure(tenant);evaluator.addTenant(tenant);realtime.addTenant(tenant);
       return async()=>{rollbackCount++;await evaluator.removeTenant(tenant);await realtime.removeTenant(tenant);await startup.removeTenant(tenant);};}
       catch(error){await startup.removeTenant(tenant);throw error;}},activate:tenant=>{evaluator.acquire(tenant).catch(()=>{});realtime.wake(tenant);},

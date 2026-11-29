@@ -67,7 +67,8 @@ describe('parent-owned realtime bootstrap source contract',function(){
     assert.equal(delivered.registry.namespace,evaluated.registry.namespace,'BOOTSTRAP_SHARED_REGISTRY');
     assert.equal(delivered.completedOutput.namespace,evaluated.namespaces.checkpoint,'BOOTSTRAP_ACTUAL_COMPLETED_SOURCE');
     assert.equal(delivered.completedOutput.consumer,evaluated.consumer);
-    assert.deepEqual(Object.keys(delivered.namespaces).sort(),['checkpoint','clock']);
+    // C2(5), C6(3): realtime reads the frame's window (devicestatus, entries, profile, treatments, storage keys).
+    assert.deepEqual(Object.keys(delivered.namespaces).sort(),['checkpoint','clock','devicestatus','entries','profile','storageKeys','treatments']);
     assert.equal(evaluated.tenants.size,0,'registry parser does not fabricate tenant work');
     assert.deepEqual(Object.keys(evaluated.pgstream).filter(key=>!['outputPeer','outputPeers'].includes(key)),['bounds'],'EVALUATOR_HAS_NO_STREAM_SOURCE');
     for(const key of ['changeFeed','recoveryIntervalMs','settingsRefreshMs','tenants'])assert.equal(Object.hasOwn(docs.evaluator,key),false);

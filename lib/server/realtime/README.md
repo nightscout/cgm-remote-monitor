@@ -1,45 +1,56 @@
-# Realtime completed-output consumer
+# Realtime window delivery
 
-The multitenant realtime role delivers the evaluator's typed completed output to
-current authorized viewers. Select `realtime` through the multitenant CLI; its
+The multitenant realtime role builds each watched tenant's browser frame from
+its own read of the tenant's display window when its write clock moves, and
+delivers it to current authorized viewers (contracts C2(5), C2(6)). Frames do
+not wait for the evaluator; alarms reach the socket through the evaluator's
+notification handoff. Select `realtime` through the multitenant CLI; its
 configuration comes from the role settings (`docs/multitenant-settings.md`). The ordinary single-tenant server uses its
 existing socket composition.
 
 `config.js` validates the value the settings build, version 1 with these fields:
 
-- `postgres`: `connectionEnv` and `namespaces` containing `clock` and `checkpoint`.
+- `postgres`: `connectionEnv` and `namespaces` containing `clock`, `checkpoint`,
+  the frame's collections (`entries`, `treatments`, `devicestatus`, `profile`) and
+  `storageKeys`.
 - `consumer`: a `realtime-` name; `maxRows`, `maxBytes`, `maxTenants`,
   `maxMessageBytes` and `operationTimeoutMs` bound the selected capability.
 - `registry`: the admitted tenant registry; `tenantSettings`, `activity` and
   `trustedWorker` identify the current presentation and control metadata.
-- `completedOutput`: the evaluator checkpoint namespace and consumer.
+- `completedOutput`: the evaluator checkpoint namespace and consumer (the
+  evaluator's wake reaches realtime on that contract).
 
 `authorizationRecheckMs` and `unauthorizedDeadlineMs` are optional authority
 bounds. Configuration references environment variables for connection values.
 The settings carry process configuration; live tenant membership and settings
 come from the registry and committed presentation records. Static tenant lists,
-admission files, raw clinical namespace lists, `changeFeed`, `socketOrderDomains`,
+admission files, other clinical namespaces, `changeFeed`, `socketOrderDomains`,
 `pageSize`, `recoveryIntervalMs` and `settingsRefreshMs` are refused. A file that
 sets `maxSockets` receives `REALTIME_CONFIG_MAX_SOCKETS_REMOVED`; deployment edge
 policies own connection flood limits.
 
 Provision the realtime checkpoint catalogue and consumer rows before boot.
 `pgstream/realtime-output.contractDigest(namespace, consumer)` supplies the
-immutable provisioning tag. Realtime is a reader (decision D23): its role reads
-the evaluator's completed source and selected control/presentation metadata and
-holds no UPDATE right on any table. Readiness checks forced row security,
+immutable provisioning tag. Realtime is a reader (decision D23): its login reads
+the write clock and selected control/presentation metadata,
+inherits the read-only window role (`lib/storage/realtime-window-role.js`, C6(3))
+for the frame's collections, and holds no write right on any table. Readiness checks forced row security,
 installed catalogues and that the role can write nothing.
 
-Delivery is level-triggered (`runtime.js`). Per tenant the process holds one
-cell: the frame it last read, the settings identity it was read under and the
-one read in flight. A watched tenant whose durable `output_revision` is above
-its cell's is read again. Two triggers reach that one check: the evaluator's
+Delivery is level-triggered (`runtime.js`, `window-read.js`). Per tenant the
+process holds one cell: the frame it last read, the write clock it was read at,
+the settings identity and the one read in flight. A watched tenant whose write
+clock moved is read again. At most one read is in flight per tenant; changes
+that arrive during it coalesce into one follow-up read. Two triggers reach that one check: the evaluator's
 disposable wake hint, and a level pass every 5 s over the watched tenants (one
-batched control read and one batched checkpoint read). A tenant nobody watches
+batched trusted metadata read: activity and write clock). A tenant nobody watches
 is never read. A read is single-flight with a deadline, at most two at a time;
 no step waits on a tenant, so a slow tenant delays only itself. An error
 withholds the frame and a later pass converges to the latest revision; only a
-completed read that refuses the tenant drops its frame and its sockets.
+completed read that refuses the tenant drops its frame and its sockets. A
+restore generation that changed between two reads resets the cell (C2(9)); a
+cold tenant's first read waits a jittered moment (under 1 s) only while every
+read slot is busy.
 
 Per socket the protocol (`protocol.js`) holds its rights, when they were last
 confirmed and the frame it was last sent. A socket is sent its tenant's frame
@@ -59,12 +70,12 @@ the session delivery is withheld, transports close, and the lock is taken
 again with backoff; the role ends only for a differing layout or when the
 slice cannot be held again within two minutes.
 
-Each addressed output/control check reads current joined metadata and committed
-configuration. Delivery reads the compact typed envelope and, when needed, the
-result-free and row-free physical frame in one repeatable snapshot. Retained frames must match
-current identity, digest, revision, restore generation, envelope and local frame
-fingerprint. A changed or mutated hint causes a physical fetch. Clinical evaluator
-results remain with evaluation. Row and byte bounds apply before decoding.
+Each window read is one repeatable-read snapshot: the write clock and the
+restore generation (a generation other than the operation window's withholds
+the frame), then the bounded window, with
+entries and treatments decoded in Node (`lib/storage/lean-clinical-decode.js`).
+The frame is built by the evaluator's own component and `ddata`. Row and byte
+bounds apply before transfer. Hint fields are never applied as data.
 
 The API resolves the original host and authorizes original client credentials.
 Concurrent connects share preparation and authorization by tenant and credential;
@@ -75,7 +86,7 @@ Ownership and restore-generation fences also cover asynchronous publication.
 Compatible authorized viewers share Socket.IO packet encoding per publication.
 Slow viewers with bounded output queues are disconnected.
 
-Main clients receive the evaluator's frame as a single-site delta
+Main clients receive the frame as a single-site delta
 (`lib/data/calcdelta.js`) against the frame that socket last received (decision
 no-realtime-fast-path). A new or re-authorized socket, a lost or out-of-order
 base, a settings identity change, and a change a delta cannot express (a removed
