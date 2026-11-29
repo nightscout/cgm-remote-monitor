@@ -4,6 +4,9 @@
 const assert=require('node:assert/strict'),{performance}=require('node:perf_hooks'),pg=require('pg');
 const scope=require('../lib/storage/tenant-scope');
 const fixture=require('./fixtures/tenant-commit-clock-port'),{optInSuite}=require('./support/opt-in');
+// record-identity-parity: activity _ids are ObjectIds; resend-match-declared-typed-key:
+// entries are unique on (date, type), so each synthetic entry has its own date.
+const {oid}=require('./support/object-id');
 function queryKind (sql) {
   if (sql.startsWith('BEGIN')) return 'begin';
   if (sql === 'COMMIT') return 'commit';
@@ -36,8 +39,8 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST==='1'&&!!process.env.NS_TEST_
     capture=[];const start=performance.now();
     await Promise.all(Array.from({length:6},async(_,i)=>scope.withTenant(lab.A,async()=>{
      const port=ports[i%replicas];
-     await port.entries.write({op:'create',docs:[{identifier:'synthetic-cost-'+i,type:'sgv',sgv:123,date:1793923200000,utcOffset:0}]});
-     await port.activity.write({op:'create',docs:[{_id:'activity-'+i,created_at:'2026-11-17T00:00:00.000Z',steps:i}]});
+     await port.entries.write({op:'create',docs:[{identifier:'synthetic-cost-'+i,type:'sgv',sgv:123,date:1793923200000+i*60000,utcOffset:0}]});
+     await port.activity.write({op:'create',docs:[{_id:oid('activity-'+i),created_at:'2026-11-17T00:00:00.000Z',steps:i}]});
      await port.entries.write({op:'delete',form:'permanent',target:{identifier:'synthetic-cost-'+i}});
     })));
     const elapsedMs=performance.now()-start,observed=capture;capture=null;

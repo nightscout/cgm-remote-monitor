@@ -9,6 +9,7 @@ const { run } = require('../../lib/migrations/postgres');
 const { encodeDocument, decodeDocument } = require('../../lib/storage/postgres-identity');
 const scope = require('../../lib/storage/tenant-scope');
 const dates = require('../../lib/server/srv-dates');
+const SYNTHETIC_DATE = Date.UTC(2026, 10, 1);
 
 module.exports = function replayLab () {
   const lab = baseLab();
@@ -67,7 +68,10 @@ module.exports = function replayLab () {
   lab.persist = (docs, tenant = lab.A) => scope.withTenant(tenant, () => lab.clocks[0].transaction(async () => {
     const modified = dates.next();
     // Lean entries: raw typed rows, one statement per call.
-    await lab.upsertLean(lab.raw[0], 'entries', docs.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified }))));
+    // entries-date-always-present and the unique (date, type) key: a synthetic
+    // reading sent without them gets a date of its own, derived from its ObjectId.
+    await lab.upsertLean(lab.raw[0], 'entries', docs.map(input => decodeDocument(encodeDocument({
+      type: 'sgv', date: SYNTHETIC_DATE + parseInt(String(input._id).slice(-6), 16), ...input, srvModified: modified }))));
     return modified;
   }));
   lab.checkpoint = async (consumer = 'evaluator', tenant = lab.A) =>

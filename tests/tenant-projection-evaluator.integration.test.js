@@ -3,13 +3,11 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fork } = require('node:child_process');
-const { ObjectId } = require('mongodb');
 const scope = require('../lib/storage/tenant-scope');
 const createLab = require('./fixtures/tenant-projection-evaluator');
-const projectionRead = require('../lib/storage/postgres-projection-read');
-const { fromMongo } = require('../lib/storage/filter');
 const { SCENARIOS } = require('./lib/views-equality/fixtures');
 const { optInSuite } = require('./support/opt-in');
+const { toObjectId } = require('./support/object-id');
 
 optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   'NS_TENANT_PROJECTION_EVALUATOR_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')(
@@ -20,12 +18,13 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     before(() => lab.open());
     beforeEach(() => lab.reset());
     after(() => lab.close());
-    const reading = (id, value, offset = 0) => ({ _id: id, type: 'sgv', sgv: value,
+    // record-identity-parity: a named synthetic record is keyed by its stable ObjectId.
+    const reading = (id, value, offset = 0) => ({ _id: toObjectId(id), type: 'sgv', sgv: value,
       date: at - 2 * 60000 + offset, dateString: new Date(at - 2 * 60000 + offset).toISOString(), direction: 'Flat' });
     async function seed () {
       const records = Object.values(SCENARIOS)[0](at);
       for (const [logical, docs] of Object.entries(records)) {
-        records[logical] = docs.map((doc, i) => ({ ...doc, _id: logical + '-' + i }));
+        records[logical] = docs.map((doc, i) => ({ ...doc, _id: toObjectId(logical + '-' + i) }));
       }
       await lab.persistDomains(records);
     }
@@ -41,26 +40,9 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
         assert.deepEqual(await lab.checkpointView(lab.A), saved);
       });
     });
-    it('preserves typed twins in SQL and the current clinical reading after replay', async function () {
-      const id = '0123456789abcdef01234567';
-      await lab.persistDomains({ entries: [reading(id, 111, -5 * 60000), reading(new ObjectId(id), 222)] });
-      const replay = await lab.provisionView();
-      const stored = await lab.typedRows();
-      assert.equal(stored.length, 2, 'independent physical rows retain both twins before computation');
-      assert.equal(new Set(stored.map(row => row.id_kind)).size, 2);
-      await lab.at(at, async () => {
-        const result = await lab.evaluator(lab.A, { replay }).evaluate({ at });
-        assert.equal(result.properties.bgnow.mean, 222, 'clinical newest reading survives typed replay');
-        const recovered = await scope.withTenant(lab.A, () => replay.catchUp());
-        const reader = projectionRead({ tenant: lab.A, connection: lab.reader, logical: 'entries',
-          documents: recovered.rows.map(row => row.document), maxRows: 10, maxBytes: 10000, env: lab.env });
-        const rows = await scope.withTenant(lab.A, () => reader.findFiltered(fromMongo({}),
-          { v1: true, sort: { _id: -1 }, options: { normalize: false } }));
-        assert.equal(rows.length, 2);
-        assert.equal(new Set(rows.map(row => typeof row._id === 'string' ? 'string' : 'objectid')).size, 2);
-        assert.deepEqual(result.properties, (await lab.fresh(lab.A, at)).properties);
-      });
-    });
+    // The typed-twins arm (a string _id and an ObjectId with the same hex as two
+    // rows) is deleted: record-identity-parity keys every entry by its ObjectId,
+    // so the twins cannot be stored (multitenancy-decisions.md#record-identity-parity).
     it('bootstraps an advanced empty projection into the same current clinical reading', async function () {
       const modified = await lab.persistDomains({ entries: [reading('one', 123)] });
       await lab.provisionView(lab.A, { checkpoint: modified });

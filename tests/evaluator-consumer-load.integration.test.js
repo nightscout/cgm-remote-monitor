@@ -7,6 +7,8 @@
 // covers: lib/server/serve/evaluator-runtime.js, lib/server/serve/evaluator-consumers.js, lib/tenant-notifications/producer-state.js, lib/tenant-notifications/producer.js
 const assert = require('node:assert/strict');
 const {optInSuite} = require('./support/opt-in');
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const { toObjectId } = require('./support/object-id');
 const createLab = require('./fixtures/evaluator-consumers-native');
 
 // Deployed timers (nightscout-deploy bindings/compose/multitenant/config.js) by default. The
@@ -29,7 +31,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     async function reading (value, tenant, id) {
       const at = await lab.epoch();
-      await lab.persistDomains({entries:[{_id:id,type:'sgv',sgv:value,date:at-1000,
+      await lab.persistDomains({entries:[{_id:toObjectId(id),type:'sgv',sgv:value,date:at-1000,
         dateString:new Date(at-1000).toISOString(),direction:'Flat'}]}, tenant);
     }
     const alarms = tenant => lab.sinkEffects.filter(row => row.tenant === tenant && !row.notification?.clear);

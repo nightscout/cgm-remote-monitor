@@ -10,6 +10,8 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const { optInSuite } = require('./support/opt-in');
+// record-identity-parity: a named synthetic record is keyed by its stable ObjectId.
+const { toObjectId } = require('./support/object-id');
 const decorate = require('../lib/storage/postgres-write-clock');
 const work = require('../lib/pgstream/work-state');
 const enabled = process.env.NS_EVALUATOR_RECOVERY_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI;
@@ -42,7 +44,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
     }
     async function write (value, id = 'synthetic-recovery', age = 1000, tenant = lab.A) {
       const at = Date.now();
-      return lab.persistDomains({ entries: [{ _id: id, type: 'sgv', sgv: value, date: at - age, dateString: new Date(at - age).toISOString(), direction: 'Flat' }] }, tenant);
+      return lab.persistDomains({ entries: [{ _id: toObjectId(id), type: 'sgv', sgv: value, date: at - age, dateString: new Date(at - age).toISOString(), direction: 'Flat' }] }, tenant);
     }
     // The write clock's committed stamp is the version the pending mark carries.
     const stampOf = async (tenant = lab.A) => floor((await lab.clock(tenant)).stamp);
@@ -53,7 +55,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
       return { ...rows[0], observed: work.map(rows[0].work_observed), completed: work.map(rows[0].work_completed) };
     }
     const covers = async (stamp, tenant = lab.A) => floor((await state(tenant)).completed.clock) >= stamp;
-    const frameValue = async (id, tenant = lab.A) => (await lab.previewCompleted(tenant)).projection[0].output.frame.sgvs.find(row => row._id === id)?.mgdl;
+    const frameValue = async (id, tenant = lab.A) => (await lab.previewCompleted(tenant)).projection[0].output.frame.sgvs.find(row => String(row._id) === String(toObjectId(id)))?.mgdl;
     async function firstUsefulOutput (worker, expected) {
       await wait(async () => {
         for (const wanted of expected) {
@@ -65,7 +67,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
     }
     async function holdNext (worker, value) {
       const nonce = crypto.randomUUID(), holding = worker.held();
-      await worker.call('arm', lab.A, { hold: { nonce, expected: { id: 'synthetic-recovery', value } } });
+      await worker.call('arm', lab.A, { hold: { nonce, expected: { id: String(toObjectId('synthetic-recovery')), value } } });
       await write(value);
       let timer;
       const signal = await Promise.race([holding, new Promise((resolve, reject) => { timer = setTimeout(() => reject(new Error('ACTUAL_CLINICAL_CYCLE_MUST_REACH_HOLD')), 8000); })]).finally(() => clearTimeout(timer));
@@ -160,7 +162,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
     it('completes an unstamped activity write from its pending mark without changing public history; an unmarked write is never owed', async function () {
       await write(110);
       const worker = await startExisting(lab.configure(), { detached: true });
-      const id = 'unstamped-activity', publicClock = await lab.clock();
+      const id = toObjectId('unstamped-activity'), publicClock = await lab.clock();
       const activity = (steps, op) => lab.writeCanonical({ logical: 'activity', planned: op === 'create'
         ? { op, docs: [{ _id: id, steps, created_at: new Date().toISOString() }] } : { op, form: 'merge', target: { _id: id }, fields: { steps } } });
       const observedClock = async () => floor((await state()).observed.clock);
@@ -179,7 +181,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
         // Restored (green): the marked write completes.
         await activity(3, 'update');
         await wait(async () => (await observedClock()) > created && (await state()).work_pending_at === null && floor((await state()).completed.clock) >= (await observedClock()), 15000, 'UNSTAMPED_ACTIVITY_UPDATE_NOT_COMPLETED');
-        const physical = (await lab.physical()).tables.activity.find(row => row.doc._id === id);
+        const physical = (await lab.physical()).tables.activity.find(row => String(row.doc._id) === String(id));
         assert.equal(physical.doc.steps, 3, 'UNSTAMPED_ACTIVITY_ACTUAL_UPDATE_COMMITTED');
         assert.equal(Object.hasOwn(physical.doc, 'srvModified'), false, 'UNSTAMPED_ACTIVITY_HAS_NO_HISTORY_STAMP');
         const after = await lab.previewCompleted();

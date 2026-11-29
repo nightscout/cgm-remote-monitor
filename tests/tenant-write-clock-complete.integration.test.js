@@ -7,6 +7,8 @@ const createV3 = require('../lib/storage/postgres-entries-intent');
 const createLegacy = require('../lib/storage/postgres-collection-intent');
 const createLab = require('./fixtures/tenant-commit-clock-port');
 const { optInSuite } = require('./support/opt-in');
+// record-identity-parity: activity refuses a non-ObjectId _id.
+const { oid } = require('./support/object-id');
 const { EventEmitter } = require('node:events');
 const intent = require('../lib/storage/write-intent');
 optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
@@ -26,7 +28,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       try {
         await ready;
         const activity=createLegacy({connection:lab.clocks[1],table:lab.namespaces.activity+'.activity',logical:'activity',source:'v1/internal',bus});
-        await write(activity,{op:'create',docs:[{_id:'synthetic-activity',created_at:'2026-11-17T00:00:00.000Z',steps:5}]});
+        await write(activity,{op:'create',docs:[{_id:oid('synthetic-activity'),created_at:'2026-11-17T00:00:00.000Z',steps:5}]});
         await write(entries,{op:'delete',form:'permanent',target:{identifier:'removed'}});
         assert.equal(await lab.floor(lab.A),floor,'non-history mutations issue no cursor or seal');
         assert.equal((await lab.rows()).length,0);
@@ -40,7 +42,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
         const connection=lab.raw[0]; return connection.transaction(async()=>{await fn();throw Error('synthetic rollback');});
       }};
       const port=createLegacy({connection:broken,table:lab.namespaces.activity+'.activity',logical:'activity',source:'v1/internal',bus});
-      await assert.rejects(write(port,{op:'create',docs:[{_id:'rolled-back',created_at:'2026-11-17T00:00:00.000Z',steps:7}]}),/synthetic rollback/);
+      await assert.rejects(write(port,{op:'create',docs:[{_id:oid('rolled-back'),created_at:'2026-11-17T00:00:00.000Z',steps:7}]}),/synthetic rollback/);
       assert.deepEqual(events,[]); assert.equal((await lab.admin.query('SELECT count(*)::int AS n FROM "'+lab.namespaces.activity+'".activity')).rows[0].n,0);
     });
   });

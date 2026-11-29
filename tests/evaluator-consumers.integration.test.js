@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const scope = require('../lib/storage/tenant-scope');
 const {optInSuite} = require('./support/opt-in');
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const { toObjectId } = require('./support/object-id');
 const createLab = require('./fixtures/evaluator-consumers-native');
 
 optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
@@ -14,7 +16,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     before(() => lab.open()); beforeEach(() => lab.reset()); after(() => lab.close());
     async function reading (value, tenant = lab.A, count = 1) {
       const at = await lab.epoch();
-      await lab.persistDomains({entries:Array.from({length:count}, (_,i)=>({_id:'synthetic-'+i,type:'sgv',sgv:value,
+      await lab.persistDomains({entries:Array.from({length:count}, (_,i)=>({_id:toObjectId('synthetic-'+i),type:'sgv',sgv:value,
         date:at-1000-i,dateString:new Date(at-1000-i).toISOString(),direction:'Flat'}))}, tenant);
       return at;
     }
@@ -83,7 +85,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       const alarm = (await lab.requests())[0];
       assert.equal(alarm.state, 'accepted');
       await lab.stopConsumer(first);
-      await lab.writeCanonical({planned:{op:'update',form:'merge',target:{_id:'synthetic-0'},fields:{sgv:111}}});
+      await lab.writeCanonical({planned:{op:'update',form:'merge',target:{_id:toObjectId('synthetic-0')},fields:{sgv:111}}});
       const restartedAt = Date.now();
       const next = await lab.workerConsumers(lab.configureConsumers(configure));
       assert.equal(next.startup.ready, true);
@@ -145,7 +147,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       lab.traceConsumer('control-clear-before-verdict',{suppression,after,state:await lab.producerState(),clinical:await worker.call('last',lab.A)});
       assert.equal(after.length,1,'M5_CONSUMER_CONTROL_CLEAR_FAILED_CLINICAL'); assert.equal(after[0].notification.clear,true,'M5_CONSUMER_CONTROL_CLEAR_FAILED_CLINICAL');
       assert.equal(after[0].notification.message,"default - Urgent was ack'd");
-      const changedAt=await lab.epoch(); await lab.persistDomains({entries:[{_id:'synthetic-b-changed',type:'sgv',sgv:48,date:changedAt-500,
+      const changedAt=await lab.epoch(); await lab.persistDomains({entries:[{_id:toObjectId('synthetic-b-changed'),type:'sgv',sgv:48,date:changedAt-500,
         dateString:new Date(changedAt-500).toISOString(),direction:'Flat'}]}, lab.B);
       await worker.call('acquire',lab.B); await worker.call('flush',lab.B); assert.ok(lab.sinkEffects.at(-1).tenant===lab.B,'B keeps delivering on its own new data');
       lab.traceConsumer('control-ack-with-failed-clinical',{suppression,after,health:await worker.call('health'),state:await lab.producerState()}); await lab.stopConsumer(worker);

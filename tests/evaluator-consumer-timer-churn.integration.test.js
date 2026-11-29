@@ -7,6 +7,8 @@
 // covers: lib/tenant-notifications/producer.js, lib/server/serve/evaluator-consumers.js, lib/tenant-notifications/component.js
 const assert = require('node:assert/strict');
 const {optInSuite} = require('./support/opt-in');
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const { toObjectId } = require('./support/object-id');
 const createLab = require('./fixtures/evaluator-consumers-native');
 
 // Defaults reproduce the reported condition (timers at 150 ms, phase 0, the
@@ -30,7 +32,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     before(() => lab.open()); beforeEach(() => lab.reset()); after(() => lab.close());
     async function reading (value, tenant = lab.A, id = 'synthetic-' + value) {
       const at = await lab.epoch();
-      await lab.persistDomains({entries:[{_id:id,type:'sgv',sgv:value,date:at-1000,
+      await lab.persistDomains({entries:[{_id:toObjectId(id),type:'sgv',sgv:value,date:at-1000,
         dateString:new Date(at-1000).toISOString(),direction:'Flat'}]}, tenant);
     }
     const effects = tenant => lab.sinkEffects.filter(row => row.tenant === tenant);

@@ -2,6 +2,8 @@
 const assert=require('node:assert/strict');
 const {Client}=require('pg');
 const {optInSuite}=require('./support/opt-in');
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const {toObjectId}=require('./support/object-id');
 const scope=require('../lib/storage/tenant-scope');
 const {create,WORK_COLUMNS}=require('../lib/pgstream/checkpoint');
 const workState=require('../lib/pgstream/work-state');
@@ -79,7 +81,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
  });
  it('reconstructs retained overdue work before serve boot without a clinical write or duplicate revision',async()=>{
    const at=Date.now(),env=require('../lib/server/tenant-app/environment')({settings:{enable:['bgnow']}});
-   await lab.persistDomains({entries:[{_id:'retained-overdue',type:'sgv',sgv:123,date:at-60000,dateString:new Date(at-60000).toISOString()}]},lab.B);
+   await lab.persistDomains({entries:[{_id:toObjectId('retained-overdue'),type:'sgv',sgv:123,date:at-60000,dateString:new Date(at-60000).toISOString()}]},lab.B);
    await store.observe(lab.A,'clock','1');await store.observe(lab.B,'clock',String((await lab.clock(lab.B)).stamp));
    const seed=lab.evaluator(lab.B,{env,includeFrame:true});
    const seeded=await scope.withTenant(lab.B,()=>seed.evaluate({at}));seed.close();
