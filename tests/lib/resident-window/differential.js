@@ -28,14 +28,15 @@ const copy = value => JSON.parse(JSON.stringify(value));
 // Two arms over identical stores. on, off: the switches each arm's component
 // is given (by default the resident working set on, and off); factory makes
 // the on arm's component.
-function arms (envOf, levers, { factory = evaluator, shape, on = { residentWorkingSet: true }, off = { residentWorkingSet: false }, what = 'the resident working set gives the full rebuild\'s cycle result' } = {}) {
-  const make = (switches, made) => {
-    const db = memory({ tenant: TENANT, generation: '1', resident: true, checkMs: 86400000, shape });
+// onDb, offDb: each arm's store options (by default a resident read, checked daily).
+function arms (envOf, levers, { factory = evaluator, shape, on = { residentWorkingSet: true }, off = { residentWorkingSet: false }, what = 'the resident working set gives the full rebuild\'s cycle result', onDb = {}, offDb = {} } = {}) {
+  const make = (switches, made, options) => {
+    const db = memory({ tenant: TENANT, generation: '1', resident: true, checkMs: 86400000, shape, ...options });
     const component = () => made({ tenant: TENANT, replay: db.replay, env: envOf(), language: require('../../../lib/language')(), includeFrame: true, levers, ...switches,
       connection: { async query () { throw new Error('No SQL: the views read in process'); } }, dbstats: async () => ({}), maxRows: 10000, maxBytes: 8388608 });
     return { db, component: component() };
   };
-  const pair = { on: make(on, factory), off: make(off, evaluator), cycles: 0, what };
+  const pair = { on: make(on, factory, onDb), off: make(off, evaluator, offDb), cycles: 0, what };
   pair.each = fn => { for (const arm of [pair.on, pair.off]) fn(arm); };
   pair.write = (changes, options) => pair.each(arm => arm.db.write(changes, options));
   pair.close = () => pair.each(arm => arm.component.close());
@@ -66,10 +67,12 @@ const status = (id, at, battery = 70) => row('devicestatus', { _id: id, device: 
     enacted: { bg: 140, temp: 'absolute', rate: 0.8, duration: 30, received: true, reason: 'synthetic', timestamp: iso(at) } } });
 
 // The replay with its mutations; returns the cycles compared.
-async function replay ({ minutes, levers, on: armOn, off: armOff, what, factory }) {
+// seen(pair): called once with the two arms, before the first cycle.
+async function replay ({ minutes, levers, on: armOn, off: armOff, what, factory, onDb, offDb, seen }) {
   const timeline = TIMELINES.quiet();
   let thresholds = THRESHOLDS;
-  const pair = arms(() => ENVS.loop(thresholds), levers, { on: armOn, off: armOff, what, ...(factory ? { factory } : {}) });
+  const pair = arms(() => ENVS.loop(thresholds), levers, { on: armOn, off: armOff, what, ...(factory ? { factory } : {}), onDb, offDb });
+  if (seen) seen(pair);
   const uploadedAt = (domain, d) => d._uploadAt != null ? Number(d._uploadAt)
     : domain === 'entries' ? Number(d.date) : Date.parse(d.created_at) || Date.parse(d.startDate) || timeline.start;
   const queue = Object.entries(timeline.records).flatMap(([domain, records]) => records.map((value, i) => {
