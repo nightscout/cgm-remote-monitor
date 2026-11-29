@@ -19,7 +19,35 @@ const RETIRED = [
   { word: 'NSCLIENT_ID', scope: 'lib', cite: 'C4(3): NSCLIENT_ID is not a client-id field for resend matching; live only in the listed files',
     allowIn: ['lib/client/treatmenttime.js', 'lib/server/batch-chunks.js', 'lib/server/clinical-fields.js', 'lib/server/devicestatus.js',
       'lib/server/profile.js', 'lib/server/socket-write-handlers.js', 'lib/server/treatment-fallback-key.js', 'lib/server/treatments.js',
-      'lib/storage/devicestatus-days.js', 'lib/storage/write-intent.js'] }
+      'lib/storage/devicestatus-days.js', 'lib/storage/write-intent.js'] },
+  // legacy-topology-retirement (2026-11-17), completed by round-4 lane PT: the pool and
+  // fixed intake path is gone; nativeSelection is the only lifecycle selection. The
+  // modules intake-profile.js (constants), pool-authority.js (READS) and
+  // selected-platform.js (native compose) stay, so they are not listed.
+  ...['lib/pgstream/assignment-candidate.js',
+    'lib/pgstream/assignment-protocol.js',
+    'lib/pgstream/fixed-assignment.js',
+    'lib/pgstream/intake-candidate.js',
+    'lib/pgstream/pool-assignment-candidate.js',
+    'lib/pgstream/pool-catalogue.js',
+    'lib/pgstream/pool-checkpoint-provision-candidate.js',
+    'lib/pgstream/pool-checkpoint-provision.js',
+    'lib/pgstream/pool-intake-adoption.js',
+    'lib/pgstream/pool-intake-candidate.js',
+    'lib/pgstream/pool-intake-profile.js',
+    'lib/pgstream/pool-placement-candidate.js',
+    'lib/pgstream/pool-worker-grants.js',
+    'lib/pgstream/worker-grants.js',
+    'lib/pool-membership/pool-candidate.js',
+    'lib/tenant-notifications/pool-notification-maintenance.js',
+    'lib/tenant-notifications/pool-partition-candidate.js'].map(file => ({ path: file, cite: 'legacy-topology-retirement: the pool and fixed intake topology (C7(5))' })),
+  { word: 'intakeProfile', scope: 'lib', cite: 'legacy-topology-retirement: retired selection field; realtime refuses it by name',
+    allowIn: ['lib/server/serve/preview-realtime.js'] },
+  { word: 'predecessorProfile', scope: 'lib', cite: 'legacy-topology-retirement: retired selection field; realtime refuses it by name',
+    allowIn: ['lib/server/serve/preview-realtime.js'] },
+  { word: 'poolProfile', scope: 'lib', cite: 'legacy-topology-retirement: retired pool-member option; membership refuses it by name',
+    allowIn: ['lib/pool-membership/index.js'] },
+  { word: 'intakeRoster', scope: 'lib', cite: 'legacy-topology-retirement: fixed-roster scope export', allowIn: [] }
 ];
 
 function walk (dir, out) {
