@@ -66,7 +66,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
      assert.equal(next.changed,false);assert.equal(next.output.outputRevision,1);
      assert(received.every(bytes=>bytes<4096),'MATCHED_COMPLETION_MUST_NOT_TRANSFER_CLINICAL_FRAME');
      assert.equal(sent.length,1);assert.equal(sent[0],undefined,'UNCHANGED_OUTPUT_MUST_NOT_BE_SENT');
-     const persisted=await output(lab.A);assert.deepEqual(persisted.output,JSON.parse(JSON.stringify(first.output)));assert.deepEqual(persisted.completed,observed);assert.equal(persisted.nextDueAt,cycle.due.dueAt+1000);
+     const persisted=await output(lab.A),{frame,...stored}=persisted.output;assert.deepEqual(stored,JSON.parse(JSON.stringify(first.output)));assert.deepEqual(frame,cycle.frame,'STORED_FRAME_UNCHANGED');assert.deepEqual(persisted.completed,observed);assert.equal(persisted.nextDueAt,cycle.due.dueAt+1000);
    }finally{await bounded.close();}
  });
  it('aborts completion after actual ownership-backend death while the row update is held',async()=>{

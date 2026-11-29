@@ -1,6 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {create}=require('../lib/pgstream/checkpoint');
+const {KEPT_FRAME}=require('../lib/pgstream/typed-checkpoint');
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',identity='a'.repeat(64);
 const copy=value=>JSON.parse(JSON.stringify(value));
 // Source protocol: the actual checkpoint/owner composition with a transactional
@@ -77,9 +78,73 @@ describe('completed checkpoint retained-output transfer contract',function(){
  });
  it('publishes changed content and restore epoch together with completion',async()=>{const f=fixture(),first=await seed(f),result=f.result();result.properties.bgnow=124;
   const next=await f.store.complete(A,{observed:{clock:'1'},identity,result,restoreGeneration:7,retainedOutput:first.output});assert(next.changed);assert.equal(next.output.outputRevision,2);assert.equal(f.state().output.restoreGeneration,'7');assert.deepEqual(f.state().completed,{clock:'1'});assert(Object.hasOwn(f.patches[1],'output'));});
- it('refuses rollback, byte overflow and failed COMMIT without advancing retained or persisted output',async()=>{const f=fixture(),first=await seed(f),before=f.state();
+ it('refuses rollback, byte overflow and failed COMMIT without advancing retained or persisted output',async()=>{const f=fixture(),first=await seed(f),before=f.state(),held=JSON.stringify(first.output),kept=first.output[KEPT_FRAME];
   await assert.rejects(f.store.complete(A,{observed:{clock:'0'},identity,result:f.result(),retainedOutput:first.output}),/VERSION_REFUSED/);
   const huge=f.result();huge.frame.sgvs=[{synthetic:'x'.repeat(1024*1024)}];await assert.rejects(f.store.complete(A,{observed:{clock:'1'},identity,result:huge,retainedOutput:first.output}),/BYTE_BOUND/);
-  f.fail();await assert.rejects(f.store.complete(A,{observed:{clock:'1'},identity,result:f.result(),retainedOutput:first.output}),/COMMIT_LOST/);assert.deepEqual(f.state(),before);assert.deepEqual(first.output,before.output);
+  f.fail();await assert.rejects(f.store.complete(A,{observed:{clock:'1'},identity,result:f.result(),retainedOutput:first.output}),/COMMIT_LOST/);assert.deepEqual(f.state(),before);
+  // The retained output is the stored output without its frame (decision evaluator-memory-round4, C1).
+  const {frame,...stored}=before.output;assert.deepEqual(JSON.parse(held),stored);assert.equal(JSON.stringify(first.output),held);
+  assert.deepEqual(first.output[KEPT_FRAME],kept);assert.deepEqual(kept,{content:before.output.contentDigest,lastUpdated:frame.lastUpdated,rows:before.output.rows});
+ });
+});
+
+// Decision evaluator-memory-round4, C1: after the durable commit the retained
+// output keeps the browser frame only as the content digest taken with it and
+// its lastUpdated. The stored output, its digest and its frame are unchanged.
+describe('completed checkpoint retained output without its frame (C1)',function(){
+ const compile=(replace)=>{
+  const fs=require('node:fs'),Module=require('node:module'),path=require('node:path'),file=require.resolve('../lib/pgstream/typed-checkpoint');let source=fs.readFileSync(file,'utf8');
+  for(const [from,to] of replace){assert.equal(source.split(from).length,2,'CONTROL_NEEDLE_MUST_BE_UNIQUE');source=source.replace(from,to);}
+  const altered=new Module(file,module);altered.filename=file;altered.paths=Module._nodeModulePaths(path.dirname(file));altered._compile(source,file);return altered.exports.create;
+ };
+ const digest=value=>require('node:crypto').createHash('sha256').update(require('../lib/server/serve/evaluator-runtime').canonical(value)).digest('hex');
+ async function stored(creator=create){
+  const f=fixture(1024*1024,creator);await f.store.own(()=>{});const result=f.result();
+  const first=await f.store.complete(A,{observed:{clock:'1'},identity,result});
+  return {f,result,first};
+ }
+ it('stores the same output, digest and frame, and retains no frame',async()=>{
+  const {f,result,first}=await stored(),saved=f.state().output;
+  assert.deepEqual(saved.frame,result.frame,'STORED_FRAME_IDENTICAL');
+  assert.equal(saved.contentDigest,digest({identity,properties:result.properties,emitted:result.emitted,requested:result.requested,rows:result.encodedRows,frame:{...result.frame,lastUpdated:0}}),'DIGEST_IDENTICAL');
+  assert.equal(Object.hasOwn(first.output,'frame'),false,'RETAINED_OUTPUT_KEEPS_NO_FRAME');
+  assert.deepEqual(first.output[KEPT_FRAME],{content:saved.contentDigest,lastUpdated:result.frame.lastUpdated,rows:result.encodedRows});
+  const {frame,...rest}=saved;delete rest.identity;delete rest.contentDigest;delete rest.outputRevision;delete rest.restoreGeneration;
+  assert.deepEqual(f.patches[0].output,{...rest,frame},'STORED_BODY_IDENTICAL');
+ });
+ async function sameContent(creator=create,tamper=value=>value){
+  const {f,first}=await stored(creator);f.observe();const result=f.result();result.frame.lastUpdated=50;
+  const hint=tamper({...first.output,runtimeId:'same-runtime'}),next=await f.store.complete(A,{observed:{clock:'2'},identity,result,retainedOutput:hint});
+  return {f,first,hint,next};
+ }
+ it('reuses the frameless retained output for unchanged content without a physical read',async()=>{
+  const {f,hint,next}=await sameContent();
+  assert.equal(f.fallbacks(),0,'KEPT_HASH_MUST_AVOID_PHYSICAL_READ');assert.equal(next.changed,false);assert.equal(next.output,hint);
+  assert(!Object.hasOwn(f.patches[1],'output'));
+ });
+ for(const [name,tamper] of Object.entries({hash:o=>({...o,[KEPT_FRAME]:{...o[KEPT_FRAME],content:'0'.repeat(64)}}),time:o=>({...o,[KEPT_FRAME]:{...o[KEPT_FRAME],lastUpdated:99}}),missing:o=>{const v={...o};delete v[KEPT_FRAME];return v;},rows:o=>({...o,rows:[...o.rows]})}))
+ it('falls back to the physical output for a wrong kept '+name,async()=>{
+  const {f,first,next}=await sameContent(create,tamper);
+  assert.equal(f.fallbacks(),1,'WRONG_KEPT_HASH_MUST_READ_PHYSICAL');assert.equal(next.changed,false);
+  assert.deepEqual(JSON.parse(JSON.stringify(next.output)),JSON.parse(JSON.stringify(first.output)));assert.deepEqual(next.output[KEPT_FRAME],first.output[KEPT_FRAME]);
+  assert(!Object.hasOwn(f.patches[1],'output'),'PHYSICAL_FALLBACK_REWRITES_NOTHING');
+ });
+ it('control: a retained check that ignores the kept hash takes a wrong hash as current; restored passes',async()=>{
+  const broken=compile([['&&keptContent(value)===row.output_digest;}catch{return false;}};\n const compact','&&true;}catch{return false;}};\n const compact']]);
+  const {f}=await sameContent(broken,o=>({...o,[KEPT_FRAME]:{...o[KEPT_FRAME],content:'0'.repeat(64)}}));
+  assert.equal(f.fallbacks(),0,'CONTROL_MUST_GO_RED');
+  const {f:restored}=await sameContent(create,o=>({...o,[KEPT_FRAME]:{...o[KEPT_FRAME],content:'0'.repeat(64)}}));assert.equal(restored.fallbacks(),1);
+ });
+ async function changedFrame(creator=create){
+  const {f,first}=await stored(creator);f.observe();const result=f.result();result.frame.sgvs=[{mgdl:124}];result.frame.lastUpdated=50;
+  const next=await f.store.complete(A,{observed:{clock:'2'},identity,result,retainedOutput:{...first.output,runtimeId:'same-runtime'}});
+  assert.equal(next.changed,true,'CHANGED_FRAME_MUST_NOT_BE_TAKEN_AS_UNCHANGED');assert.equal(next.output.outputRevision,2);
+  assert.deepEqual(f.patches[1].output.frame,result.frame);assert.deepEqual(f.state().output.frame,result.frame);
+  assert.equal(Object.hasOwn(next.output,'frame'),false);assert.deepEqual(next.output[KEPT_FRAME],{content:f.state().output.contentDigest,lastUpdated:50,rows:result.encodedRows});
+ }
+ it('never takes a changed frame as unchanged against a frameless retained output',()=>changedFrame());
+ it('control: a completion digest without the frame takes a changed frame as unchanged; restored passes',async()=>{
+  const broken=compile([['rows:result.encodedRows??result.rows,frame:{...result.frame,lastUpdated:0}});','rows:result.encodedRows??result.rows});'],['rows:output.rows,frame:{...output.frame,lastUpdated:0}});','rows:output.rows});']]);
+  await assert.rejects(changedFrame(broken),/CHANGED_FRAME_MUST_NOT_BE_TAKEN_AS_UNCHANGED/);await changedFrame();
  });
 });
