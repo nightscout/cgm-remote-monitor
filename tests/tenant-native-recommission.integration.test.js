@@ -1,2 +1,2 @@
 'use strict';
-require('./fixtures/recommission-scenarios')({native:true});
+require('./fixtures/recommission-scenarios')();

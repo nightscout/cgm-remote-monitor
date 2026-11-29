@@ -1,7 +1,10 @@
 'use strict';
-const source=require('../../lib/pgstream/intake-profile'),domain=require('../../lib/tenant-lifecycle/generation-domain');
+// The native lifecycle selection for catalogue-protocol unit tests (the fixed
+// intake profile went with the pool topology, legacy-topology-retirement).
+const native=require('../../lib/tenant-lifecycle/native-selection'),domain=require('../../lib/tenant-lifecycle/generation-domain');
+const legacy=require('../../lib/tenant-lifecycle/postgres-candidate.json');
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222';
-function profile(options={}){return source.create({namespace:'synthetic_work',membershipNamespace:'synthetic_members',lifecycleNamespace:'synthetic_window',role:'synthetic_intake',consumer:'evaluator-domain',revision:'1',members:1,tenants:[A,B],codec:source.CODEC,generationDomain:source.GENERATION_DOMAIN,...options});}
+function profile(options={}){return native.create({namespace:'synthetic_work',lifecycleNamespace:'synthetic_window',consumer:'evaluator-domain',...options});}
 // Catalogue protocol model only: native deparser, locks and CHECK enforcement unmeasured.
-function metadata(selected,mutate=()=>{}){return(kind,rows,...rest)=>{if(selected){if(kind==='tenant_lifecycle_windows')rows[0].constraints.push({definition:domain.constraint(),valid:true,deferrable:false});if(kind==='ledger')rows.push(...domain.catalogue(selected).migrations.slice(-1).map(({name,checksum})=>({name,checksum})));}mutate(kind,rows,...rest);};}
+function metadata(selected,mutate=()=>{}){return(kind,rows,...rest)=>{if(selected){if(kind==='tenant_lifecycle_windows')rows[0].constraints.push({definition:domain.constraint(),valid:true,deferrable:false});if(kind==='ledger')rows.push(...domain.catalogue(selected).migrations.slice(legacy.migrations.length).map(({name,checksum})=>({name,checksum})));}mutate(kind,rows,...rest);};}
 module.exports={profile,metadata,A,B};

@@ -27,7 +27,6 @@ describe('private native lifecycle source selection',()=>{
     const catalogues=[{kind:'checkpoint',namespace:'realtime_checkpoint',catalogue:output,tables:['tenant_consumer_checkpoint']},{kind:'evaluator_checkpoint',instanceOf:'checkpoint',namespace:'native_checkpoint',catalogue:typed,tables:['tenant_consumer_checkpoint']},{kind:'lifecycle',namespace:'native_control',catalogue:require('../lib/tenant-lifecycle/postgres-candidate.json'),tables:['tenant_lifecycle_windows']}];
     const result=compose(catalogues,{nativeSelection:selection});assert(result.find(row=>row.kind==='lifecycle').tables.includes('tenant_lifecycle_recommission'));assert.equal(result.find(row=>row.kind==='evaluator_checkpoint').catalogue,typed);
     assert.throws(()=>compose(catalogues.map(row=>row.kind==='evaluator_checkpoint'?{...row,catalogue:output}:row),{nativeSelection:selection}),{message:'LIFECYCLE_NATIVE_SELECTION_INVALID'});
-    assert.throws(()=>compose(catalogues,{nativeSelection:selection,intakeProfile:{}}),{message:'LIFECYCLE_NATIVE_SELECTION_INVALID'});
   });
   it('owns notification route bounds and refuses foreign or duplicate scopes',()=>{
     const selection=selected.create(options()),input=[{namespace:'native_outbox',consumer:'native-route'}],rows=selected.notificationBindings(input,selection);
@@ -38,13 +37,13 @@ describe('private native lifecycle source selection',()=>{
   it('is built by the operation lease from the environment and bound to its control namespace',()=>{
     const config=require('../lib/server/serve/operation-cohort-config');
     const value=config.load({NS_PG_PREFIX:'native',NS_LIFETIME_PG:'postgres://synthetic:synthetic@127.0.0.1/synthetic'});
-    // The native selection has its own key; intakeProfile is legacy only.
+    // The native selection has its own key (legacy-topology-retirement retired intakeProfile).
     assert.equal(selected.isNative(value.nativeSelection),true);
     assert.equal(Object.hasOwn(value,'intakeProfile'),false,'NATIVE_SELECTION_NOT_UNDER_INTAKE_PROFILE');
     assert.deepEqual({...value.nativeSelection.binding},{namespace:'native_eval_checkpoint',lifecycleNamespace:'native_control',consumer:'evaluator-compose-demo'});
     assert.deepEqual(require('../lib/tenant-lifecycle/generation-domain').catalogue(value.nativeSelection),selected.catalogue(value.nativeSelection));
     const scope=require('../lib/tenant-lifecycle/generation-scope'),pool={connect:async()=>{throw new Error('unused');}},locks=[{tenant:'11111111-1111-4111-8111-111111111111',key:'17'}];
-    assert.throws(()=>scope.create({namespace:'native_control',locks,pool,intakeProfile:value.nativeSelection}),/LIFECYCLE_NATIVE_SELECTION_KEY_REQUIRED/);
+    assert.throws(()=>scope.create({namespace:'native_control',locks,pool,nativeSelection:{...value.nativeSelection}}),/LIFECYCLE_NATIVE_SELECTION_KEY_REQUIRED/);
     const window=scope.create({namespace:'native_control',locks,pool,nativeSelection:value.nativeSelection});
     assert.equal(window.selectionDigest,value.nativeSelection.digest);assert.equal(window.intakeProfileDigest,undefined);
   });

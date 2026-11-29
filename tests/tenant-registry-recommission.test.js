@@ -4,53 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const Module = require('node:module');
-const registry = require('../lib/tenant-registry/recommission');
-const rules = require('../lib/tenant-registry/rules');
 const A = '11111111-1111-4111-8111-111111111111';
-function fixture (changes = {}) {
-  const calls = [], observation = { tenant: A, generation: '8', phase: 'active', bound: true, deletion: true, ...changes.authority };
-  const query = async (sql, values) => {
-    calls.push({ sql, values }); assert.deepEqual(values, sql.includes('removal-shared-lifetime') ? [rules.lockKey(A)] : [A]);
-    if (sql.includes('removal-current-lifetime')) return { rows: changes.window === null ? [] : [{ key: rules.lockKey(A), phase: 'active', claim_id: null, ...changes.window }] };
-    if (sql.includes('removal-shared-lifetime')) return { rows: [{ held: changes.held !== false }] };
-    if (sql.includes('pool-lifecycle-authority')) return { rows: [observation] };
-    if (sql.includes('removal-current-execution')) return { rows: [{ executed: changes.executed !== false }] };
-    throw new Error('Unexpected SQL');
-  };
-  return { query, calls };
-}
-const options = { namespace: 'synthetic_control', tenant: A };
-describe('same-ID registry removal admission', function () {
-  it('takes a nonblocking shared lifetime before requiring current unsuperseded execution', async function () {
-    const f = fixture(); assert.equal(await registry.removalAdmission(f.query, options), true);
-    assert.equal(f.calls.length, 4); assert(f.calls[1].sql.includes('pg_try_advisory_xact_lock_shared'));
-    const executed = f.calls[3].sql;
-    for (const term of ["r.phase='executed'", "c.phase='executed'", 'NOT EXISTS', 'x.activated', 'x.generation<=w.generation', 'd.artifact_digest=x.artifact_digest']) assert(executed.includes(term));
-    assert(f.calls.every(call => !/FOR UPDATE|UPDATE |DELETE |INSERT /.test(call.sql)));
-  });
-  it('refuses a held maintenance window, wrong lock, absent window, pending deletion and superseded execution', async function () {
-    for (const changes of [{ window: null }, { window: { key: '1' } }, { window: { phase: 'suspended' } }, { window: { claim_id: A } }, { held: false }, { authority: { deletion: false } }, { executed: false }]) {
-      const f = fixture(changes); assert.equal(await registry.removalAdmission(f.query, options), false);
-    }
-    const f = fixture({ held: false }); await registry.removalAdmission(f.query, options); assert.equal(f.calls.length, 2);
-  });
-  it('refuses a foreign or unbound current authority observation', async function () {
-    for (const changes of [{ authority: { tenant: '22222222-2222-4222-8222-222222222222' } }, { authority: { bound: false } }]) {
-      await assert.rejects(registry.removalAdmission(fixture(changes).query, options), { code: 'LIFECYCLE_POOL_AUTHORITY_REFUSED' });
-    }
-  });
-  it('makes omission of the current-execution result red and restores refusal', async function () {
-    const filename = require.resolve('../lib/tenant-registry/recommission'), source = fs.readFileSync(filename, 'utf8');
-    const guard = 'executed.length === 1 && executed[0].executed === true'; assert.equal(source.split(guard).length, 2);
-    const altered = new Module(filename, module); altered.filename = filename; altered.paths = Module._nodeModulePaths(path.dirname(filename));
-    altered._compile(source.replace(guard, 'true'), filename);
-    let red = false;
-    try { assert.equal(await altered.exports.removalAdmission(fixture({ executed: false }).query, options), false); }
-    catch (error) { assert.equal(error.code, 'ERR_ASSERTION'); red = true; }
-    assert(red); assert.equal(await registry.removalAdmission(fixture({ executed: false }).query, options), false);
-  });
-});
-
 describe('same-ID current-configuration registry reconstruction', function () {
   function admitted () {
     const filename = require.resolve('../lib/tenant-registry/recommission');

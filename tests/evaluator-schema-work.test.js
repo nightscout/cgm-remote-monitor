@@ -68,7 +68,6 @@ function fixture (count, selected, ordinal = 0, change = text => text, realLifec
     '../../pgstream/activity-scheduler': { start: options => { schedulerOptions=options; return ({ async recover () {}, async sweep () {}, wakeDelivery () {}, wake: (...args) => (args[1]==='startup'?calls.startup:calls.wakes).push(args), async close () {} }); } },
     '../internal-api/clients': { completedOutput: () => ({ hintCompletedOutput () {} }) },
     './evaluator-inspection': () => () => ({}),
-    '../../pgstream/intake-profile': { validate: () => profile },
     '../../tenant-lifecycle/operation-window': { isWindow: () => true },
     './operation-cohort-manifest': { isParticipant: () => true },
     './evaluator-consumer-config': { endpoint: () => 'synthetic' },
