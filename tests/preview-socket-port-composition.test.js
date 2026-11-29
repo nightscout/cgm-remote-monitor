@@ -26,6 +26,9 @@ function connection () {
         assert.equal(values[2], floor, 'CLOCK_UPDATE_MUST_COMPARE_ITS_LOCKED_FLOOR');
         floor = values[0]; return { rows: [], rowCount: 1 };
       }
+      // Sealed device-status days (devicestatus-days storageKeys) find the installation's
+      // storage-key namespace in the catalog when the port was not given it.
+      if (sql.includes('pg_constraint') && sql.includes('storage_tenant_keys')) return { rows: [{ nspname: 'source_keys' }] };
       if (sql.startsWith('INSERT INTO')) { events.push('INSERT'); return { rows: [], rowCount: 1 }; }
       if (sql.startsWith('SELECT')) return { rows: [] };
       throw new Error('Unexpected source protocol SQL');
@@ -114,8 +117,12 @@ describe('actual preview six-domain trusted socket port composition', function (
       const context = await graph.socketContextFor(operation('entries'));
       assert.throws(() => reads.intent(context.ctx, 'unknown', 'socket', {}, () => assert.fail('no fallback')), /Trusted storage port is unavailable/);
       await assert.rejects(graph.socketContextFor({ ...operation('entries'), actor: { tenant: 'foreign' } }), /Socket context refused/);
+      // One record insert per domain, plus the sealed device-status catalogue's seal-lock row
+      // (devicestatus-days keyShare: a write takes FOR KEY SHARE on it); every one tenant-bound.
       const inserts = conn.queries.filter(query => query.sql.startsWith('INSERT INTO'));
-      assert.equal(inserts.length, 6); assert(inserts.every(query => query.sql.includes("current_setting('app.current_tenant_id'")));
+      const lock = inserts.filter(query => query.sql.includes('.tenant_seal_lock'));
+      assert.equal(lock.length, 1); assert.equal(inserts.length - lock.length, 6);
+      assert(inserts.every(query => query.sql.includes("current_setting('app.current_tenant_id'")));
       conn.hold(); let replied = false;
       const pending = execute(operation('activity')).then(reply => { replied = true; return reply; });
       await conn.writing; assert.equal(replied, false, 'COMPOSED_SOCKET_NO_PRECOMMIT_REPLY'); conn.release();

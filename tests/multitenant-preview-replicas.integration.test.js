@@ -1,4 +1,8 @@
 'use strict';
+// resend-match-declared-typed-key: multitenant entries hold one row per (date, type),
+// so each synthetic identifier gets a date of its own (a resend of it keeps it).
+const entryDates = new Map();
+const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 1793664000000 + entryDates.size * 300000); return entryDates.get(id); };
 
 // covers: lib/server/serve/preview-api.js, lib/server/serve/preview-config.js, lib/server/serve/preview-domains.js, lib/tenant-authorization/access-postgres.js, lib/server/tenant-app/data-access.js
 // Single-host process interchangeability only. No Kubernetes, node-failure,
@@ -7,7 +11,7 @@ const assert = require('node:assert/strict');
 const { optInSuite } = require('./support/opt-in');
 const createFixture = require('./fixtures/multitenant-preview-replicas');
 const grants = ['api:entries:read', 'api:entries:create', 'api:entries:update'];
-const entry = (identifier, sgv) => ({ identifier, type: 'sgv', date: 1793664000000,
+const entry = (identifier, sgv) => ({ identifier, type: 'sgv', date: dateFor(identifier),
   utcOffset: 0, app: 'synthetic-replicas', sgv });
 
 optInSuite(process.env.NS_MULTITENANT_PREVIEW_REPLICAS_DOCKER_TEST === '1',
