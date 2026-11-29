@@ -35,7 +35,7 @@ require.cache[evaluatorPath].exports = Object.assign((...args) => {
   const engine = evaluator(...args);
   return Object.freeze({...engine, async evaluate(options) {
     let result;try{result=await engine.evaluate(options);}catch(error){process.send({clinicalFailure:failure(error)});throw error;}
-    const reading=armedExpected&&result.frame?.sgvs?.find(row=>String(row._id)===armedExpected.id&&row.mgdl===armedExpected.value);
+    const reading=armedExpected&&(result.properties?.bgnow?.sgvs??[]).find(row=>String(row._id)===armedExpected.id&&row.mgdl===armedExpected.value);
     if(armed && args[0].tenant === armedTenant && (!armedExpected||reading)){
       armed=false;held=true;process.send({held:true,tenant:args[0].tenant,nonce:armedNonce,checkpoint:result.checkpoint,
         reading:reading?{id:reading._id,value:reading.mgdl}:null});await new Promise(done=>{release=done;});

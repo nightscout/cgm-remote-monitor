@@ -11,11 +11,10 @@ function fixture({creator=create,dropWake=false,networkBlocked=false}={}){
  let row,phase='idle',gate,failCommit=false;const notifications=[],sent=[];
  const connection={async holdAdvisoryLock(){return {available:true,close:async()=>{},async withTenant(_tenant,fn){const before=copy(row);phase='BEGIN';try{const value=await fn();if(gate)await gate.promise;if(failCommit)throw Error('COMMIT_LOST');phase='COMMIT';return value;}catch(error){row=before;phase='ROLLBACK';throw error;}}};},
   async query(text,values){if(text.startsWith('SELECT')){
-    assert.match(text,/AS previous_output/);assert.equal(values.length,5);
+    assert.match(text,/AS previous_output/);assert.equal(values.length,4);
     const metadata=copy(row),body=metadata.projection?.[0]?.output;delete metadata.projection;
-    const matches=row.output_digest===values[2]&&row.output_restore_generation===values[3],hint=values[4];assert.equal(typeof hint,'boolean');
-    const summary=matches&&hint&&body?{...body}:null;if(summary){delete summary.rows;delete summary.frame;}
-    return {rows:[{...metadata,output_summary:summary,frame_at:matches&&hint?body?.frame?.lastUpdated??null:null,previous_output:matches&&!hint?body:null}]};
+    const matches=row.output_digest===values[2]&&row.output_restore_generation===values[3];
+    return {rows:[{...metadata,previous_output:matches?body:null}]};
    }
    if(text.startsWith('UPDATE')){phase='WRITTEN';row.work_completed=values[3];row.work_due_at=values[4]===null?null:String(values[4]);row.work_pending_at=values[5]===null?null:String(values[5]);row.work_completed_at=String(values[6]);row.output_identity=values[7];row.output_digest=values[8];row.output_revision=String(values[9]);row.output_restore_generation=values[10];row.delivery_revision=String(BigInt(row.delivery_revision)+BigInt(values[11]));if(text.includes('projection=$13'))row.projection=JSON.parse(values[12]);return {rowCount:1};}throw Error('UNEXPECTED_QUERY');},
   async readOnly(text){if(text.includes('min(work_due_at)'))return {rows:[{due:null}]};return {rows:[]};},
@@ -23,7 +22,7 @@ function fixture({creator=create,dropWake=false,networkBlocked=false}={}){
  };
  const store=creator({connection,namespace:'synthetic',consumer:'evaluator-commit',maxBytes:1048576,timeIntervalMs:60000,typed:true,onCommit:event=>{notifications.push({event,phase});if(networkBlocked)return new Promise(()=>{});if(!dropWake)sent.push(event.tenant);}});
  row={tenant:A,tenant_id:A,contract_digest:store.digest,work_version:2,work_observed:['1',null,null,null,null,null],work_completed:[null,null,null,null,null,null],work_observed_at:['1',null,null,null,null,null],work_pending_at:'1',work_due_at:null,work_completed_at:null,work_enabled:true,work_activity_enabled:true,work_lifecycle_enabled:true,delivery_revision:'0',delivery_ack_revision:'0',output_identity:null,output_digest:null,output_revision:'0',output_restore_generation:null,projection:[{kind:'evaluator-work-v2',output:null}]};
- return {store,notifications,sent,row:()=>copy(row),hold(){gate=deferred();},release(){gate?.resolve();gate=null;},fail(){failCommit=true;},async complete(){await store.own(()=>{});return store.complete(A,{observed:{clock:'1'},identity,result:{checkpoint:1,properties:{synthetic:1},emitted:[],requested:[],encodedRows:[],frame:{sgvs:[],lastUpdated:1},due:{dueAt:null,slow:[]}}});}};
+ return {store,notifications,sent,row:()=>copy(row),hold(){gate=deferred();},release(){gate?.resolve();gate=null;},fail(){failCommit=true;},async complete(){await store.own(()=>{});return store.complete(A,{observed:{clock:'1'},identity,result:{checkpoint:1,properties:{synthetic:1},emitted:[],requested:[],due:{dueAt:null,slow:[]}}});}};
 }
 describe('completed COMMIT wakes independent output without checkpoint capture',function(){
  it('notifies output only after confirmed observed control COMMIT and never waits for network handoff',async()=>{const f=fixture({networkBlocked:true});f.hold();const observed=f.store.observe(A,'activity','1',false);await new Promise(resolve=>setImmediate(resolve));assert.equal(f.notifications.length,0,'UNCOMMITTED_CONTROL_MUST_NOT_WAKE_OUTPUT');f.release();await observed;assert.deepEqual(f.notifications.map(row=>row.phase),['COMMIT']);assert.equal(f.row().delivery_revision,'1');await f.store.observe(A,'activity','1',false);assert.equal(f.row().delivery_revision,'1','duplicate receipt cannot manufacture another outbox generation');assert.equal(f.notifications.length,1,'a duplicate commits no revision and sends no wake; realtime reconciliation repairs a lost wake');});

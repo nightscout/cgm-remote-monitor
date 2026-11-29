@@ -145,35 +145,14 @@ describe('dormant tenant projection evaluator source contract', function () {
       assert.throws(() => component(replay, undefined, undefined, { includeFrame: 'yes' }), /frame selection/);
     } finally { clock.uninstall(); }
   });
-  // Decision evaluator-memory-round4, C1: after the durable commit the component keeps no frame.
-  it('releases the retained frame only for the committed result', async function () {
-    const clock = require('./lib/views-replay/clock');
-    const at = Date.UTC(2026, 10, 6, 12);
-    const document = { _id: 'frame-release', type: 'sgv', sgv: 123, date: at - 60000, dateString: new Date(at - 60000).toISOString(), srvModified: at };
-    const replay = { async reconcile () { return { checkpoint: at, rows: [{ domain: 'entries', document }] }; } };
-    clock.install(); clock.pin(at);
-    try {
-      const v = component(replay, undefined, undefined, { includeFrame: true });
-      const first = await v.evaluate({ at }), text = JSON.stringify(first.frame);
-      const later = await v.evaluateTime({ at: at + 1000 });
-      v.release(first);
-      assert.equal(v.last(), later, 'AN_EARLIER_RESULT_RELEASES_NOTHING');
-      v.release(later);
-      const kept = v.last();
-      assert.equal(Object.hasOwn(kept, 'frame'), false, 'COMMITTED_RESULT_KEEPS_NO_FRAME');
-      const { frame, ...rest } = later;
-      assert.deepEqual(kept, rest);
-      assert.equal(JSON.stringify(first.frame), text, 'THE_CALLER_KEEPS_ITS_FRAME');
-      assert.equal(JSON.stringify(later.frame), JSON.stringify({ ...first.frame, lastUpdated: at + 1000 }));
-      v.release(kept); assert.equal(v.last(), kept);
-    } finally { clock.uninstall(); }
-  });
   it('does not retain or publish when replay commit refuses', async function () {
     const v = component({ async reconcile () { throw new Error('COMMIT refused'); } });
     await assert.rejects(v.evaluate(), /COMMIT refused/);
     assert.equal(v.last(), null);
   });
-  it('publishes only completed clinical content for level windows while retaining legacy snapshot rows', async function () {
+  // Contract C2(2): no window rows leave the component for the checkpoint,
+  // level or legacy snapshot alike (the legacy encodedRows contract retired).
+  it('publishes only completed clinical content, never the raw window rows', async function () {
     const clock = require('./lib/views-replay/clock'), at = Date.UTC(2026, 10, 16, 12);
     const document = { _id: 'synthetic-stream', type: 'sgv', sgv: 123, date: at - 60000, rawOnly: 'synthetic-private-extension' };
     const replay = level => ({ level, async window () { return { checkpoint: at, rows: [{ domain: 'entries', document }] }; }, async reconcile () { return { checkpoint: at, rows: [{ domain: 'entries', document }] }; } });
@@ -190,10 +169,8 @@ describe('dormant tenant projection evaluator source contract', function () {
     clock.install();clock.pin(at);
     try {
       await criterion(evaluator);
-      const broken = require('./lib/clinical-working-set/control')('../lib/data/tenant-projection-evaluator', 'replay.level === true ? {} : { encodedRows: input.rows }', '{ encodedRows: input.rows }');
-      await assert.rejects(criterion(broken), /LEVEL_COMPLETION_MUST_NOT_DUPLICATE/);await criterion(evaluator);
       const legacy = component(replay(false), undefined, undefined, { includeFrame: true });
-      try { assert.equal((await legacy.evaluate({ at })).encodedRows[0].doc.rawOnly, document.rawOnly); }
+      try { assert.equal(Object.hasOwn(await legacy.evaluate({ at }), 'encodedRows'), false, 'NO_WINDOW_ROWS_FOR_THE_CHECKPOINT'); }
       finally { legacy.close(); }
     } finally { clock.uninstall(); }
   });
