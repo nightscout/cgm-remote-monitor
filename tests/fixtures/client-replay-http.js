@@ -13,12 +13,17 @@ module.exports = function clientReplayHTTP () {
 
   async function open () {
     await lab.setup();
-    namespaces = layout({ NS_PG_PREFIX: lab.platform.prefix }).namespaces;
+    namespaces = layout({ NS_PG_PREFIX: lab.platform.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.platform.storageKeys }).namespaces;
   }
   async function rows (domain, tenant = A) {
     assert.ok(domains.includes(domain));
-    return (await lab.admin.query(`SELECT doc FROM ${namespaces[domain]}.${domain}
-      WHERE tenant_id=$1 ORDER BY "_id",id_kind`, [tenant])).rows.map(row => row.doc);
+    // The device-status view's tenant_id is the bound tenant (NULL for this
+    // unbound admin); its hot rows are read by the tenant's storage key.
+    const text = domain === 'devicestatus'
+      ? `SELECT r.doc FROM ${namespaces.devicestatus}.devicestatus_rows r JOIN ${namespaces.storageKeys}.storage_tenant_keys k
+        ON k.tenant_key=r.tenant WHERE k.tenant_id=$1 ORDER BY r.object_id`
+      : `SELECT doc FROM ${namespaces[domain]}.${domain} WHERE tenant_id=$1 ORDER BY "_id",id_kind`;
+    return (await lab.admin.query(text, [tenant])).rows.map(row => row.doc);
   }
   async function grants (permissions, tenant = A) {
     const result = await lab.admin.query(`UPDATE ${namespaces.authorization}.tenant_authorization_roles
