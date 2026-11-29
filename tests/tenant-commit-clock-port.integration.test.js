@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const scope = require('../lib/storage/tenant-scope');
 const createV3 = require('../lib/storage/postgres-entries-intent');
@@ -17,8 +18,11 @@ const deferred = () => {
   const promise = new Promise(done => { resolve = done; });
   return { promise, resolve };
 };
+// Entries are unique on (date, type) (resend-match-declared-typed-key): each
+// independent record has a date of its own, fixed by its identifier, so a
+// replacement keeps its record's key.
 const document = identifier => ({ identifier, device: 'synthetic-clock', type: 'sgv', sgv: 123,
-  date: 1793923200000, utcOffset: 0 });
+  date: 1793923200000 + parseInt(crypto.createHash('sha1').update(identifier).digest('hex').slice(0, 6), 16), utcOffset: 0 });
 
 optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   'NS_TENANT_COMMIT_CLOCK_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')(
