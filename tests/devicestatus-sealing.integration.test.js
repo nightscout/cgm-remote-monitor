@@ -295,6 +295,32 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     } finally { conn.query = original; }
   });
 
+  // C1(6), MT-R4-SCAN-COUNTER: each fallback scan counted once, by reason.
+  it('counts a fallback scan by reason: a hint miss, an absent ObjectId and a lookup by identifier, never a hinted hit', async function () {
+    const metrics = require('../lib/metrics');
+    const docs = await load(A);
+    const sameDay = ObjectId.createFromTime(Math.floor((today - 6 * DAY + 600000) / 1000));
+    await insertHot(A, [{ _id: sameDay, created_at: iso(today - 6 * DAY + 600000), identifier: 'hinted' }]);
+    await sealTenant(A);
+    const current = metrics.configure(['api'], { NS_METRICS: 'true' });
+    try {
+      const counts = async () => Object.fromEntries((await current.register.getSingleMetric('nightscout_devicestatus_fallback_scans_total').get())
+        .values.map(v => [v.labels.reason, v.value]));
+      const moved = async (fn) => {
+        const before = await counts();
+        await fn();
+        const after = await counts();
+        return Object.fromEntries(Object.keys(after).filter(k => after[k] !== before[k]).map(k => [k, after[k] - before[k]]));
+      };
+      const byId = id => read(A, r => r.findFiltered(fromMongo({ _id: id }), raw));
+      assert.deepEqual(await moved(() => byId(sameDay)), {});
+      assert.deepEqual(await moved(() => byId(docs[1]._id)), { 'hint-miss': 1 }); // created now, stored on an old day
+      assert.deepEqual(await moved(() => byId(ObjectId.createFromTime(Math.floor((today - 8 * DAY) / 1000)))), { absent: 1 });
+      assert.deepEqual(await moved(() => read(A, r => r.findFiltered(fromMongo({ identifier: 'hinted' }), raw))), { identifier: 1 });
+      assert.deepEqual(await moved(() => read(A, r => r.findFiltered(fromMongo({ identifier: 'hinted', created_at: { $gte: iso(today - 7 * DAY) } }), raw))), {});
+    } finally { metrics.reset(); }
+  });
+
   it('rewrites a sealed tenant-day for an edit, a delete and a late arrival', async function () {
     const docs = await load(A);
     await sealTenant(A);
@@ -470,6 +496,60 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const page = sort => read(A, r => r.findMany({ sort: v3sort(sort), limit: 1, skip: 0, onlyValid: true, filter: [], options: { normalize: false } }));
     await assert.rejects(page({}), /array or subdocument/);
     await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
+  });
+
+  // C1(5), MT-R4-DS-HISTORY: a v3 history page decodes the sealed days that
+  // can hold its members, not every day changed after the cursor. Three
+  // histories at two depths: natural stamps, a restore that stamped every
+  // member within seconds (history/now-1h), and old days rewritten since the
+  // cursor (each straddles it and is decoded, as a changed day must be).
+  async function historyAt (depth, kind) {
+    await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days');
+    const PER = 4, restoredAt = Date.now() - 600000, docs = [];
+    let n = 0;
+    for (let age = depth + 3; age > 3; age--) {
+      for (let i = 0; i < PER; i++) {
+        const at = today - age * DAY + i * 3600000;
+        const srvModified = kind === 'restored' ? restoredAt + n : at + 1000 + i;
+        docs.push({ _id: oid('h-' + age + '-' + i), created_at: iso(at), date: at, device: 'synthetic', srvModified, identifier: 'h-' + n++ });
+      }
+    }
+    if (kind === 'rewritten') for (const age of [depth + 3, depth + 1]) docs.find(d => d._id.equals(oid('h-' + age + '-1'))).srvModified = today - 2 * DAY + age;
+    await insertHot(A, docs);
+    await sealTenant(A);
+    return docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
+  }
+  const historyPage = (cursor, limit) => ({ sort: { srvModified: 1 }, limit, skip: 0, onlyValid: false, logicalOperator: 'or',
+    filter: [{ field: 'srvModified', operator: 'gt', value: cursor }] });
+  async function pagesToTheEnd (whole, cursor, limit) {
+    const bodies = [];
+    for (;;) {
+      const args = historyPage(cursor, limit);
+      bodies.push(await samePage(whole, args));
+      const { result } = await counted(() => read(A, r => r.findMany({ ...args, options: { normalize: false } })));
+      if (result.length < limit) return bodies.map(w => w.bodies);
+      cursor = result[result.length - 1].srvModified;
+    }
+  }
+
+  it('decodes for a history page only the sealed days that can hold it, from the epoch, after a restore and across rewritten days', async function () {
+    this.timeout(180000);
+    const most = {};
+    for (const depth of [12, 60]) {
+      for (const kind of ['natural', 'restored', 'rewritten']) {
+        const whole = await historyAt(depth, kind);
+        const cursor = kind === 'restored' ? Date.now() - 3600000 : 1; // history/now-1h after the restore; history/1 otherwise
+        const bodies = await pagesToTheEnd(whole, cursor, 5);
+        assert(bodies.length >= depth * 4 / 5, kind + ' at ' + depth + ' days paged ' + bodies.length + ' times');
+        most[kind + depth] = Math.max(...bodies);
+      }
+    }
+    // Five members of four per day: at most two days; a rewritten history
+    // adds its two straddling days to the pages whose cursor they straddle.
+    for (const depth of [12, 60]) {
+      assert(most['natural' + depth] <= 2 && most['restored' + depth] <= 2, JSON.stringify(most));
+      assert(most['rewritten' + depth] <= 4, JSON.stringify(most));
+    }
   });
 
   it('counts sealed members without keeping them, and a match-all count from the stored cardinalities', async function () {

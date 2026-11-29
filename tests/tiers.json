@@ -12,6 +12,7 @@
       "files": [
         "tests/agp-data.test.js",
         "tests/retired-names.test.js",
+        "tests/api3-default-sort.test.js",
         "tests/deployment-settings.test.js",
         "tests/legacy-move-controller.test.js",
         "tests/legacy-move-runbook.test.js",
