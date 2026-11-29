@@ -108,7 +108,12 @@ function predicateOps (tree, ops) {       // non-leakproof operators on columns 
       const op = ops.get(Number(fieldValue(node, 'opno')));
       if (!op || op.leakproof || !op.boolean) continue;
       const args = childNodes(fieldValue(node, 'args') || '()');
-      if (args.some(columnish)) found.push(op.label);
+      const cols = args.filter(columnish);
+      if (!cols.length) continue;
+      // A jsonb column can hold no index that serves a lookup here (every jsonb operator fails L2), so a
+      // predicate whose only column operands are jsonb is a residual filter: reported, not failing.
+      const jsonb = cols.every(a => tag(a) === 'VAR' && Number(fieldValue(a, 'vartype')) === 3802);
+      found.push((jsonb ? 'residual ' : '') + op.label);
     }
   }
   return [...new Set(found)];
@@ -162,7 +167,7 @@ async function lint (client, statements) {
   for (const b of bodies) {
     if (b.tree) {
       if (![...relids(b.tree)].some(id => tables.has(id))) continue;
-      for (const op of predicateOps(b.tree, ops)) add('L3 predicate-ops', b.object, 'non-leakproof column predicate in a qual', op);
+      for (const op of predicateOps(b.tree, ops)) add(op.startsWith('residual ') ? 'I3 residual-jsonb' : 'L3 predicate-ops', b.object, 'non-leakproof column predicate in a qual', op.replace(/^residual /, ''));
     } else if (b.src) {
       const named = names.filter(n => new RegExp('\\b' + n + '\\b').test(b.src));
       const hits = [...new Set([...b.src.matchAll(/(&&|@>|<@|\bROW\s*\()/g)].map(m => m[1].replace(/\s+/g, '')))];
@@ -172,6 +177,8 @@ async function lint (client, statements) {
 
   // L3: serving statements, compiled into temporary SQL-standard functions (parsed only, never run).
   let compiled = 0;
+  // Only data statements are linted (transaction control and the tenant binding carry no predicate).
+  statements = statements.filter(x => /^\s*(SELECT|WITH|INSERT|UPDATE|DELETE)\b/i.test(x.text) && !/set_config\(/.test(x.text));
   for (const [i, s] of statements.entries()) {
     await client.query('SAVEPOINT lint_s');
     try {
@@ -182,7 +189,7 @@ async function lint (client, statements) {
       await client.query(`CREATE FUNCTION ${fn}(${types.join(', ')}) RETURNS void LANGUAGE sql BEGIN ATOMIC ${s.text}; END`);
       const tree = (await client.query(`SELECT prosqlbody::text AS tree FROM pg_proc WHERE oid = '${fn}(${types.join(', ')})'::regprocedure`)).rows[0].tree;
       compiled++;
-      if ([...relids(tree)].some(id => tables.has(id))) for (const op of predicateOps(tree, ops)) add('L3 predicate-ops', 'statement ' + s.sha, 'non-leakproof column predicate in a qual', op);
+      if ([...relids(tree)].some(id => tables.has(id))) for (const op of predicateOps(tree, ops)) add(op.startsWith('residual ') ? 'I3 residual-jsonb' : 'L3 predicate-ops', 'statement ' + s.sha, 'non-leakproof column predicate in a qual', op.replace(/^residual /, ''));
       await client.query('RELEASE SAVEPOINT lint_s');
     } catch (e) {
       await client.query('ROLLBACK TO SAVEPOINT lint_s');
@@ -209,7 +216,7 @@ async function lint (client, statements) {
   const result = await lint(admin, statements);
   await admin.query('ROLLBACK');
   await admin.end();
-  for (const f of result.findings) { const a = allow.find(x => x.key === f.key); f.allowed = a ? a.ruling : null; }
+  for (const f of result.findings) { const a = allow.find(x => x.key === f.key); f.allowed = a ? a.ruling : f.kind.startsWith('I') ? 'information: not a lookup' : null; }
   const failing = result.findings.filter(f => !f.allowed);
   console.log(`leakproof lint (${VARIANT}): ${result.tables.length} FORCE-RLS tables, ${result.compiled}/${result.statements} statements compiled, ${result.findings.length} findings (${failing.length} not allowed), ${result.ms.toFixed(0)} ms`);
   for (const f of result.findings) console.log(`  ${f.allowed ? 'allowed' : 'FAIL   '} ${f.kind}  ${f.object}  ${f.operator || ''}  ${f.detail}${f.allowed ? '  [' + f.allowed + ']' : ''}`);
