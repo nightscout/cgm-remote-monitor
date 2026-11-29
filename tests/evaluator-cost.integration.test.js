@@ -100,7 +100,9 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     it('returns evaluator snapshot rows in ObjectId order', async function () {
       const reading = (id, minutes) => ({ _id: toObjectId(id), type: 'sgv', sgv: 100, date: at - minutes * 60000, dateString: new Date(at - minutes * 60000).toISOString() });
       const zFirst = 'ff' + '0'.repeat(22), aSecond = '00' + '0'.repeat(22);
-      await lab.persistDomains({ entries: [reading(zFirst, 2)] });
+      // Unique (date, type): the two readings have their own dates, and the
+      // ObjectId-smaller one is the newer, so date order would put it last.
+      await lab.persistDomains({ entries: [reading(zFirst, 3)] });
       await lab.persistDomains({ entries: [reading(aSecond, 2)] });
       await lab.provisionView();
       const recovered = await scope.withTenant(lab.A, () => lab.consumer().reconcile({ maxRows: 100, maxBytes: 1e6, signature: true }));

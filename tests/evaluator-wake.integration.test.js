@@ -12,6 +12,7 @@ const assert = require('node:assert/strict');
 const startRuntime = require('../lib/server/serve/evaluator-runtime');
 const createLab = require('./fixtures/tenant-projection-evaluator');
 const { optInSuite } = require('./support/opt-in');
+const { toObjectId } = require('./support/object-id');
 
 optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   'NS_TENANT_PROJECTION_EVALUATOR_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')(
@@ -22,7 +23,8 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
     before(() => lab.open());
     beforeEach(() => lab.reset());
     after(() => lab.close());
-    const reading = (id, value, offset = 0) => ({ _id: id, type: 'sgv', sgv: value, date: at - 2 * 60000 + offset,
+    // record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+    const reading = (id, value, offset = 0) => ({ _id: toObjectId(id), type: 'sgv', sgv: value, date: at - 2 * 60000 + offset,
       dateString: new Date(at - 2 * 60000 + offset).toISOString(), direction: 'Flat' });
     // batch: the backstop reads every tenant's clock pair once per pass, in the
     // change-stamp function's shape (tests/change-stamps.integration.test.js

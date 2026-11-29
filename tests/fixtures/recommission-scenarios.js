@@ -23,6 +23,10 @@ const ordered = ['treatments', 'devicestatus', 'profile'];
 // Lean entries and treatments are written through the storage port, not as documents.
 const LEAN = ['entries', 'treatments'];
 const { optInSuite } = require('../support/opt-in');
+// record-identity-parity: entries, treatments and device status are keyed by an
+// ObjectId (profile, food, activity and settings keep their stored string ids).
+const { oid } = require('../support/object-id');
+const objectKeyed = kind => LEAN.includes(kind) || kind === 'devicestatus';
 // Token-signing keys are derived from the deployment signing secret (decision
 // deployment-signing-secret): Vault holds only each tenant's data key.
 const { signing } = require('./signing-secret');
@@ -56,6 +60,12 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
     let artifactDirectory, socketDirectory, vault, runtimeToken, custodianToken, ownerURI, configMissing = false;
     const containers = [], roots = new Map();
     const table = (kind, name) => q(ns[kind]) + '.' + q(name);
+    // The device-status view's tenant_id is the bound tenant (NULL for the unbound
+    // admin); the admin reads a tenant's hot rows by its storage key.
+    const tenantRows = kind => kind === 'devicestatus'
+      ? '(SELECT ' + q(ns.storageKeys) + ".storage_tenant_keys.tenant_id, 'objectid' AS id_kind, r.doc, r.resend_order FROM " + table(kind, 'devicestatus_rows') +
+        ' r JOIN ' + q(ns.storageKeys) + '.storage_tenant_keys ON storage_tenant_keys.tenant_key=r.tenant) d'
+      : table(kind, kind);
     const keysOf = tenant => Object.keys(rules.PURPOSES).map(purpose => ({ mount: 'transit', name: rules.vaultKey(tenant, purpose) }));
     const locks = [A, B].map(tenant => ({ tenant, key: rules.lockKey(tenant) }));
     // Lean domains: inserts and deletes through the lean storage port on the maintenance role
@@ -313,18 +323,21 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           await client.query('INSERT INTO ' + table('human_session', 'human_logout_events') + "(tenant_id,issuer,event_id,issued_at) VALUES($1,'https://synthetic.invalid','historical_logout',1000)", [tenant]);
           await client.query('UPDATE ' + table('clock', 'tenant_write_clock') + ' SET last_stamp=$2,last_delete_stamp=$3 WHERE tenant_id=$1', [tenant, String(BASE), String(BASE - 100)]);
           for (const kind of clinical) for (const number of ordered.includes(kind) ? [2, 1, 99] : [2, 1]) {
-            const doc = { _id: kind + '-' + number, identifier: kind + '-' + number, value: number, type: kind === 'entries' ? 'sgv' : kind, created_at: '2027-01-15T08:00:00.000Z', nested: { preserve: [0, false, null] },
+            const name = kind + '-' + number;
+            // entries-date-always-present and the unique (date, type) key: each entry has its own date.
+            const doc = { _id: objectKeyed(kind) ? oid(name) : name, identifier: name, value: number, type: kind === 'entries' ? 'sgv' : kind, created_at: '2027-01-15T08:00:00.000Z', nested: { preserve: [0, false, null] },
+              ...(kind === 'entries' ? { date: Date.parse('2027-01-15T08:00:00.000Z') + number * 60000 } : {}),
               ...(kind === 'activity' ? {} : { srvCreated: BASE - 500, srvModified: BASE - 100 }) };
             if (LEAN.includes(kind)) { leanSeed.push([tenant, kind, doc, number === 99]); continue; }
-            await client.query('INSERT INTO ' + table(kind, kind) + '(tenant_id,id_kind,doc) VALUES($1,\'string\',$2)', [tenant, JSON.stringify(doc)]);
-            if (number === 99) await client.query('DELETE FROM ' + table(kind, kind) + ' WHERE tenant_id=$1 AND "_id"=$2', [tenant, kind + '-99']);
+            await client.query('INSERT INTO ' + table(kind, kind) + '(tenant_id,id_kind,doc) VALUES($1,$2,$3)', [tenant, objectKeyed(kind) ? 'objectid' : 'string', JSON.stringify(doc)]);
+            if (number === 99) await client.query('DELETE FROM ' + table(kind, kind) + ' WHERE tenant_id=$1 AND "_id"=$2', [tenant, String(doc._id)]);
           }
         }
         for (const row of alarm.rows.tenant_alarm_suppression) await client.query('INSERT INTO ' + table('alarm_suppression', 'tenant_alarm_suppression') + '(tenant_id,alarm_group,alarm_level,acked_at,expires_at) VALUES($1,$2,$3,$4,$5)', Object.values(row));
       });
       for (const tenant of [A, B]) for (const kind of LEAN) {
         const seeded = leanSeed.filter(row => row[0] === tenant && row[1] === kind);
-        await writeLean(tenant, kind, seeded.map(row => row[2]), seeded.filter(row => row[3]).map(row => row[2]._id));
+        await writeLean(tenant, kind, seeded.map(row => row[2]), seeded.filter(row => row[3]).map(row => row[2].identifier));
       }
       // The current serving token cannot create, rotate or destroy provider keys.
       await vaultRequest('sys/policies/acl/native-recommission-runtime', { policy: [A, B].flatMap(tenant => [
@@ -449,12 +462,13 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         // A deleted insert leaves an allocation gap. Recommission preserves the surviving order.
         await admin(async client=>{await client.query('BEGIN');try{
           await client.query("SELECT set_config('app.current_tenant_id',$1,true)",[A]);
-          for(const kind of ordered.filter(kind=>!LEAN.includes(kind))){const id='post-restore-hole-'+kind;
-            await client.query('INSERT INTO '+table(kind,kind)+' (tenant_id,id_kind,doc) VALUES($1,\'string\',$2)',[A,JSON.stringify({_id:id,identifier:id,value:99})]);
-            await client.query('DELETE FROM '+table(kind,kind)+' WHERE tenant_id=$1 AND "_id"=$2',[A,id]);
+          for(const kind of ordered.filter(kind=>!LEAN.includes(kind))){const id='post-restore-hole-'+kind,_id=objectKeyed(kind)?oid(id).toHexString():id;
+            await client.query('INSERT INTO '+table(kind,kind)+' (tenant_id,id_kind,doc) VALUES($1,$2,$3)',[A,objectKeyed(kind)?'objectid':'string',
+              JSON.stringify({_id,identifier:id,value:99,...(kind==='devicestatus'?{created_at:'2027-01-15T08:00:00.000Z'}:{})})]);
+            await client.query('DELETE FROM '+table(kind,kind)+' WHERE tenant_id=$1 AND "_id"=$2',[A,_id]);
           }
           await client.query('COMMIT');}catch(error){await client.query('ROLLBACK');throw error;}});
-        for(const kind of ordered.filter(kind=>LEAN.includes(kind))){const id='post-restore-hole-'+kind;await writeLean(A,kind,[{_id:id,identifier:id,value:99}],[id]);}
+        for(const kind of ordered.filter(kind=>LEAN.includes(kind))){const id='post-restore-hole-'+kind;await writeLean(A,kind,[{_id:oid(id),identifier:id,value:99,...(kind==='entries'?{type:'sgv',date:Date.parse('2027-01-15T09:00:00.000Z')}:{})}],[id]);}
         assert.deepEqual(await snapshot(B),beforeB);
       }finally{await logicalController.close();await logicalPool.end();}
     });
@@ -483,7 +497,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         assert.equal(commits,1);
         await admin(async client => {
           for (const kind of clinical) {
-            const actual = (await client.query('SELECT id_kind,doc FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
+            const actual = (await client.query('SELECT id_kind,doc FROM ' + tenantRows(kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
             const expected = captured.tables[kind + '.' + kind].slice().sort((a, b) => ordered.includes(kind) ? Number(a.resend_order) - Number(b.resend_order) : a.doc._id.localeCompare(b.doc._id));
             assert.equal(actual.length, expected.length); assert(actual.length > 0);
             for (let index = 0; index < actual.length; index++) {
@@ -614,7 +628,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[B])).rows[0];
           assert.equal(activity.suspended,true,'NATIVE_LOGICAL_RESTORE_MUST_NOT_RECOMMISSION');assert.equal(activity.deletion_request_id,request.requestId);
           assert.equal((await client.query('SELECT count(*)::int AS n FROM '+table('lifecycle','tenant_lifecycle_recommission')+' WHERE tenant_id=$1',[B])).rows[0].n,0);
-          for(const kind of clinical)assert((await client.query('SELECT count(*)::int AS n FROM '+table(kind,kind)+' WHERE tenant_id=$1',[B])).rows[0].n>0);
+          for(const kind of clinical)assert((await client.query('SELECT count(*)::int AS n FROM '+tenantRows(kind)+' WHERE tenant_id=$1',[B])).rows[0].n>0);
         });
         await logicalController.withRestore(B,{artifactDigest:artifact.digest},({connection,maintenanceClaim})=>life.restoreLogical(connection,artifact,{tenant:B,namespaces:ns,ledgerNamespace:ns.lifecycle,maintenanceClaim,now:()=>at+1000}));
         const stillClosed=await admin(client=>client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[B]));

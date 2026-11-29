@@ -3,10 +3,12 @@
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const { fork } = require('node:child_process');
-const { ObjectId } = require('mongodb');
 const scope = require('../lib/storage/tenant-scope');
 const createLab = require('./fixtures/tenant-durable-replay');
 const { optInSuite } = require('./support/opt-in');
+// record-identity-parity: every entry is keyed by an ObjectId; a named synthetic
+// record gets its stable one.
+const { oid, hex } = require('./support/object-id');
 
 optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   'NS_TENANT_DURABLE_REPLAY_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')(
@@ -47,7 +49,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
 
     it('recovers durable projection on a new handle and duplicate wake-up changes nothing', async function () {
       const consumer = await lab.provision();
-      await lab.persist([{ _id: 'one', sgv: 111 }]);
+      await lab.persist([{ _id: oid('one'), sgv: 111 }]);
       const first = await catchUp(consumer);
       const saved = await lab.checkpoint();
       const restarted = await catchUp(lab.makeConsumer());
@@ -56,21 +58,20 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
       assert.deepEqual(await lab.checkpoint(), saved);
     });
 
-    it('bootstraps an advanced empty cache and completes typed tied pages then soft deletes', async function () {
-      const id = '0123456789abcdef01234567';
-      const sameStamp = [
-        { _id: id, sgv: 111 }, { _id: new ObjectId(id), sgv: 112 },
-        { _id: 42, sgv: 113 }, { _id: '42', sgv: 114 }
-      ];
+    // The string/numeric/ObjectId twins this test once tied on one stamp are
+    // retired (record-identity-parity supersedes tie-order-strings-first): four
+    // ObjectIds on one stamp still tie across pages (the fixture's pageSize is 1).
+    it('bootstraps an advanced empty cache and completes tied pages then soft deletes', async function () {
+      const sameStamp = ['tie-1', 'tie-2', 'tie-3', 'tie-4'].map((name, i) => ({ _id: oid(name), sgv: 111 + i }));
       const modified = await lab.persist(sameStamp);
       const consumer = await lab.provision('evaluator', lab.A, null, modified);
       const result = await catchUp(consumer);
       assert.equal(result.bootstrapped, true);
-      const expected = [42, id, '42', new ObjectId(id)];
-      assert.deepEqual(result.rows.map(row => row.document._id), expected);
+      const expected = sameStamp.map(doc => doc._id.toHexString()).sort();
+      assert.deepEqual(result.rows.map(row => String(row.document._id)), expected);
       const snapshot = await lab.provision('snapshot');
       const current = await scope.withTenant(lab.A, () => snapshot.reconcile({ maxRows: 10, maxBytes: 10000 }));
-      assert.deepEqual(current.rows.map(row => row.document._id), expected);
+      assert.deepEqual(current.rows.map(row => String(row.document._id)), expected);
       await lab.persist(sameStamp.map(doc => ({ ...doc, isValid: false })));
       const deleted = await catchUp(lab.makeConsumer());
       assert.deepEqual(deleted.rows, []);
@@ -78,7 +79,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
     });
 
     it('holds one explicit snapshot across pages while a writer overwrites a not-yet-read row', async function () {
-      await lab.persist([{ _id: 'a', sgv: 111 }, { _id: 'b', sgv: 112 }]);
+      await lab.persist([{ _id: oid('a'), sgv: 111 }, { _id: oid('b'), sgv: 112 }]);
       const floor = await lab.floor(lab.A);
       const base = await lab.provision();
       let overwritten = false;
@@ -86,7 +87,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
         const result = await lab.reader.query(sql, values);
         if (!overwritten && sql.startsWith('SELECT domain')) {
           overwritten = true;
-          await lab.persist([{ _id: 'b', sgv: 150 }]);
+          await lab.persist([{ _id: oid('b'), sgv: 150 }]);
         }
         return result;
       } });
@@ -101,7 +102,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
     it('requires a writable repeatable view across the checkpoint floor and concurrent pages', async function () {
       async function exercise(weakened) {
         await lab.reset();
-        await lab.persist([{ _id: 'a', sgv: 111 }, { _id: 'b', sgv: 112 }]);
+        await lab.persist([{ _id: oid('a'), sgv: 111 }, { _id: oid('b'), sgv: 112 }]);
         await lab.provision();
         const floor = await lab.floor(lab.A);
         let changed = false;
@@ -110,7 +111,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
           async query(text, values) {
             const result = await lab.reader.query(text, values);
             if (!changed && text.startsWith('SELECT domain')) {
-              changed = true; await lab.persist([{ _id: 'b', sgv: 150 }]);
+              changed = true; await lab.persist([{ _id: oid('b'), sgv: 150 }]);
             }
             return result;
           }};
@@ -118,22 +119,22 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
         assert.equal(changed, true, 'CONCURRENT_PAGE_CONTROL_MUST_LAND');
         assert.equal(result.checkpoint, floor);
         assert.equal((await lab.checkpoint()).checkpoint, String(floor), 'REPLAY_BOOKKEEPING_MUST_COMMIT');
-        return result.rows.map(row => row.document._id);
+        return result.rows.map(row => String(row.document._id));
       }
-      const coherent = ids => assert.deepEqual(ids, ['a', 'b'], 'REPLAY_SNAPSHOT_MUST_NOT_SKIP_OVERWRITTEN_ROW');
+      const coherent = ids => assert.deepEqual(ids, [hex('a'), hex('b')], 'REPLAY_SNAPSHOT_MUST_NOT_SKIP_OVERWRITTEN_ROW');
       coherent(await exercise(false));
       const broken = await exercise(true);
-      assert.deepEqual(broken, ['a'], 'WEAKENED_READ_COMMITTED_MUST_EXPOSE_THE_MISSING_PAGE_ROW');
+      assert.deepEqual(broken, [hex('a')], 'WEAKENED_READ_COMMITTED_MUST_EXPOSE_THE_MISSING_PAGE_ROW');
       assert.throws(() => coherent(broken), /REPLAY_SNAPSHOT_MUST_NOT_SKIP_OVERWRITTEN_ROW/);
       coherent(await exercise(false));
     });
 
     it('imports an exported snapshot before queries and refuses an ambient transaction', async function () {
-      await lab.persist([{_id: 'import-order', sgv: 111}]);
+      await lab.persist([{_id: oid('import-order'), sgv: 111}]);
       await lab.admin.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
       try {
         const name = (await lab.admin.query('SELECT pg_export_snapshot() AS name')).rows[0].name;
-        await lab.persist([{_id: 'import-order', sgv: 150}]);
+        await lab.persist([{_id: oid('import-order'), sgv: 150}]);
         const read = () => lab.reader.query('SELECT doc FROM "'+lab.namespaces.entries+'".entries');
         const old = await scope.withTenant(lab.A, () => lab.reader.importedSnapshotTransaction(name, read));
         assert.equal(old.rows[0].doc.sgv, 111, 'SNAPSHOT_IMPORT_MUST_PRECEDE_FIRST_QUERY');
@@ -164,7 +165,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
     });
 
     it('rolls back a processed projection and checkpoint together before returning output', async function () {
-      await lab.provision(); await lab.persist([{ _id: 'one', sgv: 111 }]);
+      await lab.provision(); await lab.persist([{ _id: oid('one'), sgv: 111 }]);
       const before = await lab.checkpoint();
       const aborted = Object.assign({}, lab.reader, { snapshotTransaction (fn) {
         return lab.reader.snapshotTransaction(async () => {
@@ -178,7 +179,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
     });
 
     it('rebuilds an incompatible projection and refuses an incomplete bounded scan', async function () {
-      await lab.persist([{ _id: 'a', sgv: 111 }, { _id: 'b', sgv: 112 }]);
+      await lab.persist([{ _id: oid('a'), sgv: 111 }, { _id: oid('b'), sgv: 112 }]);
       const consumer = await lab.provision('evaluator', lab.A, [{ stale: true }], await lab.floor(lab.A), '0'.repeat(64));
       const before = await lab.checkpoint();
       await assert.rejects(catchUp(lab.makeConsumer('evaluator', lab.reader, { maxRows: 1 })), /REPLAY_ROW_BOUND/);

@@ -7,6 +7,8 @@
 // Synthetic tenants and readings only.
 const assert = require('node:assert/strict');
 const { optInSuite } = require('./support/opt-in');
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const { toObjectId } = require('./support/object-id');
 const { summarize } = require('./lib/statement-summary');
 const enabled = process.env.NS_EVALUATOR_STATEMENTS_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const WRITES = Number(process.env.NS_EVALUATOR_STATEMENTS_WRITES || 5);
@@ -55,7 +57,7 @@ optInSuite(enabled, 'NS_EVALUATOR_STATEMENTS_TEST=1 with disposable NS_TEST_POST
     });
     async function measure (label) {
       const at = Date.now();
-      await lab.persistDomains({ entries: [{ _id: 'statement-seed', type: 'sgv', sgv: 100, date: at - 1000, dateString: new Date(at - 1000).toISOString(), direction: 'Flat' }] });
+      await lab.persistDomains({ entries: [{ _id: toObjectId('statement-seed'), type: 'sgv', sgv: 100, date: at - 1000, dateString: new Date(at - 1000).toISOString(), direction: 'Flat' }] });
       await lab.provisionPreview();
       const worker = await lab.worker(lab.configure());
       try {
@@ -65,7 +67,7 @@ optInSuite(enabled, 'NS_EVALUATOR_STATEMENTS_TEST=1 with disposable NS_TEST_POST
         // Warm-up write: the first input may take a cold path.
         for (let i = 0; i < 2; i++) {
           const now = Date.now();
-          await lab.persistDomains({ entries: [{ _id: 'warm-' + i, type: 'sgv', sgv: 90 + i, date: now, dateString: new Date(now).toISOString(), direction: 'Flat' }] });
+          await lab.persistDomains({ entries: [{ _id: toObjectId('warm-' + i), type: 'sgv', sgv: 90 + i, date: now, dateString: new Date(now).toISOString(), direction: 'Flat' }] });
           const stamp = await accepted(90 + i, 'warm-' + i);
           await wait(async () => await completedFloor() >= stamp, 10000, 'WARM_COMPLETION');
         }
@@ -73,14 +75,14 @@ optInSuite(enabled, 'NS_EVALUATOR_STATEMENTS_TEST=1 with disposable NS_TEST_POST
         await worker.call('statements', lab.A, { reset: true });
         for (let i = 0; i < WRITES; i++) {
           const now = Date.now(), value = 120 + i, id = 'statement-' + i;
-          await lab.persistDomains({ entries: [{ _id: id, type: 'sgv', sgv: value, date: now, dateString: new Date(now).toISOString(), direction: 'Flat' }] });
+          await lab.persistDomains({ entries: [{ _id: toObjectId(id), type: 'sgv', sgv: value, date: now, dateString: new Date(now).toISOString(), direction: 'Flat' }] });
           const stamp = await accepted(value, id);
           await wait(async () => await completedFloor() >= stamp, 10000, 'COMPLETION');
           await settle(worker);
         }
         const writes = summarize(await worker.call('statements', lab.A, { reset: true }), WRITES);
         const output = await lab.previewCompleted();
-        assert.equal(output.projection[0].output.frame.sgvs.find(row => row._id === 'statement-' + (WRITES - 1)).mgdl, 120 + WRITES - 1, 'LAST_WRITE_IN_DURABLE_FRAME');
+        assert.equal(output.projection[0].output.frame.sgvs.find(row => String(row._id) === String(toObjectId('statement-' + (WRITES - 1)))).mgdl, 120 + WRITES - 1, 'LAST_WRITE_IN_DURABLE_FRAME');
         // One time-only cycle: no new input.
         const before = await lab.previewCompleted();
         await worker.call('tick', lab.A);

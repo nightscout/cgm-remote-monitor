@@ -46,7 +46,9 @@ optInSuite(process.env.NS_API_TENANT_LRU_TEST === '1' && !!process.env.NS_TEST_P
   const lab = createLab({ replicas: 1 });
   let workers = [];
   const now = Date.now();
-  const doc = (identifier, sgv) => ({ identifier, type: 'sgv', sgv, date: now, created_at: new Date(now).toISOString(), device: 'synthetic-lru', app: 'synthetic-lru', utcOffset: 0 });
+  // resend-match-declared-typed-key: entries are unique on (date, type), so each
+  // distinct reading of one tenant carries its own date.
+  const doc = (identifier, sgv, at = now) => ({ identifier, type: 'sgv', sgv, date: at, created_at: new Date(at).toISOString(), device: 'synthetic-lru', app: 'synthetic-lru', utcOffset: 0 });
   before(async () => { await lab.open(); console.log('LRU_POSTGRES_VERSION ' + lab.version); });
   after(async () => { await Promise.allSettled(workers.map(w => w.close())); workers.forEach(w => w.kill()); await lab.close(); });
   async function scenario (capacity, control) {
@@ -77,7 +79,7 @@ optInSuite(process.env.NS_API_TENANT_LRU_TEST === '1' && !!process.env.NS_TEST_P
       await pair[0].command('settings', { tenant: A, units: 'mmol' });
       const status = await call(0, A, 'GET', '/api/v1/status.json');
       assert.equal(status.settings.units, 'mmol', 'SETTINGS_INVALIDATION_MUST_REBUILD_ENVIRONMENT');
-      const reply = await pair[0].command('socket', { tenant: A, document: { ...doc('lru-socket', 125), _id: '111111111111111111111103' } });
+      const reply = await pair[0].command('socket', { tenant: A, document: { ...doc('lru-socket', 125, now + 60000), _id: '111111111111111111111103' } });
       responses.push(strip(reply));
       await call(1, A, 'GET', '/api/v3/entries/history/' + (lab.initial - 1));
       for (let n = 3; n <= 10; n++) await pair[0].request(tenant(n), 'GET', '/api/v3/entries');

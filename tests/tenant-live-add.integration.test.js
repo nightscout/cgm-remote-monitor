@@ -11,6 +11,8 @@ const registryFactory=require('../lib/server/serve/registry-tenant-set');
 const provisioning=require('../lib/tenant-registry/provision');
 const IMAGE=process.env.NS_MULTITENANT_PGSTREAM_POSTGRES_IMAGE||'postgres@sha256:5db6dac2ef5dcff512f4f00a009c3c332b9f2f28f24277175bf3e4a3d02ef83a';
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+// record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
+const {toObjectId}=require('./support/object-id');
 const suite=require('./support/opt-in').optInSuite(process.env.NS_TENANT_LIVE_ADD_TEST==='1','NS_TENANT_LIVE_ADD_TEST=1; owned PostgreSQL and Vault');
 suite('live tenant admission with actual clinical and frame computation',function(){
   this.timeout(60000);
@@ -20,7 +22,7 @@ suite('live tenant admission with actual clinical and frame computation',functio
   const docker=args=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe']}).trim();
   const wait=async check=>{const deadline=Date.now()+10000;while(Date.now()<deadline){const value=await check();if(value)return value;await sleep(20);}throw new Error('LIVE_NATIVE_WAIT_EXPIRED '+JSON.stringify({evaluator:evaluator?.health(),realtime:realtime?.health(),evaluations:[...evaluations.keys()],frames:[...frames.keys()]}));};
   const q=(sql,values)=>registry.admin.query(sql,values);
-  async function seed(tenant,value){const at=Date.now();return clinical.persistDomains({entries:[0,1,2].map(i=>({_id:'synthetic-live-'+i,type:'sgv',sgv:value,date:at-(2-i)*60000,dateString:new Date(at-(2-i)*60000).toISOString(),direction:'Flat'}))},tenant);}
+  async function seed(tenant,value){const at=Date.now();return clinical.persistDomains({entries:[0,1,2].map(i=>({_id:toObjectId('synthetic-live-'+i),type:'sgv',sgv:value,date:at-(2-i)*60000,dateString:new Date(at-(2-i)*60000).toISOString(),direction:'Flat'}))},tenant);}
   before(async function(){
     prior=scope.getTenancyMode();scope.setTenancyMode('multi');saved={};
     for(const name of ['NS_TEST_POSTGRES_ADMIN_URI','NS_TEST_VAULT_ADDR','NS_TEST_VAULT_TOKEN','NS_VAULT_DOCKER_TEST'])saved[name]=process.env[name];

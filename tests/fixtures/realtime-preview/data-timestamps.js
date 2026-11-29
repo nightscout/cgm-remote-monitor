@@ -3,7 +3,10 @@
 // packets are changed. Only proved TOP-LEVEL server fields may differ by backend.
 const assert=require('node:assert/strict'),profile=require('./profile-timestamps');
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
-const MODES={entries:'generic',food:'generic',activity:'generic',treatments:'unchanged',devicestatus:'unchanged',profile:'replace'};
+// entries-key-collision-replies: an entries resend is merged into the (date, type)
+// holder. Entries are timed by date, dateString and sysTime; the oracle asserts
+// nothing about an entry's created_at.
+const MODES={entries:'merged',food:'generic',activity:'generic',treatments:'unchanged',devicestatus:'unchanged',profile:'replace'};
 function canonical(value){
   if(value?._bsontype==='ObjectId')return {objectId:value.toHexString()};
   if(value instanceof Date)return {date:value.toISOString()};
@@ -20,11 +23,17 @@ function side({logical,producer,before,after,reply,window,clock,previous}){
   assert(Array.isArray(before)&&before.length<=1&&Array.isArray(after)&&after.length===1,'DATA_SINGLE_STORED_RECORD');
   if(before.length){assert(previous,'DATA_PREVIOUS_VERIFIED_STATE_REQUIRED');assert.deepEqual(canonical(before),previous.after,'DATA_BEFORE_STATE_CHANGED');}
   else assert(!previous,'DATA_PREVIOUS_STATE_LOST');
-  const stored=after[0],prior=before[0],unchanged=!!prior&&MODES[logical]!=='replace',stamped=logical!=='activity';
+  const stored=after[0],prior=before[0],merged=!!prior&&MODES[logical]==='merged',unchanged=!!prior&&!['replace','merged'].includes(MODES[logical]),stamped=logical!=='activity',timed=logical!=='entries';
+  if(merged){
+    assert.equal(String(stored._id),String(prior._id),'DATA_RESEND_MERGED_INTO_HOLDER');
+    for(const key of ['date','sgv','type'])assert.deepEqual(canonical(stored[key]),canonical(prior[key]),'DATA_RESEND_KEY_AND_VALUE_UNCHANGED_'+key);
+    assert(stored.srvModified>prior.srvModified,'DATA_RESEND_SRVMODIFIED_ADVANCES');
+  }
   if(unchanged)assert.deepEqual(canonical(stored),canonical(prior),'DATA_DUPLICATE_PHYSICAL_UNCHANGED');
   const generated=!own(producer.data,'created_at');
-  assert(own(stored,'created_at'),'DATA_CREATED_AT_MISSING');
-  if(generated){if(!unchanged)iso(stored.created_at,window);else assert.deepEqual(stored.created_at,prior.created_at,'DATA_GENERATED_CREATED_AT_CARRIED');}
+  if(timed)assert(own(stored,'created_at'),'DATA_CREATED_AT_MISSING');
+  if(!timed){/* entries: created_at is not an entries field */}
+  else if(generated){if(!unchanged)iso(stored.created_at,window);else assert.deepEqual(stored.created_at,prior.created_at,'DATA_GENERATED_CREATED_AT_CARRIED');}
   else assert.deepEqual(canonical(stored.created_at),canonical(producer.data.created_at),'DATA_CLIENT_CREATED_AT_PRESERVED');
   let upper=clock.upper,observed=clock.observed;
   if(clock.kind==='mongo'){
@@ -54,7 +63,7 @@ function side({logical,producer,before,after,reply,window,clock,previous}){
   assert.equal(reply.outcome,'reply','DATA_CANONICAL_CALLBACK_REQUIRED');assert(Array.isArray(reply.args)&&reply.args.length===1&&Array.isArray(reply.args[0]),'DATA_CALLBACK_SHAPE');
   const empty=unchanged&&MODES[logical]==='generic';assert.equal(reply.args[0].length,empty?0:1,'DATA_CALLBACK_DOCUMENT_COUNT');
   if(!empty)assert.deepEqual(canonical(reply.args[0][0]),canonical(wire(stored)),'DATA_REPLY_OWN_PHYSICAL_DOCUMENT');
-  function normalize(doc){const value=canonical(doc);if(generated)value.created_at={oracle:'verified-generated-or-carried-created-at'};
+  function normalize(doc){const value=canonical(doc);if(!timed)delete value.created_at;else if(generated)value.created_at={oracle:'verified-generated-or-carried-created-at'};
     if(stamped)for(const key of ['srvCreated','srvModified'])value[key]={oracle:'verified-server-allocation'};
     return value;}
   return {after:canonical(after),normalized:after.map(normalize),reply:{outcome:reply.outcome,args:empty?[[]]:[[normalize(reply.args[0][0])]]},clock:{kind:'mongo',upper,observed}};

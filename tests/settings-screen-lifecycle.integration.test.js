@@ -38,6 +38,7 @@ const BACKEND_IDENTITY = 'SELECT rolsuper, rolbypassrls,pg_backend_pid() AS pid,
   '(SELECT extract(epoch from backend_start)::text FROM pg_catalog.pg_stat_get_activity(pg_catalog.pg_backend_pid())) AS birth,' +
   'current_database() AS database,(SELECT oid::text FROM pg_database WHERE datname=current_database()) AS database_oid,' +
   'inet_server_addr()::text AS server_address,inet_server_port() AS server_port,extract(epoch from pg_postmaster_start_time())::text AS postmaster_birth FROM pg_roles WHERE rolname = current_user';
+const CONNECT_INITIALIZER = 'SET extra_float_digits = 3';
 const settingsScreens = texts => texts.filter(text => SCREEN.test(text) && text !== BACKEND_IDENTITY);
 
 optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('settings screen at open and owner check (actual PostgreSQL)', function () {
@@ -163,7 +164,11 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'disposable NS_TEST_POSTGRE
     try {
       const opened = await counted(() => presentation.check());
       assert.equal(settingsScreens(opened.texts).length, 0, 'verified open has no full settings screen');
-      assert(opened.texts.every(text => text === BACKEND_IDENTITY), 'opening sends only the shared foundational identity observation');
+      // fractional-epoch-date: every pooled connection pins round-trip float
+      // output once at connect (lib/storage/postgres-connection.js onConnect);
+      // that initializer is neither a screen nor an identity observation.
+      assert(opened.texts.every(text => text === BACKEND_IDENTITY || text === CONNECT_INITIALIZER),
+        'opening sends only the connection initializer and the shared foundational identity observation');
       const first = await counted(() => presentation.read(tenant));
       assert.equal(first.value.version, 1); assert.equal(settingsScreens(first.texts).length, 0);
       await q(`REVOKE SELECT ON ${relation} FROM "${role}"`);

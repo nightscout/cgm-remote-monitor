@@ -1,11 +1,18 @@
 'use strict';
 const assert=require('node:assert/strict'),oracle=require('./fixtures/realtime-preview/data-timestamps');
-const t=Date.UTC(2026,10,7,12),clone=value=>structuredClone(value);
+// record-identity-parity: the multitenant socket applies each collection's v1 _id rule, so the
+// six-domain arm sends 24-hex ids; its entry is sent without one (AAPS legacy NSClient's shape).
+const {hex}=require('./support/object-id');
+// An EJSON round trip keeps ObjectId and Date values (structuredClone flattens an ObjectId).
+const {EJSON}=require('mongodb').BSON;
+const t=Date.UTC(2026,10,7,12),clone=value=>value===undefined?value:EJSON.parse(EJSON.stringify(value,{relaxed:false}),{relaxed:true});
+// The created_at and duplicate arms use food (a generic, created_at-timed
+// domain); entries are merged on resend and carry no created_at assertion.
 function operation(){
-  const producer={collection:'entries',data:{_id:'synthetic-entry',type:'sgv',sgv:123,nested:{created_at:'client-nested',srvModified:t-1000}}};
+  const producer={collection:'food',data:{_id:'synthetic-food',type:'sgv',sgv:123,nested:{created_at:'client-nested',srvModified:t-1000}}};
   const doc=(at)=>({...clone(producer.data),created_at:new Date(at).toISOString(),srvCreated:at,srvModified:at});
   const mongo=doc(t+1),pg=doc(t+101);
-  return {logical:'entries',producer,before:{mongoRaw:[],pgDocuments:[]},mongoRaw:[clone(mongo)],pgDocuments:[clone(pg)],
+  return {logical:'food',producer,before:{mongoRaw:[],pgDocuments:[]},mongoRaw:[clone(mongo)],pgDocuments:[clone(pg)],
     expected:{outcome:'reply',args:[[clone(mongo)]]},actual:{outcome:'reply',args:[[clone(pg)]]},
     windows:{mongo:{startedAt:t,finishedAt:t+10},postgres:{startedAt:t+100,finishedAt:t+110}},
     clocks:{mongo:{kind:'mongo',observed:0,upper:0},postgres:{kind:'postgres',before:t+90,after:t+101}}};
@@ -43,6 +50,23 @@ describe('six-domain socket timestamp/physical oracle',function(){
     next.clocks={mongo:previous.mongo.clock,postgres:{kind:'postgres',before:t+101,after:t+310}};oracle.compare(next);
     next.pgDocuments[0].created_at=new Date(t+301).toISOString();assert.throws(()=>oracle.compare(next),/DATA_DUPLICATE_PHYSICAL_UNCHANGED/);
   });
+  it('merges an entries resend into its (date, type) holder: same _id, srvModified advances, date/sgv/type unchanged (entries-key-collision-replies)',function(){
+    const entry=()=>{const op=operation();op.logical='entries';op.producer.collection='entries';
+      for(const doc of [op.producer.data,...op.mongoRaw,...op.pgDocuments,op.expected.args[0][0],op.actual.args[0][0]])doc.date=t-5000;return op;};
+    const first=entry(),previous=oracle.compare(first);
+    const resend=(pgModified)=>{const next=entry();next.previous=previous;next.before={mongoRaw:clone(first.mongoRaw),pgDocuments:clone(first.pgDocuments)};
+      const at={mongo:t+205,postgres:t+305};
+      next.mongoRaw=[{...clone(first.mongoRaw[0]),created_at:new Date(at.mongo).toISOString(),srvModified:at.mongo}];
+      next.pgDocuments=[{...clone(first.pgDocuments[0]),created_at:new Date(at.postgres).toISOString(),srvModified:pgModified}];
+      next.expected={outcome:'reply',args:[[clone(next.mongoRaw[0])]]};next.actual={outcome:'reply',args:[[clone(next.pgDocuments[0])]]};
+      next.windows={mongo:{startedAt:t+200,finishedAt:t+210},postgres:{startedAt:t+300,finishedAt:t+310}};
+      next.clocks={mongo:previous.mongo.clock,postgres:{kind:'postgres',before:t+101,after:t+310}};return next;};
+    oracle.compare(resend(t+305));
+    // Red controls: a resend that does not advance srvModified, or changes the reading, is refused.
+    assert.throws(()=>oracle.compare(resend(t+101)),/DATA_RESEND_SRVMODIFIED_ADVANCES/);
+    const changed=resend(t+305);changed.pgDocuments[0].sgv=124;changed.actual.args[0][0].sgv=124;
+    assert.throws(()=>oracle.compare(changed),/DATA_RESEND_KEY_AND_VALUE_UNCHANGED_sgv/);
+  });
   it('activity keeps client server-looking fields instead of silently treating them as server clocks',function(){
     const op=operation();op.logical='activity';op.producer.collection='activity';op.producer.data.srvCreated=t-100;op.producer.data.srvModified='client-owned';
     for(const doc of [...op.mongoRaw,...op.pgDocuments,op.expected.args[0][0],op.actual.args[0][0]]){doc.srvCreated=t-100;doc.srvModified='client-owned';}
@@ -63,10 +87,10 @@ describe('six-domain socket timestamp/physical oracle',function(){
       for(const store of Object.values(f.collections)){const insert=store.insertOne;store.insertOne=function(doc,...args){
         if(store.documents.some(row=>row._id===doc._id))throw Object.assign(new Error('synthetic unique constraint'),{code:11000});return insert.call(this,doc,...args);
       };}return {f,allocator:{active:true,tenant:A,floor:0,next(at){this.floor=Math.max(at,this.floor+1);return this.floor;}}};});
-    const now=Date.now(),time=new Date(now).toISOString(),docs={entries:{_id:'entry',type:'sgv',sgv:123,date:now},
-      treatments:{_id:'treatment',eventType:'Note',created_at:time,notes:'synthetic'},devicestatus:{_id:'status',device:'synthetic',created_at:time},
-      profile:{_id:'profile',NSCLIENT_ID:'synthetic-profile',startDate:time,defaultProfile:'Synthetic',store:{Synthetic:{dia:3}}},
-      food:{_id:'food',name:'synthetic',carbs:10},activity:{_id:'activity',type:'activity',created_at:time,duration:10}};
+    const now=Date.now(),time=new Date(now).toISOString(),docs={entries:{type:'sgv',sgv:123,date:now},
+      treatments:{_id:hex('treatment'),eventType:'Note',created_at:time,notes:'synthetic'},devicestatus:{_id:hex('status'),device:'synthetic',created_at:time},
+      profile:{_id:hex('profile'),NSCLIENT_ID:'synthetic-profile',startDate:time,defaultProfile:'Synthetic',store:{Synthetic:{dia:3}}},
+      food:{_id:hex('food'),name:'synthetic',carbs:10},activity:{_id:hex('activity'),type:'activity',created_at:time,duration:10}};
     const wireCall=require('./fixtures/realtime-preview/wire-call'),codec=require('./fixtures/realtime-preview/wire-response');let mongoClock={kind:'mongo',upper:0,observed:0};const replayState=oracle.initialState();
     try{scope.setTenancyMode('multi');
       for(const logical of Object.keys(docs)){let previous;
@@ -80,7 +104,7 @@ describe('six-domain socket timestamp/physical oracle',function(){
           const op={logical,producer,before,previous,expected:calls[0].result,actual:calls[1].result,windows:{mongo:calls[0].window,postgres:calls[1].window},
             clocks:{mongo:mongoClock,postgres:{kind:'postgres',before:beforeFloor,after:contexts[1].allocator.floor}},
             mongoRaw:clone(contexts[0].f.collections[logical].documents),pgDocuments:clone(contexts[1].f.collections[logical].documents)};
-          previous=oracle.replay(oracle.capture({...op,pgRaw:op.pgDocuments.map(doc=>({id_kind:'string',doc}))}),replayState);mongoClock=previous.mongo.clock;
+          previous=oracle.replay(oracle.capture({...op,pgRaw:contexts[1].f.collections[logical].documents.map(doc=>({id_kind:doc._id?._bsontype==='ObjectId'?'objectid':'string',doc:JSON.parse(JSON.stringify(doc))}))}),replayState);mongoClock=previous.mongo.clock;
           assert.equal(op.mongoRaw.length,1,logical+'/'+attempt+' actual source protocol stores once');
         }
       }
