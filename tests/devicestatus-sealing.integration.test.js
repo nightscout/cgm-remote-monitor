@@ -472,6 +472,60 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     await assert.rejects(page({ sort$desc: 'srvModified' }), /array or subdocument/);
   });
 
+  // C1(5), MT-R4-DS-HISTORY: a v3 history page decodes the sealed days that
+  // can hold its members, not every day changed after the cursor. Three
+  // histories at two depths: natural stamps, a restore that stamped every
+  // member within seconds (history/now-1h), and old days rewritten since the
+  // cursor (each straddles it and is decoded, as a changed day must be).
+  async function historyAt (depth, kind) {
+    await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days');
+    const PER = 4, restoredAt = Date.now() - 600000, docs = [];
+    let n = 0;
+    for (let age = depth + 3; age > 3; age--) {
+      for (let i = 0; i < PER; i++) {
+        const at = today - age * DAY + i * 3600000;
+        const srvModified = kind === 'restored' ? restoredAt + n : at + 1000 + i;
+        docs.push({ _id: oid('h-' + age + '-' + i), created_at: iso(at), date: at, device: 'synthetic', srvModified, identifier: 'h-' + n++ });
+      }
+    }
+    if (kind === 'rewritten') for (const age of [depth + 3, depth + 1]) docs.find(d => d._id.equals(oid('h-' + age + '-1'))).srvModified = today - 2 * DAY + age;
+    await insertHot(A, docs);
+    await sealTenant(A);
+    return docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
+  }
+  const historyPage = (cursor, limit) => ({ sort: { srvModified: 1 }, limit, skip: 0, onlyValid: false, logicalOperator: 'or',
+    filter: [{ field: 'srvModified', operator: 'gt', value: cursor }] });
+  async function pagesToTheEnd (whole, cursor, limit) {
+    const bodies = [];
+    for (;;) {
+      const args = historyPage(cursor, limit);
+      bodies.push(await samePage(whole, args));
+      const { result } = await counted(() => read(A, r => r.findMany({ ...args, options: { normalize: false } })));
+      if (result.length < limit) return bodies.map(w => w.bodies);
+      cursor = result[result.length - 1].srvModified;
+    }
+  }
+
+  it('decodes for a history page only the sealed days that can hold it, from the epoch, after a restore and across rewritten days', async function () {
+    this.timeout(180000);
+    const most = {};
+    for (const depth of [12, 60]) {
+      for (const kind of ['natural', 'restored', 'rewritten']) {
+        const whole = await historyAt(depth, kind);
+        const cursor = kind === 'restored' ? Date.now() - 3600000 : 1; // history/now-1h after the restore; history/1 otherwise
+        const bodies = await pagesToTheEnd(whole, cursor, 5);
+        assert(bodies.length >= depth * 4 / 5, kind + ' at ' + depth + ' days paged ' + bodies.length + ' times');
+        most[kind + depth] = Math.max(...bodies);
+      }
+    }
+    // Five members of four per day: at most two days; a rewritten history
+    // adds its two straddling days to the pages whose cursor they straddle.
+    for (const depth of [12, 60]) {
+      assert(most['natural' + depth] <= 2 && most['restored' + depth] <= 2, JSON.stringify(most));
+      assert(most['rewritten' + depth] <= 4, JSON.stringify(most));
+    }
+  });
+
   it('counts sealed members without keeping them, and a match-all count from the stored cardinalities', async function () {
     const { whole } = await deepSealed();
     const { selectRows } = require('../lib/storage/projection-memory-read');
