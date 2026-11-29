@@ -309,8 +309,9 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       assert.equal(value(await worker.call('last', lab.B)), 333);
       const stopped = await lab.stopWorker(worker); assert.equal(stopped.code, 0);
       const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: oid('preview-reading') } } });
+      // record-identity-parity: activity refuses a non-ObjectId _id (the socket applies v1's rule).
       const activity = await lab.writeCanonical({ logical: 'activity', planned: { op: 'create', docs: [
-        { _id: 'preview-activity', created_at: new Date().toISOString(), steps: 1 }
+        { _id: oid('preview-activity'), created_at: new Date().toISOString(), steps: 1 }
       ] } });
       committed(removed); committed(activity);
       const beforeRestart = await lab.previewPhysical();
@@ -325,7 +326,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       lab.tracePreview('preview-cli-restart', { beforeRestart, afterRestart, recovered, logs: cli.logs(), removed, activity });
       assert.equal(afterRestart.A.tables.entries.length, 0);
       assert.equal(recovered.completed.projection[0].output.frame.sgvs.length,0,'M5_EVAL_RESTART_ACTUAL_CLINICAL_ABSENCE');
-      assert.equal(afterRestart.A.tables.activity.find(row=>row.doc._id==='preview-activity').doc.steps,1);
+      assert.equal(afterRestart.A.tables.activity.find(row=>row.doc._id===hex('preview-activity')).doc.steps,1);
       assert.equal(afterRestart.A.floor, beforeRestart.A.floor);
       assert.deepEqual(afterRestart.B.tables,beforeRestart.B.tables,'M5_EVAL_RESTART_FOREIGN_PHYSICAL_ROWS_UNCHANGED');
       assert.equal(afterRestart.B.floor,beforeRestart.B.floor,'M5_EVAL_RESTART_FOREIGN_PUBLIC_HISTORY_UNCHANGED');
@@ -339,7 +340,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       const first = await waitForReading(worker), foreignBefore = (await lab.previewPhysical()).B;
       const removed = await lab.writeCanonical({ planned: { op: 'delete', target: { _id: oid('preview-reading') } } });
       const activity = await lab.writeCanonical({ logical: 'activity', planned: { op: 'create', docs: [
-        { _id: 'quiet-activity', created_at: new Date().toISOString(), steps: 2 }
+        { _id: oid('quiet-activity'), created_at: new Date().toISOString(), steps: 2 }
       ] } });
       const afterWrites = await worker.call('last');
       let recovered;await lab.wait(async()=>{recovered=await activityRecovery();return recovered;});
@@ -347,7 +348,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         physical: await lab.previewPhysical(), removed, activity });
       committed(removed); committed(activity);
       assert.equal(observed.physical.A.tables.entries.length, 0);
-      assert.equal(observed.physical.A.tables.activity.find(row=>row.doc._id==='quiet-activity').doc.steps,2);
+      assert.equal(observed.physical.A.tables.activity.find(row=>row.doc._id===hex('quiet-activity')).doc.steps,2);
       assert.equal(recovered.completed.projection[0].output.frame.sgvs.length,0,'M5_EVAL_BACKSTOP_ACTUAL_CLINICAL_ABSENCE');
       assert.deepEqual(observed.physical.B,foreignBefore,'M5_EVAL_BACKSTOP_FOREIGN_TENANT_UNCHANGED');
       assert.equal(observed.physical.A.floor,removed.before.floor,'M5_EVAL_NATIVE_DELETE_ACTIVITY_PUBLIC_HISTORY_UNCHANGED');

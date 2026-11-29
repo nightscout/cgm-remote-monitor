@@ -79,7 +79,9 @@ module.exports = function currentStateProof () {
     const port = source === 'v3' && logical === 'entries'
       ? createV3({ connection: observed, table: lab.tables.entries, lean: lab.lean('entries'), bus, env: lab.env })
       : createPort({ connection: observed, table: lab.tables[logical], logical, lean: lab.lean(logical), source, bus, env: lab.env,
-        naturalOrder: logical === 'entries' && source === 'v1/internal' });
+        // As served (lib/server/tenant-app/entries.js): every non-v3 entries port
+        // reads in natural order, which the socket dbAdd's key-holder lookup needs.
+        naturalOrder: logical === 'entries' });
     const before = await lab.physical(tenant);
     const result = await scope.withTenant(tenant, () => port.write(planned));
     return { logical, source, op: planned.op, result: copy(result), commits, events,
@@ -88,7 +90,7 @@ module.exports = function currentStateProof () {
   lab.writeAtomicEntries = async updates => {
     const clock = lab.clocks[1], events = [], bus = new EventEmitter();
     bus.on(INTENT_EVENT, event => events.push(copy(event)));
-    const port = createPort({ connection: clock, table: lab.tables.entries, logical: 'entries', lean: lab.lean('entries'), source: 'socket', bus, env: lab.env });
+    const port = createPort({ connection: clock, table: lab.tables.entries, logical: 'entries', lean: lab.lean('entries'), source: 'socket', bus, env: lab.env, naturalOrder: true });
     let xid, earlyEvents;
     const before = await lab.physical();
     await scope.withTenant(lab.A, () => clock.transaction(async () => {
