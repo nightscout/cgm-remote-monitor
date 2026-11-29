@@ -82,9 +82,10 @@
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_rows ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_rows FORCE ROW LEVEL SECURITY",
         "CREATE POLICY devicestatus_tenant_isolation ON \"nightscout_migration_namespace\".devicestatus_rows USING (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key())) WITH CHECK (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key()))",
-        "CREATE TABLE \"nightscout_migration_namespace\".devicestatus_days (\n      tenant integer NOT NULL REFERENCES \"nightscout_storage_keys_namespace\".storage_tenant_keys(tenant_key),\n      day date NOT NULL,\n      body bytea NOT NULL,\n      ids bytea[] NOT NULL,\n      identifiers text[] COLLATE \"C\",\n      max_srv_modified bigint,\n      count integer NOT NULL CHECK (count > 0 AND count = cardinality(ids)),\n      PRIMARY KEY (tenant, day))",
+        "CREATE TABLE \"nightscout_migration_namespace\".devicestatus_days (\n      tenant integer NOT NULL REFERENCES \"nightscout_storage_keys_namespace\".storage_tenant_keys(tenant_key),\n      day date NOT NULL,\n      body bytea NOT NULL,\n      ids bytea[] NOT NULL,\n      identifiers text[] COLLATE \"C\",\n      max_srv_modified bigint,\n      min_srv_modified bigint,\n      count integer NOT NULL CHECK (count > 0 AND count = cardinality(ids)),\n      PRIMARY KEY (tenant, day))",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days ALTER COLUMN body SET STORAGE EXTERNAL",
-        "CREATE INDEX devicestatus_days_history ON \"nightscout_migration_namespace\".devicestatus_days (tenant, max_srv_modified)",
+        "CREATE INDEX devicestatus_days_history ON \"nightscout_migration_namespace\".devicestatus_days (tenant, max_srv_modified) INCLUDE (min_srv_modified, day)",
+        "CREATE INDEX devicestatus_days_history_from ON \"nightscout_migration_namespace\".devicestatus_days (tenant, min_srv_modified) INCLUDE (max_srv_modified, day)",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days ENABLE ROW LEVEL SECURITY",
         "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days FORCE ROW LEVEL SECURITY",
         "CREATE POLICY devicestatus_days_tenant ON \"nightscout_migration_namespace\".devicestatus_days USING (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key())) WITH CHECK (tenant = (SELECT \"nightscout_storage_keys_namespace\".storage_tenant_key()))",
@@ -97,7 +98,7 @@
         "REVOKE ALL ON FUNCTION \"nightscout_migration_namespace\".devicestatus_write() FROM PUBLIC",
         "CREATE TRIGGER devicestatus_write INSTEAD OF INSERT OR UPDATE ON \"nightscout_migration_namespace\".devicestatus FOR EACH ROW EXECUTE FUNCTION \"nightscout_migration_namespace\".devicestatus_write()"
       ],
-      "checksum": "36ac78e523e5f6bb1983992f9c822790db2cab209690dca34cea53ac81f5d9c0"
+      "checksum": "173698d65cc356b72c0575d9dbbee5875197cc6d0f573672c94447acee19c334"
     }
   ]
 }
