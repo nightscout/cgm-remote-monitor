@@ -60,6 +60,12 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
     let artifactDirectory, socketDirectory, vault, runtimeToken, custodianToken, ownerURI, configMissing = false;
     const containers = [], roots = new Map();
     const table = (kind, name) => q(ns[kind]) + '.' + q(name);
+    // The device-status view's tenant_id is the bound tenant (NULL for the unbound
+    // admin); the admin reads a tenant's hot rows by its storage key.
+    const tenantRows = kind => kind === 'devicestatus'
+      ? '(SELECT ' + q(ns.storageKeys) + ".storage_tenant_keys.tenant_id, 'objectid' AS id_kind, r.doc, r.resend_order FROM " + table(kind, 'devicestatus_rows') +
+        ' r JOIN ' + q(ns.storageKeys) + '.storage_tenant_keys ON storage_tenant_keys.tenant_key=r.tenant) d'
+      : table(kind, kind);
     const keysOf = tenant => Object.keys(rules.PURPOSES).map(purpose => ({ mount: 'transit', name: rules.vaultKey(tenant, purpose) }));
     const locks = [A, B].map(tenant => ({ tenant, key: rules.lockKey(tenant) }));
     // Lean domains: inserts and deletes through the lean storage port on the maintenance role
@@ -491,7 +497,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         assert.equal(commits,1);
         await admin(async client => {
           for (const kind of clinical) {
-            const actual = (await client.query('SELECT id_kind,doc FROM ' + table(kind, kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
+            const actual = (await client.query('SELECT id_kind,doc FROM ' + tenantRows(kind) + ' WHERE tenant_id=$1' + (ordered.includes(kind) ? ' ORDER BY resend_order' : ' ORDER BY "_id"'), [A])).rows;
             const expected = captured.tables[kind + '.' + kind].slice().sort((a, b) => ordered.includes(kind) ? Number(a.resend_order) - Number(b.resend_order) : a.doc._id.localeCompare(b.doc._id));
             assert.equal(actual.length, expected.length); assert(actual.length > 0);
             for (let index = 0; index < actual.length; index++) {
@@ -622,7 +628,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
           const activity=(await client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[B])).rows[0];
           assert.equal(activity.suspended,true,'NATIVE_LOGICAL_RESTORE_MUST_NOT_RECOMMISSION');assert.equal(activity.deletion_request_id,request.requestId);
           assert.equal((await client.query('SELECT count(*)::int AS n FROM '+table('lifecycle','tenant_lifecycle_recommission')+' WHERE tenant_id=$1',[B])).rows[0].n,0);
-          for(const kind of clinical)assert((await client.query('SELECT count(*)::int AS n FROM '+table(kind,kind)+' WHERE tenant_id=$1',[B])).rows[0].n>0);
+          for(const kind of clinical)assert((await client.query('SELECT count(*)::int AS n FROM '+tenantRows(kind)+' WHERE tenant_id=$1',[B])).rows[0].n>0);
         });
         await logicalController.withRestore(B,{artifactDigest:artifact.digest},({connection,maintenanceClaim})=>life.restoreLogical(connection,artifact,{tenant:B,namespaces:ns,ledgerNamespace:ns.lifecycle,maintenanceClaim,now:()=>at+1000}));
         const stillClosed=await admin(client=>client.query('SELECT suspended,deletion_request_id FROM '+table('lifecycle','tenant_activity')+' WHERE tenant_id=$1',[B]));
