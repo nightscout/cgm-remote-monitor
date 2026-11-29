@@ -10,7 +10,9 @@ async function explain (connection, tenant, domain, request) {
   const reads = [];
   connection.query = (input, values) => {
     const sql = typeof input === 'string' ? input : input.text;
-    if (sql.includes('."' + domain + '"') || sql.includes('."' + domain + '_rows"')) {
+    // Converted readers select the physical rows (`"ns".<domain>_rows`); the
+    // label map (lean-clinical-decode) is a dictionary read, not a clinical one.
+    if (sql.includes('."' + domain + '"') || sql.includes('."' + domain + '_rows"') || sql.includes('.' + domain + '_rows')) {
       reads.push({ sql, values: values || input.values });
     }
     return query(input, values);

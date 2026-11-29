@@ -111,8 +111,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
         ['duration', value('duration', 'number', 'numeric')], ['date', value('date', 'number', 'numeric')],
         ['event_ms', instant('treatments', 'created_at')]]
     };
-    // The replay sizes lean rows without rebuilding them: exactly octet_length(doc::text).
-    for (const domain of ['entries', 'treatments']) expected[domain].push([layout.documentBytesSql(opts(domain)), 'octet_length(doc::text)']);
+    // The replay's byte size of a physical row is checked against octet_length(doc::text)
+    // by the document round-trip gate (lean-clinical-roundtrip.integration).
     const C = '55555555-5555-4555-8555-555555555555';
     for (const domain of ['entries', 'treatments']) {
       await bound(C, async () => {
@@ -174,7 +174,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const query = async (sql, params) => {
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, params);
       const inspect = plan => {
-        if (plan['Index Name'] === 'entries_tenant_date_type' && /date >=/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
+        // The ordered seeks; the date IS NULL exception branch now also carries the bounds.
+        if (plan['Index Name'] === 'entries_tenant_date_type' && /date >=/.test(plan['Index Cond']) &&
+          !/\(date IS NULL\)/.test(plan['Index Cond'])) plans.push(plan['Index Cond']);
         (plan.Plans || []).forEach(inspect);
       };
       inspect(result.rows[0]['QUERY PLAN'][0].Plan);
@@ -337,7 +339,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const snapshot = lean => scope.withTenant(tenant, async () => {
       const consumer = 'reader-' + (lean.join('-') || 'document');
       const selected = Object.fromEntries(Object.keys(domains).map(d => [d, lean.includes(d) ? domains[d] : original[d]]));
-      const config = { connection: transport, domains: selected, leanDomains: lean, clockTable, checkpointTable, projectionVersion: 'test',
+      const config = { connection: transport, domains: selected, leanDomains: lean, storageKeysNamespace: kn, clockTable, checkpointTable, projectionVersion: 'test',
         pageSize: 1, maxRows: 8, level: { lifecycleTable } };
       for (const suffix of ['', '-catch']) await admin.query('INSERT INTO ' + checkpointTable + ' VALUES($1,$2,0,NULL,NULL)', [tenant, consumer + suffix]);
       const handle = replay({ ...config, consumer });
@@ -354,9 +356,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       assert.equal(stored.residentMode, 'full');
       assert.equal(stored.rowTextBytes, Buffer.byteLength(JSON.stringify(stored.rows)));
 
-      const entriesPage = await fromEntries(transport, selected.entries, lean.includes('entries'))(page);
+      const entriesPage = await fromEntries(transport, selected.entries, lean.includes('entries') && opts('entries'))(page);
       assert.equal(entriesPage.docs.length, 2);
-      const treatmentsPage = await fromTreatments(transport, selected.treatments, lean.includes('treatments'))(range);
+      const treatmentsPage = await fromTreatments(transport, selected.treatments, lean.includes('treatments') && opts('treatments'))(range);
       assert.equal(treatmentsPage.docs.length, 2);
       const component = require('../lib/data/tenant-projection-evaluator')({
         tenant, replay: handle, env: require('../lib/server/tenant-app/environment')({ settings: { enable: ['bgnow', 'delta', 'direction'] } }),
@@ -400,6 +402,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     for (const where of rule.branches) assert.doesNotMatch(where, /\bdoc\b/, where);
     const plans = [];
     async function explain (sql, values) {
+      // The operation's label map (lean-clinical-decode) reads no clinical rows.
+      if (sql === require('../lib/storage/lean-clinical-decode').labelMapSql(kn)) return;
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, values);
       const scans = [];
       function visit (plan) {
