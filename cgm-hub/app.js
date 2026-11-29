@@ -97,7 +97,8 @@
     return base + path + '?' + qs.toString();
   }
   async function apiGet (path, params) {
-    const res = await fetch(apiUrl(path, params), { headers: { Accept: 'application/json' } });
+    // no-store: the same day's query must never come back from the phone's HTTP cache (new logs would look missing)
+    const res = await fetch(apiUrl(path, params), { headers: { Accept: 'application/json' }, cache: 'no-store' });
     if (res.status === 401 || res.status === 403) throw new Error('Nightscout said no (check your token has the "readable" role).');
     if (!res.ok) throw new Error('Nightscout error ' + res.status);
     return res.json();

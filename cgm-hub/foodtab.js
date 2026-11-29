@@ -230,6 +230,7 @@
     const t0 = meal[0].t;
     // insulin on the meal logs, plus rapid doses logged on their own from 30 min before to 90 min after
     const extra = trs.filter((x) => !meal.includes(x) && x.insulin > 0 && !(x.carbs > 0) && !C.isBasal(x) && x.t >= t0 - 30 * MIN && x.t <= t0 + 90 * MIN);
+    const nDoses = meal.concat(extra).filter((x) => x.insulin > 0).length;
     const units = meal.concat(extra).reduce((s, x) => s + (x.insulin || 0), 0);
     const e0 = near(t0, 10 * MIN);
     const mg0 = e0 ? e0.mg : meal[0].raw && meal[0].raw.calcGlucose != null ? C.toMg(Number(meal[0].raw.calcGlucose)) : null;
@@ -243,10 +244,10 @@
       box.appendChild(c);
     };
     cell('🍽️ Ate', mg0 != null ? C.fmtBG(mg0) + (e0 && C.ARROWS && C.ARROWS[e0.dir] ? ' ' + C.ARROWS[e0.dir] : '') : '–', mg0 != null ? 'bg-' + C.statusOf(mg0) : '', C.clockTime(t0));
-    cell('💉 Insulin', units ? r1(units) + ' u' : 'none', units ? 'tl-dose' : 'tl-none', extra.length > 0 ? 'incl. extra' : '');
+    cell('💉 Insulin', units ? r1(units) + ' u' : 'none', units ? 'tl-dose' : 'tl-none', nDoses > 1 ? nDoses + ' doses' : '');
     for (const h of [1, 2, 4]) {
       const at = t0 + h * HOUR;
-      if (at > Date.now() + 2 * MIN) { cell(h + ' h', '…', 'tl-wait', 'at ' + C.clockTime(at)); continue; }
+      if (at > Date.now() + 2 * MIN) { cell(h + ' h', '…', 'tl-wait', C.clockTime(at)); continue; }
       const e = near(at, 10 * MIN);
       if (!e) { cell(h + ' h', '–', 'tl-none', 'no reading'); continue; }
       const d = mg0 != null ? e.mg - mg0 : null;
