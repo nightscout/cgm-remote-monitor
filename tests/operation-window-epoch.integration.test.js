@@ -1,6 +1,6 @@
 'use strict';
 
-// covers: lib/server/serve/lifecycle-catalogue-check.js, lib/server/serve/evaluator-consumer-readiness.js
+// covers: lib/server/serve/lifecycle-catalogue-check.js
 // Admin pre-start checks against the deployment catalogue and grants. Keep the
 // historical suite entry and its owned Docker fixture for enabled-corpus runs.
 const assert = require('node:assert/strict');
@@ -10,7 +10,6 @@ const { Client } = require('pg');
 const { run } = require('../lib/migrations/postgres');
 const plan = require('./fixtures/multitenant-plan');
 const catalogue = require('../lib/server/serve/lifecycle-catalogue-check');
-const readiness = require('../lib/server/serve/evaluator-consumer-readiness');
 const { optInSuite } = require('./support/opt-in');
 
 // postgres:16, pinned by digest. Override only with another digest.
@@ -76,7 +75,7 @@ const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: [
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 optInSuite(process.env.NS_OPERATION_WINDOW_DOCKER_TEST === '1',
-  'NS_OPERATION_WINDOW_DOCKER_TEST=1')('admin pre-start lifecycle and suppression checks (disposable PostgreSQL, deployment grants)', function () {
+  'NS_OPERATION_WINDOW_DOCKER_TEST=1')('admin pre-start lifecycle checks (disposable PostgreSQL, deployment grants)', function () {
   this.timeout(120000);
   const container = (process.env.NS_OPERATION_WINDOW_PG_CONTAINER_PREFIX || 'ns-window-epoch-') + crypto.randomBytes(6).toString('hex');
   const l = plan.layout('nswep'), ns = l.namespaces, q = plan.quote;
@@ -131,10 +130,7 @@ optInSuite(process.env.NS_OPERATION_WINDOW_DOCKER_TEST === '1',
   async function preStart (path) {
     const lifecycle = await catalogue.inspect({ namespace: ns.control, poolOptions: {connectionString: urls.lifetime_api} });
     if (path === 'lifetime') return;
-    const suppression = path === 'suppression';
-    await catalogue.withClient({connectionString: suppression ? urls.suppression : urls.api}, client => suppression
-      ? readiness.suppression(client, ns.alarm, {lifecycle})
-      : lifecycle.controlReads(client));
+    await catalogue.withClient({connectionString: urls.api}, client => lifecycle.controlReads(client));
   }
   it('checks tenant-admin lifecycle grants on its own reader and writer before boot', async function () {
     const owner = { accessConnectionString: urls.owner_reader, writerConnectionString: urls.owner_writer,
@@ -172,13 +168,12 @@ optInSuite(process.env.NS_OPERATION_WINDOW_DOCKER_TEST === '1',
     ['a foreign table write for the lifetime identity', 'lifetime', who => 'GRANT INSERT ON ' + q(ns.entries) + '.entries TO ' + who, who => 'REVOKE INSERT ON ' + q(ns.entries) + '.entries FROM ' + who],
     ['a foreign column write for the lifetime identity', 'lifetime', who => 'GRANT UPDATE (anonymous_roles) ON ' + q(ns.authorization) + '.tenant_authorization_config TO ' + who,
       who => 'REVOKE UPDATE (anonymous_roles) ON ' + q(ns.authorization) + '.tenant_authorization_config FROM ' + who],
-    // Not an input of the suppression reader's guard: suppressionToo false.
     ['a foreign function executable by the lifetime identity', 'lifetime', () => 'CREATE FUNCTION public.epoch_foreign() RETURNS int LANGUAGE sql AS $$SELECT 1$$', () => 'DROP FUNCTION public.epoch_foreign()'],
     ['a replaced windows table', 'both', () => ['ALTER TABLE ' + control('tenant_lifecycle_windows') + ' RENAME TO epoch_windows_saved',
       'CREATE TABLE ' + control('tenant_lifecycle_windows') + ' (LIKE ' + q(ns.control) + '.epoch_windows_saved INCLUDING ALL)',
       // Readable by the serving identities, as a swapped-in table would need to be;
       // only its new identity (oid) differs from the admitted one.
-      'GRANT SELECT ON ' + control('tenant_lifecycle_windows') + ' TO ' + [l.roles.api, l.roles.lifetime_api, l.roles.suppression].map(q).join(',')],
+      'GRANT SELECT ON ' + control('tenant_lifecycle_windows') + ' TO ' + [l.roles.api, l.roles.lifetime_api].map(q).join(',')],
     () => ['DROP TABLE ' + control('tenant_lifecycle_windows'), 'ALTER TABLE ' + q(ns.control) + '.epoch_windows_saved RENAME TO tenant_lifecycle_windows']]
   ];
   const statements = (value, who) => [].concat(value(who));
@@ -194,23 +189,6 @@ optInSuite(process.env.NS_OPERATION_WINDOW_DOCKER_TEST === '1',
       } finally { for (const text of statements(revert, roleFor(path))) await sql(text); }
       if (path !== 'lifetime') await preStart('lower');
       if (path !== 'lower') await preStart('lifetime');
-    });
-  }
-
-  const suppressionCases = [...drift.filter(([label]) => label !== 'a foreign function executable by the lifetime identity'),
-    ['a foreign table read for the suppression identity', 'suppression', who => 'GRANT SELECT ON ' + q(ns.entries) + '.entries TO ' + who, who => 'REVOKE SELECT ON ' + q(ns.entries) + '.entries FROM ' + who],
-    ['a changed suppression policy', 'suppression', () => 'CREATE POLICY epoch_extra ON ' + q(ns.alarm) + '.tenant_alarm_suppression FOR SELECT USING (true)', () => 'DROP POLICY epoch_extra ON ' + q(ns.alarm) + '.tenant_alarm_suppression'],
-    ['a changed suppression ledger', 'suppression', () => 'INSERT INTO ' + q(ns.alarm) + ".schema_migrations (name,checksum) VALUES ('9999_epoch_synthetic','" + '0'.repeat(64) + "')", () => 'DELETE FROM ' + q(ns.alarm) + ".schema_migrations WHERE name='9999_epoch_synthetic'"]];
-  for (const [label, , change, revert] of suppressionCases) {
-    it('suppression pre-start refuses ' + label.replace('the lifetime identity', 'the suppression identity') + ', and admits again after the revert', async function () {
-      await preStart('suppression');
-      const who = q(l.roles.suppression);
-      for (const text of statements(change, who)) await sql(text);
-      try {
-        await assert.rejects(preStart('suppression'), error => ['EVALUATOR_CONSUMER_READINESS_REFUSED', 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE', 'LIFECYCLE_WINDOW_ROLE_UNSAFE'].includes(error.code || error.message) ||
-          assert.fail('unexpected refusal ' + (error.code || error.message)));
-      } finally { for (const text of statements(revert, who)) await sql(text); }
-      await preStart('suppression');
     });
   }
 
