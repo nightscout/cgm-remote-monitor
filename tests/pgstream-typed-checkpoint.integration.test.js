@@ -2,6 +2,7 @@
 const assert=require('node:assert/strict');
 const {optInSuite}=require('./support/opt-in');
 const {create,WORK_COLUMNS}=require('../lib/pgstream/checkpoint');
+const {KEPT_FRAME}=require('../lib/pgstream/typed-checkpoint');
 const {run}=require('../lib/migrations/postgres');
 const scope=require('../lib/storage/tenant-scope');
 optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_PGSTREAM_ROLE_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('typed evaluator receipts and output handoff on actual PostgreSQL',function(){
@@ -49,7 +50,8 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
    assert.equal(await unobserved(),1,'UNCONFIRMED_COMMIT_NOT_COUNTED');
   }finally{await lab.admin.query('DROP TRIGGER IF EXISTS r2_fail_at_commit ON '+table);await lab.admin.query('DROP FUNCTION IF EXISTS '+fn+'()');metrics.reset();}
  });
- it('reuses only the current immutable revision, rejecting tampered retained fields',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(await store.output(lab.A,'a'.repeat(64),{retained:first.output}),first.output);for(const mutate of [o=>({...o,inputCheckpoint:99}),o=>({...o,frame:{...o.frame,lastUpdated:99}}),o=>({...o,rows:[]})]){const hint=mutate(first.output);const output=await store.output(lab.A,'a'.repeat(64),{retained:hint});assert.notEqual(output,hint);assert.deepEqual(output,first.output);}await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
+ it('reuses only the current immutable revision, rejecting tampered retained fields',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(await store.output(lab.A,'a'.repeat(64),{retained:first.output}),first.output);// The retained output keeps no frame, only the kept content digest and lastUpdated (decision evaluator-memory-round4, C1); a cold read is the stored output, frame included.
+assert.equal(Object.hasOwn(first.output,'frame'),false);const kept=first.output[KEPT_FRAME];for(const mutate of [o=>({...o,inputCheckpoint:99}),o=>({...o,[KEPT_FRAME]:{...kept,lastUpdated:99}}),o=>({...o,[KEPT_FRAME]:{...kept,content:'0'.repeat(64)}}),o=>({...o,rows:[]})]){const hint=mutate(first.output);const output=await store.output(lab.A,'a'.repeat(64),{retained:hint});assert.notEqual(output,hint);const {frame,...rest}=output;assert.deepEqual(frame,result().frame);assert.deepEqual(rest,JSON.parse(JSON.stringify(first.output)));}await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
  // The runtime's cold loadOutput: one statement, so a completion landing
  // between two reads cannot label one revision's body with another's version.
  it('reads a cold output in one statement from one snapshot',async()=>{
