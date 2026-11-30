@@ -27,24 +27,22 @@ describe('evaluator output revision follows content, not cycles', function () {
   }
 
   it('keeps the revision and frozen output for an identical time-only cycle and bumps it when only time passes into a stale-data alarm', async function () {
-    let at = t0; const woken = [];
+    let at = t0;
     const runtime = await startRuntime({ tenants: [A], readCurrent: async () => ({ tenant: A, identity }),
       create: async () => ({ evaluate: async ({ at }) => cycle(at), evaluateTime: async ({ at }) => cycle(at), close () {} }),
-      recoveryIntervalMs: 1000, timeIntervalMs: 1000, schedule: () => ({}), cancel () {}, now: () => at, onRevision: tenant => woken.push(tenant) });
+      recoveryIntervalMs: 1000, timeIntervalMs: 1000, schedule: () => ({}), cancel () {}, now: () => at });
     try {
       const first = runtime.last(A);
-      assert.equal(first.outputRevision, 1); assert.deepEqual(woken, [A]);
+      assert.equal(first.outputRevision, 1);
       at = t0 + 60000; await runtime.tick(A); at = t0 + 61000; await runtime.acquire(A);
       const held = runtime.last(A);
       assert.equal(held.outputRevision, 1, 'EVALUATOR_IDENTICAL_CONTENT_KEEPS_REVISION');
       assert.equal(held.result, first.result, 'the same frozen output object');
-      assert.deepEqual(woken, [A], 'no wake for identical content');
       assert.equal(runtime.health().tenants[0].cycles, 3, 'every cycle still ran');
       at = t0 + 20 * 60000; await runtime.tick(A);
       const stale = runtime.last(A);
       assert.ok(stale.result.requested.some(row => row.kind === 'notify' && row.plugin?.name === 'timeago'), 'only time passed and the stale-data alarm appeared');
       assert.equal(stale.outputRevision, 2, 'EVALUATOR_TIME_DRIVEN_CONTENT_BUMPS');
-      assert.deepEqual(woken, [A, A]);
     } finally { await runtime.close(); }
   });
 

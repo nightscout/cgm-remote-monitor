@@ -78,6 +78,10 @@ describe('consumer pass preread (H3 switch)', function () {
     assert.equal(consumers.refusalCode(new Error('tenant 11111111-1111-4111-8111-111111111111 failed')), 'OTHER');
   });
 
+  // Discovery mode (the only mode): the tenant carries the durable mark, so the
+  // start's discovery pass selects it once.
+  const discovery = tenant => ({ admit: async () => true, pending: async () => [{ tenant }], deadlines: async () => [], acknowledge: async () => {} });
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
   it('the coordinator prereads only with the ACK witness (discovery catalogue); without it the reads stay under the lock', async function () {
     async function pass (ackWitness) {
       const f = fixture(), seen = []; let inside = false;
@@ -85,10 +89,10 @@ describe('consumer pass preread (H3 switch)', function () {
       const store = { ...f.store, async consume (args) { inside = true; try { return await f.store.consume(args); } finally { inside = false; } } };
       const value = consumers.coordinate({ tenants: [f.A], route: 'h3', current: async () => null, currentConfig: async tenant => ({ tenant, identity: 'config' }),
         isCurrent: async () => true, store, reader: { read: async () => { seen.push(inside); return []; }, allows: async () => true },
-        adapter: { id: 'h3', send: (row, callback) => callback(null, { accepted: true }) }, schedule: () => 0, cancel: () => {},
+        adapter: { id: 'h3', send: (row, callback) => callback(null, { accepted: true }) }, discovery: discovery(f.A), delay: () => 0, undelay: () => {},
         pollIntervalMs: 1000, retryIntervalMs: 1000, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000, maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1,
         preread: true, ackWitness, refusalLogger: () => {} });
-      try { value.start(); await value.flush(f.A); return seen; } finally { await value.close(); }
+      try { value.start(); await settle(); await value.flush(f.A); return seen; } finally { await value.close(); }
     }
     assert.deepEqual(await pass(false), [true], 'NO_WITNESS_READS_UNDER_LOCK');
     assert.deepEqual(await pass(true), [false], 'WITNESS_PREREADS');
@@ -101,10 +105,10 @@ describe('consumer pass preread (H3 switch)', function () {
     const value = consumers.coordinate({ tenants: [f.A], route: 'h3', current: async () => null, currentConfig: async tenant => ({ tenant, identity: 'config' }),
       isCurrent: async () => true, store: { ...f.store, consume: async () => { throw busy; } }, reader: { read: async () => [], allows: async () => true },
       adapter: { id: 'h3', send: (row, callback) => callback(null, { accepted: true }) }, now: () => t,
-      schedule: () => 0, cancel: () => {}, pollIntervalMs: 1000, retryIntervalMs: 1000, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000,
+      discovery: discovery(f.A), delay: () => 0, undelay: () => {}, pollIntervalMs: 1000, retryIntervalMs: 1000, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000,
       maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1, preread, ackWitness: true, refusalLogger: line => lines.push(line) });
     try {
-      value.start(); await value.flush(f.A);
+      value.start(); await settle(); await value.flush(f.A);
       for (let i = 1; i < passes; i++) { if (i === passes - 1) t += 10000; await value.hint(f.A); await value.flush(f.A); }
       return { health: value.health(), lines };
     } finally { await value.close(); }

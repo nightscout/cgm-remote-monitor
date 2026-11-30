@@ -75,6 +75,12 @@ const RETIRED = [
   ...['lib/pool-membership/fixed-protocol.js', 'migrations/candidates/postgres-pool-mutation-v1.json'].map(file => ({ path: file,
     cite: 'legacy-topology-retirement, C7(5): the fixed-protocol pool-mutation branch and its catalogue (no caller passed fixedProtocol)' })),
   { word: 'fixedProtocol', scope: 'lib', cite: 'legacy-topology-retirement, C7(5): the fixed-protocol pool-mutation branch', allowIn: [] },
+  // Lane R5-I phase 2b (round 5): R3, ruled 2026-11-30 (execution log "R5-S results and rulings"). The
+  // evaluator revision wake, fixed-roster delivery and the assignedTenants option are removed together;
+  // delivery is the commit hint plus discovery of the durable mark. The registry's own onRevision
+  // listener is unrelated and stays, so the runtime option is named by its refusal text.
+  ...['revisedWakes', '.revised(', 'Evaluator revision callback', 'assignedTenants', 'EVALUATOR_PROCESS_ASSIGNMENT_EXCLUSIVE'].map(word => ({ word, scope: 'lib',
+    cite: 'R3 (2026-11-30), C7(5): the revision wake, fixed-roster delivery and the assignedTenants option are retired; C7(4) control: evaluator-consumer-wake.integration', allowIn: [] })),
   ...['lib', 'migrations'].flatMap(scope => ['received_ms', 'key_exempt'].map(word => ({ word, scope, cite: 'C3(3) dropped as unjustified: the document layouts\' receipt and key-exemption columns are deleted with them', allowIn: [] })))
 ];
 

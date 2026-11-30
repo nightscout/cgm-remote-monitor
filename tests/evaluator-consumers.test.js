@@ -10,6 +10,8 @@ const A = '11111111-1111-4111-8111-111111111111';
 const plan=require('./fixtures/multitenant-plan'),layout=plan.layout('consumer_cfg');
 const urls=Object.fromEntries(Object.entries(plan.syntheticUrls(layout)).map(([role,url])=>[role,url.replace('postgres.example.test','127.0.0.1').replace('nightscout_test_plan','composition_test')]));
 const canonical=plan.documents({layout,urls});
+// The role's durable notification recovery port (discovery mode, the only mode).
+const recovery = () => ({ admit: async () => true, pending: async () => [], acknowledge: async () => {} });
 function document () {const value=structuredClone(canonical.configs.evaluator);delete value.consumers;return value;}
 
 function selected () {
@@ -63,7 +65,7 @@ describe('selected actual database consumer readiness protocols', function () {
     const window=require('./fixtures/operation-window-runtime-protocol')({trustedWorker:true}).window;
     await window.ready();let value;
     try {
-      value=await module.exports.prepare({config:cfg,clinicalConnection:{},current:()=>null,isCurrent:async()=>true,operationWindow:window,
+      value=await module.exports.prepare({config:cfg,clinicalConnection:{},current:()=>null,isCurrent:async()=>true,operationWindow:window,notificationRecovery:recovery(),
         jobContext:require('../lib/server/serve/evaluator-job-context').create('delivery'),assertOperational:()=>{assert.equal(inRead,true,'SUPPRESSION_AUTHORITY_MUST_RUN_INSIDE_READ');if(deny)throw new Error('SYNTHETIC_SUPPRESSION_AUTHORITY_REFUSED');}});
       const before=readBodies;deny=true;
       await assert.rejects(readerPort.readOnlyTransaction(()=>{readBodies++;}),/SYNTHETIC_SUPPRESSION_AUTHORITY_REFUSED/,'READ_ONLY_PORT_MUST_RETAIN_OPERATIONAL_AUTHORITY');
@@ -91,27 +93,16 @@ describe('actual runtime alarm outbox consumer source composition', function () 
     assert.notEqual(l.effects[0].id, l.effects.at(-1).id);
     assert.equal(l.consumers.health().tenants.find(row => row.tenant === l.A).state, 'handoff-accepted');
   });
-  it('shares equal active poll/retry cadence while retaining durable retry identities', async function () {
-    let failing=true;
-    const l=await protocol((request,callback)=>callback(failing?new Error('uncertain'):null,{accepted:true}),{retryIntervalMs:100});
-    try {
-      await l.start();const ids=l.effects.map(row=>row.id);
-      assert.equal(l.consumerTimers.length,1,'EQUAL_CADENCE_ONE_ACTIVE_SWEEP');
-      failing=false;l.advance(1);l.consumerTimers[0].fn();await Promise.all([l.consumers.flush(l.A),l.consumers.flush(l.B)]);
-      assert.equal(l.effects.length,4);assert.deepEqual(new Set(l.effects.slice(2).map(row=>row.id)),new Set(ids));
-    } finally {await l.close();}
-  });
-  it('polls actual runtime timer outputs and retries uncertain same IDs without coupling delivery to clinical progress', async function () {
+  it('discovers durable retry and repeat deadlines and retries uncertain same IDs without coupling delivery to clinical progress', async function () {
     let failing = true;
     const l = await open((request, callback) => callback(failing ? new Error('controlled sink absent') : null, { accepted: true }));
     await l.start(); const ids = l.effects.map(row => row.id);
     assert.ok(l.consumers.health().tenants.every(row => row.state === 'pending'));
-    failing = false; l.advance(1); l.consumerTimers[1].fn();
-    await Promise.all([l.consumers.flush(l.A), l.consumers.flush(l.B)]);
-    assert.equal(l.effects.length, 4, 'EVALUATOR_CONSUMER_RETRY_TIMER persisted attempts retried');
+    failing = false; l.advance(1); await l.discover();
+    assert.equal(l.effects.length, 4, 'EVALUATOR_CONSUMER_RETRY_DEADLINE persisted attempts retried');
     assert.deepEqual(new Set(l.effects.slice(2).map(row => row.id)), new Set(ids));
-    l.advance(60000); await l.runtime.tick(l.A); l.consumerTimers[0].fn(); await Promise.all([l.consumers.flush(l.A), l.consumers.flush(l.B)]);
-    assert.equal(l.effects.length, 6, 'EVALUATOR_CONSUMER_OUTPUT_POLL timer output actually consumed (one heartbeat repeat per tenant)');
+    l.advance(60000); await l.runtime.tick(l.A); await l.discover();
+    assert.equal(l.effects.length, 6, 'EVALUATOR_CONSUMER_REPEAT_DEADLINE one heartbeat repeat per tenant');
   });
   it('defers failed clinical/config cycles and newly snoozed pending work without stopping the other tenant', async function () {
     const l = await open((request, callback) => callback(new Error('uncertain sink'))); await l.start();
@@ -142,7 +133,7 @@ describe('actual runtime alarm outbox consumer source composition', function () 
     try { assert.equal(signal.aborted, true, 'EVALUATOR_CONSUMER_ABORT_OWNED_WAIT'); }
     finally { complete(new Error('fixture release')); await closing; }
     const stored = l.files.get(l.A).snapshot(); complete(null, { accepted: true }); await Promise.resolve();
-    assert.deepEqual(l.files.get(l.A).snapshot(), stored); assert.equal(l.cancelled.filter(timer => l.consumerTimers.includes(timer)).length, 2, "run and retry schedules cancelled");
+    assert.deepEqual(l.files.get(l.A).snapshot(), stored); assert.ok(l.consumerTimers.every(timer => l.cancelled.includes(timer)), 'no discovery timer outlives close');
   });
 });
 
@@ -210,7 +201,7 @@ describe('selected evaluator role consumes notification composition', function (
 
 // These expectations intentionally replace the retired per-pass catalogue proof:
 // admission/schema boundaries own structure; delivery keeps current effect fences.
-describe('event driven notification recovery without quiet discovery', function () {
+describe('event driven notification recovery without quiet-tenant selection', function () {
   let previous;
   beforeEach(() => { previous = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
   afterEach(() => scope.setTenancyMode(previous));
@@ -221,12 +212,16 @@ describe('event driven notification recovery without quiet discovery', function 
     require('node:vm').runInThisContext('(function(require,module,exports){' + mutate(fs.readFileSync(filename,'utf8')) + '\n})', {filename})(require('node:module').createRequire(filename),module,module.exports);
     return module.exports.coordinate;
   }
+  const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
   async function resumed (lab, {quiet = false, mutate, send} = {}) {
     const timers = [], effects = [];
     const quietOutputs = new Map([lab.A,lab.B].map(tenant => [tenant,{...lab.runtime.last(tenant),eligible:false,result:{emitted:[],requested:[]}}]));
+    // The durable mark and schedule persist across the restart (lab.discovery);
+    // a quiet output carries no mark of its own.
+    const discovery = quiet ? protocol.discoveryProtocol({files:lab.files,current:tenant=>quietOutputs.get(tenant),route:'realtime-test'}) : lab.discovery;
     const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish','receipts'].map(method => [method,
       input => lab.files.get(input.tenant).store[method](input)]));
-    const value = coordinate(mutate)({tenants:[lab.A,lab.B], route:'realtime-test', store, reader:lab.alarm.reader,
+    const value = coordinate(mutate)({tenants:[lab.A,lab.B], route:'realtime-test', store, reader:lab.alarm.reader, discovery,
       current: quiet ? tenant => quietOutputs.get(tenant) : lab.runtime.last,
       currentConfig:async tenant=>lab.configs.get(tenant), isCurrent:lab.runtime.isCurrent,
       // A stale caller supplying the withdrawn option must cause no catalogue work.
@@ -234,8 +229,9 @@ describe('event driven notification recovery without quiet discovery', function 
       adapter:{id:'realtime-test',send(request,callback){effects.push(request);if(send)send(request,callback);else callback(null,{accepted:true});}},
       now:()=>lab.files.get(lab.A).now(), maxRows:10,maxBytes:100000,maxPayloadBytes:10000,
       maxInflight:2,attemptTimeoutMs:60000,retryDelayMs:1,pollIntervalMs:100,retryIntervalMs:200,
-      schedule(fn,interval){const timer={fn,interval};timers.push(timer);return timer;},cancel(){} });
-    value.start(); await Promise.all([value.flush(lab.A),value.flush(lab.B)]);
+      delay(fn,ms){const timer={fn,ms};timers.push(timer);return timer;},undelay(){} });
+    // Startup reconciliation is the start's own discovery pass (not awaited here).
+    value.start(); await settle(); await Promise.all([value.flush(lab.A),value.flush(lab.B)]);
     return {value,timers,effects};
   }
   async function quiet (mutate) {
@@ -243,21 +239,20 @@ describe('event driven notification recovery without quiet discovery', function 
     try {
       second=await resumed(lab,{quiet:true,mutate});
       const calls=lab.files.get(lab.A).calls.length;
-      assert.equal(second.timers.length,2,'ONLY_ACTIVE_RETRY_TIMERS');
-      for(let i=0;i<3;i++)for(const timer of second.timers)await timer.fn();
+      for(let i=0;i<3;i++){for(const timer of second.timers.splice(0))timer.fn();await settle();}
       await second.value.flush(lab.A);
       assert.equal(lab.files.get(lab.A).calls.length,calls,'QUIET_TENANT_NO_SQL');
-      assert.equal(second.value.health([lab.A]).tenants[0].selections,1,'STARTUP_ONLY_SELECTION');
+      assert.equal(second.value.health([lab.A]).tenants[0].selections,0,'QUIET_TENANT_NO_SELECTION');
       assert.equal(second.effects.length,0);
     } finally {await second?.value.close();await lab.close();}
   }
-  it('healthy quiet tenants do no selection or SQL after startup and have no roster timer',async()=>{await quiet();});
-  it('reintroducing quiet discovery is red; restored source leaves quiet tenants alone',async function(){
+  it('healthy quiet tenants do no selection or SQL on startup or discovery passes',async()=>{await quiet();});
+  it('reintroducing a roster sweep is red; restored source leaves quiet tenants alone',async function(){
     await assert.rejects(quiet(source=>{
-      const needle="      sweep('start', 'run', tenants);";
+      const needle="    const due = new Set(pending.map(row => row.tenant));";
       assert.equal(source.split(needle).length,2);
-      return source.replace(needle,needle+" timers.push(schedule(() => sweep('backstop','run',tenants),60000));");
-    }),error=>error.code==='ERR_ASSERTION' && error.message.includes('ONLY_ACTIVE_RETRY_TIMERS'));
+      return source.replace(needle,"    const due = new Set(tenants);");
+    }),error=>error.code==='ERR_ASSERTION' && error.message.includes('QUIET_TENANT_NO_SQL'));
     await quiet();
   });
   async function recovery (mutate) {
@@ -271,8 +266,8 @@ describe('event driven notification recovery without quiet discovery', function 
       assert.equal(second.effects.find(row=>row.tenant===lab.A)?.id,id,'RESTART_RECOVERS_DURABLE_ID');
       assert.ok(lab.files.get(lab.A).calls.some(row=>row.sql?.includes('tenant_notification_state')));
       assert.equal(second.value.health([lab.A]).tenants[0].repeatAt !== null,true,'RESTART_RESTORES_REPEAT');
-      // Lose an ephemeral revision wake: no call to revised. Explicit transport
-      // recovery must reconcile the current output against persisted state.
+      // Lose the commit hint: no call to hint. Explicit transport recovery
+      // must reconcile the current output against persisted state.
       lab.advance(60000);await lab.runtime.tick(lab.A);
       const before=second.effects.length;
       await second.value.recover();await second.value.flush(lab.A);
@@ -280,12 +275,12 @@ describe('event driven notification recovery without quiet discovery', function 
     } finally {await second?.value.close();await lab.close();}
   }
   it('restart restores durable retry/repeat and explicit reconnect recovers a dropped output wake',async()=>{await recovery();});
-  it('breaking startup reconciliation or reconnect reconciliation is red; restored paths pass',async function(){
-    for(const needle of ["      sweep('start', 'run', tenants);", "else await sweep('recovery', 'run', [...tenants]);"]) {
+  it('breaking startup reconciliation or durable deadline discovery is red; restored paths pass',async function(){
+    for(const [needle,replacement] of [["      started = true;\n      value.recover().catch(() => {});","      started = true;"],
+      ["    for (const row of deadlines) if (row.at <= at) due.add(row.tenant);",""]]) {
       const source=fs.readFileSync(require.resolve('../lib/server/serve/evaluator-consumers'),'utf8');
       assert.equal(source.split(needle).length,2,'CONTROL_MUST_LAND');
-      const symptom=needle.includes("'start'")?'RESTART_RECOVERS_DURABLE_ID':'RECONNECT_RECOVERS_LOST_WAKE';
-      await assert.rejects(recovery(value=>value.replace(needle,'')),error=>error.code==='ERR_ASSERTION' && error.message.includes(symptom));
+      await assert.rejects(recovery(value=>value.replace(needle,replacement)),error=>error.code==='ERR_ASSERTION' && error.message.includes('RESTART_RECOVERS_DURABLE_ID'));
     }
     await recovery();
   });
@@ -298,12 +293,15 @@ describe('event driven notification recovery without quiet discovery', function 
         if(method==='consume' && input.tenant===lab.B && block){entered();await gate;}
         return lab.files.get(input.tenant).store[method](input);
       }]));
-      value=coordinate(mutate)({tenants:[lab.A,lab.B],route:'realtime-test',store,reader:lab.alarm.reader,current:tenant=>current.get(tenant),
+      const discovery=protocol.discoveryProtocol({files:lab.files,current:tenant=>current.get(tenant),route:'realtime-test'});
+      value=coordinate(mutate)({tenants:[lab.A,lab.B],route:'realtime-test',store,reader:lab.alarm.reader,discovery,current:tenant=>current.get(tenant),
         currentConfig:async tenant=>lab.configs.get(tenant),isCurrent:lab.runtime.isCurrent,
         adapter:{id:'realtime-test',send(request,callback){effects.push(request);callback(null,{accepted:true});}},
         now:()=>lab.files.get(lab.A).now(),maxRows:10,maxBytes:100000,maxPayloadBytes:10000,maxInflight:2,
-        attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:100,retryIntervalMs:200,schedule:()=>({}),cancel(){}});
-      value.start();await Promise.all([value.flush(lab.A),value.flush(lab.B)]);
+        attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:100,retryIntervalMs:200,delay:()=>({}),undelay(){}});
+      value.start();await value.recover();await Promise.all([value.flush(lab.A),value.flush(lab.B)]);
+      // B's output now carries the durable mark; its discovery pass blocks.
+      current.set(lab.B,lab.runtime.last(lab.B));
       block=true;const first=value.recover();await blocked;await value.flush(lab.A);
       const before=value.health([lab.A]).tenants[0].selections;
       lab.advance(60000);await lab.runtime.tick(lab.A);current.set(lab.A,lab.runtime.last(lab.A));
@@ -312,7 +310,7 @@ describe('event driven notification recovery without quiet discovery', function 
       assert.equal(completed,false,'OVERLAPPING_RECOVERY_MUST_AWAIT_RECONCILIATION');
       release();await Promise.all([first,second]);
       assert.ok(value.health([lab.A]).tenants[0].selections>before,'OVERLAPPING_RECOVERY_MUST_REVISIT_ALREADY_SCANNED_TENANT');
-      assert.equal(effects.length,1,'OVERLAPPING_RECOVERY_DELIVERS_LOST_WAKE');
+      assert.equal(effects.filter(row=>row.tenant===lab.A).length,1,'OVERLAPPING_RECOVERY_DELIVERS_LOST_WAKE');
     } finally {release?.();await value?.close();await lab.close();}
   }
   it('overlapping recovery awaits and reruns durable reconciliation after a lost wake',async()=>{await overlap();});
@@ -329,11 +327,11 @@ describe('event driven notification recovery without quiet discovery', function 
     try {
       second=await resumed(lab,{mutate});const before=second.effects.length;
       lab.advance(60000);await lab.runtime.tick(lab.A);
-      second.value.revised(lab.A);await second.value.flush(lab.A);
+      await second.value.hint(lab.A);await second.value.flush(lab.A);
       assert.equal(second.effects.length,before+1);
     } finally {await second?.value.close();await lab.close();}
   }
-  it('output revision wakes delivery without waiting for a retry timer',async()=>{await revision();});
+  it('the commit hint wakes delivery without waiting for a discovery pass',async()=>{await revision();});
   it('reintroducing per-pass catalogue verification is red; restored delivery passes',async function(){
     await assert.rejects(revision(source=>{
       const needle='          const selected = await select(state.tenant);';
@@ -349,14 +347,12 @@ async function staticReconstructionCriterion (change = text => text) {
   const filename = require.resolve('../lib/server/serve/evaluator-consumers'), local = require('node:module').createRequire(filename);
   const output = {exports: {}}, jobs = require('../lib/server/serve/evaluator-job-context').create('delivery');
   const window = require('./fixtures/operation-window-runtime-protocol')({trustedWorker: true}).window;
-  let attempt = 0, closed = 0, ended = 0, value;
+  let closed = 0, ended = 0, value;
   const connection = {transaction: fn => fn(), end: async () => {ended++;}};
   const mocks = {
     '../../storage/postgres-connection': async () => connection,
     '../../tenant-notifications/readiness': async () => {},
-    '../../tenant-notifications/postgres': () => ({consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},receipts:async()=>[],own: async () => {}, close: async () => {closed++;}, async ready () {
-      if (++attempt === 1) throw Object.assign(new Error('EVALUATOR_FEED_UNAVAILABLE'), {code: 'EVALUATOR_FEED_UNAVAILABLE'});
-    }}),
+    '../../tenant-notifications/postgres': () => ({consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},receipts:async()=>[],own: async () => {}, close: async () => {closed++;}}),
     '../../tenant-alarms/postgres': {createReader: () => ({read: async () => [], allows: async () => true})}
   };
   require('node:vm').runInThisContext('(function(require,module,exports){' + change(fs.readFileSync(filename, 'utf8')) + '\n})', {filename})(id => Object.hasOwn(mocks, id) ? mocks[id] : local(id), output, output.exports);
@@ -366,11 +362,12 @@ async function staticReconstructionCriterion (change = text => text) {
   const previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
   try {
     await window.ready();
-    const prepare = () => output.exports.prepare({config, clinicalConnection: {}, current: () => null, isCurrent: () => true,
-      operationWindow: window, jobContext: jobs, assertOperational: () => {}});
-    await assert.rejects(prepare(), {code: 'EVALUATOR_FEED_UNAVAILABLE'});
-    value = await prepare();
-    assert.equal(attempt, 2); assert.equal(closed, 1); assert.equal(ended, 2, 'partial construction closes both owned pools');
+    const prepare = notificationRecovery => output.exports.prepare({config, clinicalConnection: {}, current: () => null, isCurrent: () => true,
+      operationWindow: window, jobContext: jobs, assertOperational: () => {}, notificationRecovery});
+    // Interrupted after both pools and the store are open: the coordinator refuses.
+    await assert.rejects(prepare(undefined), /Explicit notification recovery capabilities required/);
+    value = await prepare(recovery());
+    assert.equal(closed, 1); assert.equal(ended, 2, 'partial construction closes both owned pools');
     const ordinal=require('../lib/pool-membership/slice').bucket(A,2);assert.equal(slicePeers.route(A).ordinal,ordinal,'RECONSTRUCTED_CONSUMER_RETAINS_STATIC_ROUTE');
     await value.close(); value = null;
     assert.equal(slicePeers.route(A).ordinal,ordinal,'immutable route survives constructor cleanup without a file reader');

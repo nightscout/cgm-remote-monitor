@@ -66,15 +66,17 @@ optInSuite(process.env.NS_EVALUATOR_JOB_DOCKER_TEST==='1','NS_EVALUATOR_JOB_DOCK
   const evaluate=async()=>{const hold=clinicalHold;if(hold){hold.entered=true;await hold.promise;}return result();};
   runtime=await start({tenants:[A],operationWindow:window,jobContext:clinicalJobs,readCurrent:current,activity,
    create:async()=>({evaluate,evaluateTime:evaluate,close(){}}),
-   recoveryIntervalMs:60000,timeIntervalMs:20,setTimer:(fn,ms)=>setTimeout(()=>{if(allowTimers)fn();},ms),schedule:()=>({}),cancel(){},onRevision:tenant=>consumers?.revised(tenant)});
-  consumers=coordinate({tenants:[A],operationWindow:window,jobContext:deliveryJobs,current:runtime.last,currentConfig:current,isCurrent:runtime.isCurrent,store,
+   recoveryIntervalMs:60000,timeIntervalMs:20,setTimer:(fn,ms)=>setTimeout(()=>{if(allowTimers)fn();},ms),schedule:()=>({}),cancel(){}});
+  // Discovery mode (the only mode, R3 2026-11-30) with no outstanding mark and
+  // unfired discovery timers: delivery runs on explicit hints and wakes only.
+  consumers=coordinate({discovery:{admit:async()=>true,pending:async()=>[],deadlines:async()=>[],acknowledge:async()=>{}},tenants:[A],operationWindow:window,jobContext:deliveryJobs,current:runtime.last,currentConfig:current,isCurrent:runtime.isCurrent,store,
    reader:{read:async()=>{const hold=deliveryHold;if(hold){hold.entered=true;await hold.promise;}return[];},allows:async()=>true},adapter:{id:'native-controlled',send(request,callback){
     admin.query('SELECT state FROM '+q(outbox)+'.tenant_notification_requests WHERE request_id=$1',[request.id]).then(({rows})=>{
      assert.equal(rows.length,1,'INTENT_VISIBLE_OUTSIDE_WORKER_TRANSACTION_BEFORE_HANDOFF');
      assert.equal(rows[0].state,'attempting');effects.push(request);callback(null,{accepted:true,receipt:null,clearedRequestIds:[]});
     }).catch(error=>callback(error));
    }},activity,
-   maxRows:10,maxBytes:65536,maxPayloadBytes:10000,maxInflight:1,attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:60000,retryIntervalMs:60000,schedule:()=>({}),cancel(){}});
+   maxRows:10,maxBytes:65536,maxPayloadBytes:10000,maxInflight:1,attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:60000,retryIntervalMs:60000,delay:()=>({}),undelay(){}});
   consumers.start();await consumers.flush(A);
  });
  after(async function(){
@@ -88,9 +90,11 @@ optInSuite(process.env.NS_EVALUATOR_JOB_DOCKER_TEST==='1','NS_EVALUATOR_JOB_DOCK
  });
  it('commits revision intents and accepted handoffs, repeats, and makes time-only progress without writes',async function(){
   requested=true;
-  await until(()=>effects.length>0);
+  // The commit hint is the composition's wake for each changed output.
+  const hinted=async target=>{await consumers.hint(A);return effects.length>target;};
+  await until(()=>hinted(0));
   const first=effects.length;
-  await until(()=>effects.length>first);
+  await until(()=>hinted(first));
   const rows=(await admin.query('SELECT state,accepted_at FROM '+q(outbox)+'.tenant_notification_requests')).rows;
   assert(rows.some(row=>row.state==='accepted'&&row.accepted_at),'ACTUAL_DURABLE_ACCEPTED_HANDOFF');
   assert(runtime.health([A]).tenants[0].progress.completedTimeCycles>=2);

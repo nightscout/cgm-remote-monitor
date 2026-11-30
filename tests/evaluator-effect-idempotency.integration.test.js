@@ -91,25 +91,28 @@ optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFEC
   w.runtime=await start({tenants:[A],operationWindow:window,jobContext:w.clinicalJobs,readCurrent:current,
    create:async()=>{if(barrier)await barrier.promise;return{evaluate:async()=>({...clinical,now:clock}),evaluateTime:async()=>({...clinical,now:clock}),close(){}};},
    recoveryIntervalMs:1000000,timeIntervalMs:1000000,schedule:()=>({}),cancel(){},now:()=>clock,
-   ...(barrier?{boot:'serve',bootConcurrency:1}:{}),onRevision:tenant=>w.consumer?.revised(tenant)});
-  w.consumer=coordinate({tenants:[A],operationWindow:window,jobContext:w.deliveryJobs,current:w.runtime.last,currentConfig:current,isCurrent:w.runtime.isCurrent,store,
+   ...(barrier?{boot:'serve',bootConcurrency:1}:{})});
+  // Discovery mode (the only mode, R3 2026-11-30): A's durable notification mark
+  // is outstanding at each fresh owner; discovery timers are not fired.
+  w.consumer=coordinate({discovery:{admit:async()=>true,pending:async()=>[{tenant:A}],deadlines:async()=>[],acknowledge:async()=>{}},tenants:[A],operationWindow:window,jobContext:w.deliveryJobs,current:w.runtime.last,currentConfig:current,isCurrent:w.runtime.isCurrent,store,
    reader:{read:async()=>[],allows:async()=>true},adapter:{id:'native-effect',send(request,callback){effects.push(request);callback(null,{accepted:true,receipt:null,clearedRequestIds:[]});}},
-   now:()=>clock,maxRows:10,maxBytes:65536,maxPayloadBytes:10000,maxInflight:1,attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:1000000,retryIntervalMs:1000000,schedule:()=>({}),cancel(){}});
+   now:()=>clock,maxRows:10,maxBytes:65536,maxPayloadBytes:10000,maxInflight:1,attemptTimeoutMs:1000,retryDelayMs:1,pollIntervalMs:1000000,retryIntervalMs:1000000,delay:()=>({}),undelay(){}});
+  w.start=async()=>{w.consumer.start();await w.consumer.recover();await w.consumer.flush(A);};
   return w;
  }
  async function snapshot(){return{requests:(await admin.query('SELECT request_id,state,payload,origin,created_at,accepted_at FROM '+q(outbox)+'.tenant_notification_requests ORDER BY created_at,request_id')).rows,
   producer:(await admin.query('SELECT producer FROM '+q(outbox)+'.tenant_notification_state WHERE tenant_id=$1',[A])).rows[0]?.producer};}
  const contract=require('../lib/tenant-notifications/contract');
  function trace(label,s){console.log('NATIVE_EFFECT_CAUSE '+JSON.stringify({label,clock,repeatAt:s.producer?.repeatAt??null,hasOutput:!!s.producer?.output,requests:s.requests.map(r=>({request:r.request_id,state:r.state,origin:r.origin,created:Number(r.created_at),accepted:r.accepted_at===null?null:Number(r.accepted_at),effectDigest:contract.effectIdentity(r.payload),clear:!!r.payload.clear}))}));}
- async function initial(){const first=await worker();first.consumer.start();await first.consumer.flush(A);const saved=await snapshot();assert.equal(saved.requests.length,1);assert.equal(saved.requests[0].state,'accepted');await first.consumer.close();await first.runtime.close();return saved;}
+ async function initial(){const first=await worker();await first.start();const saved=await snapshot();assert.equal(saved.requests.length,1);assert.equal(saved.requests[0].state,'accepted');await first.consumer.close();await first.runtime.close();return saved;}
  it('retains one accepted logical effect when identical fresh-owner recovery has no unavailable-model observation',async function(){
-  const before=await initial();clock+=4438;const next=await worker();next.consumer.start();await next.consumer.flush(A);const after=await snapshot();trace('no-gap',after);
+  const before=await initial();clock+=4438;const next=await worker();await next.start();const after=await snapshot();trace('no-gap',after);
   assert.equal(after.requests.length,before.requests.length);assert.equal(after.producer.repeatAt,before.producer.repeatAt);
  });
  it('refuses an early repeat after real producer observes a held fresh-owner model unavailable',async function(){
   const before=await initial(),barrier=latch();clock+=1000;const next=await worker({barrier});assert.equal(next.runtime.health([A]).tenants[0].ready,false);
-  next.consumer.start();await next.consumer.flush(A);const unavailable=await snapshot();trace('unavailable-model',unavailable);assert.deepEqual(unavailable.producer.output,before.producer.output);
-  clock=at+4438;barrier.resolve();await until(()=>next.runtime.health([A]).tenants[0].ready);await next.consumer.flush(A);const after=await snapshot();trace('identical-recovery-before-deadline',after);
+  await next.start();const unavailable=await snapshot();trace('unavailable-model',unavailable);assert.deepEqual(unavailable.producer.output,before.producer.output);
+  clock=at+4438;barrier.resolve();await until(()=>next.runtime.health([A]).tenants[0].ready);await next.consumer.hint(A);await next.consumer.flush(A);const after=await snapshot();trace('identical-recovery-before-deadline',after);
   assert.deepEqual(after.producer.output,before.producer.output,'IDENTICAL_COMMITTED_CLINICAL_OUTPUT');
   const missingClockOrigin=contract.digest(JSON.stringify(['producer-transition-v2',['repeat',after.producer.output,null],0]));
   console.log('NATIVE_EFFECT_ORIGIN_MATCH '+JSON.stringify({missingClockOrigin,matched:after.requests.filter(row=>row.origin===missingClockOrigin).length,lifetimeClients:pool.totalCount}));
@@ -117,8 +120,9 @@ optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFEC
   assert.equal(after.requests.length,before.requests.length,'NATIVE_IDENTICAL_RECOVERY_MUST_NOT_CREATE_EARLY_REPEAT');assert.equal(after.producer.repeatAt,before.producer.repeatAt);
  });
  it('still accepts exactly one genuine due repeat after the unavailable-model gap',async function(){
-  const before=await initial(),barrier=latch();clock+=1000;const next=await worker({barrier});next.consumer.start();await next.consumer.flush(A);
-  clock=before.producer.repeatAt;barrier.resolve();await until(()=>next.runtime.health([A]).tenants[0].ready);await next.consumer.flush(A);const after=await snapshot();trace('genuine-due-recovery',after);
+  const before=await initial(),barrier=latch();clock+=1000;const next=await worker({barrier});await next.start();
+  // The model becomes ready: the commit hint (onCommit -> hint) wakes delivery.
+  clock=before.producer.repeatAt;barrier.resolve();await until(()=>next.runtime.health([A]).tenants[0].ready);await next.consumer.hint(A);await next.consumer.flush(A);const after=await snapshot();trace('genuine-due-recovery',after);
   assert.equal(after.requests.length,2);assert(after.requests.every(r=>r.state==='accepted'));assert.equal(after.producer.repeatAt,clock+60000);
  });
 });

@@ -101,10 +101,12 @@ describe('evaluator schema work bounds', function () {
           assert.equal(f.runtimeOptions().tenants.length, 0);
         } finally { await service.close(); }
       }
+      // Control: a roster scan on source recovery (the retired fixed-roster
+      // bootstrap, R3 2026-11-30) is red.
       const scanAtBoot = text => {
-        const needle = 'const demand = options.assignedTenants === undefined;';
+        const needle = '    const onRecovered=async ()=>{';
         assert.equal(text.split(needle).length, 2);
-        return text.replace(needle, 'const demand = false;');
+        return text.replace(needle, needle + 'await trusted.scan([...config.tenants.keys()]);');
       };
       for (const count of [10,1000]) {
         await assert.rejects(check(count,scanAtBoot),/BOOT_TENANT_SQL/);

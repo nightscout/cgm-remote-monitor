@@ -6,10 +6,10 @@ const scope=require('../lib/storage/tenant-scope');
 const A='11111111-1111-4111-8111-111111111111',identity='a'.repeat(64);
 const deferred=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no;});return {promise,resolve,reject};};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({registryRace,clinicalTenants=0,assignedTenants,sourceBlocked=false,startupError,streamErrors={},registryError,cleanupError,quietStart=false,futureDue=false,holdAdmission=false,pgstreamEnabled=true,partitioned=false,sourceTransform=text=>text,pendingRace=false,notificationStartup=false,consumerTransform=text=>text,runtimeFactory=require('../lib/server/serve/evaluator-runtime')}={}){
+function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupError,streamErrors={},registryError,cleanupError,quietStart=false,futureDue=false,holdAdmission=false,pgstreamEnabled=true,partitioned=false,sourceTransform=text=>text,pendingRace=false,notificationStartup=false,consumerTransform=text=>text,runtimeFactory=require('../lib/server/serve/evaluator-runtime')}={}){
  const producerEntered=deferred(),producerRelease=deferred(),consumerTimers=[],notificationFiles=notificationStartup?require('./fixtures/tenant-notifications')():null;
  const prepare=deferred(),admission=deferred(),evaluating=deferred(),finishCycle=deferred(),trace=[],current={tenant:A,identity,env:{settings:{language:'en'}},settingsVersion:1,policyGeneration:1,sourceIdentity:'source'};
- const completions=[];let selectedAssignment,registryFollowed=false;let commitWake,notificationConsumer,blockSource;let peerClosed=0;let schemaAvailable=true;let runtime,output,evaluatingEntered=false,cycle=0,revision=0,closed=false,started=false,delivered=0,componentClosed=false,checks=0;
+ const completions=[];let selectedAssignment;let commitWake,notificationConsumer,blockSource;let peerClosed=0;let schemaAvailable=true;let runtime,output,evaluatingEntered=false,cycle=0,revision=0,closed=false,started=false,delivered=0,componentClosed=false,checks=0;
  const streamTrace=[];
  function streamStep (step) {
   streamTrace.push(step);
@@ -87,9 +87,9 @@ function fixture({registryRace,clinicalTenants=0,assignedTenants,sourceBlocked=f
     if (registryError) throw registryError;
     const tenants=new Map(), provisioned=new Set([A,...Array.from({length:clinicalTenants-1},(_,i)=>'22222222-2222-4222-8222-'+String(i).padStart(12,'0'))]);
     return {tenants,async lookup(tenant){trace.push(['lookup',tenant]);if(!provisioned.has(tenant))return null;tenants.set(tenant,current);return current;},isActive:tenant=>tenants.has(tenant),onRemove(){},stats:()=>({}),revision:()=>1,async close(){}};
-  },open:async()=>{trace.push('registry-open');if(registryError)throw registryError;return {tenants:new Map([[A,current]]),isActive:()=>true,follow:async()=>{registryFollowed=true;},close:async()=>{},revision:()=>1,stats:()=>({})};}},
+  }},
   './tenant-startup':{create:()=>startup,limited:require('../lib/server/serve/tenant-startup').limited},
-  './evaluator-consumers':{async prepare({current:read,operationWindow,jobContext,assertOperational}){streamTrace.push('delivery-prepare');trace.push('delivery-prepare');await prepare.promise;assertOperational();return {addTenant(){},async hint(){},async wake(){},revised(){if(read(A))delivered++;},start(){started=true;this.dispatch=jobContext.run(()=>operationWindow.run(A,()=>{if(read(A))delivered++;}));},async close(){await this.dispatch;},health:()=>({})};}},
+  './evaluator-consumers':{async prepare({current:read,operationWindow,jobContext,assertOperational}){streamTrace.push('delivery-prepare');trace.push('delivery-prepare');await prepare.promise;assertOperational();return {addTenant(){},async hint(){if(read(A))delivered++;},async wake(){},start(){started=true;this.dispatch=jobContext.run(()=>operationWindow.run(A,()=>{if(read(A))delivered++;}));},async close(){await this.dispatch;},health:()=>({})};}},
   './evaluator-inspection':()=>()=>({}), '../../language':()=>({set(){}})
  };
  if(clinicalTenants) mocks['./evaluator-consumers']={prepare:async()=>null};
@@ -137,19 +137,13 @@ function fixture({registryRace,clinicalTenants=0,assignedTenants,sourceBlocked=f
   timeIntervalMs:60000,readCurrent:async()=>current};
  if (registryRace) { config.tenantSettings = {}; delete config.consumers; }
  if(clinicalTenants)delete config.consumers;
- return {blockSource:()=>blockSource(),prepare,admission,trace,streamTrace,window,evaluating,finishCycle,completions,producerEntered,producerRelease,consumerTimers,notificationFiles,consumer:()=>notificationConsumer,acquire:()=>runtime.acquire(A),snapshot:()=>store.snapshot?.(),async hint(version='1'){await store.observeMany([{tenant:A,observed:{settings:version}}]);},async boot(){await window.ready();const booting=loaded.exports.boot(config,{operationWindow:window,assignedTenants});return booting;},state:()=>({selectedAssignment,registryFollowed,output,evaluatingEntered,clinical:runtime?.health().tenants.find(row=>row.tenant===A),closed,started,delivered,componentClosed,checks,peerClosed})};
+ return {blockSource:()=>blockSource(),prepare,admission,trace,streamTrace,window,evaluating,finishCycle,completions,producerEntered,producerRelease,consumerTimers,notificationFiles,consumer:()=>notificationConsumer,acquire:()=>runtime.acquire(A),snapshot:()=>store.snapshot?.(),async hint(version='1'){await store.observeMany([{tenant:A,observed:{settings:version}}]);},async boot(){await window.ready();const booting=loaded.exports.boot(config,{operationWindow:window});return booting;},state:()=>({selectedAssignment,output,evaluatingEntered,clinical:runtime?.health().tenants.find(row=>row.tenant===A),closed,started,delivered,componentClosed,checks,peerClosed})};
 }
 function delayScheduler(source){const a=source.indexOf('    {\n      workScheduler=require('),b=source.indexOf("    startupPhase = 'DELIVERY_STARTUP';\n    {\n      consumers = await",a),c=source.indexOf('    if (consumers) {',b);assert(a>=0&&b>a&&c>b);return source.slice(0,a)+source.slice(b,c)+source.slice(a,b)+source.slice(c);}
 // Every evaluator starts lazily. Fixtures without quietStart model tenant A's
 // addressed work arriving at startup: one clinical acquire.
 const pgstreamEnabled=true;describe('maintained clinical startup independent of delivery roster preparation',function(){
  let prior;beforeEach(()=>{prior=scope.getTenancyMode();});afterEach(()=>scope.setTenancyMode(prior));
- it('binds the fixed assigned roster to the same clinical runtime and refuses an unprovisioned neighbor',async()=>{
-  const f=fixture({assignedTenants:[A]});f.prepare.resolve();let service;
-  try{service=await f.boot();assert.deepEqual(f.state().selectedAssignment.tenants,[A]);assert.equal(f.state().registryFollowed,false,'FIXED_ASSIGNMENT_REQUIRES_RESTART_TO_CHANGE_ROSTER');for(let n=0;n<60&&!f.state().clinical.ready;n++)await settle();assert.equal(f.state().clinical.ready,true);}finally{await service?.close();await f.window.close();}
-  const bad=fixture({assignedTenants:['22222222-2222-4222-8222-222222222222']});bad.prepare.resolve();
-  try{await assert.rejects(bad.boot(),error=>error.cause?.message==='EVALUATOR_ASSIGNMENT_NOT_PROVISIONED');assert.equal(bad.state().selectedAssignment,undefined);}finally{await bad.window.close();}
- });
  it('selected lazy startup recovers accepted pending and future due work without a fresh input, with a lost-recovery control',async function(){
   this.timeout(10000);
   async function criterion({sourceTransform=text=>text,futureDue=false}={}){
@@ -268,7 +262,7 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
   try{for(let n=0;n<30&&!f.trace.includes('delivery-prepare');n++)await settle();for(let n=0;n<200&&!f.state().clinical?.ready;n++)await settle();
    assert(f.state().clinical?.ready,'CLINICAL_PROGRESS_MUST_NOT_WAIT_FOR_DELIVERY_PREPARE');assert.equal(f.state().started,false);assert.equal(f.state().delivered,0);
    f.prepare.resolve();service=await boot;for(let n=0;n<30&&!f.state().delivered;n++)await settle();assert(f.state().delivered>0,'START_SWEEP_MUST_RECOVER_EARLY_REVISION');
-   const sent=f.state().delivered;await service.acquire(A);assert(f.state().delivered>sent,'LATER_REVISIONS_MUST_REACH_CURRENT_CONSUMERS');
+   const sent=f.state().delivered;await service.acquire(A);assert(f.state().delivered>sent,'LATER_REVISIONS_MUST_REACH_CURRENT_CONSUMERS (commit hint)');
   }finally{f.prepare.resolve();service=service||await boot.catch(()=>null);await service?.close();await f.window.close();}
  });
  it('reconciles alarming revisions from durable recovery and during producer startup exactly once before a scheduled retry',async function(){
@@ -297,7 +291,7 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
     await f.consumer().recover();await f.consumer().flush(A);assert.equal(f.notificationFiles.effects.length,1,'RECONCILED_ALARM_MUST_NOT_DUPLICATE');
    }finally{f.producerRelease.resolve();f.prepare.resolve();service=service||await boot.catch(()=>null);await service?.close();await f.window.close();}
   }
-  await assert.rejects(criterion(source=>{const needle='        value.recover().catch(() => {});';assert.equal(source.split(needle).length,2);return source.replace(needle,'');}),/STARTUP_MUST_RECONCILE_UNOBSERVED_ALARM_REVISION/);
+  await assert.rejects(criterion(source=>{const needle='      started = true;\n      value.recover().catch(() => {});';assert.equal(source.split(needle).length,2);return source.replace(needle,'      started = true;');}),/STARTUP_MUST_RECONCILE_UNOBSERVED_ALARM_REVISION/);
   await criterion();
  });
  it('keeps input arriving during computation pending, with a completion-time recapture control',async()=>{
