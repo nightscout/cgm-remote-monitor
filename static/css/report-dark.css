@@ -273,10 +273,9 @@ input, select, textarea { background: var(--rd-surface-2); color: var(--rd-text)
 #percentile-tooltip { background: var(--rd-surface-3); color: var(--rd-text-strong); box-shadow: 0 1px 4px #0009; }
 
 /* Distribution pie and glucose pentagon. */
-.report-distribution-pie path { stroke: var(--rd-surface); }
 .report-distribution-pie text { fill: var(--rd-text-strong); stroke: var(--rd-surface); }
-.gd-pentagon-score, .modern-ui .report-page .gd-pentagon .agp-stat .agp-stat-value { color: var(--rd-text-strong); }
 .gd-pentagon, .gd-pentagon-label { color: var(--rd-text); }
+.gd-pentagon-score, .modern-ui .report-page .gd-pentagon .agp-stat .agp-stat-value { color: var(--rd-text-strong); }
 .gd-pentagon-coverage, .gd-pentagon-note, .gd-pentagon-legend { color: var(--rd-muted); }
 .gd-pentagon-outline { stroke: var(--rd-stroke-gd-pentagon-outline); }
 .gd-pentagon-axis { stroke: var(--rd-stroke-gd-pentagon-axis); }

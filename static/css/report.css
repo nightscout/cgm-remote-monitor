@@ -101,6 +101,12 @@ body {
 .daily-stats-chart { min-width: 140px; }
 .daily-stats-chart .report-distribution-pie { margin: 0 auto; }
 .report-distribution-pie path { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+/* Colour bands shared by the bar and pie styles of the distribution charts */
+.report-band-low { --band-color: var(--color-red-11); }
+.report-band-normal { --band-color: var(--color-green-08); }
+.report-band-high { --band-color: var(--color-amber-06); }
+.report-distribution-pie path.report-band[class*="report-band-"] { fill: var(--band-color); }
+.tir-seg.report-band { background: var(--band-color); }
 @media print {
   .report-chart-style { display: none; }
 }
@@ -383,7 +389,7 @@ label {
 #dailystats-placeholder .tdborder { width: 80px; border: 1px var(--border-table-classic) solid; margin: 0; padding: 1px; text-align: center; }
 #dailystats-placeholder .tir-bar { width: 140px; height: 16px; border-radius: 4px; overflow: hidden; display: flex; border: 1px solid var(--border-bar); background: var(--bg-surface); }
 #dailystats-placeholder .tdborder.dailystats-date { width: 160px; }
-#dailystats-placeholder .tir-seg { height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#dailystats-placeholder .tir-seg { width: var(--pct, 0); height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
 /* success report */
 #success-placeholder td { border: 1px var(--border-table-classic) solid; margin: 0; padding: 1px; text-align: center; }
@@ -441,12 +447,6 @@ label {
 .gd-explanation { margin-top: 12px; }
 #glucosedistribution-report .tdborder, #glucosedistribution-stability .tdborder, #glucosedistribution-summary .tdborder { border: 1px var(--border-table-classic) solid; margin: 0; padding: 4px 8px; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
-/* loopalyzer report */
-#loopalyzer-charts, #loopalyzer-profiles { padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--text-loopalyzer); }
-#loopalyzer-basal, #loopalyzer-bg, #loopalyzer-tempbasal, #loopalyzer-iob, #loopalyzer-cob, #loopalyzer-profiles { width: 100%; height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-#loopalyzer-basal, #loopalyzer-bg, #loopalyzer-tempbasal, #loopalyzer-iob { margin-bottom: -14px; }
-#loopalyzer-basal { height: 100px; }
-#loopalyzer-bg { height: 200px; }
 /* glucosedistribution: responsive layout */
 #glucosedistribution-stability .agp-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 700px) { #glucosedistribution-stability .agp-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -469,6 +469,12 @@ label {
   .gd-rangeselect > b { flex: 1 0 100%; }
 }
 
+/* loopalyzer report */
+#loopalyzer-charts, #loopalyzer-profiles { padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--text-loopalyzer); }
+#loopalyzer-basal, #loopalyzer-bg, #loopalyzer-tempbasal, #loopalyzer-iob, #loopalyzer-cob, #loopalyzer-profiles { width: 100%; height: 100%; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+#loopalyzer-basal, #loopalyzer-bg, #loopalyzer-tempbasal, #loopalyzer-iob { margin-bottom: -14px; }
+#loopalyzer-basal { height: 100px; }
+#loopalyzer-bg { height: 200px; }
 #loopalyzer-tempbasal, #loopalyzer-iob, #loopalyzer-cob { height: 150px; }
 /* Flot canvas colours, read by loopalyzer.js (canvas output cannot be styled directly). */
 #loopalyzer-placeholder {
@@ -835,6 +841,8 @@ label {
 .report-page .authentication-status a:hover { background: var(--bg-presetdates); }
 .report-page .authentication-status a:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 
+.report-page .authentication-status .auth-icon { color: var(--text-link); }
+
 /* Report headings and the divider below the filters */
 .report-page .tabplaceholder h2, .report-page .agp-h2 {
   margin: 0 0 16px; padding-left: 12px; border-left: 4px solid var(--bg-selected, #1f6fc4);
@@ -859,5 +867,3 @@ label {
 .daily-total-bar-bolus { background: #925bd7; }
 .daily-total-nutrition { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-agp-card); }
 .daily-total-nutrition .daily-total-value { font-size: 18px; }
-.report-page .authentication-status .auth-icon { color: var(--text-link); }
-
