@@ -212,4 +212,36 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
         if (advanced) await lab.admin.query('UPDATE ' + table + " SET phase='active',claim_id=NULL,artifact_digest=NULL WHERE tenant_id=$1", [lab.A]);
       }
     });
+
+    // C2(1), review S3: the running role picks up a tenant provisioned after it started, through the
+    // demand path (hint, scheduler, registry lookup, evaluation) with no acquire, tick or wake from
+    // the test, and a tenant paused before its first write is admitted when it resumes. The periodic
+    // sweep is pushed past the test, so the write's and the resume's own marks and hints are the
+    // only triggers. Control: NS_EVALUATOR_LAB_CONTROL=no-mark (no write is owed) turns it red.
+    it('admits a live-provisioned tenant on its first write (first alarm) and a paused one on resume, without a restart', async function () {
+      const saved = lab.extraEnvironment;
+      lab.extraEnvironment = { ...saved, NS_REGISTRY_MAX_TENANTS: '8', NS_EVALUATOR_SWEEP_MS: '120000' };
+      const config = lab.configure(document => { document.writerDriven.sweepMs = 120000; if (document.registry) document.registry.maxTenants = 8; });
+      assert.equal(config.document.writerDriven.sweepMs, 120000);
+      const output = async tenant => (await lab.previewCompleted(tenant)).projection?.[0]?.output?.result ?? null;
+      const reading = async (tenant, id) => (await output(tenant))?.properties?.bgnow?.sgvs?.find(row => String(row._id) === String(toObjectId(id)))?.mgdl;
+      let worker;
+      try {
+        await write(110);
+        worker = await startExisting(config, { detached: true });
+        await firstUsefulOutput(worker, [{ tenant: lab.A, id: 'synthetic-recovery', value: 110 }]);
+        const added = await lab.provisionLive();
+        await lab.setSettings({ enable: ['bgnow', 'delta', 'direction', 'simplealarms'] }, added);
+        await write(330, 'live-added', 1000, added);
+        await wait(async () => await reading(added, 'live-added') === 330 && (await state(added)).work_pending_at === null, 15000, 'LIVE_ADDED_TENANT_MUST_REACH_FIRST_OUTPUT');
+        assert((await output(added)).emitted.some(row => row.level === 1 || row.level === 2), 'LIVE_ADDED_TENANT_FIRST_ALARM');
+        const paused = await lab.provisionLive();
+        await lab.activity(paused, 'pause');
+        await write(320, 'live-paused', 1000, paused);
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        assert.equal(await output(paused), null, 'PAUSED_TENANT_MUST_NOT_BE_EVALUATED');
+        await lab.activity(paused, 'unpause');
+        await wait(async () => await reading(paused, 'live-paused') === 320, 15000, 'PAUSED_TENANT_MUST_BE_ADMITTED_ON_RESUME');
+      } finally { if (worker) await lab.stopWorker(worker); lab.extraEnvironment = saved; }
+    });
   });
