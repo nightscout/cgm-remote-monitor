@@ -316,5 +316,33 @@ module.exports = function evaluatorPreviewRegistryLab () {
     if (errors.length) throw new globalThis.AggregateError(errors, 'Evaluator fixture owned cleanup refused');
   };
   lab.foreignScope = fn => scope.withTenant(lab.B, fn);
+  // C2(1), review S3: a tenant provisioned while the roles run, through the same strict provisioning
+  // as A and B. Nothing is hinted at provisioning: the first write (or resume) is what wakes it.
+  lab.provisionLive = async () => {
+    const id = crypto.randomUUID();
+    await provisioned.provision({ id, hosts: ['live-' + id.slice(0, 8) + '.example.test'] });
+    return id;
+  };
+  // The owner's activity writer, with the evaluator pending binding: a pause or resume marks the
+  // work row pending in its transaction and hints after COMMIT, as the deployment's owner role does.
+  let activityWriter = null;
+  lab.activity = async (tenant, verb) => {
+    if (!activityWriter) {
+      const role = lab.name + '_activity_owner', secret = crypto.randomBytes(24).toString('hex');
+      await lab.admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${secret}'`); addedRoles.add(role);
+      for (const sql of require('../../lib/tenant-activity/postgres').grants({ namespace: lab.registryNamespaces.control, owner: role })) await lab.admin.query(sql);
+      for (const sql of writerDriven.grants({ namespace: lab.replayNamespace, roles: [role] })) await lab.admin.query(sql);
+      const address = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); address.username = role; address.password = secret;
+      activityWriter = await require('../../lib/tenant-activity/postgres').create({ connectionString: address.toString(),
+        namespace: lab.registryNamespaces.control, capability: 'owner', pending: lab.pendingBinding });
+    }
+    return activityWriter.transition({ tenant, principal: 'synthetic-owner', consumer: 'tenant-admin' }, verb);
+  };
+  const closeLab = lab.close;
+  lab.close = async () => {
+    let failure = null;
+    if (activityWriter) try { await activityWriter.close(); } catch (error) { failure = error; } finally { activityWriter = null; }
+    await closeLab(); if (failure) throw failure;
+  };
   return lab;
 };
