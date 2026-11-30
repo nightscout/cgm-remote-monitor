@@ -56,10 +56,20 @@ module.exports = function evaluatorLab () {
         await lab.upsertLean(lab.raw[0], logical, documents.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified }))));
         continue;
       }
+      // Sealed device status (C1(8), C3(3)): the view's INSTEAD OF trigger takes an
+      // ObjectId _id and has no ON CONFLICT target, so an existing identity is
+      // replaced by UPDATE, otherwise inserted (as the S1 level lab does).
+      // Profile keeps its document-layout upsert.
+      const table = `"${lab.namespaces[logical]}"."${logical}"`;
       for (const input of documents) {
         const row = encodeDocument({ ...input, srvModified: modified });
-        await lab.raw[0].query(`INSERT INTO "${lab.namespaces[logical]}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
-          ON CONFLICT(tenant_id,id_kind,"_id") DO UPDATE SET doc=excluded.doc`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
+        if (logical !== 'devicestatus') {
+          await lab.raw[0].query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
+            ON CONFLICT(tenant_id,id_kind,"_id") DO UPDATE SET doc=excluded.doc`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
+          continue;
+        }
+        const updated = await lab.raw[0].query(`UPDATE ${table} SET doc=$2::jsonb WHERE tenant_id=$1 AND "_id"=$3`, [tenant, JSON.stringify(row.doc), String(row.doc._id)]);
+        if (!updated.rowCount) await lab.raw[0].query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
       }
     }
     return modified;
