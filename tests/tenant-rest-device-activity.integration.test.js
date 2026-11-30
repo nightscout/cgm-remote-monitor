@@ -580,6 +580,30 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await same('delete','/api/v3/devicestatus/sealed-5?permanent=true');
     });
 
+    // C4(8), F51 (maintainer 2026-11-30): the admin tool's "delete older than
+    // N days" (lib/admin_plugins/cleanstatusdb.js, find[created_at][$lte])
+    // deletes as single tenant does under RESOLVE_CAP and is a stable 400,
+    // deleting nothing, over it (it was a 500).
+    if (sealed) it('deletes device status older than a date as single tenant does, and answers 400 over the write cap', async function () {
+      const at = Date.parse('2020-01-02T00:00:00Z');
+      const statuses = n => Array.from({ length: n }, (_, i) => ({ _id: new ObjectId((i + 1).toString(16).padStart(24, '0')),
+        created_at: new Date(at + i * 60000).toISOString(), device: 'synthetic', srvCreated: at + i, srvModified: at + i }));
+      const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
+        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+      const older = '/api/v1/devicestatus/?find[created_at][$lte]=2020-01-04';
+      await seed('devicestatus', statuses(12));
+      await seal();
+      await same('delete', older);
+      await same('get', '/api/v1/devicestatus.json?count=20&find[created_at][$gte]=2019-12-31', undefined, 200);
+      const { RESOLVE_CAP } = require('../lib/storage/write-limits');
+      await seed('devicestatus', statuses(RESOLVE_CAP + 1));
+      await seal();
+      const refused = await http('delete', older);
+      assert.equal(refused.status, 400, JSON.stringify(refused.body));
+      const left = await http('get', '/api/v1/devicestatus.json?count=' + (RESOLVE_CAP + 5) + '&find[created_at][$gte]=2019-12-31');
+      assert.equal(left.body.length, RESOLVE_CAP + 1);
+    });
+
     // Pages over hot rows and sealed days keep single tenant's order, ties,
     // cursors and headers while reading only what the page needs: crossed
     // modification order (an old day modified last), a tombstone, created_at

@@ -329,37 +329,6 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     } finally { conn.query = original; }
   });
 
-  // C4(8), F51 (round 5): a device-status update or delete by a filter that
-  // names no id and no created_at lower bound is refused with the v1 query
-  // refusal (400) before any sealed day is read or decoded.
-  it('refuses an update or delete that names no id and no created_at lower bound before reading a sealed day', async function () {
-    const docs = await load(A);
-    await sealTenant(A);
-    const before = (await all(A)).length;
-    const statements = [];
-    const original = conn.query.bind(conn);
-    conn.query = (text, values) => { if (/devicestatus_(days|rows)/.test(text)) statements.push(text); return original(text, values); };
-    const refused = { name: 'MongoQueryValidationError', status: 400, message: days.UNBOUNDED_WRITE };
-    try {
-      for (const filter of [{ created_at: { $lte: iso(today - 7 * DAY) } }, { device: 'loop://synthetic' }, {},
-        { $or: [{ _id: docs[0]._id }, { device: 'loop://synthetic' }] }, { identifier: '' }]) {
-        await assert.rejects(mutate(A, w => w.deleteMany(fromMongo(filter))), refused, JSON.stringify(filter));
-        await assert.rejects(mutate(A, w => w.updateMany(fromMongo(filter), { set: { edited: true } })), refused);
-      }
-      await assert.rejects(mutate(A, w => w.resolveOr([{ field: 'created_at', operator: 'lte', value: iso(today) }], 10)), refused);
-      assert.deepEqual(statements, []);
-    } finally { conn.query = original; }
-    assert.equal((await all(A)).length, before);
-    // Bounded writes go on: by _id, by identifier, by a created_at lower bound (an AND needs one bounded term).
-    const day8 = docs.filter(d => d.created_at.startsWith(oldDay(8)));
-    assert.equal((await mutate(A, w => w.deleteMany(fromMongo({ device: 'loop://synthetic', created_at: { $gte: iso(today - 8 * DAY), $lt: iso(today - 7 * DAY) } })))).deletedCount, day8.length);
-    assert.equal((await mutate(A, w => w.updateMany(fromMongo({ _id: { $in: [docs[0]._id] }, device: 'loop://synthetic' }), { set: { edited: true } }))).matchedCount, 1);
-    assert.equal((await all(A)).length, before - day8.length);
-    for (const node of [fromMongo({ identifier: 'x' }), fromMongo({ created_at: { $gt: '2026-01-01' } }), fromMongo({ created_at: '2026-01-01T00:00:00.000Z' })]) {
-      assert(days.writeBounded(node), JSON.stringify(node));
-    }
-  });
-
   // C1(6), MT-R4-SCAN-COUNTER: each fallback scan counted once, by reason.
   it('counts a fallback scan by reason: a hint miss, an absent ObjectId and a lookup by identifier, never a hinted hit', async function () {
     const metrics = require('../lib/metrics');
@@ -785,8 +754,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       assert.equal(await count('SELECT count(*) n FROM '+ns+'.devicestatus_rows r JOIN '+keys+'.storage_tenant_keys k ON k.tenant_key=r.tenant WHERE k.tenant_id=$1 AND r.day < now()::date - 3',[A]),0);
       for (const kind of pairKinds) {
         assert.equal(chosenId(kind, await firstMatch(kind)), 'z-first');
-        // C4(8), F51: a device-status delete names an id or a created_at lower bound.
-        if (kind === 'devicestatus') await mutate(A, w => w.deleteMany(fromMongo({ NSCLIENT_ID: 'pair', created_at: eligible.created_at })));
+        if (kind === 'devicestatus') await mutate(A, w => w.deleteMany(fromMongo({ NSCLIENT_ID: 'pair' })));
         else await withTenant(admin, A, () => admin.query('DELETE FROM '+namespaces[kind]+'.'+kind+' WHERE doc->>$1=$2', ['NSCLIENT_ID', 'pair']));
       }
       await putPair(['a-second', 'z-first']);
