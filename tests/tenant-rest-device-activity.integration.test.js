@@ -913,10 +913,24 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
           await connection.withTenant(A, async () => {
             assert.equal((await connection.query(`SELECT count(*)::int AS n FROM "${schemas[domain]}".${domain}`)).rows[0].n, 1);
           });
-          // A foreign-tenant insert through the sealed device-status view is not refused with 42501 (measured:
-          // the view accepts it); its physical tables are FORCE RLS above and the sealed write isolation is
-          // measured in devicestatus-sealing.integration.test.js.
-          if (domain === 'devicestatus') continue;
+          // Sealed device status (R5-ISO, classification A): the view's INSTEAD OF trigger ignores a named
+          // tenant_id and stores the row under the bound tenant (the physical tenant column defaults to the
+          // binding; FORCE RLS WITH CHECK backs it). A write naming B while bound to A lands in A; with no
+          // binding it is refused 42501.
+          if (domain === 'devicestatus') {
+            const view = `"${schemas[domain]}".${domain}`, misnamed = new ObjectId().toHexString();
+            const row = encodeDocument({ _id: new ObjectId(misnamed), created_at: CREATED, device: 'misnamed-tenant' });
+            const insert = client => client.query(`INSERT INTO ${view} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`, [B, row.id_kind, row.doc]);
+            await connection.withTenant(A, () => insert(connection));
+            assert.deepEqual((await rows(domain)).filter(doc => String(doc._id) === misnamed).length, 1, 'SEALED_MISNAMED_WRITE_STORED_UNDER_BOUND_TENANT');
+            assert.deepEqual(await rows(domain, B), foreign, 'SEALED_MISNAMED_WRITE_LEAVES_NAMED_TENANT');
+            assert.deepEqual((await http('get', `/api/v1/devicestatus?find[_id]=${misnamed}&count=10`,
+              { tenant: B, credential: credentials[1] }).expect(200)).body, [], 'SEALED_MISNAMED_WRITE_INVISIBLE_TO_NAMED_TENANT');
+            await assert.rejects(insert(unbound), { code: '42501' });
+            await connection.withTenant(A, () => connection.query(`DELETE FROM ${view} WHERE doc->>'_id'=$1`, [misnamed]));
+            assert.deepEqual(await rows(domain), before);
+            continue;
+          }
           await assert.rejects(connection.withTenant(A, () =>
             connection.query(`INSERT INTO "${schemas[domain]}".${domain} (tenant_id,id_kind,doc) VALUES ($1,'string',$2)`,
               [B, { _id: 'forbidden-tenant-write', created_at: CREATED }])), { code: '42501' });
