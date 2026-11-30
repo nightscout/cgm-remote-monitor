@@ -18,7 +18,8 @@ const settle=async(turns=40)=>{for(let i=0;i<turns;i++)await new Promise(resolve
 function saturated({feed=60,retryMs=1000,STEP=200}){
  let clock=10000,fed=0,failed=false;const ran=[],timers=new Map();let id=0;
  const store={async work(){return [];},async nextDue(){return null;},async pending(){return [];}};
- const s=scheduler.start({store,concurrency:1,retryMs,now:()=>clock,scan:async()=>{},
+ // random 0.5: the nominal retry wait (the backoff jitters both ways).
+ const s=scheduler.start({store,concurrency:1,retryMs,random:()=>0.5,now:()=>clock,scan:async()=>{},
   setTimer(fn,delay){const key=++id;timers.set(key,{fn,at:clock+delay});return key;},clearTimer:key=>timers.delete(key),
   run:async tenant=>{
    ran.push(tenant);clock+=STEP;
