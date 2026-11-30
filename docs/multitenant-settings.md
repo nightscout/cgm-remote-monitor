@@ -64,7 +64,8 @@ Settings that existed before and keep their meaning and defaults: listeners
 (`NS_POOL_<ROLE>_*`, `lib/server/serve/pool-config.js`), REST admission
 (`NS_API_REST_*`), tenant start-up (`NS_TENANT_*`), datastore recovery
 (`NS_DATASTORE_*`), evaluator residency (`NS_EVALUATOR_RESIDENT_MAX`,
-`NS_EVALUATOR_RETRY_MS`), realtime and evaluator slices (lane S), vcpool egress
+`NS_EVALUATOR_RETRY_MS`, now 1 to 30000 ms so the failure backoff stays inside the
+clinical deadline; a larger value is refused), realtime and evaluator slices (lane S), vcpool egress
 (`MULTITENANT_VCPOOL_EGRESS_PROXY`) and the opt-in diagnostics.
 
 ## Metrics
