@@ -106,8 +106,9 @@ body {
 }
 
 /* Progress bar shown while the day data loads (lib/report/progress-bar.js). */
-#report-progressbar { margin-top: 0.5em; max-width: 600px; }
+#report-progressbar { position: relative; margin-top: 0.5em; max-width: 600px; }
 #report-progressbar[role="progressbar"] { height: 2em; overflow: hidden; border: 1px solid var(--border-bar); border-radius: 4px; }
+.report-progress-label { position: absolute; inset: 0; padding: 0 0.75em; line-height: 2em; font-size: 0.9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .report-progress-value { width: 0; height: 100%; background: var(--bg-progress-value); transition: width 0.15s ease; }
 
 #explanation {

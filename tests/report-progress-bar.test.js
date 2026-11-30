@@ -38,6 +38,14 @@ describe('report progress bar', function () {
     assert.equal(bar()[0].querySelector('.report-progress-value').style.width, '100%');
   });
 
+  it('shows the current activity inside the bar', function () {
+    progressBar.create(env.window.$('#info'));
+    progressBar.setText('Rendering ...');
+    assert.equal(bar()[0].querySelector('.report-progress-label').textContent, 'Rendering ...');
+    progressBar.setText('Loading profile range ...');
+    assert.equal(bar()[0].querySelector('.report-progress-label').textContent, 'Loading profile range ...');
+  });
+
   it('keeps a single bar when the report is shown again', function () {
     progressBar.create(env.window.$('#info'));
     env.window.$('#info').html('<b>Loading ...</b>');
