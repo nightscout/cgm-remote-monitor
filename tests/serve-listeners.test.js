@@ -296,6 +296,24 @@ describe('multitenant role listeners (PLAT-SERVE)', function () {
   });
 });
 
+describe('nightscout multitenant: the drain deadline fits the shutdown bound', function () {
+  const multitenant = require('../lib/cli/commands/multitenant');
+  const refusal = /NS_SERVE_INTERNAL_SHUTDOWN_TIMEOUT_MS must be at most 8000 ms/;
+  const attempt = value => {
+    try { multitenant.configure(['api'], { NS_SERVE_INTERNAL_SOCKET: '/run/nightscout-test/api.sock', NS_SERVE_INTERNAL_SHUTDOWN_TIMEOUT_MS: value }); return null; }
+    catch (error) { return error.message; }
+  };
+
+  // The drain plus closing storage must end before the watchdog exits 1 (SHUTDOWN_BOUND_MS).
+  it('refuses a drain deadline that leaves no time to close storage before the shutdown bound', function () {
+    for (const value of ['8001', '9999', '10000', '60000']) assert.match(attempt(value), refusal, value);
+  });
+
+  it('accepts the default and a deadline up to the shutdown bound less the close margin', function () {
+    for (const value of ['5000', '8000']) assert.doesNotMatch(String(attempt(value)), /SHUTDOWN_TIMEOUT_MS/, value);
+  });
+});
+
 describe('nightscout healthcheck --role (PLAT-SERVE)', function () {
 
   it('asks the api role\'s listener on /api/v3/version', function () {
