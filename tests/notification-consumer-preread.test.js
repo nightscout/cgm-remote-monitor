@@ -1,17 +1,19 @@
 'use strict';
 
-// Lane plannable-scale H3, temporary switch NS_CONSUMER_PASS_PREREAD: the
-// producer's suppression read and authority/version checks move before the
-// outbox transaction where the ACK witness holds; a refused consumer pass is
-// counted and logged without tenant ids. Off: unchanged. The ACK race against
-// actual PostgreSQL is in tenant-notifications.integration.test.js.
+// Lane plannable-scale H3, now the one path (its switch NS_CONSUMER_PASS_PREREAD
+// was deleted, C8(2), round-5 delta B1): the producer's suppression read and
+// authority/version checks move before the outbox transaction where the ACK
+// witness holds (without the witness, a partition-candidate catalogue, they stay
+// under the lock); a refused consumer pass is counted and logged without tenant
+// ids. The ACK race against actual PostgreSQL is in
+// tenant-notifications.integration.test.js.
 const assert = require('node:assert/strict');
 const fixture = require('./fixtures/tenant-notifications');
 const producer = require('../lib/tenant-notifications/producer');
 const consumers = require('../lib/server/serve/evaluator-consumers');
 const scope = require('../lib/storage/tenant-scope');
 
-describe('consumer pass preread (H3 switch)', function () {
+describe('consumer pass preread (H3)', function () {
   let mode;
   beforeEach(() => { mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
   afterEach(() => scope.setTenancyMode(mode));
@@ -63,13 +65,6 @@ describe('consumer pass preread (H3 switch)', function () {
     assert.deepEqual(on.state.acks, [JSON.stringify([kept.group, kept.level, kept.ackedAt, kept.expiresAt])], 'EXPIRED_EARLY_ACK_DROPPED');
   });
 
-  it('switch parses true/false/unset and refuses anything else', function () {
-    const key = consumers.PREREAD_KEY;
-    assert.equal(consumers.prereadSwitch({}), false);
-    assert.equal(consumers.prereadSwitch({ [key]: 'false' }), false);
-    assert.equal(consumers.prereadSwitch({ [key]: ' TRUE ' }), true);
-    assert.throws(() => consumers.prereadSwitch({ [key]: '1' }), /NS_CONSUMER_PASS_PREREAD/);
-  });
   it('refusal codes are bounded constants, never free text', function () {
     assert.equal(consumers.refusalCode(Object.assign(new Error('x'), { code: 'STORAGE_BUSY' })), 'STORAGE_BUSY');
     assert.equal(consumers.refusalCode(new Error('NOTIFICATION_PRODUCER_STALE')), 'NOTIFICATION_PRODUCER_STALE');
@@ -91,7 +86,7 @@ describe('consumer pass preread (H3 switch)', function () {
         isCurrent: async () => true, store, reader: { read: async () => { seen.push(inside); return []; }, allows: async () => true },
         adapter: { id: 'h3', send: (row, callback) => callback(null, { accepted: true }) }, discovery: discovery(f.A), delay: () => 0, undelay: () => {},
         pollIntervalMs: 1000, retryIntervalMs: 1000, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000, maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1,
-        preread: true, ackWitness, refusalLogger: () => {} });
+        ackWitness, refusalLogger: () => {} });
       try { value.start(); await settle(); await value.flush(f.A); return seen; } finally { await value.close(); }
     }
     assert.deepEqual(await pass(false), [true], 'NO_WITNESS_READS_UNDER_LOCK');
@@ -99,30 +94,27 @@ describe('consumer pass preread (H3 switch)', function () {
   });
 
   // A coordinator whose every producer pass is refused at checkout.
-  async function refusedPasses (preread, passes) {
+  async function refusedPasses (passes) {
     const f = fixture(), lines = []; let t = 5000000;
     const busy = Object.assign(new Error('PostgreSQL connection pool had no free client in time; nothing was written'), { code: 'STORAGE_BUSY' });
     const value = consumers.coordinate({ tenants: [f.A], route: 'h3', current: async () => null, currentConfig: async tenant => ({ tenant, identity: 'config' }),
       isCurrent: async () => true, store: { ...f.store, consume: async () => { throw busy; } }, reader: { read: async () => [], allows: async () => true },
       adapter: { id: 'h3', send: (row, callback) => callback(null, { accepted: true }) }, now: () => t,
       discovery: discovery(f.A), delay: () => 0, undelay: () => {}, pollIntervalMs: 1000, retryIntervalMs: 1000, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000,
-      maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1, preread, ackWitness: true, refusalLogger: line => lines.push(line) });
+      maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1, ackWitness: true, refusalLogger: line => lines.push(line) });
     try {
       value.start(); await settle(); await value.flush(f.A);
       for (let i = 1; i < passes; i++) { if (i === passes - 1) t += 10000; await value.hint(f.A); await value.flush(f.A); }
       return { health: value.health(), lines };
     } finally { await value.close(); }
   }
-  it('on: refused passes are counted by code and logged at most once per 10 s without tenant ids; off: neither', async function () {
-    const on = await refusedPasses(true, 4);
+  it('refused passes are counted by code and logged at most once per 10 s without tenant ids', async function () {
+    const on = await refusedPasses(4);
     assert.equal(on.health.tenants[0].code, 'EVALUATOR_CONSUMER_REFUSED');
     assert.equal(on.health.refusals, 4, 'REFUSALS_COUNTED');
     assert.deepEqual(on.health.refusalCodes, { STORAGE_BUSY: 4 });
     assert.equal(on.lines.length, 2, 'REFUSAL_LOG_BOUNDED');
     assert.match(on.lines[0], /STORAGE_BUSY=1 \(total 1\)/); assert.match(on.lines[1], /STORAGE_BUSY=3 \(total 4\)/);
     assert(on.lines.every(line => !/[0-9a-f]{8}-[0-9a-f]{4}-/.test(line)), 'NO_TENANT_ID_IN_LOG');
-    const off = await refusedPasses(false, 4);
-    assert.equal(off.health.tenants[0].code, 'EVALUATOR_CONSUMER_REFUSED');
-    assert.equal(off.lines.length, 0); assert.equal('refusals' in off.health, false, 'SWITCH_OFF_HEALTH_UNCHANGED');
   });
 });
