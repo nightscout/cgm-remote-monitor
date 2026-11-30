@@ -266,6 +266,33 @@ describe('multitenant role listeners (PLAT-SERVE)', function () {
       assert.ok(Date.now() - began < 1000);
       assert.equal((await reply).error, 'ECONNRESET');
     });
+
+    // An L4 Service does not move established connections: a keep-alive client
+    // keeps sending to the terminating Pod for as long as the connection stays open.
+    it('answers a keep-alive request in flight with Connection: close and takes no further request', async function () {
+      let served = 0, entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      const server = await listeners.open({ host: '127.0.0.1', port: 0 }, (req, res) => { served++; entered(); setTimeout(() => res.end('stored'), 150); });
+      const port = server.address().port;
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      const get = () => new Promise(resolve => {
+        http.get({ host: '127.0.0.1', port, agent }, res => {
+          let body = ''; res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body, connection: res.headers.connection }));
+        }).on('error', error => resolve({ error: error.code }));
+      });
+      try {
+        const first = get();
+        await started;
+        const began = Date.now();
+        const closed = listeners.close(server, 3000).then(() => Date.now() - began);
+        assert.deepEqual(await first, { status: 200, body: 'stored', connection: 'close' });
+        const second = await get();
+        assert.ok(second.error, 'a request after the drain began is refused at connect, not served: ' + JSON.stringify(second));
+        assert.ok(await closed < 1500, 'the listener closes once the request in flight has answered, not at the grace');
+        assert.equal(served, 1);
+      } finally { agent.destroy(); }
+    });
   });
 });
 
