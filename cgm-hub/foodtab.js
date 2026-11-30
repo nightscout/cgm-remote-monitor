@@ -255,17 +255,46 @@
       c.appendChild(el('i', null, sub || ''));
       box.appendChild(c);
     };
-    cell('🍽️ Ate', mg0 != null ? C.fmtBG(mg0) + (e0 && C.ARROWS && C.ARROWS[e0.dir] ? ' ' + C.ARROWS[e0.dir] : '') : '–', mg0 != null ? 'bg-' + C.statusOf(mg0) : '', C.clockTime(t0));
+    const L = C.toMg(C.S.low);
+    const treating = mg0 != null && mg0 < L;
+    cell(treating ? '🍬 Low treat' : '🍽️ Ate', mg0 != null ? C.fmtBG(mg0) + (e0 && C.ARROWS && C.ARROWS[e0.dir] ? ' ' + C.ARROWS[e0.dir] : '') : '–', mg0 != null ? 'bg-' + C.statusOf(mg0) : '', C.clockTime(t0));
     cell('💉 Insulin', units ? r1(units) + ' u' : 'none', units ? 'tl-dose' : 'tl-none', nDoses > 1 ? nDoses + ' doses' : '');
+    // a later reading can look "fine" only because you went low and ate: flag those
+    // (a low treatment itself starts low: only count a new low after it has come back up)
+    const backUp = treating ? (C.entries.filter((e) => e.t > t0 && e.mg >= L).sort((a, b) => a.t - b.t)[0] || { t: Infinity }).t : t0;
+    const firstLow = C.entries.filter((e) => e.t > backUp && e.t > t0 + 20 * MIN && e.t <= t0 + 4 * HOUR && e.mg < L).sort((a, b) => a.t - b.t)[0];
+    const moreCarbs = trs.filter((x) => !meal.includes(x) && x.carbs > 0 && x.t > t0 + 15 * MIN && x.t <= t0 + 4 * HOUR).sort((a, b) => a.t - b.t);
+    let flagged = false;
     for (const h of [1, 2, 4]) {
       const at = t0 + h * HOUR;
       if (at > Date.now() + 2 * MIN) { cell(h + ' h', '…', 'tl-wait', C.clockTime(at)); continue; }
       const e = near(at, 10 * MIN);
       if (!e) { cell(h + ' h', '–', 'tl-none', 'no reading'); continue; }
       const d = mg0 != null ? e.mg - mg0 : null;
-      cell(h + ' h', C.fmtBG(e.mg), 'bg-' + C.statusOf(e.mg), d == null ? '' : Math.abs(d) < 3 ? '±0' : (d > 0 ? '+' : '−') + C.fmtBG(Math.abs(d)));
+      const lowB = firstLow && firstLow.t < at - 5 * MIN, carbB = moreCarbs.find((x) => x.t < at);
+      const flag = lowB ? '⬇️ after low' : carbB ? '🍬 +' + Math.round(carbB.carbs) + ' g' : '';
+      if (flag) flagged = true;
+      cell(h + ' h', C.fmtBG(e.mg) + (flag ? '*' : ''), 'bg-' + C.statusOf(e.mg) + (flag ? ' tl-flag' : ''), flag || (d == null ? '' : Math.abs(d) < 3 ? '±0' : (d > 0 ? '+' : '−') + C.fmtBG(Math.abs(d))));
     }
-    return box;
+    const wrap = el('div', 'ft-tl-wrap');
+    wrap.appendChild(box);
+    const note = [];
+    if (firstLow) note.push(`⬇️ Went low at ${C.clockTime(firstLow.t)} (${C.fmtBG(firstLow.mg)})`);
+    if (moreCarbs.length) note.push(`🍬 ${moreCarbs.map((x) => Math.round(x.carbs) + ' g at ' + C.clockTime(x.t)).join(', ')} eaten after`);
+    if (flagged) note.push('* readings after that aren’t just this meal');
+    const foot = el('button', 'tl-foot', (note.length ? note.join(' · ') + ' · ' : '') + '📈 Show the 4 hours');
+    foot.type = 'button';
+    let chartBox = null;
+    foot.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (chartBox) { chartBox.remove(); chartBox = null; foot.lastChild.textContent = foot.lastChild.textContent.replace('Hide', 'Show'); return; }
+      chartBox = el('div', 'tl-chart');
+      if (window.CGMHubMini) chartBox.appendChild(window.CGMHubMini.chart(C.entries, trs, t0 - 30 * MIN, t0 + 4.5 * HOUR, { mark: t0 }));
+      wrap.appendChild(chartBox);
+      foot.lastChild.textContent = foot.lastChild.textContent.replace('Show', 'Hide');
+    });
+    wrap.appendChild(foot);
+    return wrap;
   }
 
   function renderWins (trs, wins) {

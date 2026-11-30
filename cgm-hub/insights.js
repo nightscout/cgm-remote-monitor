@@ -595,7 +595,9 @@
     const dayStarts = [];
     for (let d = new Date(first).setHours(0, 0, 0, 0); d <= last; d += DAY) dayStarts.push(new Date(d).setHours(0, 0, 0, 0));
     const dayLabel = (t) => new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric' });
-    const dotsFor = (fn) => dayStarts.map((d0) => ({ label: dayLabel(d0), hit: fn(d0) }));
+    // each dot remembers its time window, so tapping it can show that night / morning / day on a chart
+    const WIN = { nightlows: [-2, 8], dawn: [0, 10] };
+    const dotsFor = (fn, win) => dayStarts.map((d0) => ({ label: dayLabel(d0), hit: fn(d0), a: d0 + win[0] * HOUR, b: d0 + win[1] * HOUR }));
     const inBlock = (d0, a, b) => windowPts(series, d0 + a * HOUR, d0 + b * HOUR - 1);
     const DOTS = {
       nightlows: (d0) => { const w = inBlock(d0, 0, 6); if (w.length < 36) return null; return realLows.some((r) => r.start >= d0 && r.start < d0 + 6 * HOUR); },
@@ -610,14 +612,27 @@
         const [a, b] = BLOCK_H[ins.block.replace(/^\S+\s/, '')] || [0, 0];
         fn = (d0) => { const w = inBlock(d0, a, b); if (w.length < (b - a) * 6) return null; const share = w.filter((p) => (ins.id === 'toughhigh' ? p.mg > H : p.mg < L)).length / w.length; return ins.id === 'toughhigh' ? share >= 0.35 : share >= 0.08; }; // same thresholds as the pattern itself
       }
+      let win = WIN[ins.id] || [0, 24];
+      if (ins.block) { const [a, b] = BLOCK_H[ins.block.replace(/^\S+\s/, '')] || [0, 24]; win = [Math.max(0, a - 1), Math.min(24, b + 1)]; }
       if (!fn && /^meal(spike|lows|tune)$/.test(ins.id) && slots[ins.slot]) {
-        ins.dots = slots[ins.slot].map((m) => ({ label: dayLabel(m.t), hit: ins.id === 'meallows' ? m.lowAfter : ins.id === 'mealtune' ? (m.rise >= 63 || m.lowAfter) : m.rise >= 63 }));
-      } else if (fn) ins.dots = dotsFor(fn);
+        // meals: spike only / low after only / both, each its own colour
+        ins.dots = slots[ins.slot].map((m) => {
+          const sp = m.rise >= 63, lw = m.lowAfter;
+          const kind = ins.id === 'mealtune' ? (sp && lw ? 'both' : sp ? 'spike' : lw ? 'low' : null) : ins.id === 'meallows' ? (lw ? 'low' : null) : (sp ? 'spike' : null);
+          return { label: dayLabel(m.t) + ' ' + C.clockTime(m.t), hit: !!kind, kind, a: m.t - 30 * MIN, b: m.t + 5 * HOUR, mark: m.t };
+        });
+      } else if (fn) ins.dots = dotsFor(fn, win);
       if (ins.dots) {
         const elig = ins.dots.filter((x) => x.hit !== null);
         const hits = elig.filter((x) => x.hit).length;
         ins.hits = hits;
-        ins.occ = `${hits} of ${elig.length} ${/^meal/.test(ins.id) ? 'meals' : ins.id === 'nightlows' ? 'nights' : ins.id === 'dawn' ? 'mornings' : 'days'}`;
+        const unit = /^meal/.test(ins.id) ? 'meals' : ins.id === 'nightlows' ? 'nights' : ins.id === 'dawn' ? 'mornings' : 'days';
+        if (ins.id === 'mealtune') {
+          const c = (k) => elig.filter((x) => x.kind === k).length;
+          ins.occ = `${c('both')} spike + low · ${c('spike')} spike only · ${c('low')} low only · of ${elig.length} ${unit}`;
+          ins.legend = true;
+        } else ins.occ = `${hits} of ${elig.length} ${unit}`;
+        ins.occ += ' · tap a dot to see it';
       }
       ins.experiment = experimentFor(ins);
     }
@@ -669,12 +684,21 @@
     if (!G) b.hidden = true;
     return b;
   }
-  function dotRow (dots) {
+  function dotRow (dots, ins) {
     const row = el('div', 'dot-row');
     for (const d of dots.slice(-21)) {
-      const s = el('span', 'dot ' + (d.hit === null ? 'na' : d.hit ? 'hit' : 'ok'));
-      s.title = d.label + (d.hit === null ? ': too few readings' : d.hit ? ': yes' : ': no');
-      row.appendChild(s);
+      const b = el('button', 'dot ' + (d.hit === null ? 'na' : d.hit ? 'hit' + (d.kind ? ' k-' + d.kind : '') : 'ok'));
+      b.type = 'button';
+      const what = d.hit === null ? 'too few readings' : d.kind === 'both' ? 'spike, then low' : d.kind === 'spike' ? 'spike only' : d.kind === 'low' ? 'low after only' : d.hit ? 'yes' : 'no';
+      b.title = d.label + ': ' + what;
+      b.setAttribute('aria-label', d.label + ': ' + what + '. Show chart');
+      if (d.a && window.CGMHubMini) b.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubBrief && window.CGMHubBrief.close) window.CGMHubBrief.close(); window.CGMHubMini.open(ins ? ins.icon + ' ' + ins.title : d.label, d.a, d.b, { sub: what, mark: d.mark }); });
+      row.appendChild(b);
+    }
+    if (ins && ins.legend) {
+      const lg = el('div', 'dot-legend muted small');
+      for (const [k, t] of [['both', 'spike + low'], ['spike', 'spike only'], ['low', 'low only']]) { const s = el('span'); s.appendChild(el('i', 'dot hit k-' + k)); s.appendChild(document.createTextNode(' ' + t)); lg.appendChild(s); }
+      row.appendChild(lg);
     }
     return row;
   }
@@ -685,8 +709,8 @@
     card.appendChild(el('div', 'pt-title', ins.icon + ' ' + ins.title));
     card.appendChild(el('p', null, ins.what));
     if (ins.dots) {
-      card.appendChild(dotRow(ins.dots));
-      card.appendChild(el('div', 'muted small', ins.occ + ' · ● yes  ○ no  · too few readings'));
+      card.appendChild(dotRow(ins.dots, ins));
+      card.appendChild(el('div', 'muted small', ins.occ + (ins.legend ? '' : ' · ● yes  ○ no')));
     }
     if (ins.levers && window.CGMHubTune) {
       const ex = el('div', 'experiment');
@@ -732,7 +756,7 @@
       head.appendChild(el('b', null, ins.title));
       card.appendChild(head);
       card.appendChild(el('p', null, ins.what));
-      if (ins.dots) { card.appendChild(dotRow(ins.dots)); card.appendChild(el('div', 'muted small', ins.occ)); }
+      if (ins.dots) { card.appendChild(dotRow(ins.dots, ins)); card.appendChild(el('div', 'muted small', ins.occ)); }
       if (ins.levers && window.CGMHubTune) {
         const d = el('details'); d.open = true; d.appendChild(el('summary', null, '🧪 Pick one thing to try'));
         window.CGMHubTune.renderLevers(d, ins); card.appendChild(d);
