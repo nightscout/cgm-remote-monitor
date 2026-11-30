@@ -480,10 +480,11 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           assert.deepEqual(after.response.body.map(doc => doc._id), Array.from({ length: count }, (_, i) => i.toString(16).padStart(24, '0')));
           assert(before.rows >= inWindow, 'the whole-window read examined ' + before.rows);
           // Device status reads a page. The lean treatments page arm reads count rows and its last tie (C3(9));
-          // its exception arm (extras ? 'mills') still examines every in-window row until an index on the rows
-          // with mills is admitted (catalogue request R5-S2), so the statement total is reported, not bounded.
-          if (logical === 'devicestatus') assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
-          else assert(after.arms.page <= count + 1, 'the treatments page arm examined ' + after.arms.page + ' for count=' + count);
+          // its exception arm (extras ? 'mills') reads only rows that carry mills through the partial index
+          // treatments_tenant_mills_time (C3 Open, admitted 2026-11-30; effect test, C7(3)): none in this
+          // fixture, so the statement examines at most count + 1 rows, planned as the app login under RLS.
+          assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
+          if (logical === 'treatments') assert.equal(after.arms.exception, 0, 'the mills exception arm examined ' + after.arms.exception + ' for count=' + count);
           assert.equal(after.statements, before.statements, 'statements per request');
           assert.equal(after.clinicalReads, 1);
           report[logical].pages.push({ count, before: { rowsExamined: before.rows, statements: before.statements, indexes: before.indexes },

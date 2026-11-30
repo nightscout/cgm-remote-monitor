@@ -29,7 +29,7 @@ const { optInSuite } = require('./support/opt-in');
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const SHALLOW = '33333333-3333-4333-8333-333333333333', DEEP = '44444444-4444-4444-8444-444444444444';
 const MID = '55555555-5555-4555-8555-555555555555', HISTORIC = '66666666-6666-4666-8666-666666666666';
-const SPARSE = '77777777-7777-4777-8777-777777777777';
+const SPARSE = '77777777-7777-4777-8777-777777777777', UNTIMED = '88888888-8888-4888-8888-888888888888';
 const DAY = 86400000, FIVE = 300000;
 const NOW = Math.floor(Date.now() / FIVE) * FIVE;
 
@@ -39,7 +39,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
   const lean = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
   let admin, conn, previousMode;
   const DAYS = { [SHALLOW]: 2, [MID]: 14, [DEEP]: 400, [HISTORIC]: 2190 };
-  const TENANTS = [...Object.keys(DAYS), SPARSE];
+  const TENANTS = [...Object.keys(DAYS), SPARSE, UNTIMED];
   const docs = Object.fromEntries(TENANTS.map(tenant => [tenant, { entries: [], treatments: [] }]));
 
   function entriesOf (days) {
@@ -95,6 +95,20 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     return out;
   }
 
+  // Exception 5 (P2): 20 canonical treatments and 3,000 without a usable
+  // created_at (missing, boolean, number), _ids in no order of their keys.
+  function untimedTreatments () {
+    const t0 = NOW - DAY, out = [];
+    for (let i = 0; i < 20; i++) out.push({ _id: new ObjectId(), created_at: new Date(t0 + i * 60000).toISOString(), eventType: 'Note', identifier: 'u-c-' + i });
+    for (let i = 0; i < 3000; i++) {
+      const doc = { _id: new ObjectId(randomBytes(12).toString('hex')), eventType: 'Note', identifier: 'u-' + String((i * 7919) % 3000).padStart(4, '0') };
+      if (i % 3 === 1) doc.created_at = i % 2 === 0;
+      else if (i % 3 === 2) doc.created_at = (i * 37) % 500;
+      out.push(doc);
+    }
+    return out;
+  }
+
   before(async function () {
     assert.match(new URL(uri).pathname, /test/i);
     previousMode = scope.getTenancyMode();
@@ -118,7 +132,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       const labels = new Map();
       const label = (kind, value) => labels.get(kind + '\0' + value);
       docs[tenant].entries = days ? entriesOf(days) : [];
-      docs[tenant].treatments = days ? treatmentsOf(days) : sparseTreatments();
+      docs[tenant].treatments = days ? treatmentsOf(days) : tenant === UNTIMED ? untimedTreatments() : sparseTreatments();
       for (const [kind, value] of [['type', 'sgv'], ['type', 'mbg'], ['type', 'cal'], ['eventType', 'Note'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
         labels.set(kind + '\0' + value, (await admin.query('INSERT INTO ' + kn + '.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
       }
@@ -279,5 +293,44 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       assert.deepEqual(ids(await generic(sort, 0, limit)), expected, 'generic latest ' + limit);
       assert.deepEqual(ids(reply), expected, 'latest page ' + limit);
     }
+  });
+  // Effect test (kept gate, C7(3); P2, exception 5): the v1 latest page's arm
+  // over rows without a usable created_at reads its LIMIT from the partial
+  // index treatments_tenant_untimed, so its pages do not grow from 60 such
+  // rows (SPARSE) to 3,000 (UNTIMED). Pages of that arm (the second branch of
+  // the candidates), as the app login under row-level security, generic plan.
+  it('bounds the v1 latest page\'s arm over rows without a usable created_at at 60 and 3,000 such rows (P2)', async function () {
+    const ast = fromMongo({ isValid: { $ne: false } });
+    const report = {};
+    for (const tenant of [SPARSE, UNTIMED]) {
+      const all = plain(docs[tenant].treatments).map(doc => ({ id_kind: 'objectid', doc }));
+      for (const limit of [10, 50]) {
+        const sent = [];
+        const reply = await scope.withTenant(tenant, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
+          connection: { query: (t, v) => { sent.push({ text: t, values: v }); return conn.query(t, v); }, readOnlyTransaction: fn => fn() },
+          table: ns + '.treatments', lean: lean('treatments'), latestTimeDomain: 'treatments' })
+          .findFiltered(ast, { sort: { created_at: -1 }, limit, options: { normalize: false } })));
+        const expected = selectRows(all, ast, { sort: { created_at: -1, _id: 1 }, limit }).map(r => r.doc._id);
+        assert.deepEqual(ids(reply), expected, 'latest page ' + tenant + ' ' + limit);
+        const page = sent.find(s => /created_ms IS NULL/.test(s.text));
+        assert(page, 'the untimed arm ran');
+        const plan = await scope.withTenant(tenant, () => conn.transaction(async () => {
+          await conn.query("SET LOCAL plan_cache_mode = 'force_generic_plan'");
+          const run = async () => (await conn.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + page.text, page.values)).rows[0]['QUERY PLAN'][0].Plan;
+          await run();
+          return run();
+        }));
+        const walk = n => [n, ...(n.Plans || []).flatMap(walk)];
+        const append = walk(plan).find(n => n['Subplan Name'] === 'CTE candidates').Plans.find(n => n['Node Type'] === 'Append') ||
+          walk(walk(plan).find(n => n['Subplan Name'] === 'CTE candidates')).find(n => n['Node Type'] === 'Append');
+        const arm = append.Plans[1];
+        const pages = arm['Shared Hit Blocks'] + arm['Shared Read Blocks'];
+        const indexes = [...new Set(walk(arm).map(n => n['Index Name']).filter(Boolean))];
+        report[(tenant === SPARSE ? 60 : 3000) + '/' + limit] = { pages, indexes };
+        // Index descent plus at most one heap page per row of the LIMIT (30 at limit 10).
+        assert(pages <= limit + 20, 'the untimed arm read ' + pages + ' pages at ' + (tenant === SPARSE ? 60 : 3000) + ' rows, limit ' + limit + ' ' + JSON.stringify(indexes));
+      }
+    }
+    console.log('UNTIMED_ARM_PAGES', JSON.stringify(report));
   });
 });

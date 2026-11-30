@@ -1,5 +1,6 @@
 [
  {"key": "L3 predicate-ops|statement devicestatus-days.js:132|&&(anyarray,anyarray) arrayoverlap", "ruling": "devicestatus-identity-day-bound: the hinted day is the index condition (tenant, day); && rechecks the ids of that one row"},
  {"key": "L3 predicate-ops|statement devicestatus-days.js:134|&&(anyarray,anyarray) arrayoverlap", "ruling": "devicestatus-identity-day-bound + devicestatus-id-lookup-not-built: the hint-miss fallback scan, counted by MT-R4-SCAN-COUNTER"},
- {"key": "L4 text-bodies|function nsdemo_devicestatus.devicestatus_write()|@>", "ruling": "devicestatus-identity-day-bound: EXISTS on (tenant, day) with @> rechecking that day's ids"}
+ {"key": "L4 text-bodies|function nsdemo_devicestatus.devicestatus_write()|@>", "ruling": "devicestatus-identity-day-bound: EXISTS on (tenant, day) with @> rechecking that day's ids"},
+ {"key": "L2 index-ops|nsdemo_treatments.treatments_tenant_untimed|numeric_ops", "ruling": "C3 Open treatments_tenant_untimed (admitted 2026-11-30): the lookup key is tenant (int4eq, leakproof); the numeric created_at key only orders rows the policy admits and is never a qual"}
 ]
