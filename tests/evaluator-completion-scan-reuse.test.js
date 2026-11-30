@@ -74,6 +74,19 @@ describe('delivery consumers reuse the completion scan (R5-Q E2)', function () {
     } finally { await f.close(); }
   });
 
+  it('after the completion\'s consumers have run, a check scans again and sees a pause committed in between', async function () {
+    const f = await fixture();
+    try {
+      await f.service.acquire(A); const identity = f.service.last(A).identity;
+      assert.equal(await f.service.isCurrent(A, identity), true, 'the completion\'s own consumers reuse its scan');
+      f.service.endCompletionScan?.(A); // the delivery pass for that completion has finished
+      f.row.paused = true; f.row.activity = '2'; // committed after the completion; no other scan has seen it
+      const scans = f.scans();
+      assert.equal(await f.service.isCurrent(A, identity), false, 'LATER_CHECK_MUST_NOT_REUSE_THE_COMPLETION_SCAN');
+      assert.equal(f.scans(), scans + 1);
+    } finally { await f.close(); }
+  });
+
   for (const kind of ['paused', 'suspended']) {
     it('an epoch change between completion and consumer drops the reuse, so a ' + kind + ' tenant stops', async function () {
       const f = await fixture();
