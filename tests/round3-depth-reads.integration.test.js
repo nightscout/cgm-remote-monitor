@@ -8,6 +8,9 @@
 // Each: the answer equals the whole-tenant answer, and the rows read stay
 // flat from a 2-day to a deep tenant, where the control (the bound made
 // vacuous, or the generic order) reads the tenant.
+// Round 4 (C3(2), C4(7)): the v3 search that names no sort pages entries and
+// treatments through the same (tenant, date) indexes, flat at 2 / 14 / 2,190
+// days, answering exactly as the generic order does, ties and skip included.
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
@@ -23,6 +26,7 @@ const { run } = require('../lib/migrations/postgres');
 const { optInSuite } = require('./support/opt-in');
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const SHALLOW = '33333333-3333-4333-8333-333333333333', DEEP = '44444444-4444-4444-8444-444444444444';
+const MID = '55555555-5555-4555-8555-555555555555', HISTORIC = '66666666-6666-4666-8666-666666666666';
 const DAY = 86400000, FIVE = 300000;
 const NOW = Math.floor(Date.now() / FIVE) * FIVE;
 
@@ -31,7 +35,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
   const ns = 'r3dr_' + randomBytes(5).toString('hex'), kn = ns + '_keys', role = ns + '_app';
   const lean = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
   let admin, conn, previousMode;
-  const docs = { [SHALLOW]: { entries: [], treatments: [] }, [DEEP]: { entries: [], treatments: [] } };
+  const DAYS = { [SHALLOW]: 2, [MID]: 14, [DEEP]: 400, [HISTORIC]: 2190 };
+  const docs = Object.fromEntries(Object.keys(DAYS).map(tenant => [tenant, { entries: [], treatments: [] }]));
 
   function entriesOf (days) {
     const out = [];
@@ -44,6 +49,14 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       else if (i % 83 === 3) doc.sysTime = new Date(t).toISOString();
       else doc.dateString = new Date(t).toISOString();
       out.push(doc);
+      if (i < 4) {
+        // Date ties (other types) whose identifier order is not their _id order; one has none.
+        doc.identifier = 'e-' + (9 - i);
+        for (const [k, type] of ['mbg', 'cal'].entries()) {
+          out.push({ _id: new ObjectId(Math.floor(t / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex')), type, date: t,
+            dateString: new Date(t).toISOString(), ...(k && i % 2 ? {} : { identifier: 'e-' + (k ? 'a' : 'b') + i }), ...(type === 'mbg' ? { mbg: 120 } : {}) });
+        }
+      }
     }
     return out;
   }
@@ -54,6 +67,13 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       out.push({ _id: new ObjectId(Math.floor(t / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex')),
         created_at: new Date(t - (t % (i % 3 === 0 ? 120000 : 1))).toISOString(), // ties every third record
         eventType: ['Temp Basal', 'Correction Bolus', 'Carb Correction'][i % 3], identifier: 'tr-' + i, insulin: i % 5 ? 0.5 : undefined });
+      if (i < 4) {
+        // created_at ties among the oldest, identifiers out of _id order, one without an identifier.
+        for (const k of [0, 1]) {
+          out.push({ _id: new ObjectId(Math.floor(t / 1000).toString(16).padStart(8, '0') + randomBytes(8).toString('hex')),
+            created_at: out.at(-1 - k).created_at, eventType: 'Note', ...(k && i % 2 ? {} : { identifier: 'ta-' + (9 - i) + k }) });
+        }
+      }
     }
     return out.map(d => JSON.parse(JSON.stringify(d), (k, v) => k === '_id' ? new ObjectId(v) : v));
   }
@@ -75,13 +95,13 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ', ' + ns + '.' + domain + '_rows TO ' + role);
     }
     await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
-    for (const [tenant, days] of [[SHALLOW, 2], [DEEP, 400]]) {
+    for (const [tenant, days] of Object.entries(DAYS)) {
       const key = (await admin.query('INSERT INTO ' + kn + '.storage_tenant_keys (tenant_id) VALUES ($1) RETURNING tenant_key', [tenant])).rows[0].tenant_key;
       const labels = new Map();
       const label = (kind, value) => labels.get(kind + '\0' + value);
       docs[tenant].entries = entriesOf(days);
       docs[tenant].treatments = treatmentsOf(days);
-      for (const [kind, value] of [['type', 'sgv'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
+      for (const [kind, value] of [['type', 'sgv'], ['type', 'mbg'], ['type', 'cal'], ['eventType', 'Note'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
         labels.set(kind + '\0' + value, (await admin.query('INSERT INTO ' + kn + '.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
       }
       for (const domain of ['entries', 'treatments']) {
@@ -176,4 +196,43 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     assert(read[1] <= read[0] + 20, JSON.stringify(read));
     console.log('DEPTH_READ treatments', JSON.stringify(read));
   });
+
+  // C4(7) order, C3(2) bound: the search that names no sort (parseSort's
+  // declared { date|created_at, identifier, _id }).
+  for (const [domain, field] of [['entries', 'date'], ['treatments', 'created_at']]) {
+    it('pages the v3 ' + domain + ' search that names no sort through (tenant, ' + field + '), flat at 2 / 14 / 2,190 days, in the generic order', async function () {
+      const read = {};
+      const ast = fromMongo({ isValid: { $ne: false } });
+      // Page ends inside the oldest ties (three rows per tied value), past them, and descending.
+      const pages = [[0, 10, 1], [0, 1, 1], [1, 2, 1], [2, 3, 1], [4, 4, 1], [3, 5, 1], [10, 10, 1], [0, 10, -1], [2, 3, -1]];
+      for (const tenant of [SHALLOW, MID, HISTORIC]) {
+        const all = plain(docs[tenant][domain]).map(doc => ({ id_kind: 'objectid', doc }));
+        for (const [skip, limit, dir] of pages) {
+          const sort = { [field]: dir, identifier: dir, _id: dir };
+          const args = { filter: [], limit, skip, sort, onlyValid: true, options: { normalize: false } };
+          const { reply, examined } = await measured(tenant, domain, r => r.findMany(args));
+          const expected = selectRows(all, ast, { sort, skip, limit }).map(r => r.doc._id);
+          assert.deepEqual(ids(reply), expected, 'parity ' + tenant + ' ' + [skip, limit, dir]);
+          if (tenant === SHALLOW) {
+            // The current (generic) order agrees on the same page.
+            const generic = await scope.withTenant(tenant, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
+              connection: conn, table: ns + '.' + domain, lean: lean(domain) }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
+            assert.deepEqual(ids(generic), expected, 'generic ' + [skip, limit, dir]);
+          }
+          if (skip === 0 && limit === 10 && dir === 1) read[DAYS[tenant]] = examined;
+        }
+      }
+      if (domain === 'entries') {
+        // Ties reached: the first page holds an identifier-less row before identified ones at one date.
+        assert(docs[SHALLOW].entries.filter(d => d.date === docs[SHALLOW].entries[0].date).length === 3);
+      }
+      // Red control: without the early stop the same page reads the tenant.
+      const control = await measured(HISTORIC, domain, r => r.findMany({ filter: [], limit: 10, skip: 0,
+        sort: { [field]: 1, identifier: 1, _id: 1 }, onlyValid: true, options: { normalize: false } }),
+      text => text.replace(/FETCH FIRST \(\$\d+::bigint \+ \$\d+::bigint\) ROWS WITH TIES/, ''));
+      assert(control.examined >= docs[HISTORIC][domain].length, 'control reads the tenant: ' + control.examined);
+      assert(read[14] <= read[2] + 20 && read[2190] <= read[2] + 20, JSON.stringify(read));
+      console.log('DEPTH_READ no-sort ' + domain, JSON.stringify(read), 'control', control.examined);
+    });
+  }
 });
