@@ -266,14 +266,13 @@ describe('realtime sockets under pause and suspend (actual protocol and runtime,
       authorizeSocket: async () => ({ permissions: { read: true, write: true, write_treatment: true, ack: true }, collections: ['entries'] }) };
     protocol = require('../lib/server/realtime/protocol').create({ admission: { resolve: async req => { const t = hosts[req.headers.host]; if (!t) throw new Error('UNKNOWN'); return t; } },
       api, readCurrent, runtime: () => runtime, domains: ['entries'] });
-    const detector=require('../lib/pgstream/realtime-output').revisions({
-      config:{completedOutput:{namespace:'synthetic_completed',consumer:'evaluator-test'}},
-      connection:{readOnly:async (text,args)=>{assert.match(text,/output_revision::text AS revision,work_enabled/);return {rows:args[1].map(tenant=>({tenant,revision:String(writes.get(tenant)+1),work_enabled:policy.eligible('read',rows.get(tenant).state)}))};}},
-      trusted:{scan:async tenants=>new Map(tenants.map(tenant=>[tenant,{activity:rows.get(tenant)}]))},owner:()=>{}});
+    // The level read: activity and the write clock, one move per write (window-read.js changes).
+    const detector=require('../lib/server/realtime/window-read').changes({
+      trusted:{scan:async tenants=>new Map(tenants.map(tenant=>[tenant,{activity:rows.get(tenant),signature:{stamp:String(writes.get(tenant)+1),deleted:'0'}}]))},owner:()=>{}});
     runtime = await require('../lib/server/realtime/runtime')({ tenants:[A,B],readCurrent,readRevisions:detector,
       watched:()=>protocol.watchedTenants(),isWatched:tenant=>protocol.watched(tenant),lagging:()=>protocol.lagging(),
       onIneligible:tenant=>protocol.invalidateTenant(tenant,'completed-control'),
-      create: selected => ({ acquire: async () => ({ tenant: selected.tenant, checkpoint: writes.get(selected.tenant), rows: [],
+      create: selected => ({ acquire: async () => ({ tenant: selected.tenant, checkpoint: writes.get(selected.tenant), clock: require('../lib/server/realtime/window-read').clockKey({ stamp: writes.get(selected.tenant) + 1, deleted: '0' }), rows: [],
         frame: { delta: false, lastUpdated: 1000, sgvs: Array.from({ length: writes.get(selected.tenant) }, (_, i) => ({ mgdl: 100 + i, mills: 1000 + i })) } }) }),
       fanout:protocol.fanout });
     return {rows,writes,protocol,runtime,

@@ -224,10 +224,10 @@ describe('stage lag and backlog metrics (M1, M2) and the completion delay contro
       authorizationRecheckMs: 60000, retry: { minMs: 5, maxMs: 40 } });
     runtime = await runtimeFactory({ tenants: [A], readCurrent, levelMs: 60000, flushMs: 5, concurrency: 2,
       watched: () => watched ? [A] : [], isWatched: tenant => watched && tenant === A,
-      readRevisions: async list => new Map(list.map(t => [t, { eligible: true, revision: String(writes) }])),
+      readRevisions: async list => new Map(list.map(t => [t, { eligible: true, clock: String(writes) }])),
       create: () => ({ async acquire () {
         if (acquireMs) await sleep(acquireMs);
-        return { tenant: A, checkpoint: writes, rows: [], frame: { delta: false, lastUpdated: Date.now(), sgvs: Array.from({ length: visible }, (_, i) => ({ mgdl: 100 + i, mills: 1000 + i })) } };
+        return { tenant: A, checkpoint: writes, clock: String(writes), rows: [], frame: { delta: false, lastUpdated: Date.now(), sgvs: Array.from({ length: visible }, (_, i) => ({ mgdl: 100 + i, mills: 1000 + i })) } };
       } }), fanout: protocol.fanout });
     try {
       const socket = new Socket(); await protocol.prepare(socket); protocol.bind(socket, '/');

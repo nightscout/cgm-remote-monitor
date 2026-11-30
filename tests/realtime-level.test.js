@@ -1,7 +1,8 @@
 'use strict';
 
 // Level-triggered realtime delivery (lib/server/realtime/runtime.js): the
-// actual runtime with a recording revision reader, output reader and fanout.
+// actual runtime with a recording completion reader, window reader and fanout.
+// A tenant's write clock is its `revision` here.
 const assert = require('node:assert/strict');
 const runtimeFactory = require('../lib/server/realtime/runtime');
 const A = '66666666-6666-4666-8666-00000000000a', B = '66666666-6666-4666-8666-00000000000b', C = '66666666-6666-4666-8666-00000000000c';
@@ -14,13 +15,13 @@ async function lab (options = {}) {
     async readRevisions (list) {
       state.asked.push([...list]);
       if (state.revisionsFail) throw new Error('synthetic revision read unavailable');
-      return new Map(list.map(tenant => [tenant, state.refused.has(tenant) ? { eligible: false } : { eligible: true, revision: String(state.revision.get(tenant)) }]));
+      return new Map(list.map(tenant => [tenant, state.refused.has(tenant) ? { eligible: false } : { eligible: true, clock: String(state.revision.get(tenant)) }]));
     },
     create: current => ({ async acquire () {
       state.reads.push(current.tenant);
       if (state.hung.has(current.tenant)) await new Promise(() => {});
       if (state.failing.has(current.tenant)) throw new Error('synthetic output read unavailable');
-      return { tenant: current.tenant, checkpoint: state.revision.get(current.tenant), frame: {} };
+      return { tenant: current.tenant, checkpoint: state.revision.get(current.tenant), clock: String(state.revision.get(current.tenant)), frame: {} };
     } }),
     fanout: async ({ tenant, next }) => { state.sent.push([tenant, next.checkpoint]); }, ...options });
   return { state, runtime };
@@ -97,16 +98,15 @@ describe('level-triggered realtime delivery', function () {
       assert.deepEqual(state.sent.at(-1), [A, 1], 'the tenant is read again after its deadline');
     } finally { clearInterval(keep); await runtime.close(); }
   });
-  it('LEVEL_READ: the revision reader is one control read and one checkpoint read per batch, and reads no settings or frame', async function () {
-    const statements = [], scans = [];
-    const read = require('../lib/pgstream/realtime-output').revisions({ config: { completedOutput: { namespace: 'synthetic_completed', consumer: 'evaluator-test' } },
-      connection: { async readOnly (text, values) { statements.push(text); assert.deepEqual(values, ['evaluator-test-completed', [A, B, C]]);
-        return { rows: [{ tenant: A, revision: '7', work_enabled: true }, { tenant: B, revision: '3', work_enabled: false }] }; } },
-      trusted: { scan: async tenants => { scans.push(tenants); return new Map([[A, { activity: { state: 'active' } }], [B, { activity: { state: 'active' } }], [C, { activity: { state: 'paused' } }]]); } },
+  it('LEVEL_READ: the level read is the one trusted metadata scan per batch (activity and write clock), and reads no settings, window or frame', async function () {
+    const scans = [];
+    const read = require('../lib/server/realtime/window-read').changes({
+      trusted: { scan: async tenants => { scans.push(tenants); return new Map([[A, { activity: { state: 'active' }, signature: { stamp: '9', deleted: '2' } }],
+        [B, { activity: { state: 'active' }, signature: null }], [C, { activity: { state: 'paused' }, signature: { stamp: '1', deleted: '0' } }]]); } },
       owner: () => {} });
-    assert.deepEqual([...await read([A, B, C])], [[A, { eligible: true, revision: '7' }], [B, { eligible: false }], [C, { eligible: false }]]);
-    assert.equal(statements.length, 1); assert.equal(scans.length, 1);
-    assert.match(statements[0], /^SELECT tenant_id::text AS tenant,output_revision::text AS revision,work_enabled FROM "synthetic_completed"\.tenant_consumer_checkpoint WHERE consumer=\$1 AND tenant_id=ANY\(\$2::uuid\[\]\)$/);
+    const answer = await read([A, B, C]);
+    assert.deepEqual([...answer], [[A, { eligible: true, clock: '["9","2"]' }], [B, { eligible: false }], [C, { eligible: false }]]);
+    assert.deepEqual(scans, [[A, B, C]]);
     assert.deepEqual(read.stats(), { polls: 1, failures: 0 });
   });
 });

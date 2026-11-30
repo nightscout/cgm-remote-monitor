@@ -92,10 +92,9 @@ describe('realtime handshake refusal observations with native polling clients', 
     const startup = require('../lib/server/serve/tenant-startup').create([A], undefined, async () => { initialized++; },
       { readiness: 'serve', warmOnStart: false, coldAlertMs: null });
     const current = tenant => ({ tenant, identity: 'synthetic-current', env });
-    const detector = require('../lib/pgstream/realtime-output').revisions({
-      config: { completedOutput: { namespace: 'synthetic_completed', consumer: 'evaluator-test' } },
-      connection: { async readOnly () { return { rows: [{ tenant: A, revision: pending ? '0' : '1', work_enabled: true }] }; } },
-      trusted: { scan: async () => new Map([[A, { activity: { state: 'active' } }]]) }, owner: () => {}
+    // Until the tenant is provisioned it has no write clock, and the level read refuses it.
+    const detector = require('../lib/server/realtime/window-read').changes({
+      trusted: { scan: async () => new Map([[A, { activity: { state: 'active' }, signature: pending ? null : { stamp: '1', deleted: '0' } }]]) }, owner: () => {}
     });
     const base = require('../lib/server/realtime/registry-admission').create({
       resolver: { resolve: async request => request.headers.host?.split(':')[0] === 'a.synthetic.test' ? A : fail('TENANT_HOST_UNKNOWN') },
@@ -129,7 +128,7 @@ describe('realtime handshake refusal observations with native polling clients', 
       rt = await require('../lib/server/realtime/runtime')({ readRevisions: detector, levelMs: 60000,
         watched: () => protocol.watchedTenants(), isWatched: tenant => protocol.watched(tenant), lagging: () => protocol.lagging(),
         readCurrent: async tenant => current(tenant), prepareTenant: startup.ensure,
-        create: () => ({ acquire: async () => { acquired++; return { tenant: A, identity: 'synthetic-current', checkpoint: 1, rows: [], frame: { sgvs: [], lastUpdated: 1 } }; } }),
+        create: () => ({ acquire: async () => { acquired++; return { tenant: A, identity: 'synthetic-current', checkpoint: 1, clock: '["1","0"]', rows: [], frame: { sgvs: [], lastUpdated: 1 } }; } }),
         fanout: async operation => protocol.fanout(operation), concurrency: 2 });
       protocol = protocolFactory.create({ admission, readCurrent: async tenant => current(tenant),
         api: { authorizeSocket: async body => Object.keys(body.credential).length ? { denied: true } : { permissions: { read: false, write: false, write_treatment: false, ack: false }, collections: [] }, executeSocketMutation: async () => fail('UNEXPECTED_MUTATION') },
