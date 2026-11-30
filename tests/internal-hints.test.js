@@ -304,3 +304,81 @@ describe('internal hints v1: targets from the environment', () => {
     assert.throws(() => hints.sender.create({ targets: env({ NS_EVALUATOR_SLICES: '2', NS_EVALUATOR_SLICE_URL: 'http://evaluator-{i}.evaluator/' }) }), /http:\/\/host:port/);
   });
 });
+
+// The api's post-commit sender (lib/writer-driven changedSender): every
+// `changed` to evaluator[slice(t)] is also a `clock-changed` to
+// realtime[slice(t)] (C2(1) as amended 2026-11-30). It names the tenant only.
+describe('writer-driven changedSender: the realtime `changed` hint', () => {
+  const writerDriven = require('../lib/writer-driven');
+  async function lab (k) {
+    const evaluator = await receivers(1), realtime = await receivers(k);
+    const source = { NS_EVALUATOR_INTERNAL_URL: evaluator.rows[0].url, NS_REALTIME_SLICE_PEERS: JSON.stringify(realtime.rows.map(row => ({ url: row.url }))) };
+    return { evaluator, realtime, source, close: () => Promise.all([evaluator.close(), realtime.close()]) };
+  }
+
+  it('sends clock-changed, with no fields, to the realtime slice that owns the tenant (K=3), beside the evaluator hint', async () => {
+    const peers = await lab(3);
+    const sender = writerDriven.changedSender(peers.source, { realtime: {} });
+    try {
+      const tenants = TENANTS.slice(0, 60);
+      for (const tenant of tenants) sender.changed(tenant, { stamp: 7, generation: '2', source: 'api' });
+      await until(() => sender.stats().accepted === 2 * tenants.length);
+      assert.deepEqual(peers.realtime.rows.map(row => row.seen.map(hit => hit.tenant).sort()),
+        [0, 1, 2].map(i => tenants.filter(t => expected(t, 3) === i).sort()));
+      assert.ok(peers.realtime.rows.every(row => row.seen.every(hit => hit.kind === 'clock-changed' && Object.keys(hit.body).length === 0)));
+      assert.deepEqual(peers.evaluator.rows[0].seen.map(hit => hit.kind + ' ' + hit.tenant).sort(), tenants.map(t => 'changed ' + t).sort());
+    } finally { await sender.close(); await peers.close(); }
+  });
+
+  it('control: a writer that does not opt in (tenant-admin settings) sends no realtime hint', async () => {
+    const peers = await lab(2);
+    const sender = writerDriven.changedSender(peers.source);
+    try {
+      for (const tenant of TENANTS.slice(0, 10)) sender.changed(tenant, {});
+      await until(() => sender.stats().accepted === 10);
+      await wait(20);
+      assert.equal(peers.realtime.rows.reduce((n, row) => n + row.seen.length, 0), 0);
+    } finally { await sender.close(); await peers.close(); }
+  });
+
+  it('coalesces per tenant while a hint is in flight, and an unreachable evaluator does not hold back realtime', async () => {
+    let release; const gate = new Promise(resolve => { release = resolve; });
+    const realtime = await receivers(1, () => 202, { hold: () => gate });
+    const sender = writerDriven.changedSender({ NS_EVALUATOR_INTERNAL_SOCKET: '/nonexistent/evaluator.sock', NS_REALTIME_INTERNAL_URL: realtime.rows[0].url }, { realtime: {} });
+    try {
+      for (let i = 0; i < 10; i++) sender.changed(TENANTS[0], { stamp: i });
+      await until(() => realtime.rows[0].seen.length === 1 && sender.stats().unreachable >= 1);
+      release();
+      await until(() => realtime.rows[0].seen.length === 2);
+      await wait(20);
+      assert.equal(realtime.rows[0].seen.length, 2, 'ten writes in flight: two realtime requests');
+    } finally { await sender.close(); await realtime.close(); }
+  });
+
+  // K5 reads realtime frame lag beside evaluator lag; a dead realtime hint path
+  // must show in its own counters, not merged into the evaluator's.
+  it('counts each target role on its own: a dead realtime path beside a live evaluator', async () => {
+    const evaluator = await receivers(1);
+    const sender = writerDriven.changedSender({ NS_EVALUATOR_INTERNAL_URL: evaluator.rows[0].url, NS_REALTIME_INTERNAL_SOCKET: '/nonexistent/realtime.sock' }, { realtime: {} });
+    try {
+      const tenants = TENANTS.slice(0, 5);
+      for (const tenant of tenants) sender.changed(tenant, {});
+      await until(() => sender.stats().accepted === 5 && sender.stats().unreachable === 5);
+      const { roles } = sender.stats();
+      assert.deepEqual([roles.evaluator.hints, roles.evaluator.accepted, roles.evaluator.unreachable], [5, 5, 0]);
+      assert.deepEqual([roles.realtime.hints, roles.realtime.accepted, roles.realtime.unreachable], [5, 0, 5]);
+      assert.equal(sender.stats().hints, 10, 'the summed counters keep their names');
+    } finally { await sender.close(); await evaluator.close(); }
+  });
+
+  it('calls a co-resident realtime by a local call, off the writer\'s stack', async () => {
+    const woken = [];
+    const sender = writerDriven.changedSender({ NS_EVALUATOR_INTERNAL_SOCKET: '/nonexistent/evaluator.sock' }, { realtime: { local: tenant => { woken.push(tenant); } } });
+    try {
+      sender.changed(TENANTS[1], {});
+      assert.deepEqual(woken, []);
+      await until(() => woken.length === 1);
+      assert.deepEqual(woken, [TENANTS[1]]);
+    } finally { await sender.close(); }
+  });
+});

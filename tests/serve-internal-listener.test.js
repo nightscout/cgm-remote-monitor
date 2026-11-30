@@ -117,6 +117,27 @@ describe('serve.internal: one private listener per role process', function () {
       'another role\'s settings cannot place its contract on this process');
     assert.deepEqual(Object.keys(internalListener.OWNED).sort(), [...listenerConfig.ROLES].sort());
   });
+  // A combined `serve api,evaluator` writer-driven process: the api's post-commit
+  // sender calls the evaluator's `changed` handler in process. The sender calls
+  // a local handler as (kind, tenant, hint); the evaluator must get the tenant.
+  it('a co-resident evaluator receives the api\'s `changed` hint for the tenant written', async function () {
+    const seen = [];
+    let localChanged;
+    const running = await load('../lib/server/serve/index.js', {
+      './listeners': { resolve: () => [], close: async () => {} },
+      './internal-listener': { plan: () => [], open: async () => ({ routes: [], bind () {}, assertBound () {}, close: async () => {} }) },
+      './preview-api': { boot: async (config, extra) => { localChanged = extra.localChanged; return { close: async () => {} }; } },
+      './evaluator-preview': { boot: async () => ({ internal: { changed: { receive: (tenant, fields) => { seen.push([tenant, fields]); } } }, close: async () => {} }) }
+    }).start(['api', 'evaluator'], {}, null, {}, { internal: { listen: { socketPath: '/run/nightscout-test/api+evaluator.sock' } },
+      preview: { writeClock: true }, evaluatorPreview: { writerDriven: {}, namespaces: { checkpoint: 'e' } } });
+    const sender = require('../lib/writer-driven').changedSender({}, localChanged);
+    try {
+      sender.changed(A, { source: 'api' });
+      for (let i = 0; i < 50 && !seen.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepEqual(seen, [[A, { source: 'api' }]]);
+      assert.equal(sender.stats().accepted, 1);
+    } finally { await sender.close(); await running.stop(); }
+  });
   it('control: without the ownership check, a role binding a foreign contract is accepted', async function () {
     const r = runtime();
     try {

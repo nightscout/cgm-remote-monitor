@@ -230,7 +230,9 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
           internal.plan(['realtime'], {realtimePreview:{maxMessageBytes:4096,operationTimeoutMs:1000}}), {operationWindow:s.w});
         listener.bind('realtime', {
           'alarm-delivery':{resolveTenant:body=>body.tenant,create:()=>({deliverAlarm:async()=>({accepted:true})})},
-          'storage-events':{owns:t=>t===A, receive}
+          'storage-events':{owns:t=>t===A, receive},
+          // Required beside storage-events on a realtime listener (C2(1)); this test sends none.
+          'clock-changed':{owns:t=>t===A, receive:()=>{}}
         });
         listener.assertBound();
       }

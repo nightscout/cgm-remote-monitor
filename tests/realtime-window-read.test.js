@@ -14,9 +14,11 @@
 //     policy generation, no write) re-reads the window once, and the frame
 //     carries the new settings identity (C2(5) as clarified). Red control:
 //     drop the settings key from runtime.js behind().
-//   RT_WINDOW_DEBOUNCE (round 5, C2(5) as amended 2026-11-30): a lone write is
-//     read at once; ten writes within 1 s give at most two reads, the second
-//     1 s after the last write; steady writes are read at least every 5 s.
+//   RT_WINDOW_DEBOUNCE (round 5, C2(5) as amended 2026-11-30, 250 ms wait in
+//     the round-5 delta): a lone write is read at once; ten writes within 1 s
+//     give at most two reads, the second 250 ms after the last write; three
+//     writes 200 ms apart are read at the first and 250 ms after the last;
+//     steady writes are read at least every 5 s.
 //     Red control (R5-P handoff): no debounce (check() starts every read).
 const assert = require('node:assert/strict');
 const runtimeFactory = require('../lib/server/realtime/runtime');
@@ -160,8 +162,15 @@ describe('realtime window read (C2(5), C2(6), C2(9))', function () {
       await advance(2000);
       assert.ok(starts.length <= 2, 'ten writes within 1 s: ' + starts.length + ' reads');
       assert.ok(starts[0] - burst <= 2, 'the burst is read at its start');
-      assert.ok(starts.at(-1) - last <= 1000 + 2, 'the trailing read is at most 1 s after the last write');
+      assert.ok(starts.at(-1) - last <= 250 + 2, 'the trailing read is at most 250 ms after the last write');
       assert.deepEqual(m.frames.at(-1).at(-1), 110, 'the last read carries every write');
+      await advance(10000);
+      starts.length = 0;
+      const three = t;
+      for (let i = 0; i < 3; i++) await move(150 + i, 200);
+      await advance(2000);
+      assert.deepEqual(starts.map(x => x - three), [2, 400 + 2 + 250], 'three writes 200 ms apart: the first at once (2 ms wake flush), the last 250 ms after the third is flushed');
+      assert.deepEqual(m.frames.at(-1).at(-1), 152);
       await advance(10000);
       starts.length = 0;
       const steady = t;
