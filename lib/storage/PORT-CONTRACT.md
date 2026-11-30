@@ -30,7 +30,7 @@ services. No external connection settings are consumed.
 
 ### Clinical time on PostgreSQL
 
-Entries and treatments keep the public document and two or three independent time values. The lean multitenant layout records no receipt time; `srvCreated` records first storage (alignment decision `unjustified-storage-columns-dropped`). The document layouts below keep `received_ms` until they are deleted.
+Entries and treatments keep the public document and two or three independent time values. The lean multitenant layout records no receipt time; `srvCreated` records first storage (alignment decision `unjustified-storage-columns-dropped`).
 
 | Storage field | Meaning |
 |---|---|

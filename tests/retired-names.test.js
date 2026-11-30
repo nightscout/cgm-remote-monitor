@@ -64,7 +64,14 @@ const RETIRED = [
   // Lane S4a (round 4): the hash-exclusion label identity (P1), the sealed-ids GIN and a dead operational pin.
   ...['lib', 'migrations'].map(scope => ({ word: 'storage_label_identity', scope, cite: 'C3(4): the label dictionary is a unique b-tree (tenant_id, kind, value) (P1)', allowIn: [] })),
   ...['lib', 'migrations'].map(scope => ({ word: 'devicestatus_days_identifiers', scope, cite: 'C1(6), C3(5): no GIN on the sealed ids', allowIn: [] })),
-  { path: 'lib/tenant-registry/ensure-candidate.json', cite: 'C3(7), C3(8): the retired audit catalogue; its upgrade pin is dead (fixtures are rebuilt per catalogue)' }
+  { path: 'lib/tenant-registry/ensure-candidate.json', cite: 'C3(7), C3(8): the retired audit catalogue; its upgrade pin is dead (fixtures are rebuilt per catalogue)' },
+  // Lane R5-I (round 5): one layout per clinical collection. Entries and treatments are lean-only and
+  // device status is sealed, with the storage keys mandatory; the document layouts are deleted.
+  ...['migrations/candidates/postgres-entries-v1.json', 'migrations/candidates/postgres-treatments-v1.json',
+    'migrations/candidates/postgres-devicestatus-v1.json', 'migrations/candidates/postgres-treatments-socket-order-v1.json'].map(file => ({ path: file, cite: 'C3(3) dropped as unjustified: one layout per clinical collection; the entries importer wrote only the deleted document layout (the legacy-move loader is the import path)' })),
+  // The importer is named by word: the path's basename (entries) is too common to rule on.
+  ...['import/entries', 'import-entries'].map(word => ({ word, scope: 'lib', cite: 'C3(3) dropped as unjustified: lib/import/entries.js and tools/import-entries.js wrote only the deleted document layout (the legacy-move loader is the import path)', allowIn: [] })),
+  ...['lib', 'migrations'].flatMap(scope => ['received_ms', 'key_exempt'].map(word => ({ word, scope, cite: 'C3(3) dropped as unjustified: the document layouts\' receipt and key-exemption columns are deleted with them', allowIn: [] })))
 ];
 
 function walk (dir, out) {

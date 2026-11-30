@@ -68,7 +68,6 @@ inventory before starting a resource.
 
 | Suite | Flag(s) the script sets | Script provides | Starts its own | Note |
 |---|---|---|---|---|
-| `tests/postgres-latest-treatments.integration.test.js` | | PostgreSQL | | Checks the ten-treatment page in both catalogues, including ties, tenant isolation, unsupported timestamps and indexed time reads. |
 | `tests/profile-window-bounded.integration.test.js` | | PostgreSQL | | Checks that the working-set profile read from the start-time index returns the same winner and refusal as the read over every profile, and examines only the winner and its ties. |
 | `tests/lean-clinical-codec.test.js` | | PostgreSQL | | typed ID, label and document reconstruction from persisted PostgreSQL values. |
 | `tests/lean-clinical-layout.integration.test.js` | | PostgreSQL | | typed view and native clinical reconstruction, PostgreSQL numeric precision and RLS isolation. |
@@ -91,7 +90,6 @@ inventory before starting a resource.
 | `tests/evaluator-consumer-statements.integration.test.js` | `NS_EVALUATOR_CONSUMERS_TEST=1` | PostgreSQL | | statements per quiet and per alarming accepted write on the actual evaluator role with its notification consumer; requires explicit pinned producer inputs |
 | `tests/preview-entries-acquisition.integration.test.js` | `NS_REST_ACQUISITION_NATIVE=1` | | PostgreSQL | actual preview entries read/write and current-authority/restore refusal; owned pinned image and verified container/volume cleanup, operation-window adapter is a refusal protocol |
 | `tests/postgres-connection.test.js` | admin URI only | PostgreSQL | | |
-| `tests/entries-importer-postgres.integration.test.js` | admin URI plus `NS_POPULATED_RECOVERY_DOCKER_TEST=1` | PostgreSQL | PostgreSQL source and fresh restore target | populated stopped-write snapshot/ledger/typed identity reference; no key recovery |
 | `tests/postgres-entries-read.test.js` | admin URI only | PostgreSQL, MongoDB | | |
 | `tests/postgres-entries-write.test.js` | admin URI only | PostgreSQL, MongoDB | | `describe.skip`, silent when disabled |
 | `tests/api3.entries-crud.http.test.js` | `NS_ENTRIES_CRUD_HTTP_TEST=1` | PostgreSQL, MongoDB | | |
@@ -193,36 +191,6 @@ whatever the job provides, so the script starting the shared PostgreSQL, MongoDB
 and Vault the same way is the simpler arrangement. The job is one of the
 `Tests pass` aggregate's dependencies.
 
-
-## Populated PostgreSQL recovery reference
-
-The existing importer integration file also registers seven owned-container cases
-behind `NS_POPULATED_RECOVERY_DOCKER_TEST=1`. The default enabled corpus sets this
-flag; no extra benchmark or pending-as-pass is added. For a focused reference:
-
-```bash
-NODE_ENV=test TZ=UTC NS_POPULATED_RECOVERY_DOCKER_TEST=1 \
-  node node_modules/mocha/bin/mocha.js --fail-zero --exit --timeout 120000 \
-  tests/entries-importer-postgres.integration.test.js --grep 'populated PostgreSQL'
-```
-
-This source-prepared lab uses the actual operator migration runner and existing
-review-candidate entries catalogue, actual identity codec and string-only API
-importer. It stops writers before `pg_dump --format=custom` and restores into a
-fresh target using `pg_restore --single-transaction --exit-on-error`. Independent
-populated tenant/kind/document and ledger oracles, restricted read-only migration
-checking, truncated/schema-only snapshots, typed-kind corruption, paired RLS break,
-failed dump selection and importer interruption/rerun are exercised by the cases.
-The lab uses two specifically owned loopback-only PostgreSQL16 containers with
-tmpfs data directories, random credentials and private0700/0600 scratch files;
-teardown checks labels/mount identity and verifies owned resource absence.
-
-**Source prepared; database execution UNMEASURED.** The catalogue remains a review
-candidate; this is not deployment/schema certification or a production backup tool.
-Dump ownership/ACLs are deliberately excluded and separate restricted application
-privileges are recreated in the target; no production privilege fidelity claim.
-No Vault/provider key recovery, live-write snapshot, Mongo snapshot, operational
-activation/deletion, numeric budget or full M6 acceptance follows from this lab.
 
 D6 and joined capability inventory additions:
 

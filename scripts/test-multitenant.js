@@ -82,8 +82,6 @@ const INVENTORY = [
     note: 'native typed observed/completed/due/output state and independent output handoff with current source authority' },
   { file: 'tests/postgres-indexed-lookup.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
     note: 'upload target, _id and identifier lookups (v3 read/create/update/delete, v1 identifier uploads) read an index range, not the tenant history; answers equal to MongoDB for every bounded field' },
-  { file: 'tests/postgres-latest-treatments.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
-    note: 'v1 ten-treatment page under RLS, both catalogue tie orders, off-page array refusal and indexed time reads' },
   { file: 'tests/profile-window-bounded.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'the working-set profile read from the start-time index equals the read over every profile and examines only the winner and its ties' },
   { file: 'tests/migrations-concurrent-index.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
@@ -173,8 +171,6 @@ const INVENTORY = [
     note: 'real sockets; pinned AAPS DATA pattern replay, not an actual Android binary; selected fixture transport only' },
 
   { file: 'tests/postgres-connection.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING },
-  { file: 'tests/entries-importer-postgres.integration.test.js', flags: { NS_POPULATED_RECOVERY_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['postgres', 'postgres'], gate: PENDING,
-    note: 'existing import target plus owned stopped-write populated source/restore-target reference' },
   { file: 'tests/postgres-entries-read.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
   { file: 'tests/postgres-entries-write.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: 'describe.skip, silent' },
   { file: 'tests/api3.entries-crud.http.test.js', flags: CRUD, shared: ['postgres', 'mongo'], own: [], gate: PENDING },

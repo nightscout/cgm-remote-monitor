@@ -79,8 +79,8 @@ HTTP coverage: `node_modules/.bin/mocha tests/tenant-app.test.js`.
 
 The opt-in integration tier test owns one disposable `postgres:16` Docker
 container and one random-port loopback HTTP listener. It applies
-`migrations/candidates/postgres-entries-v1.json` using the existing operator
-migration runner, then connects through `postgres-connection` with a separate
+the lean entries catalogue (`migrations/candidates/postgres-entries-lean-v1.json`, with the
+storage keys installed first) using the existing operator migration runner, then connects through `postgres-connection` with a separate
 `NOSUPERUSER NOBYPASSRLS` application role. It uses no external database,
 persistent volume, production listener, or legacy startup path. Cleanup closes
 its own HTTP server and pools, restores the prior tenancy mode, and removes only
