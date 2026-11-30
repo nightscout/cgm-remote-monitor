@@ -219,7 +219,10 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
      await updateRegistry();
     }
     f.finishCycle.resolve();
-    for (let turn = 0; turn < 100 && f.state().clinical?.jobs.running; turn++) await settle();
+    // Settled when the scheduler has nothing dispatchable and no cycle runs (review S1): a
+    // redundant cycle queued behind the first is counted, not raced against setImmediate.
+    for (let turn = 0; turn < 500 && !(service.health().pgstreamWork.idle && !f.state().clinical?.jobs.running); turn++) await new Promise(resolve => setTimeout(resolve, 1));
+    assert(service.health().pgstreamWork.idle, 'SCHEDULER_MUST_SETTLE');
     if (transition === 'unrelated add' || transition === 'add during settings read') {
      assert.equal(f.completions.length, 1, 'unchanged active tenant must commit the original acquisition');
      assert.equal(f.state().clinical.progress.completedAcquisitions, 1);
