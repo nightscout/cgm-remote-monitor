@@ -981,4 +981,24 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_REST_TREATMEN
       assert.deepEqual(await rows(), before);
       assert.deepEqual(workers[0].events, []);
     });
+
+    // Delta review D2 (C4(5), decision commit-unknown-503, C4(8)): a label
+    // the storage cannot hold (SQLSTATE 54000) in the third chunk of a v1
+    // array, after two chunks committed, is a partly stored batch: 503
+    // STORAGE_COMMIT_UNKNOWN with Retry-After, so the client resends. The 400
+    // applies only when nothing was committed (one chunk).
+    if (layout === 'lean') it('answers a later-chunk 54000 after committed chunks with 503 STORAGE_COMMIT_UNKNOWN; a one-chunk refusal stays 400', async function () {
+      const long = crypto.randomBytes(1500).toString('hex');
+      const batch = (n, marker, bad) => Array.from({ length: n }, (_, i) => ({ created_at: new Date(BASE + 3600000 + i * 60000).toISOString(),
+        eventType: i === bad ? long : 'Note', notes: marker + '-' + i, enteredBy: marker, app: 'synthetic' }));
+      const stored = async marker => (await rows()).filter(row => row.enteredBy === marker).length;
+      const partly = await http('post', '/api/v1/treatments').send(batch(120, 'd2-chunks', 110));
+      assert.equal(partly.status, 503, partly.text);
+      assert.deepEqual(partly.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
+      assert.equal(partly.headers['retry-after'], '1');
+      assert.equal(await stored('d2-chunks'), 100, 'the two older chunks committed');
+      const single = await http('post', '/api/v1/treatments').send(batch(10, 'd2-single', 5)).expect(400);
+      assert.deepEqual(single.body, { status: 400, message: 'Document cannot be represented by this storage' });
+      assert.equal(await stored('d2-single'), 0);
+    });
   });
