@@ -180,29 +180,51 @@
 
     // --- 3. Meals: rises, peak times, lows after
     const meals = [];
-    for (const t of carbTrs) {
+    // a "meal" for these patterns is real food, not a low treatment, and only what happened before the next
+    // food or dose counts (a dinner bolus 3 h after lunch isn't lunch's fault; neither is a spike after juice)
+    const TREAT = /\b(low|hypo)\b|jelly ?beans?|juice|glucose|dex(tro)?|skittles|gummies|smarties|rockets|candy|sugar tabs?|gatorade|g ?perform/i;
+    const lowNear = (t) => series.some((p) => p.t >= t - 30 * MIN && p.t <= t + 5 * MIN && p.mg < L);
+    const isTreat = (t) => !(t.insulin > 0) && !(t.raw && t.raw.bolusUnits) && (TREAT.test(t.notes || '') || lowNear(t.t) || (valueNear(series, t.t) != null && valueNear(series, t.t) < L + 10));
+    const food = carbTrs.filter((t) => !isTreat(t) && (t.carbs >= 15 || t.insulin > 0 || (t.raw && t.raw.bolusUnits))).sort((a, b) => a.t - b.t);
+    const events = trs.filter((x) => (x.carbs >= 5 || (x.insulin > 0 && !C.isBasal(x)))).sort((a, b) => a.t - b.t);
+    let lastMeal = -Infinity;
+    for (const t of food) {
+      if (t.t - lastMeal < 45 * MIN) continue; // second log of the same meal
+      lastMeal = t.t;
       const pre = valueNear(series, t.t);
-      const win = windowPts(series, t.t, t.t + 3 * HOUR);
-      if (pre == null || win.length < 18) continue;
+      // the first unrelated food or dose after this meal (its own bolus can be up to 30 min after)
+      const next = events.find((x) => x !== t && x.t > t.t + 30 * MIN && !(x.insulin > 0 && !(x.carbs > 0) && x.t <= t.t + 30 * MIN));
+      const nextIns = events.find((x) => x !== t && x.t > t.t + 30 * MIN && x.insulin > 0);
+      const nextCarb = events.find((x) => x !== t && x.t > t.t + 30 * MIN && x.carbs >= 5);
+      const riseEnd = Math.min(t.t + 3 * HOUR, next ? next.t : Infinity);
+      if (riseEnd - t.t < 75 * MIN) continue; // something else happened too soon to say what this meal did
+      const win = windowPts(series, t.t, riseEnd);
+      if (pre == null || win.length < 12) continue;
       let peak = win[0];
       for (const p of win) if (p.mg > peak.mg) peak = p;
-      const after = windowPts(series, t.t + 2 * HOUR, t.t + 5 * HOUR);
+      // lows 2–5 h later count only until another dose had time to act (45 min), or until more food was eaten
+      const lowEnd = Math.min(t.t + 5 * HOUR, nextIns ? nextIns.t + 45 * MIN : Infinity, nextCarb ? nextCarb.t + 5 * MIN : Infinity);
+      const after = lowEnd > t.t + 2 * HOUR ? windowPts(series, t.t + 2 * HOUR, lowEnd) : [];
       const lowAfter = after.some((p) => p.mg < L);
+      const lowKnown = lowAfter || after.length >= 12; // at least an hour of the 2–5 h window to judge
       // when the insulin went in, relative to the food (minutes before; pre-bolus logs are separate records)
       const sep = insulinTrs.filter((b) => b !== t && !(b.carbs > 0) && b.t >= t.t - 60 * MIN && b.t <= t.t + 30 * MIN).sort((a, b) => Math.abs(a.t - t.t) - Math.abs(b.t - t.t))[0];
       const units = (t.insulin || 0) + (sep ? sep.insulin : 0) || Number(t.raw && t.raw.bolusUnits) || 0;
       const bolusLead = t.insulin > 0 ? 0 : sep ? (t.t - sep.t) / MIN : null;
-      const end4 = valueNear(series, t.t + 4 * HOUR);
+      const end4 = t.t + 4 * HOUR <= lowEnd ? valueNear(series, t.t + 4 * HOUR) : null;
       const nadir = after.length ? Math.min(...after.map((p) => p.mg)) : null;
       const foods = Array.isArray(t.raw && t.raw.foods) ? t.raw.foods.map((f) => f.name).filter(Boolean) : [];
-      meals.push({ t: t.t, slot: mealSlot(t.t), name: (t.notes || '').trim(), carbs: t.carbs, insulin: units, pre, rise: peak.mg - pre, peakMin: (peak.t - t.t) / MIN, lowAfter, bolusLead, end4: end4 == null ? null : end4 - pre, nadir, foods });
+      const g = String((t.raw && t.raw.mealGroup) || '').toLowerCase();
+      const slot = /^(breakfast|lunch|dinner)$/.test(g) ? g : g === 'snack' ? 'snack' : mealSlot(t.t);
+      meals.push({ t: t.t, slot, name: (t.notes || '').trim(), carbs: t.carbs, insulin: units, pre, rise: peak.mg - pre, peakMin: (peak.t - t.t) / MIN, lowAfter, lowKnown, bolusLead, end4: end4 == null ? null : end4 - pre, nadir, foods, cutAt: next ? next.t : null, cutBy: next ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : null });
     }
     const slots = {};
     for (const m of meals) (slots[m.slot] = slots[m.slot] || []).push(m);
     for (const [slot, list] of Object.entries(slots)) {
       const r = median(list.map((m) => m.rise));
       const pk = median(list.map((m) => m.peakMin));
-      const lowRate = list.filter((m) => m.lowAfter).length / list.length;
+      const known = list.filter((m) => m.lowKnown);
+      const lowRate = known.length ? known.filter((m) => m.lowAfter).length / known.length : 0;
       out.meals.push({ slot, n: list.length, rise: r, peakMin: pk, lowRate });
       // spike and lows after the same meal are one problem (timing vs amount): the meal tuner reads them together
       const T = window.CGMHubTune;
@@ -619,7 +641,7 @@
         ins.dots = slots[ins.slot].map((m) => {
           const sp = m.rise >= 63, lw = m.lowAfter;
           const kind = ins.id === 'mealtune' ? (sp && lw ? 'both' : sp ? 'spike' : lw ? 'low' : null) : ins.id === 'meallows' ? (lw ? 'low' : null) : (sp ? 'spike' : null);
-          return { label: dayLabel(m.t) + ' ' + C.clockTime(m.t), hit: !!kind, kind, a: m.t - 30 * MIN, b: m.t + 5 * HOUR, mark: m.t };
+          return { label: dayLabel(m.t) + ' ' + C.clockTime(m.t), hit: !!kind, kind, a: m.t - 30 * MIN, b: m.t + 5 * HOUR, mark: m.t, cut: m.cutAt, note: m.cutAt ? 'counted until ' + C.clockTime(m.cutAt) + ' (' + m.cutBy + ')' : '' };
         });
       } else if (fn) ins.dots = dotsFor(fn, win);
       if (ins.dots) {
@@ -692,7 +714,7 @@
       const what = d.hit === null ? 'too few readings' : d.kind === 'both' ? 'spike, then low' : d.kind === 'spike' ? 'spike only' : d.kind === 'low' ? 'low after only' : d.hit ? 'yes' : 'no';
       b.title = d.label + ': ' + what;
       b.setAttribute('aria-label', d.label + ': ' + what + '. Show chart');
-      if (d.a && window.CGMHubMini) b.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubBrief && window.CGMHubBrief.close) window.CGMHubBrief.close(); window.CGMHubMini.open(ins ? ins.icon + ' ' + ins.title : d.label, d.a, d.b, { sub: what, mark: d.mark }); });
+      if (d.a && window.CGMHubMini) b.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubBrief && window.CGMHubBrief.close) window.CGMHubBrief.close(); window.CGMHubMini.open(ins ? ins.icon + ' ' + ins.title : d.label, d.a, d.b, { sub: what + (d.note ? ' · ' + d.note : ''), mark: d.mark, cut: d.cut }); });
       row.appendChild(b);
     }
     if (ins && ins.legend) {

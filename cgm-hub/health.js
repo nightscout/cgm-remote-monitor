@@ -211,7 +211,9 @@
     for (const t of out) {
       keepKeys.add(t.created_at);
       const sig = t.carbs + '|' + (t.calories || 0) + '|' + t.foods.length;
-      const exists = before.some((d) => d.created_at === t.created_at);
+      const prev = before.find((d) => d.created_at === t.created_at);
+      const exists = !!prev;
+      if (prev && prev.mealGroupMoved) { t.mealGroup = prev.mealGroup; t.mealGroupMoved = true; } // you moved it to another meal: keep that
       if (exists && seen[t.created_at] === sig) continue; // already saved, nothing changed
       await C.apiPostTreatment(t);
       seen[t.created_at] = sig; n++;

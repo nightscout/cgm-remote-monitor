@@ -871,3 +871,11 @@ button.dot.ok { border: 2px solid var(--text-2); background: transparent; }
 .tl-cell.tl-flag i { color: var(--text-2); }
 .tl-foot { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--accent); font: inherit; font-size: .78rem; font-weight: 600; padding: 0 4px 6px; cursor: pointer; }
 .tl-chart { margin: 0 0 8px; padding: 6px; background: var(--card-2); border-radius: 12px; }
+.mc-cut { fill: color-mix(in srgb, var(--bg) 55%, transparent); }
+.mc-cut-t { fill: var(--muted); font-size: 8px; }
+.fix-nut { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 12px; }
+.fix-nut .grid2 { margin: 6px 0 8px; }
+.ft-entry.holding { transform: scale(.98); transition: transform .4s ease; }
+.ft-entry { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.move-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 10px 0; }
+.move-card .btn.ghost { width: 100%; }

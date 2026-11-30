@@ -31,6 +31,11 @@
       svg.appendChild(sv('text', { x: x(t), y: H - padB + 11, class: 'mc-x' }, new Date(t).toLocaleTimeString([], { hour: 'numeric' }).replace(/\s?([AP])M/i, (m, p) => p.toLowerCase())));
     }
     if (opts.mark) svg.appendChild(sv('line', { x1: x(opts.mark), x2: x(opts.mark), y1: padT, y2: H - padB, class: 'mc-mark' }));
+    // after this point something else (more food or another dose) was going on: grey it out
+    if (opts.cut && opts.cut > a && opts.cut < b) {
+      svg.appendChild(sv('rect', { x: x(opts.cut), y: padT, width: W - padR - x(opts.cut), height: H - padT - padB, class: 'mc-cut' }));
+      svg.appendChild(sv('text', { x: x(opts.cut) + 3, y: padT + 9, class: 'mc-cut-t' }, 'not counted'));
+    }
     // the line (broken across gaps > 15 min), with lows / highs coloured
     let d = '', prev = null;
     for (const p of pts) { d += (prev && p.t - prev.t <= 15 * MIN ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(p.mg).toFixed(1); prev = p; }
@@ -87,7 +92,7 @@
       const I = window.CGMHubInsights;
       const d = await I.loadData(a - 30 * MIN, b + 30 * MIN);
       box.textContent = '';
-      box.appendChild(chart(d.series, d.trs, a, b, { h: 170, mark: opts.mark }));
+      box.appendChild(chart(d.series, d.trs, a, b, { h: 170, mark: opts.mark, cut: opts.cut }));
       box.appendChild(el('div', 'mc-legend muted small', 'Shaded = in range · orange = food · blue = insulin · red dots = low'));
       const logs = d.trs.filter((t) => t.t >= a && t.t <= b).sort((x, y) => x.t - y.t);
       if (!logs.length) ul.appendChild(el('li', 'muted', 'Nothing logged in this window.'));

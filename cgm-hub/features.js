@@ -76,6 +76,13 @@
     if (basket.length) $('log-note').value = basket.map((x) => x.name).join(' + ').slice(0, 140);
     if (window.CGMHubDose) window.CGMHubDose.update('food');
   }
+  // ---------- your corrections to a database food (wrong label data), by barcode or name ----------
+  const fixKey = (it) => (it.code ? 'code:' + it.code : 'name:' + String(it.name || '').toLowerCase() + '|' + String(it.brand || '').toLowerCase());
+  const fixes = () => (C.S.foodFixes && typeof C.S.foodFixes === 'object' ? C.S.foodFixes : {});
+  function applyFix (it) {
+    const f = fixes()[fixKey(it)] || (it.code ? fixes()['name:' + String(it.name || '').toLowerCase() + '|' + String(it.brand || '').toLowerCase()] : null);
+    return f ? Object.assign({}, it, { n100: f.n100, units: f.units, unit: f.unit, fixedNut: true }) : it;
+  }
   // ---------- this meal: Cronometer-style macro bars, food rows, item editor ----------
   const MACROS = [['kcal', 'Energy', 'kcal', '#ff8a5b'], ['protein', 'Protein', 'g', '#5fd38d'], ['carbs', 'Carbs', 'g', '#3fc8d4'], ['fat', 'Fat', 'g', '#b57be0']];
   const r1 = (v) => Math.round(v * 10) / 10;
@@ -145,7 +152,7 @@
     showAdd();
   }
   function addToBasket (item) {
-    basket.push(recompute(normalizeItem(item)));
+    basket.push(recompute(normalizeItem(item.fixed ? item : applyFix(item))));
     addOpen = false;
     $('food-results').textContent = ''; $('food-q').value = '';
     renderBasket();
@@ -222,6 +229,7 @@
     card.appendChild(form);
     card.appendChild(preview);
     if (!it.fixed) card.appendChild(facts);
+    if (!it.fixed) card.appendChild(fixForm(it, refresh));
     const btns = el('div', 'edit-actions');
     const del = el('button', 'btn danger', '🗑️ Remove'); del.type = 'button';
     del.addEventListener('click', () => { basket.splice(i, 1); itemModal.hidden = true; renderBasket(); syncBasketToLog(); });
@@ -232,6 +240,51 @@
     refresh();
     itemModal.hidden = false;
     h.focus();
+  }
+  // "✏️ Fix nutrition": type the numbers from the package label; remembered for this barcode / food
+  const FIX_FIELDS = [['kcal', 'Calories', ''], ['carbs', 'Carbohydrate', 'g'], ['fiber', 'Fibre', 'g'], ['sugars', 'Sugars', 'g'], ['fat', 'Fat', 'g'], ['protein', 'Protein', 'g'], ['sodium', 'Sodium', 'mg']];
+  function fixForm (it, refresh) {
+    const d = el('details', 'fix-nut');
+    d.appendChild(el('summary', null, it.fixedNut ? '✏️ Your label numbers (edit)' : '✏️ Numbers wrong? Fix from the label'));
+    d.appendChild(el('p', 'muted small', 'Type what the package says for one serving. CGM Hub remembers it for this ' + (it.code ? 'barcode' : 'food') + ' and uses it every time (search and scan).'));
+    const u0 = it.units[it.unit] || it.units[0];
+    const grid = el('div', 'grid2');
+    const inputs = {};
+    const mk = (key, label, unit, val) => {
+      const lab = el('label', 'field'); lab.appendChild(el('span', null, label + (unit ? ' (' + unit + ')' : '')));
+      const inp = el('input'); inp.type = 'number'; inp.inputMode = 'decimal'; inp.min = '0'; inp.step = 'any';
+      if (val != null && isFinite(val)) inp.value = Math.round(val * 10) / 10;
+      lab.appendChild(inp); grid.appendChild(lab); inputs[key] = inp;
+    };
+    mk('_g', 'Serving size', 'g', u0 && !/^(g|oz)$/.test(u0.label) ? u0.g : 100);
+    const per = N().scaled(it.n100 || {}, inputs._g ? Number(inputs._g.value) || 100 : 100);
+    for (const [k, label, unit] of FIX_FIELDS) mk(k, label, unit, per[k]);
+    d.appendChild(grid);
+    const save = el('button', 'btn primary slim', 'Use these numbers'); save.type = 'button';
+    const msg = el('p', 'muted small');
+    save.addEventListener('click', () => {
+      const g = Number(inputs._g.value);
+      if (!(g > 0)) { inputs._g.focus(); return; }
+      if (inputs.carbs.value === '') { inputs.carbs.focus(); msg.textContent = 'Carbs are needed (0 is fine).'; return; }
+      const n100 = {};
+      for (const [k] of FIX_FIELDS) if (inputs[k].value !== '') n100[k] = (Number(inputs[k].value) / g) * 100;
+      const label = '1 serving (label)';
+      const units = [{ label, g }].concat((it.units || []).filter((u) => /^(g|oz|100 g)$/.test(u.label)));
+      if (!units.some((u) => u.label === 'g')) units.push({ label: 'g', g: 1 });
+      it.n100 = n100; it.units = units; it.unit = 0; it.qty = 1; it.fixedNut = true;
+      C.S.foodFixes = Object.assign({}, fixes(), { [fixKey(it)]: { name: it.name, brand: it.brand || '', n100, units, unit: 0, at: Date.now() } });
+      // and keep it in your own foods, so search shows your corrected version first
+      const k = String(it.name).toLowerCase();
+      C.S.myFoods = [{ name: it.name, brand: it.brand || '', code: it.code, n100, units, unit: 0, qty: 1 }].concat(myFoods().filter((x) => String(x.name).toLowerCase() !== k)).slice(0, 150);
+      C.saveSettings();
+      msg.textContent = '✅ Saved. This food now uses your label numbers.';
+      refresh();
+      const qty = document.getElementById('item-qty'), sel = document.getElementById('item-unit');
+      if (qty) qty.value = it.qty;
+      if (sel) { sel.textContent = ''; it.units.forEach((u, k2) => { const o = el('option', null, N().unitLabel(u) + (/^(g|oz|100 g)$/.test(u.label) ? '' : ' — ' + Math.round(u.g) + ' g')); o.value = k2; sel.appendChild(o); }); sel.value = '0'; }
+    });
+    d.append(save, msg);
+    return d;
   }
   $('add-food-btn').addEventListener('click', () => { addOpen = true; showAdd(); $('food-q').focus(); });
 
@@ -269,7 +322,7 @@
     const units = N().unitsFrom({ servingText: p.serving_size || '', servingG: Number(p.serving_quantity) || 0 });
     const def = units.findIndex((u) => !/^(g|oz|100 g)$/.test(u.label));
     const brand = (Array.isArray(p.brands) ? p.brands[0] : String(p.brands || '').split(',')[0]) || '';
-    return { name: titleCase(p.product_name), brand: titleCase(brand.replace(/^xx:/, '')), n100: N().fromOff(nut), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1, branded: true, src: 'Open Food Facts' };
+    return { name: titleCase(p.product_name), brand: titleCase(brand.replace(/^xx:/, '')), code: p.code, n100: N().fromOff(nut), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1, branded: true, src: 'Open Food Facts' };
   }
   async function searchUsda (q) {
     const key = (C.S.fdcKey || '').trim() || 'DEMO_KEY';
@@ -287,7 +340,7 @@
     return (data.foods || []).map(fdcFood).filter(Boolean).map((f) => Object.assign(f, { src: 'USDA' }));
   }
   async function searchOff (q) {
-    const url = 'https://search.openfoodfacts.org/search?' + new URLSearchParams({ q, page_size: '25', langs: 'en', fields: 'product_name,brands,nutriments,serving_size,serving_quantity' });
+    const url = 'https://search.openfoodfacts.org/search?' + new URLSearchParams({ q, page_size: '25', langs: 'en', fields: 'code,product_name,brands,nutriments,serving_size,serving_quantity' });
     const res = await fetch(url);
     if (!res.ok) throw new Error('Open Food Facts is having trouble (' + res.status + ').');
     const data = await res.json();
@@ -308,16 +361,17 @@
     return out.slice(0, 8);
   }
   function resultRow (f) {
+    f = applyFix(f);
     const li = el('li');
     const mid = el('div', 'grow');
     mid.appendChild(el('div', 'title', f.name));
     const u0 = f.units[f.unit] || f.units[0]; const n0 = N().scaled(f.n100, u0.g);
-    mid.appendChild(el('div', 'muted small', [f.brand, N().unitLabel(u0) + ': ' + (N().carbMode() === 'net' ? 'net ' + Math.round(N().netOf(n0)) : Math.round(n0.carbs)) + ' g carbs' + (n0.kcal != null ? ' · ' + Math.round(n0.kcal) + ' kcal' : ''), f.src === 'Open Food Facts' ? 'OFF' : ''].filter(Boolean).join(' · ')));
+    mid.appendChild(el('div', 'muted small', [f.brand, N().unitLabel(u0) + ': ' + (N().carbMode() === 'net' ? 'net ' + Math.round(N().netOf(n0)) : Math.round(n0.carbs)) + ' g carbs' + (n0.kcal != null ? ' · ' + Math.round(n0.kcal) + ' kcal' : ''), f.fixedNut ? '✏️ your label numbers' : f.src === 'Open Food Facts' ? 'OFF' : ''].filter(Boolean).join(' · ')));
     const gr = window.CGMHubGI && window.CGMHubGI.lookup(f.name);
     if (gr != null) mid.appendChild(window.CGMHubGI.chip(el, { gi: gr, giBand: window.CGMHubGI.giBand(gr) }, { noGl: true }));
     li.appendChild(mid);
     const add = el('button', null, '+ Add'); add.type = 'button';
-    add.addEventListener('click', () => addToBasket({ name: f.name, brand: f.brand, n100: f.n100, units: f.units, unit: f.unit, qty: 1 }));
+    add.addEventListener('click', () => addToBasket({ name: f.name, brand: f.brand, code: f.code, n100: f.n100, units: f.units, unit: f.unit, qty: 1 }));
     li.appendChild(add);
     return li;
   }
@@ -450,7 +504,7 @@
       const units = N().unitsFrom({ servingText: p.serving_size || '', servingG: Number(p.serving_quantity) || 0 });
       const def = units.findIndex((u) => !/^(g|oz|100 g)$/.test(u.label));
       closeScanner();
-      addToBasket({ name: p.product_name || 'Scanned item', brand: (p.brands || '').split(',')[0], n100: N().fromOff(p.nutriments), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1 });
+      addToBasket({ name: p.product_name || 'Scanned item', brand: (p.brands || '').split(',')[0], code, n100: N().fromOff(p.nutriments), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1 });
     } catch (e) {
       $('scan-status').textContent = 'Couldn’t reach the food database. Check your connection.';
     }
