@@ -504,6 +504,11 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         assert.ok(stats.checks >= stats.tail, 'every tail read was checked');
         assert.equal(stats.differences, 0, 'no resident differed from its snapshot\'s full read');
         assert.deepEqual(Object.keys(stats.reasons).filter(reason => !['no-resident', 'unbounded-change'].includes(reason)), [], JSON.stringify(stats.reasons));
+        // B2 (round-5 rulings): the scheduler's earliest due, kept in memory from what the store wrote,
+        // is the durable min(work_due_at) of the enabled rows (the real store and SQL, after racing completions).
+        const durableMin = (await lab.admin.query('SELECT min(work_due_at)::text AS due FROM ' + lab.workTable + ' WHERE consumer=$1 AND work_version=2 AND work_enabled AND work_due_at IS NOT NULL', [lab.COMPLETED])).rows[0].due;
+        assert.ok(durableMin !== null, 'the tenants have due instants');
+        assert.equal(evaluator.scheduler.earliestDue(), Number(durableMin), 'B2: memory equals the durable earliest due');
         await lab.evaluator.close(); lab.evaluator = null;
       } finally { lab.residentCheckMs = undefined; }
     });

@@ -51,8 +51,9 @@ describe('durable pending and due reconstruction discriminators', function () {
   async function criterion(change, due) {
     let now=100, runs=0, timerId=0, pending=!due;
     const timers=new Map();
-    const store={ async work(){return pending||due&&now>=200?[{tenant:'synthetic',pendingAt:pending?1:null}]:[];},async nextDue(){return due&&runs===0?200:null;} };
-    const value=start(change)({store,scan:async()=>{},run:async()=>{runs++;pending=false;},send:async()=>{},now:()=>now,
+    // B2: the due row is read at start (dueRows); a run's completion reports its own due.
+    const store={ async work(){return pending||due&&now>=200?[{tenant:'synthetic',pendingAt:pending?1:null}]:[];},async dueRows(){return due&&runs===0?[{tenant:'synthetic',at:200}]:[];} };
+    const value=start(change)({store,scan:async()=>{},run:async tenant=>{runs++;pending=false;value.dueChanged(tenant,null);},send:async()=>{},now:()=>now,
       setTimer(fn,ms){const id=++timerId;timers.set(id,{fn,at:now+ms});return id;},clearTimer:id=>timers.delete(id)});
     try{
       await value.recover();
@@ -65,7 +66,7 @@ describe('durable pending and due reconstruction discriminators', function () {
     await criterion(text=>text,false);
   });
   it('detects omitting durable due reconstruction without another input wake',async function(){
-    await assert.rejects(criterion(text=>text.replace('if(at!==null){dueTimer=setTimer','if(false){dueTimer=setTimer'),true),/DUE_MUST_RECONSTRUCT_TIMER/);
+    await assert.rejects(criterion(text=>text.replace('if(fireAt!==null){dueTimerAt=fireAt;','if(false){dueTimerAt=fireAt;'),true),/DUE_MUST_RECONSTRUCT_TIMER/);
     await criterion(text=>text,true);
   });
 });
