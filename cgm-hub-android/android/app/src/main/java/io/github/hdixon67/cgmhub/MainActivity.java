@@ -18,6 +18,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(HealthConnectPlugin.class);
         registerPlugin(BarcodeScanPlugin.class);
         registerPlugin(WidgetPlugin.class);
+        registerPlugin(TimerPlugin.class);
         super.onCreate(savedInstanceState);
         keepContentClearOfSystemBars();
     }

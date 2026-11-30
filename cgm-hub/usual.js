@@ -15,6 +15,8 @@
     cache = { at: Date.now(), list: C.normTreatments(raw).filter((t) => t.carbs > 0) };
     return cache.list;
   }
+  // insulin for a meal: on the log itself, or (pre-bolus) on the dose logged just before
+  const unitsOf = (t) => t.insulin || (t.raw && Number(t.raw.bolusUnits)) || 0;
   const keyOf = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
   // what glucose did in the 3 hours after a meal (needs readings in memory: about the last 14 days)
@@ -62,7 +64,7 @@
     let meta = r.fav ? '⭐ ' : '';
     let meta2 = '', cls = '';
     if (last) {
-      meta += 'Last: ' + Math.round(last.carbs) + ' g · ' + (last.insulin ? Math.round(last.insulin * 10) / 10 + ' u' : 'no insulin');
+      meta += 'Last: ' + Math.round(last.carbs) + ' g · ' + (unitsOf(last) ? Math.round(unitsOf(last) * 10) / 10 + ' u' : 'no insulin');
       const outs = r.occ.slice(0, 5).map(outcome).filter(Boolean);
       const o = outcome(last);
       if (outs.length >= 2) {
@@ -89,8 +91,8 @@
   function showLast (last) {
     const b = $('dose-last');
     hideLast();
-    if (!b || !last || !last.insulin) return;
-    const u = Math.round(last.insulin * 10) / 10;
+    if (!b || !last || !unitsOf(last)) return;
+    const u = Math.round(unitsOf(last) * 10) / 10;
     const o = outcome(last);
     const txt = '🔁 Last time: ' + u + ' u for ' + Math.round(last.carbs) + ' g' + (o ? (o.verdict === 'ok' ? ' → stayed in range' : o.verdict === 'high' ? ' → peaked ' + C.fmtBG(o.peak) : ' → went low') : '');
     b.appendChild(el('span', null, txt));

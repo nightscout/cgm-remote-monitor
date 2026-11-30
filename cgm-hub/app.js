@@ -230,7 +230,8 @@
     const items = [];
     for (const t of treatments) {
       const minsAgo = (now - t.t) / MIN;
-      if (minsAgo < 0 || minsAgo > 24 * 60) continue;
+      // carbs logged up to 1 h ahead (a pre-bolus: "eating in 15 min") already count as carbs on board
+      if (minsAgo > 24 * 60 || (minsAgo < 0 && !(t.carbs > 0 && minsAgo > -60))) continue;
       let i = 0, c = 0;
       if (t.insulin > 0 && !isBasal(t)) {
         i = iobOne(t.insulin, minsAgo, dia);
@@ -1015,9 +1016,21 @@
       if (note) t.notes = note;
       runHooks('beforeLogSave', t);
       if (t._block) { showMsg('log-msg', t._block, 'warn'); return; }
+      // "eat in 15 min" (prebolus.js): the insulin now, the food when you'll eat it
+      const posts = [t];
+      const pre = t._preBolusMin; delete t._preBolusMin;
+      if (pre > 0 && t.insulin && t.carbs) {
+        const eat = new Date(when.getTime() + pre * MIN);
+        const bolus = { eventType: 'Meal Bolus', created_at: t.created_at, enteredBy: t.enteredBy, insulin: t.insulin, preBolusMin: pre, forMeal: eat.toISOString(), forMealCarbs: t.carbs,
+          notes: 'Pre-bolus · eating at ' + clockTime(eat) + (t.notes ? ' · ' + t.notes : '') };
+        for (const k of ['suggestedInsulin', 'doseReason', 'calcGlucose', 'calcGlucoseFrom']) if (k in t) { bolus[k] = t[k]; delete t[k]; }
+        Object.assign(t, { eventType: 'Carb Correction', created_at: eat.toISOString(), bolusUnits: t.insulin, bolusAt: bolus.created_at, preBolusMin: pre });
+        delete t.insulin;
+        posts.unshift(bolus);
+      }
       $('log-save').disabled = true;
       try {
-        await apiPostTreatment(t);
+        for (const p of posts) await apiPostTreatment(p);
         showMsg('log-msg', '✅ Saved' + (S.demo ? ' (demo only)' : ' to Nightscout') + '.', 'ok');
         $('log-insulin').value = ''; $('log-carbs').value = ''; $('log-note').value = '';
         $('log-time').value = toLocalInput(new Date());

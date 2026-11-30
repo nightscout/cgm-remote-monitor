@@ -131,7 +131,7 @@
   const isBolus = (t) => t.insulin > 0 && !C.isBasal(t);
   function mealNeedingInsulin () {
     const now = Date.now();
-    return C.treatments.find((m) => m.carbs >= 5 && !m.insulin && now - m.t < 2 * 3600e3 && now - m.t > -60e3 &&
+    return C.treatments.find((m) => m.carbs >= 5 && !m.insulin && !(m.raw && m.raw.bolusUnits) && now - m.t < 2 * 3600e3 && now - m.t > -60e3 &&
       !C.treatments.some((t) => isBolus(t) && t.t >= m.t - 20 * 60e3)) || null;
   }
   function reset (k) {

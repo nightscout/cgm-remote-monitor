@@ -262,52 +262,123 @@
       branded: f.dataType === 'Branded',
     };
   }
-  async function searchFood (q) {
-    const ul = $('food-results');
-    ul.textContent = '';
-    ul.appendChild(el('li', 'muted', 'Searching…'));
+  // Open Food Facts' newer search service (works from web apps): lots of Canadian / store brands USDA lacks
+  function offFood (p) {
+    const nut = p.nutriments || {};
+    if (!p.product_name || nut.carbohydrates_100g == null) return null;
+    const units = N().unitsFrom({ servingText: p.serving_size || '', servingG: Number(p.serving_quantity) || 0 });
+    const def = units.findIndex((u) => !/^(g|oz|100 g)$/.test(u.label));
+    const brand = (Array.isArray(p.brands) ? p.brands[0] : String(p.brands || '').split(',')[0]) || '';
+    return { name: titleCase(p.product_name), brand: titleCase(brand.replace(/^xx:/, '')), n100: N().fromOff(nut), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1, branded: true, src: 'Open Food Facts' };
+  }
+  async function searchUsda (q) {
     const key = (C.S.fdcKey || '').trim() || 'DEMO_KEY';
     const url = 'https://api.nal.usda.gov/fdc/v1/foods/search?' + new URLSearchParams({
       api_key: key, query: q, pageSize: '25', dataType: 'Foundation,SR Legacy,Survey (FNDDS),Branded',
     });
-    try {
-      const res = await fetch(url);
-      if (res.status === 429 || res.status === 403) {
-        throw new Error(key === 'DEMO_KEY'
-          ? 'The shared food-search key is busy. Add your own free key in Settings → 🍎 Food search (takes a minute), or add the food by hand.'
-          : 'Food search said no (' + res.status + '). Check your key in Settings → 🍎 Food search.');
-      }
-      if (!res.ok) throw new Error('Food search is having trouble (' + res.status + '). Try again in a minute.');
-      const data = await res.json();
-      // plain foods first, then brands; drop duplicates
-      const seen = new Set();
-      const items = (data.foods || []).map(fdcFood).filter((x) => x && !seen.has(x.name + x.brand) && seen.add(x.name + x.brand))
-        .sort((a, b) => a.branded - b.branded).slice(0, 15);
-      ul.textContent = '';
-      if (!items.length) { ul.appendChild(el('li', 'muted', 'No matches with carb info. Try simpler words (e.g. “tortilla”), scan the barcode, or add it by hand.')); return; }
-      for (const f of items) {
-        const li = el('li');
-        const mid = el('div', 'grow');
-        mid.appendChild(el('div', 'title', f.name));
-        const u0 = f.units[f.unit]; const n0 = N().scaled(f.n100, u0.g);
-        mid.appendChild(el('div', 'muted small', [f.brand, N().unitLabel(u0) + ': ' + (N().carbMode() === 'net' ? 'net ' + Math.round(N().netOf(n0)) : Math.round(n0.carbs)) + ' g carbs' + (n0.kcal != null ? ' · ' + Math.round(n0.kcal) + ' kcal' : ''), f.units.length > 4 ? (f.units.length - 3) + ' portion sizes' : ''].filter(Boolean).join(' · ')));
-        const gr = window.CGMHubGI && window.CGMHubGI.lookup(f.name);
-        if (gr != null) mid.appendChild(window.CGMHubGI.chip(el, { gi: gr, giBand: window.CGMHubGI.giBand(gr) }, { noGl: true }));
-        li.appendChild(mid);
-        const add = el('button', null, '+ Add'); add.type = 'button';
-        add.addEventListener('click', () => addToBasket({ name: f.name, brand: f.brand, n100: f.n100, units: f.units, unit: f.unit, qty: 1 }));
-        li.appendChild(add);
-        ul.appendChild(li);
-      }
-      ul.appendChild(el('li', 'muted small', 'Source: USDA FoodData Central. Check the grams match what you ate.'));
-    } catch (e) {
-      ul.textContent = '';
-      ul.appendChild(el('li', 'muted', /key|busy|trouble|said no/.test(e.message) ? e.message : 'Couldn’t reach the food database. Check your connection, or add it by hand.'));
+    const res = await fetch(url);
+    if (res.status === 429 || res.status === 403) {
+      throw new Error(key === 'DEMO_KEY'
+        ? 'USDA search is busy (shared key). A free key in Settings → 🍎 Food search fixes that.'
+        : 'USDA search said no (' + res.status + '). Check your key in Settings → 🍎 Food search.');
     }
+    if (!res.ok) throw new Error('USDA search is having trouble (' + res.status + ').');
+    const data = await res.json();
+    return (data.foods || []).map(fdcFood).filter(Boolean).map((f) => Object.assign(f, { src: 'USDA' }));
+  }
+  async function searchOff (q) {
+    const url = 'https://search.openfoodfacts.org/search?' + new URLSearchParams({ q, page_size: '25', langs: 'en', fields: 'product_name,brands,nutriments,serving_size,serving_quantity' });
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('Open Food Facts is having trouble (' + res.status + ').');
+    const data = await res.json();
+    return (data.hits || []).map(offFood).filter(Boolean);
+  }
+  // your own foods: anything you've added before (recent or typed by hand) and saved meals
+  const words = (q) => String(q).toLowerCase().split(/[^a-z0-9%]+/).filter((w) => w.length > 1);
+  function searchMine (q) {
+    const ws = words(q);
+    if (!ws.length) return [];
+    const hit = (name) => { const n = String(name || '').toLowerCase(); return ws.every((w) => n.includes(w)); };
+    const out = [], seen = new Set();
+    for (const m of favs()) if (hit(m.name) && !seen.has('m' + m.name.toLowerCase())) { seen.add('m' + m.name.toLowerCase()); out.push({ meal: m }); }
+    for (const it of recents().concat(myFoods())) {
+      const k = String(it.name || '').toLowerCase() + '|' + String(it.brand || '').toLowerCase();
+      if (hit(it.name) && !seen.has(k)) { seen.add(k); out.push({ item: it }); }
+    }
+    return out.slice(0, 8);
+  }
+  function resultRow (f) {
+    const li = el('li');
+    const mid = el('div', 'grow');
+    mid.appendChild(el('div', 'title', f.name));
+    const u0 = f.units[f.unit] || f.units[0]; const n0 = N().scaled(f.n100, u0.g);
+    mid.appendChild(el('div', 'muted small', [f.brand, N().unitLabel(u0) + ': ' + (N().carbMode() === 'net' ? 'net ' + Math.round(N().netOf(n0)) : Math.round(n0.carbs)) + ' g carbs' + (n0.kcal != null ? ' · ' + Math.round(n0.kcal) + ' kcal' : ''), f.src === 'Open Food Facts' ? 'OFF' : ''].filter(Boolean).join(' · ')));
+    const gr = window.CGMHubGI && window.CGMHubGI.lookup(f.name);
+    if (gr != null) mid.appendChild(window.CGMHubGI.chip(el, { gi: gr, giBand: window.CGMHubGI.giBand(gr) }, { noGl: true }));
+    li.appendChild(mid);
+    const add = el('button', null, '+ Add'); add.type = 'button';
+    add.addEventListener('click', () => addToBasket({ name: f.name, brand: f.brand, n100: f.n100, units: f.units, unit: f.unit, qty: 1 }));
+    li.appendChild(add);
+    return li;
+  }
+  async function searchFood (q) {
+    const ul = $('food-results');
+    ul.textContent = '';
+    // yours first, instantly
+    const mine = searchMine(q);
+    if (mine.length) {
+      ul.appendChild(el('li', 'res-head', '⭐ Yours'));
+      for (const m of mine) {
+        if (m.meal) {
+          const li = el('li'); const mid = el('div', 'grow');
+          mid.appendChild(el('div', 'title', '🍱 ' + m.meal.name));
+          mid.appendChild(el('div', 'muted small', 'Saved meal · ' + Math.round(m.meal.carbs) + ' g carbs · ' + (m.meal.items || []).length + ' foods'));
+          li.appendChild(mid);
+          const add = el('button', null, '+ Add'); add.type = 'button'; add.addEventListener('click', () => { useFav(m.meal); ul.textContent = ''; $('food-q').value = ''; });
+          li.appendChild(add); ul.appendChild(li);
+        } else {
+          const n = recompute(normalizeItem(m.item));
+          const li = el('li'); const mid = el('div', 'grow');
+          mid.appendChild(el('div', 'title', m.item.name));
+          mid.appendChild(el('div', 'muted small', [m.item.brand, Math.round(n.carbs) + ' g carbs', m.item.fixed ? 'typed by you' : 'added before'].filter(Boolean).join(' · ')));
+          li.appendChild(mid);
+          const add = el('button', null, '+ Add'); add.type = 'button'; add.addEventListener('click', () => addToBasket(Object.assign({}, m.item)));
+          li.appendChild(add); ul.appendChild(li);
+        }
+      }
+    }
+    const wait = el('li', 'muted', 'Searching USDA and Open Food Facts…');
+    ul.appendChild(wait);
+    const [us, off] = await Promise.allSettled([searchUsda(q), searchOff(q)]);
+    if ($('food-q').value.trim() !== q) return; // a newer search replaced this one
+    wait.remove();
+    const seen = new Set();
+    const uniq = (f) => { const k = (f.name + '|' + f.brand).toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; };
+    const all = [].concat(us.status === 'fulfilled' ? us.value : [], off.status === 'fulfilled' ? off.value : []).filter(uniq);
+    // plain foods first (USDA basics), then brands, mixing both databases
+    const plain = all.filter((f) => !f.branded).slice(0, 8);
+    const usB = all.filter((f) => f.branded && f.src === 'USDA'), offB = all.filter((f) => f.src === 'Open Food Facts');
+    const brands = [];
+    for (let i = 0; brands.length < 16 && (i < usB.length || i < offB.length); i++) { if (offB[i]) brands.push(offB[i]); if (usB[i]) brands.push(usB[i]); }
+    if (plain.length) { ul.appendChild(el('li', 'res-head', '🥕 Foods')); plain.forEach((f) => ul.appendChild(resultRow(f))); }
+    if (brands.length) { ul.appendChild(el('li', 'res-head', '🏷️ Brands')); brands.slice(0, 16).forEach((f) => ul.appendChild(resultRow(f))); }
+    const errs = [us, off].filter((r) => r.status === 'rejected').map((r) => r.reason && r.reason.message).filter(Boolean);
+    if (!plain.length && !brands.length) {
+      ul.appendChild(el('li', 'muted', errs.length === 2 ? 'Couldn’t reach the food databases. Check your connection, or add it under ✍️ Type.' : 'No matches with carb info. Try simpler words (e.g. “tortilla”), 📷 scan the barcode, or add it under ✍️ Type (it’s saved to ⭐ Yours for next time).'));
+    } else {
+      ul.appendChild(el('li', 'muted small', 'Sources: USDA FoodData Central and Open Food Facts (OFF). Check the grams match what you ate.'));
+    }
+    if (errs.length === 1) ul.appendChild(el('li', 'muted small', '⚠️ ' + errs[0]));
   }
 
   // ---------- recent foods (one tap) ----------
   const RECENT_KEY = 'cgmhub.recentfoods.v1';
+  const myFoods = () => (Array.isArray(C.S.myFoods) ? C.S.myFoods : []);
+  function rememberMine (it) {
+    const k = it.name.toLowerCase();
+    C.S.myFoods = [{ name: it.name, fixed: true, totalCarbs: it.totalCarbs, fiberG: it.fiberG || 0 }].concat(myFoods().filter((x) => x.name.toLowerCase() !== k)).slice(0, 150);
+    C.saveSettings();
+  }
   const recents = () => { try { return JSON.parse(localStorage.getItem(RECENT_KEY)) || []; } catch (e) { return []; } };
   function rememberFoods (items) {
     let list = recents();
@@ -315,14 +386,14 @@
       if (!it.name) continue;
       list = [Object.assign({}, it, { at: Date.now() })].concat(list.filter((x) => x.name.toLowerCase() !== it.name.toLowerCase()));
     }
-    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 12))); } catch (e) { /* ignore */ }
+    try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 60))); } catch (e) { /* ignore */ }
     renderRecents();
   }
   function renderRecents () {
     const box = $('recent-list');
     if (!box) return;
     box.textContent = '';
-    const list = recents();
+    const list = recents().slice(0, 15);
     if (!list.length) box.appendChild(el('p', 'muted small qa-empty', 'Foods you add will show up here for one-tap adding.'));
     for (const it of list) {
       const n = recompute(normalizeItem(it));
@@ -441,7 +512,9 @@
     const name = $('qa-name').value.trim() || 'Food';
     const carbs = Number($('qa-carbs').value);
     if (!(carbs >= 0) || $('qa-carbs').value === '') { $('qa-carbs').focus(); return; }
-    addToBasket({ name, fixed: true, totalCarbs: carbs, fiberG: Number($('qa-fiber').value) || 0 });
+    const item = { name, fixed: true, totalCarbs: carbs, fiberG: Number($('qa-fiber').value) || 0 };
+    if (name !== 'Food') rememberMine(item);
+    addToBasket(item);
     $('qa-name').value = ''; $('qa-carbs').value = ''; $('qa-fiber').value = '';
   });
   $('basket-clear').addEventListener('click', () => { basket = []; addOpen = false; renderBasket(); $('log-carbs').value = ''; $('log-note').value = ''; $('dose-last').hidden = true; if (window.CGMHubDose) window.CGMHubDose.update('food'); });
@@ -457,7 +530,7 @@
     const box = $('fav-list');
     box.textContent = '';
     const list = favs();
-    if (!list.length) box.appendChild(el('p', 'muted small qa-empty', 'Build a meal, then tap ⭐ Save as a favourite to keep it here.'));
+    if (!list.length) box.appendChild(el('p', 'muted small qa-empty', 'Add the foods for a meal (search or 📷 scan each one), then tap ⭐ Save meal. Or tap ⭐ on a meal in the 🥗 Food tab.'));
     list.forEach((m, i) => {
       const n = (m.items || []).length;
       box.appendChild(qaRow({
@@ -468,14 +541,32 @@
       }));
     });
   }
-  $('fav-save').addEventListener('click', () => {
-    if (!basket.length) return;
-    const name = (prompt('Name this meal:', basket.map((x) => x.name).join(' + ').slice(0, 40)) || '').trim();
-    if (!name) return;
-    C.S.meals = favs().filter((m) => m.name !== name).concat([{ name, carbs: basketTotal(), items: basket.map((x) => ({ name: x.name, brand: x.brand, n100: x.n100, units: x.units, unit: x.unit, qty: x.qty, fixed: x.fixed, totalCarbs: x.totalCarbs, fiberG: x.fiberG })) }]);
+  // saved meals (🍱 Meals tab, "The usual", and search). Same name replaces the old one.
+  function saveMeal (name, items, carbs) {
+    C.S.meals = favs().filter((m) => m.name.toLowerCase() !== name.toLowerCase()).concat([{ name, carbs, items }]);
     C.saveSettings();
     renderFavs();
+    if (window.CGMHubUsual) window.CGMHubUsual.render();
+  }
+  $('fav-save').addEventListener('click', () => {
+    if (!basket.length) return;
+    const name = (prompt('Name this meal (e.g. Ham sandwich):', $('log-note').value.trim() && !/\+/.test($('log-note').value) ? $('log-note').value.trim() : basket.map((x) => x.name).join(' + ').slice(0, 40)) || '').trim();
+    if (!name) return;
+    saveMeal(name, basket.map((x) => ({ name: x.name, brand: x.brand, n100: x.n100, units: x.units, unit: x.unit, qty: x.qty, fixed: x.fixed, totalCarbs: x.totalCarbs, fiberG: x.fiberG })), basketTotal());
+    $('log-note').value = name;
+    C.showMsg('log-msg', '⭐ Saved “' + name + '”. Next time it’s one tap under 🍱 Meals (or search its name).', 'ok');
   });
+  // a meal you already logged (Food tab ⭐): each food keeps the nutrients of the portion you had
+  function mealFromLog (t) {
+    const raw = t.raw || {};
+    const foods = Array.isArray(raw.foods) && raw.foods.length ? raw.foods : [{ name: t.notes || 'Food', carbs: t.carbs }];
+    return foods.map((f) => {
+      const n = f.n && typeof f.n === 'object' && f.n.carbs != null ? f.n : null;
+      if (!n) return { name: f.name || 'Food', fixed: true, totalCarbs: Number(f.carbs) || 0, fiberG: 0 };
+      return { name: f.name || 'Food', n100: Object.assign({}, n), units: [{ label: '1 portion (as logged)', g: 100, noG: true }], unit: 0, qty: 1 };
+    });
+  }
+
   C.hooks.beforeLogSave.push((t) => {
     if (!basket.length || !t.carbs) return;
     const n = mealNutrients();
@@ -808,5 +899,5 @@
   renderRecents();
   $('set-fdc').value = C.S.fdcKey || '';
   $('set-fdc-save').addEventListener('click', () => { C.S.fdcKey = $('set-fdc').value.trim(); C.saveSettings(); C.showMsg('fdc-msg', C.S.fdcKey ? '✅ Saved. Food search will use your key.' : 'Cleared. Using the shared key.', 'ok'); });
-  window.CGMHubFeatures = { favs, useFav, qaRow, qaTab, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
+  window.CGMHubFeatures = { favs, useFav, qaRow, qaTab, saveMeal, mealFromLog, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
 })();

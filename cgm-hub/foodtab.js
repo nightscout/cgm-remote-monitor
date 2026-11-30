@@ -166,6 +166,18 @@
         if (mg && mg.gl) { const c = el('span', 'gi-chip gi-' + mg.glBand, 'Meal GL ' + mg.gl); c.title = 'Glycemic load of this meal (' + mg.glBand + ')'; eh.appendChild(c); }
         const ed = el('button', 'ft-edit', '✏️'); ed.type = 'button'; ed.setAttribute('aria-label', 'Edit or delete this entry');
         ed.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubEdit) window.CGMHubEdit.open(t); });
+        const F = window.CGMHubFeatures;
+        if (F && F.saveMeal && t.carbs > 0) {
+          const sv = el('button', 'ft-edit', '⭐'); sv.type = 'button'; sv.setAttribute('aria-label', 'Save as a meal to repeat');
+          sv.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const name = (prompt('Save as a meal you can repeat. Name it:', (t.notes || '').slice(0, 40)) || '').trim();
+            if (!name) return;
+            F.saveMeal(name, F.mealFromLog(t), Math.round(t.carbs));
+            toast('⭐ Saved “' + name + '”: find it under 🍱 Meals');
+          });
+          eh.appendChild(sv);
+        }
         eh.appendChild(ed);
         entry.appendChild(eh);
         for (const f of foods) {
@@ -229,7 +241,7 @@
   function timeline (meal, trs) {
     const t0 = meal[0].t;
     // insulin on the meal logs, plus rapid doses logged on their own from 30 min before to 90 min after
-    const extra = trs.filter((x) => !meal.includes(x) && x.insulin > 0 && !(x.carbs > 0) && !C.isBasal(x) && x.t >= t0 - 30 * MIN && x.t <= t0 + 90 * MIN);
+    const extra = trs.filter((x) => !meal.includes(x) && x.insulin > 0 && !(x.carbs > 0) && !C.isBasal(x) && x.t >= t0 - 45 * MIN && x.t <= t0 + 90 * MIN);
     const nDoses = meal.concat(extra).filter((x) => x.insulin > 0).length;
     const units = meal.concat(extra).reduce((s, x) => s + (x.insulin || 0), 0);
     const e0 = near(t0, 10 * MIN);
