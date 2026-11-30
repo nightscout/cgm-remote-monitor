@@ -134,6 +134,14 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean label keys held per tenant
     assert.equal(stored, 1);
   });
 
+  it('the held map is bounded: past the limit it starts again (review S4)', function () {
+    const map = newMap(), view = map.view(), limit = 1000;
+    for (let i = 0; i < limit; i++) map.remember(view, new Map([[JSON.stringify(['device', 'bound-' + i]), i + 1]]));
+    assert.equal(view.labels.size, limit);
+    map.remember(view, new Map([[JSON.stringify(['device', 'bound-over']), limit + 1]]));
+    assert.equal(view.labels.size, 1, 'LABEL_MAP_MUST_STAY_BOUNDED');
+  });
+
   describe('restore: a stale cached key is never written', function () {
     // A restore re-issues the tenant's label keys and moves its lifecycle generation. The synthetic
     // restore: erase the dictionary, shift the key sequence, move the generation, as lifecycle does.
