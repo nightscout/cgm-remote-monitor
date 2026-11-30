@@ -286,7 +286,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
       assert.equal((await holder.query('SELECT pg_try_advisory_lock($1::bigint) AS held', [f.locks[0].key])).rows[0].held, true);
       for (const carrier of ['token', 'secret']) {
         const refused = await refusedWithoutReads(app, f.A, carrier);
-        assert.equal(refused.status, 503); assert.deepEqual(refused.body, { error: 'LIFECYCLE_WINDOW_SUSPENDED' }); assert.equal(refused.headers['retry-after'],'1');
+        assert.equal(refused.status, 503); assert.deepEqual(refused.body, { error: 'LIFECYCLE_WINDOW_SUSPENDED' }); assert.ok(Number(refused.headers['retry-after']) >= 1 && Number(refused.headers['retry-after']) <= 2 * 1);
       }
       await get(app, f.B).expect(200);
     });
@@ -300,7 +300,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
       try {
         for (const carrier of ['token', 'secret']) {
           const refused = await refusedWithoutReads(app, f.A, carrier);
-          assert.equal(refused.status, 503, change); assert.deepEqual(refused.body, { error: 'LIFECYCLE_WINDOW_SUSPENDED' }); assert.equal(refused.headers['retry-after'],'1');
+          assert.equal(refused.status, 503, change); assert.deepEqual(refused.body, { error: 'LIFECYCLE_WINDOW_SUSPENDED' }); assert.ok(Number(refused.headers['retry-after']) >= 1 && Number(refused.headers['retry-after']) <= 2 * 1);
         }
         await get(app, f.B).expect(200);
       } finally { await f.sql(`UPDATE ${window} SET phase=$2, generation=$3, claim_id=NULL, artifact_digest=NULL WHERE tenant_id=$1`, [f.A, before.phase, before.generation]); }
@@ -313,7 +313,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     }});
     try{
       const refused=await refusedWithoutReads(crossing,f.A,'token');assert.equal(crossed,true);
-      assert.equal(refused.status,503);assert.deepEqual(refused.body,{error:'LIFECYCLE_WINDOW_SUSPENDED'});assert.equal(refused.headers['retry-after'],'1');
+      assert.equal(refused.status,503);assert.deepEqual(refused.body,{error:'LIFECYCLE_WINDOW_SUSPENDED'});assert.ok(Number(refused.headers['retry-after']) >= 1 && Number(refused.headers['retry-after']) <= 2 * 1);
       // A new request captures the new active generation and must be admitted.
       await get(app).expect(200);await get(app,f.B).expect(200);
     }finally{await f.sql(`UPDATE ${window} SET generation=$2 WHERE tenant_id=$1`,[f.A,before.generation]);}

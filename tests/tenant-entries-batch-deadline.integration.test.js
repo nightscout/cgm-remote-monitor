@@ -61,7 +61,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         const elapsed = Date.now() - started;
         assert.equal(reply.status, 503, 'REFUSED_NOT_500 ' + reply.text);
         assert.deepEqual(reply.body, { error: 'STORAGE_TIMEOUT' });
-        assert.equal(reply.headers['retry-after'], '1');
+        assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1);
         assert(elapsed < 2000, 'answered at the first deadline, not after a queued ROLLBACK (' + elapsed + ' ms)');
         await new Promise(resolve => setTimeout(resolve, 2500 - elapsed));
       } finally {
@@ -114,7 +114,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       }
       assert.equal(reply.status, 503, 'PARTIAL_COMMIT_503 ' + reply.text);
       assert.deepEqual(reply.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
-      assert.equal(reply.headers['retry-after'], '1');
+      assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1);
       const dates = (await lab.admin.query(`SELECT (doc->>'date')::bigint AS date FROM "${lab.name}".entries
         WHERE tenant_id = $1 AND doc->>'device' = 'synthetic-partial' ORDER BY 1`, [lab.A])).rows.map(row => Number(row.date));
       assert.deepEqual(dates, failing.slice(70).map(doc => doc.date).sort((a, b) => a - b), 'exactly the oldest chunk is stored: no gap below it');

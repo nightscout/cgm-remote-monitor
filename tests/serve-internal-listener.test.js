@@ -106,6 +106,32 @@ describe('serve.internal: one private listener per role process', function () {
         { code: 'INTERNAL_API_CONTRACT_UNBOUND' });
     } finally { r.cleanup(); }
   });
+  // C5(6): on SIGTERM the process stops accepting on every listener at once; an
+  // internal call held to its deadline must not leave the public plane
+  // accepting new connections, nor spend the public plane's drain.
+  it('stop() closes the public listeners alongside serve.internal, not after its drain', async function () {
+    const events = [];
+    let release;
+    const held = new Promise(resolve => { release = resolve; });
+    const server = { address: () => ({ address: '127.0.0.1', port: 1 }) };
+    const running = await load('../lib/server/serve/index.js', {
+      './listeners': { resolve: () => [{ role: 'evaluator' }], open: async () => server,
+        close: async (closing, graceMs) => { events.push(['public:close', closing === server, graceMs > 0]); } },
+      './internal-listener': { plan: () => [], open: async () => ({ routes: [], bind () {}, assertBound () {},
+        close: () => { events.push(['internal:close']); return held; } }) },
+      './evaluator-preview': { boot: async () => ({ app: () => {}, quiesce: async () => events.push(['quiesce']), close: async () => events.push(['context:close']) }) }
+    }).start(['evaluator'], {}, null, {}, { internal: { listen: { url: 'http://127.0.0.1:1/' }, shutdownTimeoutMs: 5000 },
+      evaluatorPreview: { namespaces: { checkpoint: 'e' } } });
+    const stopped = running.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(events.map(event => event[0]).filter(name => name.endsWith(':close')).sort(), ['internal:close', 'public:close'],
+      'both planes stop accepting while serve.internal still drains');
+    assert.deepEqual(events.find(event => event[0] === 'public:close'), ['public:close', true, true], 'with the full drain deadline');
+    assert.equal(events.some(event => event[0] === 'context:close'), false, 'contexts stay alive while a plane drains');
+    release();
+    await stopped;
+    assert.equal(events.at(-1)[0], 'context:close');
+  });
   it('plans contracts from role code only, refusing a contract on a role that does not own it', function () {
     assert.deepEqual(internalListener.plan(['evaluator'], {}), []);
     // The evaluator's inspection read follows its own parsed settings (evaluator-config inspectionFor).

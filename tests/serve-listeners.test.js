@@ -232,6 +232,86 @@ describe('multitenant role listeners (PLAT-SERVE)', function () {
     for (const host of ['10.0.0.1', '0.0.0.0', '::', '', null, 'example.test', '128.0.0.1']) assert.ok(!listeners.isLoopback(host), String(host));
     for (const host of ['', null, undefined, '0.0.0.0', '::', '[::]']) assert.ok(listeners.isWildcard(host), String(host));
   });
+
+  // A rolling restart sends SIGTERM while requests are in flight; a write whose
+  // connection is cut gets no answer (an uncertain outcome at the edge).
+  describe('close drains requests in flight (rolling restart)', function () {
+    const http = require('node:http');
+    async function serving (delayMs) {
+      let entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      const server = http.createServer((req, res) => { entered(); setTimeout(() => res.end('stored'), delayMs); });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const reply = new Promise(resolve => {
+        http.get({ host: '127.0.0.1', port: server.address().port, agent: false }, res => {
+          let body = ''; res.on('data', chunk => { body += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body }));
+        }).on('error', error => resolve({ error: error.code }));
+      });
+      await started;
+      return { server, reply };
+    }
+
+    it('answers a request in flight within the grace, then closes', async function () {
+      const { server, reply } = await serving(150);
+      const closed = listeners.close(server, 2000);
+      assert.deepEqual(await reply, { status: 200, body: 'stored' });
+      await closed;
+      assert.equal(server.listening, false);
+    });
+
+    it('cuts a request still in flight when the grace runs out', async function () {
+      const { server, reply } = await serving(1500);
+      const began = Date.now();
+      await listeners.close(server, 100);
+      assert.ok(Date.now() - began < 1000);
+      assert.equal((await reply).error, 'ECONNRESET');
+    });
+
+    // An L4 Service does not move established connections: a keep-alive client
+    // keeps sending to the terminating Pod for as long as the connection stays open.
+    it('answers a keep-alive request in flight with Connection: close and takes no further request', async function () {
+      let served = 0, entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      const server = await listeners.open({ host: '127.0.0.1', port: 0 }, (req, res) => { served++; entered(); setTimeout(() => res.end('stored'), 150); });
+      const port = server.address().port;
+      const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+      const get = () => new Promise(resolve => {
+        http.get({ host: '127.0.0.1', port, agent }, res => {
+          let body = ''; res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body, connection: res.headers.connection }));
+        }).on('error', error => resolve({ error: error.code }));
+      });
+      try {
+        const first = get();
+        await started;
+        const began = Date.now();
+        const closed = listeners.close(server, 3000).then(() => Date.now() - began);
+        assert.deepEqual(await first, { status: 200, body: 'stored', connection: 'close' });
+        const second = await get();
+        assert.ok(second.error, 'a request after the drain began is refused at connect, not served: ' + JSON.stringify(second));
+        assert.ok(await closed < 1500, 'the listener closes once the request in flight has answered, not at the grace');
+        assert.equal(served, 1);
+      } finally { agent.destroy(); }
+    });
+  });
+});
+
+describe('nightscout multitenant: the drain deadline fits the shutdown bound', function () {
+  const multitenant = require('../lib/cli/commands/multitenant');
+  const refusal = /NS_SERVE_INTERNAL_SHUTDOWN_TIMEOUT_MS must be at most 8000 ms/;
+  const attempt = value => {
+    try { multitenant.configure(['api'], { NS_SERVE_INTERNAL_SOCKET: '/run/nightscout-test/api.sock', NS_SERVE_INTERNAL_SHUTDOWN_TIMEOUT_MS: value }); return null; }
+    catch (error) { return error.message; }
+  };
+
+  // The drain plus closing storage must end before the watchdog exits 1 (SHUTDOWN_BOUND_MS).
+  it('refuses a drain deadline that leaves no time to close storage before the shutdown bound', function () {
+    for (const value of ['8001', '9999', '10000', '60000']) assert.match(attempt(value), refusal, value);
+  });
+
+  it('accepts the default and a deadline up to the shutdown bound less the close margin', function () {
+    for (const value of ['5000', '8000']) assert.doesNotMatch(String(attempt(value)), /SHUTDOWN_TIMEOUT_MS/, value);
+  });
 });
 
 describe('nightscout healthcheck --role (PLAT-SERVE)', function () {

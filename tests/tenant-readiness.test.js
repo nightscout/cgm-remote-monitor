@@ -190,7 +190,7 @@ describe('tenant readiness: serve, then warm (decision readiness-serve-then-warm
         verifyCredential: async () => null, authorizeRequest: async () => true,
         tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable }, subjectPolicy: { read: unavailable, replace: unavailable } });
       const refused = await request(app).get('/api/v1/entries').set('x-synthetic-tenant', cold);
-      assert.equal(refused.status, 503); assert.equal(refused.headers['retry-after'], '5'); assert.deepEqual(refused.body, { error: 'TENANT_WARMING' });
+      assert.equal(refused.status, 503); assert.ok(Number(refused.headers['retry-after']) >= 5 && Number(refused.headers['retry-after']) <= 2 * 5); assert.deepEqual(refused.body, { error: 'TENANT_WARMING' });
       const served = await request(app).get('/api/v1/entries').set('x-synthetic-tenant', warm);
       assert.notEqual(served.status, 503);
     } finally { s.close(); }

@@ -105,7 +105,7 @@ describe('REST admission limiter on an actual listener', function () {
     server = await listen(app); const port = server.address().port;
     const first = send(port); await until(() => store.state.entered === 1, 'first admitted');
     const waited = await send(port).done;
-    assert.equal(waited.status, 503); assert.equal(waited.headers['retry-after'], '7');
+    assert.equal(waited.status, 503); assert.ok(Number(waited.headers['retry-after']) >= 7 && Number(waited.headers['retry-after']) <= 2 * 7);
     assert(waited.ms >= 90 && waited.ms < 100 + FAST_MS, 'expiry took ' + waited.ms + ' ms');
     store.release(); assert.equal((await first.done).status, 201);
     assert.deepEqual(store.state.effects, [1], 'an expired request must never be stored');
@@ -236,7 +236,7 @@ describe('REST admission in the production api composition', function () {
         }
         assert.equal(refusals.length, k, 'REST_ADMISSION_REFUSALS: expected ' + k + ' refusals while ' + N + ' were held, got ' + refusals.length);
         for (const reply of refusals) {
-          assert.equal(reply.status, 503); assert.equal(reply.headers['retry-after'], '2'); assert.equal(reply.headers['cache-control'], 'no-store');
+          assert.equal(reply.status, 503); assert.ok(Number(reply.headers['retry-after']) >= 2 && Number(reply.headers['retry-after']) <= 2 * 2); assert.equal(reply.headers['cache-control'], 'no-store');
           assert.equal(JSON.parse(reply.body).error, 'REST_ADMISSION_REFUSED');
           assert(reply.ms < FAST_MS, 'refusal took ' + reply.ms + ' ms');
         }
@@ -274,5 +274,23 @@ describe('REST admission in the production api composition', function () {
     await withEnv({ NS_API_REST_QUEUE: '4' }, async () => {
       await assert.rejects(composition(), /NS_API_REST_QUEUE requires NS_API_REST_CONCURRENCY/);
     });
+  });
+});
+
+// D6 H11: clients refused together must not all retry in the same second.
+describe('Retry-After spread on a typed 503 (lib/server/retry-after.js)', function () {
+  const { retryAfter } = require('../lib/server/retry-after');
+  it('spans the base value to twice it, whole seconds, and refuses a bad base', function () {
+    assert.equal(retryAfter(1, () => 0), '1');
+    assert.equal(retryAfter(1, () => 0.999), '2');
+    assert.equal(retryAfter(5, () => 0), '5');
+    assert.equal(retryAfter(5, () => 0.999), '10');
+    assert.throws(() => retryAfter(0), TypeError);
+    assert.throws(() => retryAfter(1.5), TypeError);
+  });
+  it('spreads many refusals over more than one value', function () {
+    const seen = new Set(Array.from({ length: 200 }, () => retryAfter(5)));
+    assert.ok(seen.size > 1, 'one Retry-After value for 200 refusals');
+    for (const value of seen) assert.ok(Number(value) >= 5 && Number(value) <= 10, value);
   });
 });

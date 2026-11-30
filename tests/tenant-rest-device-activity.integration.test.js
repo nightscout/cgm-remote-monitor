@@ -796,7 +796,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
             const reply = await call;
             assert.equal(reply.status, 503, code + ' ' + reply.req.method + ' ' + reply.req.path + ' ' + reply.text);
             assert.deepEqual(reply.body, { error: code }, reply.req.method + ' ' + reply.req.path);
-            assert.equal(reply.headers['retry-after'], '1', reply.req.method + ' ' + reply.req.path);
+            assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1, reply.req.method + ' ' + reply.req.path);
           }
         }
       } finally { connection.query = original; }
@@ -818,7 +818,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
           const reply = await http('post', path).send(body);
           assert.equal(reply.status, 503, path + ' ' + reply.text);
           assert.deepEqual(reply.body, { error: 'STORAGE_TIMEOUT' }, path);
-          assert.equal(reply.headers['retry-after'], '1', path);
+          assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1, path);
           assert(Date.now() - started < 2000, path + ' answered at the first deadline');
         }
         await new Promise(resolve => setTimeout(resolve, 2500));
