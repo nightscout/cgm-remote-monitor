@@ -65,6 +65,26 @@ describe('evaluator dispatch order: writes first, due work aged in',()=>{
  });
 });
 
+// A due wave larger than one batch is released in full while other work keeps settling: every
+// settle re-reads the earliest due instant, and that must not push the remainder's timer later.
+it('evaluator dispatch: every tenant of a due wave larger than one batch runs while writes keep settling', async () => {
+ const CYCLE=20,WAVE=150,AT=100000;let clock=AT-5000,id=0,fed=0;const timers=new Map(),ran=new Map();
+ const dues=Object.fromEntries(Array.from({length:WAVE},(_,i)=>['d'+String(i).padStart(3,'0'),AT]));
+ const store={async work(){return [];},async pending(){return [];},async dueRows({after=null,limit=64}={}){return Object.entries(dues).map(([tenant,at])=>({tenant,at})).filter(r=>!after||r.tenant>after.tenant).slice(0,limit);}};
+ const s=scheduler.start({store,concurrency:2,retryMs:1000,now:()=>clock,scan:async()=>{},
+  setTimer(fn,delay){const key=++id;timers.set(key,{fn,at:clock+delay});return key;},clearTimer:key=>timers.delete(key),
+  run:async(tenant,kind)=>{clock+=CYCLE;if(kind==='due'){ran.set(tenant,clock);s.dueChanged(tenant,null);}if(fed<3000)s.wake('w'+String(fed++).padStart(4,'0'));await new Promise(resolve=>setImmediate(resolve));}});
+ try{
+  await s.recover();s.wake('w-first');
+  for(let turn=0;turn<20000&&ran.size<WAVE&&clock<AT+60000;turn++){await settle(2);const due=[...timers].filter(([,t])=>t.at<=clock);if(!due.length){if(!timers.size)break;if(fed>=3000)clock=Math.min(...[...timers.values()].map(t=>t.at));continue;}for(const [key,t]of due){timers.delete(key);t.fn();}}
+  assert.equal(ran.size,WAVE,'DUE_WAVE_REMAINDER_NEVER_RELEASED: '+ran.size+' of '+WAVE+' due tenants ran');
+  // Writes saturate both slots here, so the wave runs once aged: the aging bound, the wave's own
+  // cycles over two slots, and one retry interval per batch.
+  const late=Math.max(...ran.values())-AT,bound=DUE_AGING_MS+WAVE*CYCLE/2+Math.ceil(WAVE/scheduler.DUE_BATCH)*1000;
+  assert(late<=bound,'the whole wave completes within '+bound+' ms: '+late);
+ }finally{fed=3000;await s.close();}
+});
+
 // Starvation oracle (kept gate): one slot kept busy by writes (one new write is
 // woken per run, so a write is always queued), cycles of CYCLE ms, and five due
 // cycles owed at the start. Every due cycle completes within the aging bound
