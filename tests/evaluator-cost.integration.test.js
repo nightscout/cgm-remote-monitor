@@ -77,8 +77,8 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
 
     // Native deletion coverage is exercised in s1-level-triggered (S1_X_HARD_DELETE) and tenant-current-state-recovery-proof. This dormant
     // full-snapshot component has no native intake: a new acquisition handle
-    // reads physical absence even when public history has not advanced.
-    it('EV_COST_E_HARD_DELETE a fresh snapshot acquisition sees physical deletion at the same public floor', async function () {
+    // reads physical absence at the floor the delete stamped (C4(6)).
+    it('EV_COST_E_HARD_DELETE a fresh snapshot acquisition sees physical deletion at the delete stamp', async function () {
       const reading = (id, value, minutes) => ({ _id: toObjectId(id), type: 'sgv', sgv: value, date: at - minutes * 60000,
         dateString: new Date(at - minutes * 60000).toISOString(), direction: 'Flat' });
       await lab.persistDomains({ entries: [reading('older', 111, 7), reading('newer', 222, 2)] });
@@ -88,9 +88,12 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
         assert.equal(first.properties.bgnow.last, 222);
         const before = await lab.clock();
         await lab.hardDelete('entries', { _id: oid('newer') });
-        assert.deepEqual(await lab.clock(), before, 'PHYSICAL_DELETE_PUBLIC_HISTORY_UNCHANGED');
+        // C4(6) (2026-11-30): a physical delete stamps the clock once; both stamps move together.
+        const stamped = await lab.clock();
+        assert.ok(Number(stamped.stamp) > Number(before.stamp), 'PHYSICAL_DELETE_STAMPS_THE_CLOCK');
+        assert.equal(String(stamped.deleted), String(stamped.stamp), 'PHYSICAL_DELETE_STAMP_IS_THE_DELETE_STAMP');
         const after = await lab.evaluator().evaluate({ at: at + 2000 });
-        assert.equal(after.checkpoint, first.checkpoint, 'SNAPSHOT_PUBLIC_FLOOR_UNCHANGED');
+        assert.equal(String(after.checkpoint), String(stamped.stamp), 'SNAPSHOT_FLOOR_IS_THE_DELETE_STAMP');
         assert.equal(after.properties.bgnow.last, 111, 'SNAPSHOT_PHYSICAL_DELETE_VISIBLE');
         assert.deepEqual(after.properties, (await lab.fresh(lab.A, at + 2000)).properties);
       });

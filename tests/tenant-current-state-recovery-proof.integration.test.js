@@ -60,9 +60,9 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       assert.deepEqual(deleted.after.tables.entries.map(row => [row.id_kind, row.doc._id, row.doc.sgv]),
         [['objectid', older, 111]], 'M5_HARD_DELETE survivor is independent of the removed ObjectId');
       assert.ok(deleted.after.tables.entries.every(row => row.doc._id !== newer), 'M5_HARD_DELETE independent physical absence');
-      // A physical delete has native transaction coverage, not a public history
-      // stamp. A fresh current-state snapshot must still reconcile its absence.
-      assert.equal(deleted.after.floor, deleted.before.floor, 'M5_HARD_DELETE_PUBLIC_HISTORY_UNCHANGED');
+      // C4(6) (2026-11-30): a physical delete stamps the clock once at its end; no
+      // row carries the stamp. A fresh current-state snapshot reconciles its absence.
+      assert.ok(Number(deleted.after.floor) > Number(deleted.before.floor), 'M5_HARD_DELETE_STAMPS_THE_CLOCK');
       assert.equal(deleted.events[0].event.stamp, null, 'M5_HARD_DELETE_NO_PUBLIC_HISTORY_STAMP');
       const stale = lab.trace('after-delete-catchup-new-handle', await lab.compare(at));
       assert.equal(stale.clinical.checkpoint, deleted.after.floor);
@@ -351,7 +351,9 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       assert.equal(observed.physical.A.tables.activity.find(row=>row.doc._id===hex('quiet-activity')).doc.steps,2);
       assert.equal((recovered.completed.projection[0].output.result.properties.bgnow?.sgvs??[]).length,0,'M5_EVAL_BACKSTOP_ACTUAL_CLINICAL_ABSENCE');
       assert.deepEqual(observed.physical.B,foreignBefore,'M5_EVAL_BACKSTOP_FOREIGN_TENANT_UNCHANGED');
-      assert.equal(observed.physical.A.floor,removed.before.floor,'M5_EVAL_NATIVE_DELETE_ACTIVITY_PUBLIC_HISTORY_UNCHANGED');
+      // C4(6): the delete stamps the clock once; the activity write does not stamp it.
+      assert.ok(Number(removed.after.floor)>Number(removed.before.floor),'M5_EVAL_NATIVE_DELETE_STAMPS_THE_CLOCK');
+      assert.equal(observed.physical.A.floor,removed.after.floor,'M5_EVAL_ACTIVITY_PUBLIC_HISTORY_UNCHANGED');
       assert(version(recovered.done.clock)>=version(recovered.observed.clock),'M5_EVAL_BACKSTOP_PENDING_MARK_COMPLETED');
     });
     lifecycle('keeps unchanged timer input and acquires complete committed writes from the pending mark', async function () {
