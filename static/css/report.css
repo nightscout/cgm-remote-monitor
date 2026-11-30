@@ -359,10 +359,11 @@ label {
 .gd-pentagon-chart { flex: 1 1 390px; min-width: 0; max-width: 600px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; align-items: center; direction: ltr; }
 .gd-pentagon-chart svg { grid-column: 2 / 4; grid-row: 2; display: block; width: 100%; height: auto; }
 .gd-pentagon-details { flex: 1 1 250px; min-width: 0; }
-.gd-pentagon-score { font-size: 20px; font-weight: 700; margin: 0 0 12px; }
-.gd-pentagon-values { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px 16px; margin: 0; font-size: 13px; }
-.gd-pentagon-values dt, .gd-pentagon-values dd { min-width: 0; overflow-wrap: anywhere; }
-.gd-pentagon-values dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+.gd-pentagon-score { margin: 0 0 12px; font-size: 24px; font-weight: 700; line-height: 1.1; color: var(--text-agp-stat-value); }
+.gd-pentagon-values { margin: 0; }
+.gd-pentagon-values .agp-stat { display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; overflow-wrap: anywhere; }
+.gd-pentagon-values dt, .gd-pentagon-values dd { margin: 0; }
+.gd-pentagon-values dd { font-variant-numeric: tabular-nums; }
 .gd-pentagon-outline { fill: none; stroke: var(--stroke-gd-pentagon-outline); stroke-width: 1; }
 .gd-pentagon-axis { stroke: var(--stroke-gd-pentagon-axis); stroke-width: 1; }
 .gd-pentagon-reference { fill: var(--fill-gd-pentagon-reference); fill-opacity: .35; stroke: var(--stroke-gd-pentagon-reference); stroke-width: 2; stroke-dasharray: 5 3; }
@@ -446,6 +447,28 @@ label {
 #loopalyzer-basal, #loopalyzer-bg, #loopalyzer-tempbasal, #loopalyzer-iob { margin-bottom: -14px; }
 #loopalyzer-basal { height: 100px; }
 #loopalyzer-bg { height: 200px; }
+/* glucosedistribution: responsive layout */
+#glucosedistribution-stability .agp-stats-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 700px) { #glucosedistribution-stability .agp-stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 360px) { #glucosedistribution-stability .agp-stats-grid { grid-template-columns: minmax(0, 1fr); } }
+.gd-rangeselect { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+.gd-radio { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.gd-hours-list { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
+.gd-hour { display: inline-flex; align-items: center; gap: 2px; min-width: 2.6em; min-height: 28px; }
+.gd-vseg { flex: 1 1 0; width: auto; }
+#glucosedistribution-summary, #glucosedistribution-report { overflow-x: auto; }
+#glucosedistribution-summary table { min-width: 680px; }
+#glucosedistribution-report table { min-width: 520px; }
+@media (max-width: 700px) {
+  .gd-card { padding: 10px; }
+  .gd-main { gap: 12px; }
+  #glucosedistribution-overviewchart { flex: 1 1 100%; }
+  .gd-vbar { width: 100%; min-height: 0; height: 48px; flex-direction: row; }
+  .gd-vseg { height: 100%; }
+  .gd-reportcard { flex: 1 1 100%; min-width: 0; }
+  .gd-rangeselect > b { flex: 1 0 100%; }
+}
+
 #loopalyzer-tempbasal, #loopalyzer-iob, #loopalyzer-cob { height: 150px; }
 /* Flot canvas colours, read by loopalyzer.js (canvas output cannot be styled directly). */
 #loopalyzer-placeholder {
