@@ -1,6 +1,6 @@
 'use strict';
 
-// covers: lib/server/treatment-fallback-key.js
+// covers: lib/server/treatment-fallback-key.js, lib/pgstream/realtime-output.js, lib/storage/postgres-write-clock.js
 // Retired names must not reappear in lib/ or migrations/ of this repository
 // (the deployment binding is not checked). Each entry cites the contract clause
 // (docs/30-design/tenancy/contracts.md in the alignment repository) or the
@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
+const STORED_FRAME = 'C2(5), C2(6): realtime builds the frame from its own window read; the stored-frame read is retired (RT4)';
 const RETIRED = [
   { path: 'lib/server/serve/evaluator-consumer-readiness.js',
     cite: 'retired-test-census-20261128 productDeadCodeAfterFreeze (platform-verification-removal)' },
@@ -47,7 +48,23 @@ const RETIRED = [
     allowIn: ['lib/server/serve/preview-realtime.js'] },
   { word: 'poolProfile', scope: 'lib', cite: 'legacy-topology-retirement: retired pool-member option; membership refuses it by name',
     allowIn: ['lib/pool-membership/index.js'] },
-  { word: 'intakeRoster', scope: 'lib', cite: 'legacy-topology-retirement: fixed-roster scope export', allowIn: [] }
+  { word: 'intakeRoster', scope: 'lib', cite: 'legacy-topology-retirement: fixed-roster scope export', allowIn: [] },
+  // Lane RT4 (round 4): realtime builds the frame from its own window read.
+  ...["realtime-output').projection", "realtime-output').revisions"].map(word => ({ word, scope: 'lib', cite: STORED_FRAME, allowIn: [] })),
+  { word: 'REALTIME_COMPLETED_OUTPUT_BOUND', scope: 'lib', cite: STORED_FRAME + ' (its frame bound)', allowIn: [] },
+  { word: 'REALTIME_COMPLETED_OUTPUT_RESTORE_GENERATION', scope: 'lib', cite: STORED_FRAME + ' (window-read.js REALTIME_WINDOW_RESTORE_GENERATION replaces it)', allowIn: [] },
+  // Lane EV4 (round 4): the late stamp and the four evaluator switches.
+  { path: 'lib/storage/late-stamp.js',
+    cite: 'C4(5)-(6), MT-R4-LATE-STAMP: chunked batches already bound the write-clock hold; the late-stamp path is deleted' },
+  { word: 'NS_CLOCK_LATE_STAMP', scope: 'lib', cite: 'C4(5)-(6), MT-R4-LATE-STAMP', allowIn: [] },
+  { word: 'NS_EVAL_RESIDENT_WORKING_SET', scope: 'lib', cite: 'C8(2): the resident working set is the only path', allowIn: [] },
+  { word: 'NS_EVAL_ENCODE_DELTA', scope: 'lib', cite: 'C8(2): encode delta is the only path', allowIn: [] },
+  { word: 'NS_EVALUATOR_WINDOW_LEVERS', scope: 'lib', cite: 'C8(2): the window levers are the only path', allowIn: [] },
+  { word: 'NS_EVAL_CANONICAL_PREPASS', scope: 'lib', cite: 'C8(2): the canonical prepass is the only path', allowIn: [] },
+  // Lane S4a (round 4): the hash-exclusion label identity (P1), the sealed-ids GIN and a dead operational pin.
+  ...['lib', 'migrations'].map(scope => ({ word: 'storage_label_identity', scope, cite: 'C3(4): the label dictionary is a unique b-tree (tenant_id, kind, value) (P1)', allowIn: [] })),
+  ...['lib', 'migrations'].map(scope => ({ word: 'devicestatus_days_identifiers', scope, cite: 'C1(6), C3(5): no GIN on the sealed ids', allowIn: [] })),
+  { path: 'lib/tenant-registry/ensure-candidate.json', cite: 'C3(7), C3(8): the retired audit catalogue; its upgrade pin is dead (fixtures are rebuilt per catalogue)' }
 ];
 
 function walk (dir, out) {
@@ -66,7 +83,7 @@ describe('retired names stay out of lib and migrations', function () {
     if (entry.path) {
       it(entry.path + ' stays absent (' + entry.cite + ')', function () {
         assert.equal(fs.existsSync(path.join(ROOT, entry.path)), false, entry.path + ' exists again');
-        const name = path.basename(entry.path, '.js');
+        const name = path.basename(entry.path).replace(/\.js(on)?$/, '');
         const hits = files.filter(f => text.get(f).includes(name));
         assert.deepEqual(hits, [], name + ' is named again (' + entry.cite + ')');
       });
