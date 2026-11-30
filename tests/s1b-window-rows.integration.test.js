@@ -10,7 +10,10 @@ const nameOf = id => names.get(String(id)) ?? id;
 // supported write could store: every transport refuses a time field outside its
 // declared type (strict-clinical-dates, e.g. a fractional or out-of-range entries
 // date), and the lean codec refuses a non-canonical treatments created_at.
+// Sealed device status stores only a canonical created_at (devicestatus-created-at-canonical).
+const CANONICAL_CREATED_AT = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{3}Z$/;
 const leanStorable = (domain, doc) => {
+  if (domain === 'devicestatus') return typeof doc.created_at === 'string' && CANONICAL_CREATED_AT.test(doc.created_at) && Number.isFinite(Date.parse(doc.created_at));
   if (!['entries', 'treatments'].includes(domain)) return true;
   if (require('../lib/server/clinical-fields').normalize(structuredClone(doc), domain).length) return false;
   try { require('../lib/storage/lean-clinical-codec').encode(domain, { _id: oid('probe'), ...doc }); return true; } catch (error) { if (error.unsupported) return false; throw error; }
@@ -80,7 +83,7 @@ function rows (at) {
       deletedArray: { date: at, isValid: [false, true] }, validString: { date: at, isValid: 'false' }, validTrue: { date: at, isValid: true }
     },
     devicestatus: {
-      in: { created_at: iso(at - HOUR) }, atBound: { created_at: iso(d) }, below: { created_at: iso(d - 1) },
+      in: { created_at: iso(at - HOUR) }, atBound: { created_at: iso(d) }, aboveBound: { created_at: iso(d + 1) }, below: { created_at: iso(d - 1) },
       // String order, not time order: '...SSZ' sorts after '...SS.mmmZ' in the same second.
       sameSecondNoMillis: { created_at: noMillis(d) }, previousSecondNoMillis: { created_at: noMillis(d - 1000) },
       offset: { created_at: iso(d).replace('Z', '+01:00') }, lexical: { created_at: 'z' }, numeric: { created_at: at },
@@ -130,9 +133,10 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
           await lab.base.upsertLean(lab.admin, domain, Object.entries(docs).map(([id, doc]) => ({ _id: named(prefix + id), ...doc })));
           continue;
         }
+        // Sealed device status: ObjectId identities only (C4(1)); the view's trigger refuses a string _id.
         for (const [id, doc] of Object.entries(docs)) {
-          await lab.admin.query(`INSERT INTO "${lab.base.namespaces[domain]}"."${domain}"(tenant_id,id_kind,doc) VALUES ($1,'string',$2::jsonb)`,
-            [owner, JSON.stringify({ _id: prefix + id, ...doc })]);
+          await lab.admin.query(`INSERT INTO "${lab.base.namespaces[domain]}"."${domain}"(tenant_id,id_kind,doc) VALUES ($1,'objectid',$2::jsonb)`,
+            [owner, JSON.stringify({ _id: named(prefix + id).toHexString(), ...doc })]);
         }
       }
       await lab.admin.query('COMMIT');
@@ -157,7 +161,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     const treatment = (_id, eventType, age, fields = {}) =>
       ({ _id: named(_id), eventType, created_at: iso(anchor - age), ...fields });
     const status = (_id, age, battery) =>
-      ({ _id, created_at: iso(anchor - age), device: _id, uploader: { battery } });
+      ({ _id: named(_id), created_at: iso(anchor - age), device: _id, uploader: { battery } });
     const sgv = (name, ...rest) => lab.sgv(named(name), ...rest);
     const stable = sgv('stable', 120, at - 120000);
     await lab.writeDocs(tenant, 'entries', [stable, sgv('edge', 110, at - 2 * DAY + 1000)]);
@@ -198,7 +202,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       assert.deepEqual(ids(first.treatments), ['switch', 'site', 'recent']);
       const original = stableRow();
       assert.ok(original);
-      const [source, normalized] = [...history.current].find(([doc]) => doc._id === 'one-day');
+      const [source, normalized] = [...history.current].find(([doc]) => nameOf(doc._id) === 'one-day');
       assert.equal(normalized.uploader, source.uploader, 'the normalized row shares the immutable snapshot subtree');
       assert.ok(Object.isFrozen(source.uploader));
       assert.notEqual(first.devicestatus[0].uploader, source.uploader, 'the plugin frame owns its mutable document');
