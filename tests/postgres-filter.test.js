@@ -168,6 +168,11 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     assert.deepEqual(seek(cmp('in', 'date', [1, 2.5]), 'entries'), { sql: 'r.date = ANY($1::double precision[])', values: [[1, 2.5]] });
     assert.deepEqual(seek(fromMongo({ created_at: { $gt: at, $lte: '2026-11-28' } }), 'treatments'),
       { sql: '(r.created_ms >= $1::bigint AND r.created_ms < $2::bigint)', values: [Date.parse(at) + 1, Date.parse('2026-11-28T00:00:00.000Z')] });
+    // A dropped branch leaves no parameter (API v3 autoPrune's OR of srvCreated, created_at and date), and a
+    // dropped conjunct none between the kept ones.
+    assert.deepEqual(seek(or(cmp('lt', 'srvCreated', 5), cmp('lt', 'created_at', at), cmp('lt', 'date', 5)), 'entries'), { sql: null, values: [] });
+    assert.deepEqual(seek(and(cmp('lt', 'date', 5), or(cmp('lt', 'date', 1), cmp('eq', 'notes', 'n')), cmp('in', '_id', [oid])), 'entries'),
+      { sql: '(r.date < $1::double precision AND r.object_id = ANY($2::bytea[]))', values: [5, [Buffer.from('1234567890abcdef12345678', 'hex')]] });
     // No seek: another domain's field, an unbounded branch, a non-numeric or empty date list, a text date range,
     // a negation, an empty identifier, no lean table.
     for (const [ast, domain] of [[fromMongo({ created_at: at }), 'entries'], [or(cmp('eq', 'identifier', 'x'), cmp('eq', 'notes', 'n')), 'treatments'],
