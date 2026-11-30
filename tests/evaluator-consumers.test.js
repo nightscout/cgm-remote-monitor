@@ -332,6 +332,31 @@ describe('event driven notification recovery without quiet-tenant selection', fu
     } finally {await second?.value.close();await lab.close();}
   }
   it('the commit hint wakes delivery without waiting for a discovery pass',async()=>{await revision();});
+  // Review S2: the completion-scan reuse (E2) ends with the pass, on every exit, including a
+  // paused tenant's not-eligible pass and an activity read that throws.
+  for (const mode of ['not eligible', 'throws']) {
+    it('every delivery pass ends the completion-scan reuse when the activity check is ' + mode, async function () {
+      const lab = await protocol(); let value; const done = [];
+      try {
+        const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish','receipts'].map(method => [method,
+          input => lab.files.get(input.tenant).store[method](input)]));
+        value = coordinate()({ tenants:[lab.A,lab.B], route:'realtime-test', store, reader:lab.alarm.reader, discovery:lab.discovery,
+          current:lab.runtime.last, currentConfig:async tenant=>lab.configs.get(tenant), isCurrent:lab.runtime.isCurrent,
+          passDone:tenant=>done.push(tenant),
+          activity:{ async check (kind, tenant) {
+            if (tenant !== lab.A) return { eligible:true };
+            if (mode === 'throws') throw new Error('SYNTHETIC_ACTIVITY_READ');
+            return { eligible:false, code:'PAUSED' };
+          } },
+          adapter:{id:'realtime-test',send(request,callback){callback(null,{accepted:true});}},
+          now:()=>lab.files.get(lab.A).now(), maxRows:10,maxBytes:100000,maxPayloadBytes:10000,
+          maxInflight:2,attemptTimeoutMs:60000,retryDelayMs:1,pollIntervalMs:100,retryIntervalMs:200,delay:()=>({}),undelay(){} });
+        value.start(); await settle();
+        await value.hint(lab.A).catch(() => {}); await value.flush(lab.A).catch(() => {}); await settle();
+        assert(done.includes(lab.A), 'PASS_MUST_END_THE_COMPLETION_SCAN_REUSE');
+      } finally { await value?.close().catch(() => {}); await lab.close(); }
+    });
+  }
   it('reintroducing per-pass catalogue verification is red; restored delivery passes',async function(){
     await assert.rejects(revision(source=>{
       const needle='          const selected = await select(state.tenant);';

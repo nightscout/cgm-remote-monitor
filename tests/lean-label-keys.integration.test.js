@@ -117,6 +117,31 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean label keys held per tenant
     assert.equal(bindings.length, 1, 'the label is interned again after the rollback');
   });
 
+  // Review B1 (round 5): the v1 batch path refuses a taken _id inside its savepoint and commits the
+  // rest of the transaction. The label the refused entry interned was rolled back with the savepoint,
+  // so it must not be remembered: a held dangling key is refused by the RLS label check (42501).
+  it('a label interned inside a rolled-back savepoint of a committed transaction is not remembered', async function () {
+    const map = newMap(), port = portFor('entries', map);
+    const first = entry({ device: 'savepoint-cgm' }), taken = first._id; // insertOne removes _id from the document
+    await tx(A, () => port.insertOne(first));
+    await tx(A, async () => {
+      await assert.rejects(port.insertOne(entry({ _id: taken, device: 'savepoint-refused' })), error => error.code === 11000);
+      await port.insertOne(entry({ device: 'savepoint-cgm' }));
+    });
+    // Red before the fix: 42501, new row violates row-level security policy for table "entries_rows".
+    await tx(A, () => port.insertOne(entry({ device: 'savepoint-refused' })));
+    const stored = await tx(A, async () => (await clock.query('SELECT count(*)::int AS n FROM ' + ns + ".entries WHERE doc->>'device'='savepoint-refused'")).rows[0].n);
+    assert.equal(stored, 1);
+  });
+
+  it('the held map is bounded: past the limit it starts again (review S4)', function () {
+    const map = newMap(), view = map.view(), limit = 1000;
+    for (let i = 0; i < limit; i++) map.remember(view, new Map([[JSON.stringify(['device', 'bound-' + i]), i + 1]]));
+    assert.equal(view.labels.size, limit);
+    map.remember(view, new Map([[JSON.stringify(['device', 'bound-over']), limit + 1]]));
+    assert.equal(view.labels.size, 1, 'LABEL_MAP_MUST_STAY_BOUNDED');
+  });
+
   describe('restore: a stale cached key is never written', function () {
     // A restore re-issues the tenant's label keys and moves its lifecycle generation. The synthetic
     // restore: erase the dictionary, shift the key sequence, move the generation, as lifecycle does.

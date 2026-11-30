@@ -178,10 +178,10 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       // Upload while paused: stored through the actual storage port.
       await reading(45, lab.A);
       assert.equal((await lab.physical(lab.A)).tables.entries.length, 3, 'ACTIVITY_PAUSED_UPLOAD_STORED');
-      // Unpause, then a TIME-ONLY trigger: the first work must be a fresh acquisition
-      // over current data, and output is published only after it.
+      // Unpause, with no trigger from the test: the resume's own pending mark and hint admit A
+      // (C2(1), review S3). The first work must be a fresh acquisition over current data, and
+      // output is published only after it.
       await stores.owner.transition(ownerActor(lab.A), 'unpause', { expectedVersion: initialVersions.get(lab.A) + 1 });
-      await worker.call('tick', lab.A);
       const first = await lab.wait(() => worker.call('last', lab.A));
       lab.traceConsumer('activity-unpause-before-verdict', { first, checkpointA: await lab.previewCompleted(lab.A), effectsA: effects(lab.A).length });
       assert.equal(first.trigger, 'acquisition', 'ACTIVITY_UNPAUSE_RECOMPUTES first published output after unpause is an acquisition');
