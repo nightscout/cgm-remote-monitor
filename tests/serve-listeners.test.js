@@ -232,6 +232,41 @@ describe('multitenant role listeners (PLAT-SERVE)', function () {
     for (const host of ['10.0.0.1', '0.0.0.0', '::', '', null, 'example.test', '128.0.0.1']) assert.ok(!listeners.isLoopback(host), String(host));
     for (const host of ['', null, undefined, '0.0.0.0', '::', '[::]']) assert.ok(listeners.isWildcard(host), String(host));
   });
+
+  // A rolling restart sends SIGTERM while requests are in flight; a write whose
+  // connection is cut gets no answer (an uncertain outcome at the edge).
+  describe('close drains requests in flight (rolling restart)', function () {
+    const http = require('node:http');
+    async function serving (delayMs) {
+      let entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      const server = http.createServer((req, res) => { entered(); setTimeout(() => res.end('stored'), delayMs); });
+      await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+      const reply = new Promise(resolve => {
+        http.get({ host: '127.0.0.1', port: server.address().port, agent: false }, res => {
+          let body = ''; res.on('data', chunk => { body += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body }));
+        }).on('error', error => resolve({ error: error.code }));
+      });
+      await started;
+      return { server, reply };
+    }
+
+    it('answers a request in flight within the grace, then closes', async function () {
+      const { server, reply } = await serving(150);
+      const closed = listeners.close(server, 2000);
+      assert.deepEqual(await reply, { status: 200, body: 'stored' });
+      await closed;
+      assert.equal(server.listening, false);
+    });
+
+    it('cuts a request still in flight when the grace runs out', async function () {
+      const { server, reply } = await serving(1500);
+      const began = Date.now();
+      await listeners.close(server, 100);
+      assert.ok(Date.now() - began < 1000);
+      assert.equal((await reply).error, 'ECONNRESET');
+    });
+  });
 });
 
 describe('nightscout healthcheck --role (PLAT-SERVE)', function () {
