@@ -62,7 +62,8 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST==='1'&&!!process.env.NS_TEST_
     assert.equal(counts.commit,18);
     assert.equal(counts['clock-select-lock'],0);
     assert.equal(counts['clock-reserve'],6);
-    assert.equal(counts['clock-update'],0);
+    // C4(6) as amended 2026-11-30: each physical delete stamps the clock once at its end.
+    assert.equal(counts['clock-update'],6);
     assert.equal(holdMs.length,6);
     reports.push({arm,replicas,workload:{historyCreates:6,activityCreates:6,physicalDeletes:6},counts,elapsedMs,
       clockAcquisitionElapsedMs:acquisitionMs,lockAcquiredToCommitAckMs:holdMs});
