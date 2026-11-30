@@ -10,6 +10,10 @@
 //   RT_WINDOW_ONE_IN_FLIGHT: at most one window read in flight per tenant, and
 //     writes that arrive during a read give exactly one follow-up read.
 //     Red control: allow concurrent reads (no single-flight in runtime.js).
+//   RT_WINDOW_SETTINGS_REREAD: a settings-only change (settings version or
+//     policy generation, no write) re-reads the window once, and the frame
+//     carries the new settings identity (C2(5) as clarified). Red control:
+//     drop the settings key from runtime.js behind().
 const assert = require('node:assert/strict');
 const runtimeFactory = require('../lib/server/realtime/runtime');
 const windowRead = require('../lib/server/realtime/window-read');
@@ -21,14 +25,14 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function model () {
   const env = environment({ settings: { enable: ['bgnow', 'delta', 'direction', 'simplealarms'], thresholds: { bgHigh: 200, bgTargetTop: 180, bgTargetBottom: 80, bgLow: 55 } } });
-  const m = { env, identity: 'rt4-identity', stamp: 1, deleted: 0, generation: '1', readings: [], windowReads: 0, inFlight: 0, maxInFlight: 0, frames: [], hold: null };
+  const m = { env, identity: 'rt4-identity', settings: '1', policy: '1', stamp: 1, deleted: 0, generation: '1', readings: [], windowReads: 0, inFlight: 0, maxInFlight: 0, frames: [], hold: null };
   // One api write: the reading and the write clock commit together.
   m.write = (value, at = Date.now()) => {
     m.stamp++;
     m.readings.push({ domain: 'entries', document: { _id: oid('reading-' + value + '-' + at), type: 'sgv', sgv: value, date: at, dateString: new Date(at).toISOString(), direction: 'Flat' } });
   };
   // The level read's metadata (trusted-worker/postgres.js scan) and the window snapshot.
-  m.trusted = { scan: async tenants => new Map(tenants.map(tenant => [tenant, { activity: { state: 'active' }, signature: { stamp: String(m.stamp), deleted: String(m.deleted) } }])) };
+  m.trusted = { scan: async tenants => new Map(tenants.map(tenant => [tenant, { activity: { state: 'active' }, settings: m.settings, policy: m.policy, signature: { stamp: String(m.stamp), deleted: String(m.deleted) } }])) };
   m.replay = { level: true, async window () {
     m.windowReads++; m.inFlight++; m.maxInFlight = Math.max(m.maxInFlight, m.inFlight);
     try {
@@ -45,10 +49,10 @@ function model () {
 async function start (m, options = {}) {
   const language = require('../lib/language')();
   return runtimeFactory({ levelMs: 60000, flushMs: 2, concurrency: 2,
-    readCurrent: async tenant => ({ tenant, identity: m.identity, env: m.env }),
+    readCurrent: async tenant => ({ tenant, identity: m.identity, env: m.env, settingsVersion: m.settings, policyGeneration: m.policy }),
     watched: () => [A], isWatched: () => true, readRevisions: windowRead.changes({ trusted: m.trusted }),
     create: current => windowRead.projection({ replay: m.replay, current, operationWindow: { currentGeneration: () => m.operationGeneration ?? m.generation }, maxRows: 1000, maxBytes: 4194304, language }),
-    fanout: async ({ next }) => { m.frames.push((next.frame.sgvs || []).map(row => row.mgdl ?? row.sgv)); },
+    fanout: async ({ next }) => { (m.identities ||= []).push(next.identity); m.frames.push((next.frame.sgvs || []).map(row => row.mgdl ?? row.sgv)); },
     ...options });
 }
 const until = async (predicate, ms = 2000) => { const end = Date.now() + ms; while (!predicate()) { if (Date.now() > end) return false; await sleep(2); } return true; };
@@ -86,6 +90,24 @@ describe('realtime window read (C2(5), C2(6), C2(9))', function () {
       assert.equal(m.maxInFlight, 1, 'one read in flight at a time');
       assert.equal(m.windowReads - before, 2, 'one read, then exactly one follow-up for the five writes during it');
     } finally { m.hold?.release(); await runtime.close(); }
+  });
+
+  it('RT_WINDOW_SETTINGS_REREAD: a settings or policy change with no write re-reads once; the frame carries the new identity', async function () {
+    const m = model(), runtime = await start(m);
+    try {
+      m.write(130); runtime.wake(A); assert.ok(await until(() => m.frames.length === 1));
+      for (const [change, identity] of [[() => { m.settings = '2'; }, 'rt4-identity-settings-2'], [() => { m.policy = '2'; }, 'rt4-identity-policy-2']]) {
+        const reads = m.windowReads, sent = m.frames.length;
+        change(); m.identity = identity; runtime.wake(A);
+        assert.ok(await until(() => m.frames.length === sent + 1), 'a frame after the settings change, with no write');
+        assert.equal(m.identities.at(-1), identity);
+        assert.equal(runtime.last(A).identity, identity);
+        assert.deepEqual(m.frames.at(-1), [130]);
+        // Level again: further checks read nothing.
+        runtime.wake(A); await sleep(10); await runtime.tick();
+        assert.equal(m.windowReads - reads, 1, 'exactly one re-read');
+      }
+    } finally { await runtime.close(); }
   });
 
   it('C2(9): a restore generation change between reads resets the frame; a snapshot of another generation is withheld', async function () {
