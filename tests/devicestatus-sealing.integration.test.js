@@ -653,7 +653,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const socketPorts = require('../lib/server/tenant-socket-order-port');
     const catalogues = [{ kind: 'devicestatus', candidate: catalogue, tables: ['devicestatus'] }];
     if (logical) {
-      for (const kind of ['profile', 'treatments']) {
+      for (const kind of ['profile']) {
         namespaces[kind] = ns+'_'+kind;
         catalogues.push({ kind, candidate: socketPorts.catalogues[kind], tables: [kind] });
       }
@@ -663,7 +663,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const lifecycle = require('../lib/tenant-lifecycle').createLifecycle({ catalogues });
     async function firstMatch(kind) {
       const port = await socketPorts({ namespace: namespaces[kind], logical: kind, connection: exportConn });
-      const key = kind === 'treatments' ? { syncIdentifier: 'pair', eventType: 'Note', created_at: eligible.created_at } : { NSCLIENT_ID: 'pair' };
+      const key = { NSCLIENT_ID: 'pair' };
       return scope.withTenant(A, () => require('../lib/server/storage-reads').findOne(port.storage, key));
     }
     const password=randomBytes(18).toString('hex');
@@ -691,14 +691,14 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
           await admin.query('INSERT INTO '+namespace+'.tenant_write_clock(tenant_id,last_stamp) VALUES($1,$2)', [A, Date.now()]);
         } else await grant(admin, { namespace, domain: entry.kind, role: restorer, mode: 'restore', catalogue: entry.candidate });
       }
-      const pairKinds = logical ? ['profile', 'treatments', 'devicestatus'] : [];
+      const pairKinds = logical ? ['profile', 'devicestatus'] : [];
       // Device-status ids are ObjectIds (record-identity-parity); the others keep string ids.
       const pairId = (kind, name) => kind === 'devicestatus' ? (name === 'z-first' ? Z_FIRST : A_SECOND).toHexString() : name;
       const chosenId = (kind, doc) => kind === 'devicestatus' ? (doc._id.toHexString() === Z_FIRST.toHexString() ? 'z-first' : 'a-second') : doc._id;
       async function putPair (ids) {
         for (const kind of pairKinds) {
           for (const id of ids) {
-            const doc = { _id: pairId(kind, id), ...(kind === 'treatments' ? { syncIdentifier: 'pair', date: 12345 } : { identifier: id }),
+            const doc = { _id: pairId(kind, id), identifier: id,
               NSCLIENT_ID: 'pair', created_at: eligible.created_at,
               startDate: eligible.created_at, eventType: 'Note', store: { Synthetic: { dia: id === 'z-first' ? 3 : 9 } } };
             await withTenant(admin, A, () => admin.query('INSERT INTO '+namespaces[kind]+'.'+kind+"(tenant_id,id_kind,doc) VALUES($1,'string',$2)", [A, doc]));

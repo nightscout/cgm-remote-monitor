@@ -9,9 +9,7 @@ const { optInSuite } = require('./support/opt-in');
 const BASE = 1793664000123;
 const HEX = '65a1b2c3d4e5f60718293a4b';
 const kinds = [
-  ['ObjectId', () => new ObjectId(HEX), HEX, 'objectid'],
-  ['hex string', () => HEX, HEX, 'string'],
-  ['custom string', () => 'synthetic-imported-entry', 'synthetic-imported-entry', 'string']
+  ['ObjectId', () => new ObjectId(HEX), HEX, 'objectid']
 ];
 const identifiers = [['absent', undefined], ['null', null], ['empty', ''], ['false', false], ['zero', 0]];
 
@@ -117,7 +115,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     });
 
     it('agrees on decimal conversion and date/scalar refusals without changing either stored row', async function () {
-      const doc = { _id: HEX, date: BASE, utcOffset: 330, type: 'sgv', sgv: 123,
+      const doc = { _id: new ObjectId(HEX), date: BASE, utcOffset: 330, type: 'sgv', sgv: 123,
         app: 'synthetic', srvCreated: BASE, srvModified: BASE };
       await lab.seed([doc]);
       const dateString = '2026-11-03T13:30:00.123+05:30';

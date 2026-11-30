@@ -49,7 +49,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     if (connection) await connection.end();
     if (admin) {
       try {
-        for (const suffix of ['', '_entries', '_treatments']) await admin.query('DROP SCHEMA IF EXISTS ' + ns + suffix + ' CASCADE');
+        await admin.query('DROP SCHEMA IF EXISTS ' + ns + ' CASCADE');
         await admin.query('DROP SCHEMA IF EXISTS ' + kn + ' CASCADE');
         await admin.query('DROP ROLE IF EXISTS ' + role);
       } finally { await admin.end(); }
@@ -263,124 +263,6 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       assert.equal((await connection.query('SELECT count(*)::int n FROM ' + view)).rows[0].n, 0);
     });
   }
-
-  it('matches document-backed replay, exact window byte admission and follower pages across mixed layouts', async function () {
-    const tenant = '33333333-3333-4333-8333-333333333333';
-    const scope = require('../lib/storage/tenant-scope');
-    const replay = require('../lib/storage/postgres-durable-replay');
-    const policy = require('../lib/storage/clinical-working-set-policy').create({ extendedSettings: {} }, Date.UTC(2026, 0, 2));
-    const at = policy.at, iso = n => new Date(at + n).toISOString();
-    const first = new ObjectId('111111111111111111111111'), second = new ObjectId('111111111111111111111112');
-    // record-identity-parity: the second record was the string twin of the first; it is now its own ObjectId.
-    const examples = {
-      entries: [{ _id: first, type: 'sgv', date: at, dateString: iso(0), sysTime: iso(0), sgv: 103, srvModified: 7 },
-        { _id: second, type: 'sgv', date: at - 1, sgv: 100, srvModified: 7 }],
-      treatments: [{ _id: first, eventType: 'Note', created_at: iso(0), timestamp: iso(0), srvModified: 7, insulin: false },
-        { _id: second, eventType: 'Note', created_at: '2026-01-01T04:00:00.000Z', srvModified: 7, note: { state: null } }]
-    };
-    const domains = Object.fromEntries(Object.keys(examples).map(domain => [domain, ns + '.' + domain]));
-    const original = {};
-    const identity = require('../lib/storage/postgres-identity');
-    for (const [domain, docs] of Object.entries(examples)) {
-      const namespace = ns + '_' + domain;
-      original[domain] = namespace + '.' + domain;
-      await run('up', { direct: true, connectionString: uri, namespace,
-        catalogue: domain === 'entries' ? require('../migrations/candidates/postgres-entries-v1.json')
-          : require('../migrations/candidates/postgres-treatments-v1.json') });
-      await admin.query('GRANT USAGE ON SCHEMA ' + namespace + ' TO ' + role);
-      await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + namespace + ' TO ' + role);
-      for (const value of docs) {
-        const { id_kind, doc } = identity.encodeDocument(value);
-        await admin.query('INSERT INTO ' + original[domain] + '(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)', [tenant, id_kind, doc]);
-      }
-    }
-    const precise = '{"precise":9007199254740993.125000000000000000}';
-    await admin.query("UPDATE " + original.entries + " SET doc=doc||$1::jsonb WHERE doc->>'_id'=$2", [precise, first.toHexString()]);
-    const clockTable = ns + '.clock', checkpointTable = ns + '.checkpoint', lifecycleTable = ns + '.generation';
-    await admin.query('CREATE TABLE ' + clockTable + '(tenant_id uuid, last_stamp bigint, last_delete_stamp bigint)');
-    await admin.query('CREATE TABLE ' + lifecycleTable + '(tenant_id uuid, generation bigint)');
-    await admin.query('CREATE TABLE ' + checkpointTable + '(tenant_id uuid, consumer text, checkpoint bigint, projection jsonb, contract_digest text)');
-    const workTable = ns + '.work';
-    await admin.query('CREATE TABLE ' + workTable + '(tenant_id uuid, consumer text, work_version int, ' +
-      'work_observed bigint[], work_completed bigint[], window_mark_version bigint, window_mark_full boolean, ' +
-      'window_mark_profile boolean, window_mark_entries bigint, window_mark_devicestatus text, window_mark_treatments text)');
-    await admin.query('INSERT INTO ' + clockTable + ' VALUES($1,7,0)', [tenant]);
-    await admin.query('INSERT INTO ' + lifecycleTable + ' VALUES($1,1)', [tenant]);
-    await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT UPDATE ON ' + checkpointTable + ' TO ' + role);
-    await bound(tenant, async () => {
-      for (const [domain, docs] of Object.entries(examples)) for (const doc of docs) await insert(domain, doc);
-      await connection.query("UPDATE " + domains.entries + "_rows SET extras=$2::jsonb WHERE object_id=$1",
-        [codec.encodeId(first), precise]);
-    });
-    let refusedRawRows, nativeRows = 0;
-    const transport = {
-      snapshotTransaction: fn => bound(tenant, fn), readOnlyTransaction: fn => bound(tenant, fn),
-      async query (sql, values) {
-        const result = await connection.query(sql, values);
-        for (const row of result.rows) if (Buffer.isBuffer(row.lean_object_id)) {
-          assert.equal(row.doc ?? null, null);
-          assert.equal(row.doc_text ?? null, null);
-          ++nativeRows;
-        }
-        if (typeof sql === 'object' && sql.text.includes('level-window-read')) refusedRawRows = result.rows;
-        return result;
-      }
-    };
-    const bytes = await bound(tenant, async () => {
-      let total = 0;
-      for (const name of Object.values(domains)) total += (await connection.query('SELECT sum(octet_length(doc::text))::int n FROM ' + name)).rows[0].n;
-      return total;
-    });
-    const page = { from: at - 2 * 86400000, to: at + 1, type: 'sgv', count: 2, includeHeader: true };
-    const range = { from: iso(-2 * 86400000), to: iso(1), count: 2 };
-    const fromEntries = require('../lib/storage/postgres-follower-entries').followerEntries;
-    const fromTreatments = require('../lib/storage/postgres-follower-window').followerWindow;
-    const snapshot = lean => scope.withTenant(tenant, async () => {
-      const consumer = 'reader-' + (lean.join('-') || 'document');
-      const selected = Object.fromEntries(Object.keys(domains).map(d => [d, lean.includes(d) ? domains[d] : original[d]]));
-      const config = { connection: transport, domains: selected, leanDomains: lean, storageKeysNamespace: kn, clockTable, checkpointTable, projectionVersion: 'test',
-        pageSize: 1, maxRows: 8, level: { lifecycleTable } };
-      for (const suffix of ['', '-catch']) await admin.query('INSERT INTO ' + checkpointTable + ' VALUES($1,$2,0,NULL,NULL)', [tenant, consumer + suffix]);
-      const handle = replay({ ...config, consumer });
-      const initialNativeRows = nativeRows;
-      await assert.rejects(handle.window({ maxRows: 8, maxBytes: bytes - 1, policy }), /REPLAY_SNAPSHOT_BYTE_BOUND/);
-      assert.equal(refusedRawRows.length, 1);
-      assert.equal(refusedRawRows[0].domain, null);
-      assert.equal(refusedRawRows[0].lean_object_id ?? null, null);
-      const window = await handle.window({ maxRows: 8, maxBytes: bytes, policy });
-      assert.equal(window.rows.length, 4);
-      assert.equal(nativeRows - initialNativeRows, 2 * lean.length);
-      const resident = replay({ ...config, consumer, level: { lifecycleTable, work: { table: workTable, consumer: 'evaluator-completed' } } });
-      const stored = await resident.window({ maxRows: 8, maxBytes: bytes, policy, stored: true });
-      assert.equal(stored.residentMode, 'full');
-      assert.equal(stored.rowTextBytes, Buffer.byteLength(JSON.stringify(stored.rows)));
-
-      const entriesPage = await fromEntries(transport, selected.entries, lean.includes('entries') && opts('entries'))(page);
-      assert.equal(entriesPage.docs.length, 2);
-      const treatmentsPage = await fromTreatments(transport, selected.treatments, lean.includes('treatments') && opts('treatments'))(range);
-      assert.equal(treatmentsPage.docs.length, 2);
-      const component = require('../lib/data/tenant-projection-evaluator')({
-        tenant, replay: handle, env: require('../lib/server/tenant-app/environment')({ settings: { enable: ['bgnow', 'delta', 'direction'] } }),
-        language: require('../lib/language')(), includeFrame: true, connection: transport, dbstats: async () => ({}),
-        maxRows: 8, maxBytes: 100000
-      });
-      let clinical;
-      try { clinical = JSON.stringify(await component.evaluate({ at })); }
-      finally { component.close(); }
-      return { window, clinical, stored: stored.rows, rowTextBytes: stored.rowTextBytes, reconciled: await handle.reconcile({ maxRows: 8, maxBytes: 100000 }),
-        caught: await replay({ ...config, consumer: consumer + '-catch' }).catchUp(), entriesPage, treatmentsPage };
-    });
-    const mode = scope.getTenancyMode();
-    const wall = require('./lib/views-replay/clock');
-    wall.install(); wall.pin(at);
-    scope.setTenancyMode('multi');
-    try {
-      const reference = await snapshot([]);
-      assert.deepEqual(await snapshot(['entries']), reference);
-      assert.deepEqual(await snapshot(['entries', 'treatments']), reference);
-    } finally { wall.uninstall(); scope.setTenancyMode(mode); }
-  });
 
   it('uses the treatment time index for canonical evaluator and follower ranges under RLS', async function () {
     const tenant = '44444444-4444-4444-8444-444444444444';

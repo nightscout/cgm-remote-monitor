@@ -10,8 +10,8 @@ const createPort = require('../lib/storage/postgres-collection-intent');
 const reads = require('../lib/server/storage-reads');
 const { optInSuite } = require('./support/opt-in');
 const A = '11111111-1111-4111-8111-111111111111';
-const old = { treatments: require('../migrations/candidates/postgres-treatments-v1.json'),
-  devicestatus: require('../migrations/candidates/postgres-devicestatus-v1.json') };
+// Treatments are lean-only and device status is sealed (C3(3)): the old/new ledger matrix is the profile's.
+const old = { profile: require('../migrations/candidates/postgres-profile-v1.json') };
 
 optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   'NS_SOCKET_ORDER_CAPABILITY_TEST=1 with disposable PostgreSQL')('optional socket order catalogue characterization', function () {
@@ -24,16 +24,6 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     namespaces.push(namespace);
     return { direct: true, connectionString: uri, namespace,
       catalogue: successor ? createOrderPort.catalogues[logical] : old[logical] };
-  };
-  // Tenant-day sealing (devicestatus 0103) binds the installation's storage keys.
-  const bind = async (o, logical) => {
-    if (logical !== 'devicestatus') return {};
-    const keys = o.namespace + '_keys';
-    if (!namespaces.includes(keys)) {
-      namespaces.unshift(keys);
-      await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-    }
-    return { storageKeysNamespace: keys };
   };
   const connection = { query: (...args) => admin.query(...args), transaction: fn => fn() };
   const selected = (o, logical) => createOrderPort({ namespace: o.namespace, logical, connection });
@@ -52,7 +42,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     for (const logical of Object.keys(old)) {
       const o = options(logical); await run('up', o);
       assert.equal((await run('check', o)).current, true);
-      const successor = { ...o, ...(await bind(o, logical)), catalogue: createOrderPort.catalogues[logical] };
+      const successor = { ...o, catalogue: createOrderPort.catalogues[logical] };
       await assert.rejects(run('check', successor), { code: 'MIG_STALE' });
       // Admin's catalogue check above refuses the stale platform; the port
       // constructor consumes that verified selection without repeating it.
@@ -68,7 +58,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     for (const logical of Object.keys(old)) {
       const o = options(logical); await run('up', o); await insert(o, logical, 'existing');
       const before = await admin.query(`SELECT id_kind,doc FROM "${o.namespace}"."${logical}"`);
-      await assert.rejects(run('up', { ...o, ...(await bind(o, logical)), catalogue: createOrderPort.catalogues[logical] }), error => {
+      await assert.rejects(run('up', { ...o, catalogue: createOrderPort.catalogues[logical] }), error => {
         for (let cause = error; cause; cause = cause.cause) if (cause.code === '23514') return true;
         return false;
       });
@@ -83,34 +73,6 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     }
   });
 
-  it('retains treatment winners when a page splits a tie, including after an edit', async () => {
-    const o = options('treatments', true);
-    await run('up', o);
-    const table = o.namespace + '.treatments';
-    const treatments = require('../lib/server/tenant-app/treatments');
-    const v1 = treatments({ connection, table, catalogue: o.catalogue, source: 'v1/internal', naturalOrder: true }).storage;
-    const v3 = treatments({ connection, table, catalogue: o.catalogue }).storage;
-    const withTenant = require('./fixtures/tenant-insertion-grants').withTenant;
-    await withTenant(admin, A, async () => {
-      for (const id of ['z-first', 'a-second', 'm-third']) {
-        const doc = { _id: id, id: 'same-event', eventType: 'Note', created_at: '2026-11-06T00:00:00.000Z',
-          srvModified: 12345, notes: id };
-        await admin.query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,'string',$2)`, [A, doc]);
-      }
-      await admin.query(`UPDATE ${table} SET doc = doc || '{"notes":"edited first"}'::jsonb WHERE "_id"='z-first'`);
-      // The cache loads oldest first and then stably presents newest first. A direct
-      // v1 list traverses created_at in the opposite direction. History pages advance
-      // by srvModified and must select the same records through a physical rewrite.
-      const listing = await reads.list(v1, {}, { sort: { created_at: -1 }, count: 2 });
-      const loading = await reads.list(v1, {}, { sort: { created_at: 1 }, count: 2 });
-      const history = await v3.findMany({ filter: [], sort: { srvModified: 1 }, skip: 0, limit: 2,
-        options: { normalize: false } });
-      assert.deepEqual(listing.map(row => row.notes), ['a-second', 'm-third']);
-      assert.deepEqual(loading.map(row => row.notes), ['a-second', 'm-third']);
-      assert.deepEqual(history.map(row => row.notes), ['a-second', 'm-third']);
-    });
-  });
-
   describe('socket writes through the tenant clock', () => {
     const lab = require('./fixtures/tenant-commit-clock-port')({ replicas: 1 });
     Object.assign(lab.catalogues, createOrderPort.catalogues);
@@ -118,45 +80,11 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
     beforeEach(() => lab.reset());
     after(() => lab.close());
 
-    it('acknowledges the treatment on the single-site fallback key in identifier, date and insertion order', async () => {
-      const namespace = lab.namespaces.treatments;
-      const scope = require('../lib/storage/tenant-scope');
-      await scope.withTenant(A, async () => {
-        const port = await createOrderPort({ namespace, logical: 'treatments', connection: lab.clocks[0] });
-        const cases = [
-          [{ identifier: 'z', date: 1000 }, { identifier: 'a', date: 2000 }],
-          [{ date: 2000 }, { date: 1000 }],
-          [{ date: 1000 }, { date: 1000 }]
-        ];
-        for (const [index, fields] of cases.entries()) {
-          for (const reverse of [false, true]) {
-            const input = { eventType: 'Note', created_at: '2026-11-06T00:00:00.000Z',
-              syncIdentifier: 'synthetic-' + index + '-' + reverse };
-            const docs = fields.map((field, n) => ({ ...input, ...field,
-              ...(field.identifier ? { identifier: input.syncIdentifier + field.identifier } : {}),
-              _id: input.syncIdentifier + (n ? '-a' : '-z') }));
-            const order = reverse ? [docs[1], docs[0]] : docs;
-            await lab.clocks[0].transaction(async () => {
-              for (const doc of order) await port.storage.insertOne({ ...doc });
-            });
-            const stored = () => reads.list(port.storage, { syncIdentifier: input.syncIdentifier }, { count: 2 });
-            const before = await stored();
-            assert.equal(before.length, 2);
-            const { items } = await port.write({ op: 'create', docs: [{ ...input }] });
-            assert.equal(items[0].outcome, 'unchanged');
-            assert.equal(items[0].record._id, (index === 2 ? order[0] : docs[0])._id);
-            assert.deepEqual(await stored(), before);
-          }
-        }
-      });
-    });
-
-    for (const logical of ['profile', 'treatments', 'devicestatus']) {
+    for (const logical of ['profile', 'devicestatus']) {
       it('selects the earliest ' + logical + ' for socket dbAdd after a row edit', async () => {
         const namespace = lab.namespaces[logical], table = namespace + '.' + logical;
         const input = { created_at: '2026-11-06T00:00:00.000Z' };
         if (logical === 'profile') Object.assign(input, { NSCLIENT_ID: 'synthetic', startDate: input.created_at });
-        if (logical === 'treatments') input.eventType = 'Note';
         const scope = require('../lib/storage/tenant-scope');
         await scope.withTenant(A, async () => {
           const port = await createOrderPort({ namespace, logical, connection: lab.clocks[0] });

@@ -16,12 +16,12 @@ const FRACTION = BASE + 0.456;
 const kit = (date, extra) => ({ date, dateString: new Date(date).toISOString(), sgv: 120, type: 'sgv',
   device: 'loop://synthetic', direction: 'Flat', ...extra });
 
-for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
+optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
   !!process.env.NS_TEST_POSTGRES_ADMIN_URI && !!process.env.CUSTOMCONNSTR_mongo,
 'NS_ENTRIES_CRUD_HTTP_TEST=1 with disposable PostgreSQL and MongoDB')(
-  'fractional entry date in both modes (' + layout + ')', function () {
+  'fractional entry date (lean layout)', function () {
     this.timeout(30000);
-    const lab = crudHTTP({ legacy: true, leanClinical: layout === 'lean' });
+    const lab = crudHTTP({ legacy: true });
     before(() => lab.open());
     beforeEach(() => lab.seed([]));
     after(() => lab.close());
@@ -124,7 +124,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       assert.equal((await singleStored()).length, 0);
     });
 
-    if (layout === 'lean') it('stores the lean date as double precision and seeks it with a fractional bound', async function () {
+    it('stores the lean date as double precision and seeks it with a fractional bound', async function () {
       const type = await lab.admin.query(`SELECT format_type(atttypid, atttypmod) AS t FROM pg_attribute
         WHERE attrelid = $1::regclass AND attname = 'date'`, ['"' + lab.name + '".entries_rows']);
       assert.equal(type.rows[0].t, 'double precision');

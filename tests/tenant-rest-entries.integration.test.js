@@ -19,12 +19,12 @@ function comparable (value) {
     !['srvCreated', 'srvModified'].includes(key)).map(([key, item]) => [key, comparable(item)]));
 }
 
-for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
+optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
   !!process.env.NS_TEST_POSTGRES_ADMIN_URI && !!process.env.CUSTOMCONNSTR_mongo,
 'NS_ENTRIES_CRUD_HTTP_TEST=1 with disposable PostgreSQL and MongoDB')(
-  'legacy entries actual shipping HTTP differential (' + layout + ')', function () {
+  'legacy entries actual shipping HTTP differential', function () {
     this.timeout(30000);
-    const lab = crudHTTP({ legacy: true, leanClinical: layout === 'lean' });
+    const lab = crudHTTP({ legacy: true });
     before(() => lab.open());
     beforeEach(() => lab.seed([record()]));
     after(() => lab.close());
@@ -66,7 +66,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
     });
 
     // record-identity-parity, retired-layout-test-arms-deleted: the string-_id arm of this test (typed twins) is gone.
-    if (layout === 'lean') it('reads ObjectId rows from the physical rows and resolves their device label at HTTP', async function () {
+    it('reads ObjectId rows from the physical rows and resolves their device label at HTTP', async function () {
       const ids = [oid('external-label-0'), oid('external-label-1')];
       await lab.seed(ids.map((_id, index) => record({ _id, identifier: 'external-label-' + index, sgv: 110 + index,
         date: BASE + index, dateString: new Date(BASE + index).toISOString() })));
@@ -81,7 +81,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
         ({ id: id.toHexString(), identifier: 'external-label-' + index, value: 'synthetic' })));
     });
 
-    if (layout === 'lean') it('seeks the physical date, identifier and history indexes on actual HTTP pages', async function () {
+    it('seeks the physical date, identifier and history indexes on actual HTTP pages', async function () {
       const { explain } = require('./fixtures/lean-clinical-plan');
       const { withTenant } = require('./fixtures/tenant-insertion-grants');
       const connection = lab.workers[0].connection;
@@ -301,7 +301,7 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
     // documented 400 of a document the storage cannot represent, on v1 and
     // v3, with no database error in the body (the 2,400-character label is
     // stored: lean-storage-keys.integration.test.js).
-    if (layout === 'lean') it('refuses a 3,000-character label with 400 on v1 and v3, without the database error', async function () {
+    it('refuses a 3,000-character label with 400 on v1 and v3, without the database error', async function () {
       const device = require('node:crypto').randomBytes(1500).toString('hex');
       const before = await lab.rows();
       const refused = { status: 400, message: 'Document cannot be represented by this storage' };

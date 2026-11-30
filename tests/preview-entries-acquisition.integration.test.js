@@ -29,11 +29,13 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
   const auth = 'acquisition_authority';
   const password = randomBytes(24).toString('hex');
   const credentials = new Map([['synthetic-a', A], ['synthetic-b', B]]);
-  let owned = false, containerId, pinnedImage, admin, connection, clocked, authority, app, oldApp, previous, closed = false;
+  let owned = false, containerId, pinnedImage, admin, connection, authority, app, oldApp, previous, closed = false;
   let suspended = false, checks = 0, queries = [], witnessing = false, witnesses = [];
   const at = Date.now() - 1000;
-  const entryTable = ns + '_entries.entries';
-  const readsEntries = sql => /^(SELECT|WITH)\s/i.test(sql) && sql.replace(/"/g, '').includes(entryTable);
+  const keys = ns + '_storage_keys';
+  const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: keys } : {};
+  const catalogueOf = d => ['entries', 'treatments'].includes(d) ? require('../lib/storage/lean-storage-keys').domainCatalogue(d) : require('../lib/server/serve/postgres-domains').get(d).catalogue;
+  const readsEntries = sql => /^(SELECT|WITH)\s/i.test(sql) && sql.replace(/"/g, '').includes(ns + '_entries.entries_rows');
   const unavailable = async () => { throw new Error('owner service outside fixture'); };
   const http = (method, path, tenant = A, token = tenant === A ? 'synthetic-a' : 'synthetic-b') =>
     request(app)[method](path + (path.includes('?') ? '&' : '?') + 'token=' + token)
@@ -55,8 +57,10 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
       catch (e) { if (i >= 100) throw e; await delay(100); }
     }
     admin = new Client({ connectionString: uri.toString() }); await admin.connect();
+    // The storage keys are installed first: entries and treatments are lean-only, device status is sealed (C3(3)).
+    await run('up', { direct: true, connectionString: uri.toString(), namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
     for (const d of domains) await run('up', { direct: true, connectionString: uri.toString(), namespace: ns + '_' + d,
-      catalogue: require('../lib/server/serve/postgres-domains').get(d).catalogue });
+      catalogue: catalogueOf(d), ...bound(d) });
     await run('up', { direct: true, connectionString: uri.toString(), namespace: auth,
       catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
     const secret = randomBytes(24).toString('hex');
@@ -64,8 +68,9 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
     for (const d of domains) {
       await admin.query(`GRANT USAGE ON SCHEMA ${ns}_${d} TO ${role}`);
       await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: ns + '_' + d, role,
-        domain: d, catalogue: require('../lib/server/serve/postgres-domains').get(d).catalogue });
+        domain: d, catalogue: catalogueOf(d), ...bound(d) });
     }
+    await admin.query(`GRANT USAGE ON SCHEMA ${keys} TO ${role}`);
     await admin.query(`GRANT USAGE ON SCHEMA ${auth} TO ${role}`);
     await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${auth} TO ${role}`);
     for (const tenant of [A, B]) {
@@ -95,8 +100,8 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
     };
     authority = await require('../lib/tenant-authorization/postgres')({ connectionString: uri.toString(), namespace: auth, connection });
     const previewOptions = { config: { domains, legacyEnabled: true, contextEnabled: true, bindings: new Map([[A, {}], [B, {}]]),
-      environments: new Map([A, B].map(t => [t, environment()])), namespaces: Object.fromEntries(domains.map(d => [d, ns + '_' + d])) },
-    connection: clocked = require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null };
+      environments: new Map([A, B].map(t => [t, environment()])), namespaces: { ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: keys } },
+    connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null };
     const graph = await preview(previewOptions);
     const file = require.resolve('../lib/server/serve/preview-domains');
     const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
@@ -136,197 +141,6 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
         console.log('REST_NATIVE_REMOVED '+JSON.stringify({id:containerId,pinnedImage,containerAbsent:true,volumesAbsent:true,volumeCount:volumes.length}));
       } } finally { scope.setTenancyMode(previous); } } } }
   });
-  it('bounds ordinary typed follower reads by the requested page size on deep retained history', async () => {
-    const withTenant = require('./fixtures/tenant-insertion-grants').withTenant;
-    await withTenant(admin, A, () => admin.query(`INSERT INTO ${entryTable} (tenant_id,id_kind,doc)
-      SELECT $1, 'string', jsonb_build_object('_id','follower-' || i, 'date',millis, 'sysTime',iso, 'dateString',iso,
-        'type','sgv','sgv',110,'device','follower-deep') FROM generate_series(1,1500) i
-      CROSS JOIN LATERAL (SELECT $2::bigint-i*300000::bigint AS millis) stamp
-      CROSS JOIN LATERAL (SELECT to_char(to_timestamp(millis/1000.0) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS iso) stamp_text`, [A, at]));
-    const query = connection.query;
-    const seen = [];
-    connection.query = clocked.query = async (input, params) => {
-      const result = await query(input, params);
-      const text = typeof input === 'string' ? input : input.text;
-      if (readsEntries(text)) seen.push({text, params: params || input.values, rows: result.rows.length});
-      return result;
-    };
-    async function explainEntries(read) {
-      const result = await scope.withTenant(A, () => query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + read.text, read.params));
-      const plan = result.rows[0]['QUERY PLAN'][0].Plan;
-      const visits = [];
-      function inspect(node) {
-        if (node['Relation Name'] === 'entries') visits.push(node['Actual Loops'] *
-          (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)));
-        (node.Plans || []).forEach(inspect);
-      }
-      inspect(plan);
-      assert(visits.length, 'actual plan exercised the entries table');
-      return {plan, examined: visits.reduce((sum, n) => sum + n, 0)};
-    }
-    try {
-      await admin.query('ANALYZE ' + entryTable);
-      const modified = new Date(at - 300000).toUTCString();
-      for (const count of [1, 100, 11]) {
-        seen.length = 0;
-        const response = await http('get', '/api/v1/entries/sgv.json?count=' + count).expect(200);
-        assert.deepEqual(response.body.map(row => row._id), Array.from({length: count}, (_, i) => 'follower-' + (i + 1)));
-        assert.equal(response.headers['last-modified'], modified);
-        assert.equal(seen.length, 1, 'ordinary typed GET acquires its entries in one statement');
-        const [read] = seen;
-        assert.equal(read.rows, count + 1, 'candidates materialized for count=' + count);
-        const {examined, plan} = await explainEntries(read);
-        assert(examined <= count + 3, 'count=' + count + ' examined ' + examined);
-        console.log('REST_FOLLOWER_ACTUAL_EXPLAIN ' + JSON.stringify({count, retained: 1500, materialized: read.rows, examined, plan}));
-      }
-      for (const filter of ['', '&find[type]=sgv', '&find[type][$eq]=sgv']) {
-        seen.length = 0;
-        const path = '/api/v1/entries?count=100' + filter;
-        const response = await http('get', path).expect(200);
-        assert.deepEqual(response.body.map(row => row._id), Array.from({length: 100}, (_, i) => 'follower-' + (i + 1)));
-        assert.equal(response.headers['last-modified'], modified);
-        assert.deepEqual(seen.map(read => read.rows), [102], 'one body page, tie lookahead and independent SGV ' + path);
-        const [read] = seen;
-        const {examined, plan} = await explainEntries(read);
-        assert(examined >= 102 && examined <= 104, path + ' examined ' + examined);
-        console.log('REST_UNTYPED_FOLLOWER_EXPLAIN ' + JSON.stringify({path, examined, materialized: read.rows, plan}));
-      }
-
-      seen.length = 0;
-      await http('get', '/api/v1/entries.json?find[device]=missing')
-        .set('If-Modified-Since', new Date(at).toUTCString()).expect(304)
-        .expect('Last-Modified', modified);
-      assert.deepEqual(seen.map(r => r.rows), [2], 'conditional filtered GET only acquires the header candidate');
-
-      // This dated query starts beyond the private 48-hour window and goes directly to storage.
-      seen.length = 0;
-      const from = at - 1400 * 300000, to = at - 900 * 300000;
-      const history = await http('get', '/api/v1/entries/sgv?find[date][$gte]=' + from + '&find[date][$lte]=' + to + '&count=100').expect(200);
-      assert.deepEqual(history.body.map(row => row._id), Array.from({length: 100}, (_, i) => 'follower-' + (900 + i)));
-      assert.equal(seen.length, 1, 'the supplied range goes straight to storage');
-      const historicPlan = await explainEntries(seen[0]);
-      console.log('REST_DATED_ENTRIES_EXPLAIN ' + JSON.stringify({count: 100, materialized: seen[0].rows, ...historicPlan}));
-      assert(historicPlan.examined <= 103, 'indexed historical page examined ' + historicPlan.examined);
-
-      await withTenant(admin, A, () => admin.query(`INSERT INTO ${entryTable} (tenant_id,id_kind,doc)
-        SELECT tenant_id,id_kind,doc || '{"_id":"follower-tied"}'::jsonb FROM ${entryTable}
-        WHERE tenant_id=$1 AND _id='follower-100'`, [A]));
-      const url = '/api/v1/entries/sgv.json?count=100';
-      const expected = await request(oldApp).get(url + '&token=synthetic-a').set('Host', 'a.example.test').expect(200);
-      seen.length = 0;
-      const tied = await http('get', url).expect(200);
-      assert.equal(tied.text, expected.text, 'page membership and order at a tied boundary');
-      assert.equal(tied.headers['last-modified'], expected.headers['last-modified']);
-      assert(seen.some(r => r.rows > 101), 'boundary tie uses the original cache ordering');
-    } finally {
-      connection.query = clocked.query = query;
-      await admin.query(`DELETE FROM ${entryTable} WHERE tenant_id=$1 AND doc->>'device'='follower-deep'`, [A]);
-    }
-  });
-
-  it('keeps typed follower representations, cache ordering and sparse storage fallback across v1 and v2', async () => {
-    const withTenant = require('./fixtures/tenant-insertion-grants').withTenant;
-    const day = 86400000;
-    const row = (id, date, fields) => ({_id: id, type: 'sgv', sgv: 111, date, device: 'follower-parity', ...fields});
-    async function withRows(docs, check) {
-      try {
-        await withTenant(admin, A, async () => {
-          for (const [kind, doc] of docs) await admin.query(`INSERT INTO ${entryTable} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`, [A, kind, doc]);
-        });
-        await check();
-      } finally {
-        await admin.query(`DELETE FROM ${entryTable} WHERE tenant_id=$1 AND doc->>'device'='follower-parity'`, [A]);
-      }
-    }
-    async function compare(version, suffix, {method = 'get', since, status = 200} = {}) {
-      const path = '/api/v' + version + '/entries' + suffix;
-      const call = target => {
-        const test = request(target)[method](path + '&token=synthetic-a').set('Host', 'a.example.test').set('Accept', 'application/json');
-        return since ? test.set('If-Modified-Since', since) : test;
-      };
-      const expected = await call(oldApp).expect(status), actual = await call(app).expect(status);
-      assert.equal(actual.text, expected.text, 'representation ' + path);
-      for (const h of ['last-modified', 'content-type', 'etag']) assert.equal(actual.headers[h], expected.headers[h], h + ' ' + path);
-      return actual;
-    }
-    await withRows([
-      ['string', row('header-sgv', at - 5000)],
-      ['string', row('base-cal', at - 2000, {type: 'cal', sgv: undefined, slope: 1})],
-      ['string', row('base-mbg', at - 1000, {type: 'mbg', sgv: undefined, mbg: 0})],
-      ['string', row('base-other', at, {type: 'other', sgv: undefined})],
-      ['string', row('base-old', at - 3 * day, {type: 'mbg', sgv: undefined, mbg: 102})]
-    ], async () => {
-      for (const version of [1, 2]) {
-        for (const [filter, id] of [['', 'base-other'], ['&find[type]=mbg', 'base-mbg'], ['&find[type][$eq]=cal', 'base-cal']]) {
-          const suffix = 'count=1' + filter;
-          assert.deepEqual((await compare(version, '.json?' + suffix)).body.map(entry => entry._id), [id]);
-          const conditional = await compare(version, '.json?' + suffix, {since: new Date(at - 3000).toUTCString(), status: 304});
-          assert.equal(conditional.headers['last-modified'], new Date(at - 5000).toUTCString());
-          await compare(version, '.json?' + suffix, {method: 'head'});
-        }
-        assert.deepEqual((await compare(version, '.json?count=2&find[type]=mbg')).body.map(entry => entry._id), ['base-mbg', 'base-old']);
-      }
-    });
-    await withRows([['string', row('base-zero', at - 1000, {sgv: 0})], ['string', row('base-header', at - 5000)],
-      ['string', row('base-cal', at, {type: 'cal', sgv: undefined})]], async () => {
-      for (const filter of ['', '&find[type][$eq]=cal', '&find[type]=sgv']) {
-        const response = await compare(1, '.json?count=1' + filter, {since: new Date(at - 3000).toUTCString(), status: 304});
-        assert.equal(response.headers['last-modified'], new Date(at - 5000).toUTCString());
-      }
-      await compare(1, '.json?count=3', {since: new Date(at - 3000).toUTCString(), status: 304});
-    });
-    await withRows([['string', row('base-sparse', at, {type: 'other', sgv: 0})],
-      ['string', row('base-tie', at)], ['string', row('base-older', at - 5000)]], async () => {
-      for (const filter of ['', '&find[type]=sgv', '&find[type][$eq]=sgv']) await compare(2, '.json?count=1' + filter);
-    });
-    await withRows([
-      ['string', row('present-zero', at - 1000, {type: 'other', sgv: 0})],
-      ['string', row('older', at - 2000)],
-      ['string', row('deleted', at, {isValid: false})],
-      ['string', row('future', at + day)],
-      ['string', row('mbg', at - 3000, {type: 'mbg', sgv: undefined, mbg: 115})],
-      ['string', row('cal', at - 4000, {type: 'cal', sgv: undefined, slope: 2})]
-    ], async () => {
-      for (const version of [1, 2]) {
-        for (const [model, key] of [['sgv', 'present-zero'], ['mbg', 'mbg'], ['cal', 'cal']]) {
-          const response = await compare(version, '/' + model + '.json?count=1');
-          assert.deepEqual(response.body.map(doc => doc._id), [key]);
-        }
-        await compare(version, '/sgv.json?count=1', {method: 'head'});
-        await compare(version, '/sgv.json?count=1', {since: new Date(at + 1000).toUTCString(), status: 304});
-      }
-    });
-    await withRows([
-      ['string', row('zero', at - 1000, {sgv: 0})],
-      ['string', row('header', at - 2000)]
-    ], async () => {
-      const modified = new Date(at - 2000).toUTCString();
-      for (const target of [oldApp, app]) {
-        await request(target).get('/api/v1/entries.json?find[device]=missing&token=synthetic-a')
-          .set('Host', 'a.example.test').set('If-Modified-Since', new Date(at).toUTCString())
-          .expect(304).expect('Last-Modified', modified);
-      }
-    });
-    for (const [name, value] of [['mills', at], ['sysTime', new Date(at).toISOString()], ['created_at', new Date(at).toISOString()]]) {
-      await withRows([['string', row('recent-date', at - 1000)], ['string', row('effective', at - 10000, {[name]: value})]], async () => {
-        const response = await compare(1, '/sgv.json?count=1');
-        assert.deepEqual(response.body.map(doc => doc._id), ['effective'], name + ' sets cache order');
-      });
-    }
-    const alias = '1234567890abcdef12345678';
-    await withRows([['string', row(alias, at, {sgv: 101})], ['objectid', row(alias, at, {sgv: 102})]], async () => {
-      await compare(1, '/sgv.json?count=1');
-      const response = await compare(2, '/sgv.json?count=2');
-      assert.deepEqual(response.body.map(doc => doc.sgv).sort(), [101, 102]);
-    });
-    for (const [days, expected] of [[3, ['sparse']], [5, []], [-1, ['sparse']]]) {
-      await withRows([['string', row('sparse', at - days * day)]], async () => {
-        const response = await compare(1, '/sgv.json?count=1');
-        assert.deepEqual(response.body.map(doc => doc._id), expected);
-      });
-    }
-  });
-
   it('persists each tenant through actual POST then reads matching content with no unrelated SQL', async () => {
     for (const [tenant, sgv] of [[A, 123], [B, 234]]) {
       queries = [];
@@ -382,7 +196,10 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
         await http('post', '/api/v1/' + domain, tenant).send(doc).expect(200);
         assert(!queries.some(s => /pg_column_size/.test(s) || domains.filter(d => d !== domain).some(d => s.includes('acquisition_' + d))), 'RAW_WRITE_ONLY_SELECTED_DOMAIN ' + domain);
       }
-      const stored = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_${domain}.${domain} ORDER BY tenant_id`)).rows;
+      // Sealed device status exposes its rows through the keyed hot table: take the tenant from the key map.
+      const stored = domain === 'devicestatus'
+        ? (await admin.query(`SELECT k.tenant_id, r.doc FROM ${ns}_devicestatus.devicestatus_rows r JOIN ${keys}.storage_tenant_keys k ON k.tenant_key = r.tenant ORDER BY k.tenant_id`)).rows
+        : (await admin.query(`SELECT tenant_id,doc FROM ${ns}_${domain}.${domain} ORDER BY tenant_id`)).rows;
       assert.deepEqual(stored.map(r => r.tenant_id), [A, B], 'independent tenant storage ' + domain);
       for (const version of [1, 2]) for (const carrier of ['query', 'header']) {
         const path = '/api/v' + version + '/' + domain + '?count=1';
@@ -403,43 +220,6 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
     const responses = await Promise.all([A, B, A, B].map(t => http('get', '/api/v1/entries/sgv?count=1', t).expect(200)));
     assert.deepEqual(responses.map(r => r.body[0].sgv), [123, 234, 123, 234], 'concurrent tenant frame isolation');
   });
-  it('keeps native rollback savepoints bounded and removes WindowAgg only for complete entry reads', async () => {
-    await scope.withTenant(A, () => connection.transaction(async () => {
-      for (let i = 0; i < 5; i++) {
-        await assert.rejects(connection.withSavepoint(async () => {
-          await connection.query("SELECT set_config('ns.rest_savepoint_probe','changed',true)");
-          throw Error('rollback probe');
-        }), /rollback probe/);
-        const result = await connection.query("SELECT current_setting('ns.rest_savepoint_probe',true) AS value");
-        assert.notEqual(result.rows[0].value, 'changed');
-      }
-    }));
-    const read = require('../lib/storage/postgres-entries-read')({ connection, table: ns + '_entries.entries' });
-    const fromMongo = require('../lib/storage/filter').fromMongo;
-    const filter = fromMongo({ device: 'explain-fixture' });
-    await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () => admin.query(`INSERT INTO ${ns}_entries.entries (tenant_id,id_kind,doc)
-      SELECT $1, 'string', jsonb_build_object('_id','plan-' || i, 'date',$2::bigint-GREATEST(i,2)*300000::bigint,'sgv',100,'type','sgv','device','explain-fixture')
-      FROM generate_series(1,1500) i`, [A, at]));
-    await admin.query(`ANALYZE ${ns}_entries.entries`);
-    let captured;
-    const query = connection.query;
-    // The decorated data connection shares query by identity (fused read join).
-    connection.query = clocked.query = async (sql, params) => { captured = { sql, params }; return query(sql, params); };
-    try {
-      const full = await scope.withTenant(A, () => read.findFiltered(filter, { sort: { date: 1 } }));
-      assert.equal(full.length, 1500);
-      // Two newest rows share a timestamp, so this route exercises the full cache fallback.
-      await http('get', '/api/v1/entries/sgv?count=50').expect(200);
-      const actual = captured;
-      assert(actual.sql.startsWith('SELECT id_kind, doc'), 'plan uses actual HTTP cache acquisition SQL');
-      // A declared single-value date needs no sort guard (declared-types-trusted).
-      assert(!actual.sql.includes('unsortable') && !actual.sql.includes('OVER ()'), actual.sql);
-    } finally {
-      connection.query = clocked.query = query;
-      await admin.query(`DELETE FROM ${ns}_entries.entries WHERE doc->>'device'='explain-fixture'`);
-    }
-  });
-
   it('materializes the real HTTP entry read and current authority in the same physical transaction', async () => {
     witnesses = []; witnessing = true;
     try { await http('get', '/api/v1/entries/sgv?count=1').expect(200); }
@@ -453,7 +233,7 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
 
   it('classifies denied native clinical reads as snapshot unavailability after current authority', async () => {
     const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
-    await admin.query(`REVOKE SELECT ON ${ns}_entries.entries FROM ${role}`);
+    await admin.query(`REVOKE SELECT ON ${ns}_entries.entries_rows FROM ${role}`);
     try {
       for (const version of [1, 2]) {
         queries = [];
@@ -463,20 +243,20 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
         const clinical = queries.findIndex(readsEntries);
         assert(authorization >= 0 && clinical > authorization, 'CURRENT_AUTHORITY_PRECEDES_FAILED_CLINICAL_READ');
       }
-    } finally { await admin.query(`GRANT SELECT ON ${ns}_entries.entries TO ${role}`); }
+    } finally { await admin.query(`GRANT SELECT ON ${ns}_entries.entries_rows TO ${role}`); }
     assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
     await http('get', '/api/v1/entries').expect(200);
   });
 
   it('classifies a missing native clinical table as an internal snapshot failure', async () => {
     const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
-    await admin.query(`ALTER TABLE ${ns}_entries.entries RENAME TO entries_fault_fixture`);
+    await admin.query(`ALTER TABLE ${ns}_entries.entries_rows RENAME TO entries_fault_fixture`);
     try {
       for (const version of [1, 2]) {
         const response = await http('get', '/api/v' + version + '/entries').expect(500);
         assert.deepEqual(response.body, { error: 'TENANT_SNAPSHOT_INTERNAL' });
       }
-    } finally { await admin.query(`ALTER TABLE ${ns}_entries.entries_fault_fixture RENAME TO entries`); }
+    } finally { await admin.query(`ALTER TABLE ${ns}_entries.entries_fault_fixture RENAME TO entries_rows`); }
     assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
     await http('get', '/api/v2/entries').expect(200);
   });

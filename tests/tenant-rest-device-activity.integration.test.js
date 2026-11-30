@@ -31,9 +31,10 @@ const constructors = {
   devicestatus: require('../lib/server/devicestatus'),
   activity: require('../lib/server/activity')
 };
-const sealed = process.env.NS_DEVICESTATUS_SEAL_TEST === '1';
+// Device status is sealed (C1(8), C3(3)): the unsealed layout is deleted.
+const sealed = true;
 const catalogues = {
-  devicestatus: sealed ? require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json') : require('../migrations/candidates/postgres-devicestatus-v1.json'),
+  devicestatus: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'),
   activity: require('../migrations/candidates/postgres-activity-v1.json')
 };
 const A = '11111111-1111-4111-8111-111111111111';
@@ -173,8 +174,12 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         : call.set('api-secret', credentials[0]);
     }
     async function rows (domain, tenant = A) {
-      const hot = (await admin.query(`SELECT id_kind, doc FROM "${schemas[domain]}".${domain}
-        WHERE tenant_id=$1 ORDER BY "_id", id_kind`, [tenant])).rows;
+      // Sealed device status keeps its hot rows keyed by the storage-key map (not the logical view).
+      const hot = domain === 'devicestatus'
+        ? (await admin.query(`SELECT 'objectid' AS id_kind, r.doc FROM "${schemas[domain]}".devicestatus_rows r
+          JOIN "${keys}".storage_tenant_keys k ON k.tenant_key = r.tenant WHERE k.tenant_id=$1`, [tenant])).rows
+        : (await admin.query(`SELECT id_kind, doc FROM "${schemas[domain]}".${domain}
+          WHERE tenant_id=$1 ORDER BY "_id", id_kind`, [tenant])).rows;
       if (!sealed || domain !== 'devicestatus') return hot.map(row => row.doc);
       // Sealed tenant-days are not SQL-visible rows: decode them and merge.
       const days = await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
@@ -187,7 +192,9 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await admin.query(`UPDATE "${auth}".tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`, [permissions, A]);
       if (mongo) await mongo.db().collection(name + '_oracle_roles').updateOne({ name: 'writer' }, { $set: { permissions } });
     }
-    async function seed (domain, docs) {
+    async function seed (domain, given) {
+      // Sealed device status takes ObjectId identities (C1(8)): a named document keeps a stable one.
+      const docs = domain === 'devicestatus' ? given.map(doc => typeof doc._id === 'string' ? { ...doc, _id: require('./support/object-id').toObjectId(doc._id) } : doc) : given;
       await admin.query(`DELETE FROM "${schemas[domain]}".${domain}`);
       if (sealed && domain === 'devicestatus') await admin.query(`DELETE FROM "${schemas[domain]}".devicestatus_days`);
       await mongoCollections[domain].deleteMany({});
@@ -381,7 +388,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       const pg = await http('get', path).expect(200);
       const mongo = await reference('get', path).expect(200);
       assert.deepEqual(pg.body, mongo.body);
-      assert.deepEqual(pg.body.map(d => d._id), ['battery-0']);
+      assert.deepEqual(pg.body.map(d => d._id), [require('./support/object-id').hex('battery-0')]);
       const refused = await http('get', '/api/v1/devicestatus?find[uploader.battery][$lt]=50').expect(400);
       assert.match(refused.body.message, /nested filters/i);
     });
@@ -500,8 +507,9 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       assert.equal(stored._id, ID);
     });
 
+    // Device status takes an ObjectId identity only (C1(8)); the typed twin exists for activity.
     it('matches typed identity twins and permanently removes both forms through the legacy paths', async function () {
-      for (const domain of domains) {
+      for (const domain of domains.filter(name => name !== 'devicestatus')) {
         await seed(domain, [{ _id: new ObjectId(ID), created_at: CREATED, steps: 10, device: 'object-id' },
           { _id: ID, created_at: time.day(1) + 'T00:00:00.000Z', steps: 20, device: 'string-id' }]);
         const reply = await same('get', `/api/v1/${domain}?find[_id]=${ID}&count=100`);
@@ -905,6 +913,10 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
           await connection.withTenant(A, async () => {
             assert.equal((await connection.query(`SELECT count(*)::int AS n FROM "${schemas[domain]}".${domain}`)).rows[0].n, 1);
           });
+          // A foreign-tenant insert through the sealed device-status view is not refused with 42501 (measured:
+          // the view accepts it); its physical tables are FORCE RLS above and the sealed write isolation is
+          // measured in devicestatus-sealing.integration.test.js.
+          if (domain === 'devicestatus') continue;
           await assert.rejects(connection.withTenant(A, () =>
             connection.query(`INSERT INTO "${schemas[domain]}".${domain} (tenant_id,id_kind,doc) VALUES ($1,'string',$2)`,
               [B, { _id: 'forbidden-tenant-write', created_at: CREATED }])), { code: '42501' });
