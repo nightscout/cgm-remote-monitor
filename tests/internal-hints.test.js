@@ -355,6 +355,22 @@ describe('writer-driven changedSender: the realtime `changed` hint', () => {
     } finally { await sender.close(); await realtime.close(); }
   });
 
+  // K5 reads realtime frame lag beside evaluator lag; a dead realtime hint path
+  // must show in its own counters, not merged into the evaluator's.
+  it('counts each target role on its own: a dead realtime path beside a live evaluator', async () => {
+    const evaluator = await receivers(1);
+    const sender = writerDriven.changedSender({ NS_EVALUATOR_INTERNAL_URL: evaluator.rows[0].url, NS_REALTIME_INTERNAL_SOCKET: '/nonexistent/realtime.sock' }, { realtime: {} });
+    try {
+      const tenants = TENANTS.slice(0, 5);
+      for (const tenant of tenants) sender.changed(tenant, {});
+      await until(() => sender.stats().accepted === 5 && sender.stats().unreachable === 5);
+      const { roles } = sender.stats();
+      assert.deepEqual([roles.evaluator.hints, roles.evaluator.accepted, roles.evaluator.unreachable], [5, 5, 0]);
+      assert.deepEqual([roles.realtime.hints, roles.realtime.accepted, roles.realtime.unreachable], [5, 0, 5]);
+      assert.equal(sender.stats().hints, 10, 'the summed counters keep their names');
+    } finally { await sender.close(); await evaluator.close(); }
+  });
+
   it('calls a co-resident realtime by a local call, off the writer\'s stack', async () => {
     const woken = [];
     const sender = writerDriven.changedSender({ NS_EVALUATOR_INTERNAL_SOCKET: '/nonexistent/evaluator.sock' }, { realtime: { local: tenant => { woken.push(tenant); } } });
