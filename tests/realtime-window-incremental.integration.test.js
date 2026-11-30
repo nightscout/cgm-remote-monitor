@@ -264,6 +264,64 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       });
     });
 
+    // ---- P3 (DIAG A2): the window statement binds the tenant's label keys,
+    // read once per operation in the same snapshot, instead of looking each
+    // label up inside the statement. Effect: storage_labels pages per window
+    // read. Equivalence: the window's rows are the clinical-window filter
+    // applied in memory to every stored row of the tenant (the same AST,
+    // clinical-working-set-policy select), with one age-event label never stored.
+    describe('label keys bound once per window read (P3)', function () {
+      it('the full window read touches at most 10 label pages and selects exactly the filter\'s rows', async function () {
+        await lab.reset();
+        const w = writers(), A = lab.tenants[0], T0 = Math.floor(Date.now() / MIN) * MIN;
+        await seed(w, A, 'p', T0);
+        // Every age-event arm but Insulin Change, which this tenant never stored.
+        await insert(w, A, 'treatments', ['Sensor Change', 'Sensor Stop', 'Pump Battery Change'].map((eventType, i) =>
+          ({ _id: 'p-age-' + i, eventType, created_at: iso(T0 - (5 + i) * DAY) })));
+        const policy = require('../lib/storage/clinical-working-set-policy').create(lab.base.env, T0);
+        captured.length = 0;
+        const read = await scope.withTenant(A, () => handle({}).window({ maxRows: 10000, maxBytes: 8388608, policy }));
+        const statement = captured.find(c => /level-window-read/.test(c.text));
+        // Every stored row of the tenant, through the evaluator reader's full scan.
+        await lab.base.provision('p3-all', A);
+        const reader = await connect({ connectionString: lab.evaluatorURI, max: 2, statement_timeout: 60000, application_name: 'p3-reference' });
+        const all = durableReplay({ connection: reader, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
+          clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: Object.fromEntries(FRAME.map(logical => [logical, lab.base.tables[logical]])),
+          leanDomains: FRAME.filter(logical => lab.base.lean(logical)), storageKeysNamespace: lab.base.storageKeys,
+          consumer: 'p3-all', projectionVersion: 'current-rows-v1', pageSize: 500, maxRows: 10000 });
+        const stored = await scope.withTenant(A, () => all.reconcile({ maxRows: 10000, maxBytes: 33554432 })).finally(() => reader.end());
+        const { encodeDocument } = require('../lib/storage/postgres-identity');
+        const expected = require('../lib/storage/clinical-working-set-policy').select(stored.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document) })), policy);
+        const ids = rows => rows.map(row => row.domain + ':' + String(row.document ? row.document._id : row.doc._id)).sort();
+        assert.ok(read.rows.some(row => row.document.eventType === 'Sensor Change') && read.rows.some(row => row.document.eventType === 'Profile Switch'), 'the arms are read');
+        assert.deepEqual(ids(read.rows), ids(expected), 'the window rows are exactly the filter\'s');
+        // Pages on storage_labels and its indexes in the window statement, as the window login, warm.
+        const admin = lab.admin;
+        await admin.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        let labelPages = 0, total = 0;
+        try {
+          await admin.query(`SET LOCAL ROLE "${login}"`);
+          await admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
+          await admin.query("SET LOCAL plan_cache_mode = 'force_generic_plan'");
+          await admin.query('PREPARE p3_window AS ' + statement.text);
+          const args = statement.values.map(v => v === null ? 'NULL' : Array.isArray(v) ? `'{${v.join(',')}}'` : `'${String(v).replace(/'/g, "''")}'`);
+          const run = async () => (await admin.query(`EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE p3_window(${args.join(',')})`)).rows[0]['QUERY PLAN'][0];
+          await run();
+          const plan = await run();
+          total = plan.Plan['Shared Hit Blocks'] + plan.Plan['Shared Read Blocks'];
+          (function walk (node) {
+            if (/Scan/.test(node['Node Type']) && (node['Relation Name'] === 'storage_labels' || /^storage_labels/.test(node['Index Name'] || ''))) {
+              labelPages += node['Shared Hit Blocks'] + node['Shared Read Blocks'];
+              return;
+            }
+            for (const child of node.Plans || []) walk(child);
+          })(plan.Plan);
+        } finally { await admin.query('ROLLBACK'); }
+        console.log('WINDOW_LABEL_PAGES ' + JSON.stringify({ labelPages, windowPages: total, rows: read.rows.length }));
+        assert.ok(labelPages <= 10, 'label pages per window read: ' + labelPages);
+      });
+    });
+
     // ---- effect test (C3(9), C7(3)): pages per read on the shape that showed the cost
     describe('pages per write for a dense looping tenant among 200 tenants (effect test)', function () {
       const COHORT = 200;
