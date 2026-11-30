@@ -57,8 +57,16 @@ describe('private realtime storage hint mount', function () {
     assert.throws(() => server.bind('api', { 'storage-events': receiver }), /INTERNAL_API_CONTRACT_UNOWNED/);
     assert.throws(() => server.bind('realtime', { 'storage-events': {} }), /INTERNAL_API_BINDING_INVALID/);
     server.bind('realtime', { 'storage-events': receiver });
+    assert.throws(() => server.assertBound(), /INTERNAL_API_CONTRACT_UNBOUND.*clock-changed/);
+    const clocked = [];
+    server.bind('realtime', { 'clock-changed': { owns: tenant => tenant === A, receive: (tenant, hint) => clocked.push({ tenant, hint }) } });
     server.assertBound();
     assert.throws(() => server.bind('realtime', { 'storage-events': receiver }), /INTERNAL_API_BINDING_INVALID/);
+    // The writer's `changed` hint to realtime (C2(1) as amended 2026-11-30): owned tenant only, fields advisory.
+    assert.deepEqual(await endpoint(contract.path('clock-changed', B)), [421, '']);
+    assert.deepEqual(await endpoint(contract.path('clock-changed', A), 'POST', JSON.stringify({ stamp: 9, revision: '4', extension: 'ignored' })), [202, '']);
+    assert.deepEqual(clocked, [{ tenant: A, hint: {} }]);
+    assert.ok(server.routes.some(row => row.endsWith('/{tenant}/clock-changed')));
     assert.deepEqual(await endpoint('/healthz/live', 'GET', ''), [204, '']);
     assert.deepEqual(await endpoint(route(A), 'GET', ''), [405, '']);
     assert.deepEqual(await endpoint(contract.path('changed', A)), [404, '']);
@@ -82,7 +90,8 @@ describe('private realtime storage hint mount', function () {
     assert.throws(() => server.bind('realtime', { changed: { owns: () => true, receive: () => {} } }), /INTERNAL_API_CONTRACT_UNOWNED/);
     assert.deepEqual(await endpoint(contract.path('changed', A)), [503, ''], 'UNBOUND_CHANGED_IS_NOT_READY');
     server.bind('evaluator', { changed: { owns: tenant => tenant === B, ready: () => ready, receive: (tenant, hint) => woken.push({ tenant, hint }) } });
-    server.bind('realtime', { 'storage-events': { owns: tenant => tenant === A, receive: (tenant, hint) => stored.push({ tenant, hint }) } });
+    server.bind('realtime', { 'storage-events': { owns: tenant => tenant === A, receive: (tenant, hint) => stored.push({ tenant, hint }) },
+      'clock-changed': { owns: tenant => tenant === A, receive: tenant => stored.push({ tenant, clock: true }) } });
     server.assertBound();
     assert.deepEqual(await endpoint(contract.path('changed', B)), [503, ''], 'EVALUATOR_NOT_READY');
     ready = true;
@@ -90,7 +99,9 @@ describe('private realtime storage hint mount', function () {
     assert.deepEqual(await endpoint(contract.path('changed', B), 'POST', JSON.stringify({ stamp: 5, generation: '3', domains: ['entries'], extra: 1 })), [202, '']);
     assert.deepEqual(await endpoint(route(A)), [202, ''], 'STORAGE_ANSWERED_BY_REALTIME_OWNERSHIP');
     assert.deepEqual(woken, [{ tenant: B, hint: { generation: '3', stamp: 5, domains: ['entries'] } }]);
-    assert.deepEqual(stored.map(row => row.tenant), [A]);
+    assert.deepEqual(await endpoint(contract.path('clock-changed', B)), [421, ''], 'CLOCK_CHANGED_ANSWERED_BY_REALTIME_OWNERSHIP');
+    assert.deepEqual(await endpoint(contract.path('clock-changed', A)), [202, '']);
+    assert.deepEqual(stored.map(row => row.tenant + (row.clock ? ' clock' : '')), [A, A + ' clock']);
     assert.ok(server.routes.some(row => row.endsWith('/{tenant}/changed')));
   });
 
