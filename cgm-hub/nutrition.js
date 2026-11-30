@@ -204,7 +204,7 @@
     add('g', 1); add('oz', 28.35); add('100 g', 100);
     return out;
   }
-  function unitLabel (u, qty) { return u.label === 'g' || u.label === 'oz' || u.label === '100 g' ? u.label : u.label.replace(/^1 /, '') + ' · ' + Math.round(u.g) + ' g'; }
+  function unitLabel (u, qty) { if (u.noG) return u.label.replace(/^1 /, ''); return u.label === 'g' || u.label === 'oz' || u.label === '100 g' ? u.label : u.label.replace(/^1 /, '') + ' · ' + Math.round(u.g) + ' g'; }
 
   // ---------- amounts for an item ----------
   function scaled (n100, grams) {

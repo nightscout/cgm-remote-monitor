@@ -66,6 +66,8 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- "eat in 15 min": start a countdown in the Clock app -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- camera for the in-page scanner fallback (the Google scanner needs no permission) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
@@ -81,5 +83,7 @@
 
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- the Clock app's timer, for "eat in 15 min" -->
+        <intent><action android:name="android.intent.action.SET_TIMER" /></intent>
     </queries>
 </manifest>

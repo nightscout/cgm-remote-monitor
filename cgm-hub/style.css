@@ -796,3 +796,19 @@ li.tap:focus-visible { outline: 2px solid var(--accent, #7aa2ff); outline-offset
 .tl-cell.tl-dose b { color: var(--accent, #3b82f6); }
 .tl-cell.tl-wait b, .tl-cell.tl-none b { color: var(--muted); }
 .tl-cell + .tl-cell { border-left: 1px solid var(--line); }
+
+/* food sheet: save meal button, "when will you eat", search sections, "↺ Now" */
+.card-head .head-btns { display: flex; align-items: center; gap: 6px; }
+.card-head .head-btns .btn.slim { min-height: 34px; padding: 4px 12px; font-size: .85rem; }
+.eat-when { margin: 10px 0 12px; }
+.eat-head { font-weight: 600; font-size: .9rem; margin-bottom: 6px; }
+.eat-chips { gap: 6px; }
+.eat-chips .chip { padding: 7px 11px; font-size: .85rem; }
+.eat-info { margin: 8px 0 0; }
+.eat-when .notice { margin: 8px 0 0; }
+.card.eat-soon { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; border: 1px solid var(--accent); }
+.card.eat-soon .link { margin-left: auto; }
+.food-results .res-head { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); padding: 10px 0 2px; border: 0; }
+.now-btn { font-size: .8rem; white-space: nowrap; }
+.sheet-card input, .sheet-card select, .sheet-card textarea { scroll-margin-top: 90px; scroll-margin-bottom: 24px; }
+.ft-entry-head .ft-edit + .ft-edit { margin-left: 4px; }
