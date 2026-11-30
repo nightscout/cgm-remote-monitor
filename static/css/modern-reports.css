@@ -110,7 +110,7 @@
 .modern-ui .report-page #agp-chart svg { width: 100%; height: auto; }
 .modern-ui .report-page .agp-daily-cell { padding: 0 4px 4px; border-color: #dce4ee; }
 .modern-ui .report-page .agp-daily-label { margin: 0 -4px 4px; padding: 7px 4px; border-bottom: 1px solid #e1e8f1; border-radius: 7px 7px 0 0; background: #f0f4f9; color: #344b67; }
-.modern-ui .report-page #daytodaycharts .daily-distribution h3 { margin: -16px -16px 10px; padding: 10px 16px; border-bottom: 1px solid #dfe6ef; border-radius: 11px 11px 0 0; background: #eaf0f7; color: #2c4665; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution h3 { margin: -16px -16px 10px; padding: 10px 16px; border-bottom: 1px solid #dfe6ef; border-radius: 11px 11px 0 0; background: #eaf0f7; color: #2c4665; }
 @media (max-width: 600px) {
   .modern-ui .report-page .agp-card { padding: 12px; }
   .modern-ui .report-page .agp-card-title { margin: -12px -12px 12px; padding: 10px 12px; }
@@ -169,20 +169,20 @@
 .modern-ui .report-page .ui-dialog-buttonpane button { background: #fff; color: #244b73; border-color: #8caac7; }
 
 /* Daily glucose: one continuous analytical surface, with a quiet summary rail. */
-.modern-ui .report-page #daytodaycharts > table.daily-report-card { width: 100%; margin: 0 0 16px; padding: 0; border: 1px solid #dce5ef; border-radius: 14px; box-shadow: 0 5px 24px #29446609; border-collapse: separate; border-spacing: 0; overflow: hidden; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) > table.daily-report-card { width: 100%; margin: 0 0 16px; padding: 0; border: 1px solid #dce5ef; border-radius: 14px; box-shadow: 0 5px 24px #29446609; border-collapse: separate; border-spacing: 0; overflow: hidden; }
 .modern-ui .report-page .daily-report-card > tbody > tr { display: grid; grid-template-columns: minmax(0, 1fr) 300px; }
-.modern-ui .report-page #daytodaycharts td.daily-chart-main { min-width: 0; padding: 14px 14px 12px; overflow-x: auto; }
-.modern-ui .report-page #daytodaycharts td.daily-chart-aside { min-width: 0; padding: 12px; border-left: 1px solid #e6edf4; background: #fbfcfe; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) td.daily-chart-main { min-width: 0; padding: 14px 14px 12px; overflow-x: auto; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) td.daily-chart-aside { min-width: 0; padding: 12px; border-left: 1px solid #e6edf4; background: #fbfcfe; }
 .modern-ui .report-page .daily-report-card:has(.daily-chart-aside > div:empty) > tbody > tr { grid-template-columns: minmax(0, 1fr); }
 .modern-ui .report-page .daily-chart-aside:has(> div:empty) { display: none; }
 .modern-ui .report-page .daily-chart-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-width: 620px; margin-bottom: 10px; }
-.modern-ui .report-page #daytodaycharts .daily-chart-header h3 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.02em; color: #18334e; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-chart-header h3 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.02em; color: #18334e; }
 .modern-ui .report-page .daily-trend-pill { flex: 0 0 auto; padding: 6px 10px; border: 1px solid #e0e8f1; border-radius: 8px; background: #f8fafc; color: #526984; font-size: 11px; }
 .modern-ui .report-page .daily-trend-pill::before { content: '∿'; margin-right: 7px; color: #009b73; font-size: 20px; line-height: 0; vertical-align: middle; }
 .modern-ui .report-page svg.daily-chart-svg { display: block; width: 100%; min-width: 620px; height: auto; overflow: visible; }
-.modern-ui .report-page #daytodaycharts .axis text { fill: #70849c; font-size: 10px; }
-.modern-ui .report-page #daytodaycharts .axis .domain { stroke: #ccd9e6 !important; }
-.modern-ui .report-page #daytodaycharts .x.axis .tick line { stroke: #e3ebf3 !important; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .axis text { fill: #70849c; font-size: 10px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .axis .domain { stroke: #ccd9e6 !important; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .x.axis .tick line { stroke: #e3ebf3 !important; }
 .modern-ui .report-page .daily-axis-label { fill: #526984; font-size: 11px; font-weight: 600; }
 .modern-ui .report-page .daily-treatment text { font-size: 11px; font-weight: 650; paint-order: stroke; stroke: #fff; stroke-width: 3px; stroke-linejoin: round; }
 .modern-ui .report-page .daily-treatment.is-dense text { opacity: 0; }
@@ -194,33 +194,33 @@
 .modern-ui .report-page .daily-chart-legend .daily-legend-basal::before { height: 2px; background: #347de1; }
 .modern-ui .report-page .daily-chart-legend :is(.daily-legend-bolus, .daily-legend-carbs)::before { width: 8px; height: 8px; border-radius: 50%; background: #347de1; }
 .modern-ui .report-page .daily-chart-legend .daily-legend-carbs::before { background: #dc820d; }
-.modern-ui .report-page #daytodaycharts .daily-distribution { min-width: 0; padding: 0; gap: 10px; align-items: start; }
-.modern-ui .report-page #daytodaycharts .daily-distribution section { padding: 12px; border-color: #e0e8f1; border-radius: 11px; background: linear-gradient(#f8fafd, #fff 55%); }
-.modern-ui .report-page #daytodaycharts .daily-distribution h3 { margin: 0 0 8px; padding: 0; border: 0; border-radius: 0; background: none; color: #18334e; font-size: 14px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-body { grid-template-columns: 120px minmax(0, 1fr); gap: 10px; margin-top: 8px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-ring { width: 120px; height: 120px; margin: 0 auto; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-key { grid-template-columns: 9px minmax(0, 1fr) auto; gap: 7px; font-size: 11px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-name { color: #294560; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-name small { color: #7589a1; }
-.modern-ui .report-page #daytodaycharts .daily-carbs-total { grid-column: 2; grid-row: 1 / 3; margin: 0; color: #cc790e; font-size: 26px; letter-spacing: -1px; }
-.modern-ui .report-page #daytodaycharts .daily-carbs-total > span { color: #cc790e; font-size: 14px; }
-.modern-ui .report-page #daytodaycharts .daily-macro-totals { margin-top: 6px; padding-top: 6px; border-top: 1px solid #e6edf4; line-height: 1.6; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution { min-width: 0; padding: 0; gap: 10px; align-items: start; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution section { padding: 12px; border-color: #e0e8f1; border-radius: 11px; background: linear-gradient(#f8fafd, #fff 55%); }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution h3 { margin: 0 0 8px; padding: 0; border: 0; border-radius: 0; background: none; color: #18334e; font-size: 14px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-body { grid-template-columns: 120px minmax(0, 1fr); gap: 10px; margin-top: 8px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-ring { width: 120px; height: 120px; margin: 0 auto; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-key { grid-template-columns: 9px minmax(0, 1fr) auto; gap: 7px; font-size: 11px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-name { color: #294560; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-name small { color: #7589a1; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-carbs-total { grid-column: 2; grid-row: 1 / 3; margin: 0; color: #cc790e; font-size: 26px; letter-spacing: -1px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-carbs-total > span { color: #cc790e; font-size: 14px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-macro-totals { margin-top: 6px; padding-top: 6px; border-top: 1px solid #e6edf4; line-height: 1.6; }
 .modern-ui .report-page .daily-display-controls { padding: 12px 14px; margin-bottom: 24px; border: 1px solid #e0e7f0; border-radius: 9px; background: #f8fafd; color: #526984; font-size: 12px; }
 .modern-ui .report-page .daily-display-controls label span { opacity: 1 !important; color: inherit !important; }
 .modern-ui .report-page #daytoday-placeholder > .daily-report-hint, .modern-ui .report-page #daytoday-placeholder > .daily-report-hint + br { display: none; }
 @media (max-width: 1100px) {
   .modern-ui .report-page .daily-report-card > tbody > tr { grid-template-columns: minmax(0, 1fr); }
-  .modern-ui .report-page #daytodaycharts td.daily-chart-aside { border-left: 0; border-top: 1px solid #e6edf4; }
-  .modern-ui .report-page #daytodaycharts .daily-distribution { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) td.daily-chart-aside { border-left: 0; border-top: 1px solid #e6edf4; }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 600px) {
-  .modern-ui .report-page #daytodaycharts td.daily-chart-main { padding: 12px 10px; }
-  .modern-ui .report-page #daytodaycharts td.daily-chart-aside { padding: 12px; }
-  .modern-ui .report-page #daytodaycharts .daily-distribution { grid-template-columns: minmax(0, 1fr); }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) td.daily-chart-main { padding: 12px 10px; }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) td.daily-chart-aside { padding: 12px; }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-distribution { grid-template-columns: minmax(0, 1fr); }
   .modern-ui .report-page .daily-chart-header { min-width: 620px; margin-bottom: 10px; }
 }
 @media print {
-  .modern-ui .report-page #daytodaycharts > table.daily-report-card { box-shadow: none; break-inside: avoid; }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) > table.daily-report-card { box-shadow: none; break-inside: avoid; }
   .modern-ui .report-page .daily-display-controls, .modern-ui .report-page .daytoday-glucose-focus { display: none !important; }
   .modern-ui .report-page svg.daily-chart-svg, .modern-ui .report-page .daily-chart-header { min-width: 0; }
 }
@@ -229,17 +229,17 @@
 .modern-ui .report-page .daily-treatment.is-selected line { stroke-opacity: .85; }
 
 /* Nutrition is a compact total; secondary breakdowns expand only when needed. */
-.modern-ui .report-page #daytodaycharts .daily-carbs-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 10px 12px; }
-.modern-ui .report-page #daytodaycharts .daily-carbs-card h3 { grid-column: 1; grid-row: 1; margin: 0; font-size: 12px; }
-.modern-ui .report-page #daytodaycharts .daily-carbs-card > .daily-summary-caption { grid-column: 1; grid-row: 2; font-size: 10px; line-height: 1.3; }
-.modern-ui .report-page #daytodaycharts .daily-nutrition-details { grid-column: 1 / -1; margin-top: 2px; color: #718096; font-size: 10px; }
-.modern-ui .report-page #daytodaycharts .daily-nutrition-details summary { min-height: 22px; padding: 3px 0; cursor: pointer; }
-.modern-ui .report-page #daytodaycharts .daily-nutrition-details .daily-carbs-track { height: 4px; margin-top: 8px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-legend { gap: 10px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-total { font-size: 29px; }
-.modern-ui .report-page #daytodaycharts .daily-insulin-card > .daily-summary-caption { font-size: 10px; line-height: 1.4; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-carbs-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 8px; padding: 10px 12px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-carbs-card h3 { grid-column: 1; grid-row: 1; margin: 0; font-size: 12px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-carbs-card > .daily-summary-caption { grid-column: 1; grid-row: 2; font-size: 10px; line-height: 1.3; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-nutrition-details { grid-column: 1 / -1; margin-top: 2px; color: #718096; font-size: 10px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-nutrition-details summary { min-height: 22px; padding: 3px 0; cursor: pointer; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-nutrition-details .daily-carbs-track { height: 4px; margin-top: 8px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-legend { gap: 10px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-total { font-size: 29px; }
+.modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-insulin-card > .daily-summary-caption { font-size: 10px; line-height: 1.4; }
 @media print {
-  .modern-ui .report-page #daytodaycharts .daily-nutrition-details > :not(summary) { display: block; }
+  .modern-ui .report-page :is(#daytodaycharts, #weektoweekcharts) .daily-nutrition-details > :not(summary) { display: block; }
 }
 
 /* Treatments, design A: a dense table with progressive row details. */

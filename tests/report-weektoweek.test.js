@@ -1,0 +1,202 @@
+﻿'use strict';
+
+const assert = require('assert/strict');
+const moment = require('moment'); require('moment-timezone');
+const createSecureDOM = require('./fixtures/secure-jsdom').createSecureDOM;
+const domGlobals = require('./fixtures/dom-globals');
+
+const HOUR = 60 * 60 * 1000;
+const WIDTH = 800;
+
+describe('week-to-week report', function () {
+  let env;
+  let state;
+  let priorD3;
+
+  beforeEach(function () {
+    priorD3 = global.d3;
+    global.d3 = require('./fixtures/d3');
+    delete global.window;
+    delete global.document;
+    env = createSecureDOM('<!DOCTYPE html><html><body><div id="weektoweekcharts"></div></body></html>');
+    state = domGlobals.installDomGlobals(env);
+    env.window.moment = moment;
+    env.window.SVGElement.prototype.getBBox = () => ({ x: 0, y: 0, width: 0, height: 0 });
+  });
+
+  afterEach(function () {
+    delete require.cache[require.resolve('../lib/report_plugins/weektoweek')];
+    if (priorD3 === undefined) delete global.d3;
+    else global.d3 = priorD3;
+    domGlobals.restoreDomGlobals(state);
+  });
+
+  function render (days, options = {}, perDayOverrides = {}) {
+    const mmol = options && options.units === 'mmol';
+    const createProfile = require('../lib/profilefunctions');
+    const basal = options && options.basalRate !== undefined
+      ? [{ time: '00:00', value: options.basalRate }]
+      : [{ time: '00:00', value: 0.5 }];
+    const record = {
+      startDate: '2020-01-01T00:00:00Z',
+      defaultProfile: 'Default',
+      store: { Default: { timezone: 'UTC', basal } }
+    };
+    const profile = createProfile(structuredClone([record]), { moment });
+
+    env.window.Nightscout = {
+      client: {
+        plugins: () => ({ isDeviceStatusAvailable: () => false }),
+        profilefunctions: profile,
+        sbx: { data: { profile } },
+        settings: { timeFormat: 24, units: mmol ? 'mmol' : 'mg/dl', theme: options && options.theme },
+        ticks: () => [],
+        tooltip: global.d3.select(env.document.body).append('div'),
+        translate: value => value,
+        utils: {
+          scaleMgdl: value => (mmol ? value / 18.0182 : value),
+          roundBGForDisplay: value => (mmol ? Number(value).toFixed(1) : Math.round(value)),
+          toRoundedStr: value => String(value)
+        }
+      },
+      report_plugins: {
+        consts: { SCALE_LOG: 'log' },
+        utils: { localeDate: value => value }
+      }
+    };
+
+    const datastorage = {
+      alldays: days.length,
+      combobolusTreatments: [],
+      devicestatus: [],
+      profiles: [structuredClone(record)],
+      profileSwitchTreatments: [],
+      tempbasalTreatments: [],
+      treatments: []
+    };
+
+    days.forEach(function (day) {
+      const start = Date.parse(day + 'T00:00:00.000Z');
+      const override = perDayOverrides[day] || {};
+      datastorage[day] = Object.assign({
+        dailyCarbs: 0,
+        dailyFat: 0,
+        dailyProtein: 0,
+        devicestatus: [],
+        sgv: [0, 5, 10].map(min => ({
+          color: 'green',
+          date: new Date(start + min * 60000),
+          mills: start + min * 60000,
+          sgv: 120,
+          type: 'sgv'
+        })),
+        treatments: []
+      }, override);
+    });
+
+    const plugin = require('../lib/report_plugins/weektoweek')({
+      language: { translate: value => value }
+    });
+
+    plugin.report(datastorage, days, Object.assign({
+      targetHigh: 180,
+      targetLow: 80,
+      weekheight: 250,
+      weekscale: 'linear',
+      weekwidth: WIDTH
+    }, options));
+  }
+
+  it('groups days into weekly cards and renders day-of-week legend', function () {
+    const days = [
+      '2025-01-01', '2025-01-02', '2025-01-03', '2025-01-04',
+      '2025-01-05', '2025-01-06', '2025-01-07',
+      '2025-01-08', '2025-01-09'
+    ];
+    render(days, { theme: 'modern' });
+
+    const cards = env.document.querySelectorAll('#weektoweekcharts .daily-report-card');
+    assert.equal(cards.length, 2, 'splits 9 consecutive days into 2 weekly cards');
+    assert.ok(env.document.querySelector('#weektoweekchart-2025-01-01-2025-01-07'));
+    assert.ok(env.document.querySelector('#weektoweekchart-2025-01-08-2025-01-09'));
+
+    const legendText = env.document.querySelector('.wtw-legend').textContent;
+    ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].forEach(dayName => {
+      assert.ok(legendText.includes(dayName), 'legend includes ' + dayName);
+    });
+  });
+
+  it('smooths glucose traces per day without connecting raw readings or transparent sentinels', function () {
+    const day = '2025-01-01';
+    const start = Date.parse(day + 'T00:00:00.000Z');
+    const sgv = [
+      { type: 'sgv', color: 'green', sgv: 110, date: new Date(start), mills: start },
+      { type: 'sgv', color: 'green', sgv: 120, date: new Date(start + 5 * 60000), mills: start + 5 * 60000 },
+      { type: 'sgv', color: 'green', sgv: 130, date: new Date(start + 10 * 60000), mills: start + 10 * 60000 },
+      { type: 'rawbg', color: 'gray', sgv: 125, date: new Date(start + 15 * 60000), mills: start + 15 * 60000 },
+      { type: 'rawbg', color: 'transparent', sgv: 450, date: new Date(start + 23 * HOUR), mills: start + 23 * HOUR }
+    ];
+
+    render([day], { theme: 'modern' }, { [day]: { sgv } });
+
+    const chart = env.document.querySelector('#weektoweekchart-2025-01-01-2025-01-01');
+    const paths = Array.from(chart.querySelectorAll('.daytoday-glucose-line'));
+    assert.equal(paths.length, 1);
+    assert.match(paths[0].getAttribute('d'), /^M/, 'renders svg path for smoothed glucose trace');
+
+    // Transparent sentinel and gray raw reading must not be drawn as visible circles
+    const circles = Array.from(chart.querySelectorAll('circle'));
+    assert.equal(circles.length, 0);
+  });
+
+  it('aggregates weekly insulin and nutrition totals into modern distribution cards', function () {
+    const day1 = '2025-01-01';
+    const day2 = '2025-01-02';
+    const day8 = '2025-01-08';
+
+    render([day1, day2, day8], { theme: 'modern', basalRate: 0.5 }, {
+      [day1]: {
+        dailyCarbs: 60,
+        dailyProtein: 20,
+        dailyFat: 10,
+        treatments: [{ insulin: 3.0 }, { relative: 1.0 }]
+      },
+      [day2]: {
+        dailyCarbs: 40,
+        dailyProtein: 15,
+        dailyFat: 5,
+        treatments: [{ insulin: 2.0 }]
+      },
+      [day8]: {
+        dailyCarbs: 200,
+        dailyProtein: 50,
+        dailyFat: 30,
+        treatments: [{ insulin: 4.0 }]
+      }
+    });
+
+    // Week 1: 2 days * 24h * 0.5 U/h = 24.0 U basal + (3 + 1 + 2) = 6.0 U bolus = 30.0 U total
+    const week1Aside = env.document.querySelector('#weektoweekstatchart-2025-01-01-2025-01-02');
+    assert.equal(week1Aside.querySelector('.daily-insulin-total').textContent, '30.0');
+    const week1Legend = week1Aside.querySelector('.daily-insulin-legend').textContent;
+    assert.ok(week1Legend.includes('24.0 U'));
+    assert.ok(week1Legend.includes('6.0 U'));
+    assert.equal(week1Aside.querySelector('.daily-carbs-total').textContent, '100 g');
+    assert.equal(week1Aside.querySelector('.daily-carbs-track > span').style.width, '50%');
+
+    // Week 2: 1 day * 24h * 0.5 U/h = 12.0 U basal + 4.0 U bolus = 16.0 U total
+    const week2Aside = env.document.querySelector('#weektoweekstatchart-2025-01-08-2025-01-08');
+    assert.equal(week2Aside.querySelector('.daily-insulin-total').textContent, '16.0');
+    assert.equal(week2Aside.querySelector('.daily-carbs-total').textContent, '200 g');
+    assert.equal(week2Aside.querySelector('.daily-carbs-track > span').style.width, '100%');
+  });
+
+  it('supports default (non-modern) theme rendering without errors', function () {
+    render(['2025-01-01'], { theme: 'default' });
+    const chart = env.document.querySelector('#weektoweekchart-2025-01-01-2025-01-01');
+    assert.ok(chart.querySelector('b'));
+    assert.equal(chart.querySelector('.daily-chart-header'), null);
+  });
+});
+
+
