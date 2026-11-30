@@ -62,7 +62,7 @@ module.exports = function entriesIdentifierRace (lab, backend, mode) {
     for (const worker of lab.workers) {
       const original = worker.connection.query;
       worker.connection.query = function observedInsert (text, ...args) {
-        return typeof text === 'string' && text.startsWith('INSERT INTO "' + lab.name + '"."entries" ')
+        return typeof text === 'string' && text.startsWith('INSERT INTO "' + lab.name + '"."entries_rows" ')
           ? insert(() => original.call(this, text, ...args)) : original.call(this, text, ...args);
       };
       restores.push(() => { worker.connection.query = original; });

@@ -12,6 +12,9 @@ const { MongoClient, ObjectId } = require('mongodb');
 const { run } = require('../../lib/migrations/postgres');
 const connect = require('../../lib/storage/postgres-connection');
 const { encodeDocument } = require('../../lib/storage/postgres-identity');
+const keys = require('../../lib/storage/lean-storage-keys');
+const { oid } = require('../support/object-id');
+const { upsertLean } = require('./lean-seed');
 const postgresDomains = require('../../lib/server/serve/postgres-domains');
 const environment = require('../../lib/server/tenant-app/environment');
 const scope = require('../../lib/storage/tenant-scope');
@@ -35,6 +38,9 @@ const HOUR = 3600000;
 const DOMAINS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
 const PLUGINS = ['bgnow', 'direction', 'upbat', 'iob'];
 const HEX = '65a1b2c3d4e5f60718293a4b';
+// Entries, treatments and device status take stable ObjectIds (lean and sealed layouts, C3(3)).
+const OBJECT_ID_DOMAINS = ['entries', 'treatments', 'devicestatus'];
+const hex = name => oid(name).toHexString();
 const iso = time => new Date(time).toISOString();
 const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
 
@@ -42,13 +48,13 @@ function documents (tenant = A) {
   const n = tenant === A ? 1 : 2;
   const result = {
     entries: Array.from({ length: 15 }, (_, i) => ({
-      _id: i === 0 ? new ObjectId(HEX) : i === 1 ? 'typed-string' : 'sgv-' + i,
+      _id: i === 0 ? new ObjectId(HEX) : oid('sgv-' + i),
       type: 'sgv', date: NOW - (1 + i * 5) * 60000, sgv: n * 100 + i,
       sysTime: iso(NOW - (1 + i * 5) * 60000), direction: 'Flat'
     })),
-    treatments: [{ _id: 'meal', eventType: 'Meal Bolus', created_at: iso(NOW - 600000), carbs: 20, insulin: n },
-      { _id: 'sensor', eventType: 'Sensor Start', created_at: iso(NOW - 30 * HOUR) },
-      { _id: 'too-old', eventType: 'Note', created_at: iso(NOW - 61 * HOUR), notes: 'synthetic old note' }],
+    treatments: [{ _id: oid('meal'), eventType: 'Meal Bolus', created_at: iso(NOW - 600000), carbs: 20, insulin: n },
+      { _id: oid('sensor'), eventType: 'Sensor Start', created_at: iso(NOW - 30 * HOUR) },
+      { _id: oid('too-old'), eventType: 'Note', created_at: iso(NOW - 61 * HOUR), notes: 'synthetic old note' }],
     devicestatus: [],
     profile: [{ _id: new ObjectId('65a1b2c3d4e5f60718293c4b'), defaultProfile: 'Default',
       startDate: iso(NOW - 100 * HOUR), created_at: iso(NOW - 100 * HOUR), mills: NOW - 100 * HOUR,
@@ -59,16 +65,16 @@ function documents (tenant = A) {
     food: [{ _id: 'food', name: 'Synthetic food', type: 'food', carbs: 10 }],
     activity: [{ _id: 'activity', created_at: iso(NOW - 600000), type: 'steps', steps: 100 }]
   };
-  result.entries.push({ _id: 'meter', type: 'mbg', date: NOW - 600000, mbg: n * 100 + 2 },
-    { _id: 'calibration', type: 'cal', date: NOW - 1200000, slope: 1, intercept: 0, scale: 1 },
-    { _id: 'outside', type: 'sgv', date: NOW - 49 * HOUR, sgv: 999 });
-  for (let i = 0; i < 12; i++) result.devicestatus.push({ _id: 'uploader-' + i,
+  result.entries.push({ _id: oid('meter'), type: 'mbg', date: NOW - 600000, mbg: n * 100 + 2 },
+    { _id: oid('calibration'), type: 'cal', date: NOW - 1200000, slope: 1, intercept: 0, scale: 1 },
+    { _id: oid('outside'), type: 'sgv', date: NOW - 49 * HOUR, sgv: 999 });
+  for (let i = 0; i < 12; i++) result.devicestatus.push({ _id: oid('uploader-' + i),
     device: 'synthetic-uploader', created_at: iso(NOW - (12 - i) * 60000), uploader: { battery: 40 + i } });
   result.devicestatus.push({ _id: new ObjectId('65a1b2c3d4e5f60718293d4b'), device: 'synthetic-pump',
     created_at: iso(NOW - 20 * 60000), pump: { clock: iso(NOW - 20 * 60000), reservoir: 100 } },
-  { _id: 'multi-kind', device: 'synthetic-loop', created_at: iso(NOW - 5 * 60000),
+  { _id: oid('multi-kind'), device: 'synthetic-loop', created_at: iso(NOW - 5 * 60000),
     uploader: { battery: 60 }, loop: { iob: { iob: 1.25 * n, timestamp: iso(NOW - 5 * 60000) } } },
-  { _id: 'old-status', device: 'synthetic-old', created_at: iso(NOW - 25 * HOUR), uploader: { battery: 5 } });
+  { _id: oid('old-status'), device: 'synthetic-old', created_at: iso(NOW - 25 * HOUR), uploader: { battery: 5 } });
   return result;
 }
 
@@ -76,6 +82,10 @@ module.exports = function frameAcquisition () {
   const suffix = randomBytes(8).toString('hex');
   const name = 'frame_test_' + suffix, role = name + '_app';
   const namespaces = Object.fromEntries(DOMAINS.map(domain => [domain, name + '_' + domain]));
+  const keysNamespace = name + '_keys';
+  const catalogueOf = logical => ['entries', 'treatments'].includes(logical) ? keys.domainCatalogue(logical) : postgresDomains.get(logical).catalogue;
+  const bound = logical => OBJECT_ID_DOMAINS.includes(logical) ? { storageKeysNamespace: keysNamespace } : {};
+  const leanOf = logical => ['entries', 'treatments'].includes(logical) ? { domain: logical, namespace: namespaces[logical], storageKeysNamespace: keysNamespace } : undefined;
   const containers = [], connections = [], stores = [];
   let admin, mongo, db, uri, oldMode;
 
@@ -100,12 +110,14 @@ module.exports = function frameAcquisition () {
     const adminURI = url.toString();
     admin = await ready(async () => { const c = new Client({ connectionString: adminURI, connectionTimeoutMillis: 500 });
       try { await c.connect(); return c; } catch (error) { await c.end(); throw error; } });
+    // The storage keys schema is installed first: lean entries/treatments and sealed device status are keyed by it.
+    await run('up', { direct: true, connectionString: adminURI, namespace: keysNamespace, catalogue: keys.catalogue });
     for (const logical of DOMAINS) await run('up', { direct: true, connectionString: adminURI,
-      namespace: namespaces[logical], catalogue: postgresDomains.get(logical).catalogue });
+      namespace: namespaces[logical], catalogue: catalogueOf(logical), ...bound(logical) });
     await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(namespaces).join(',')} TO ${role}`);
     for (const logical of DOMAINS) await require('./tenant-insertion-grants').grant(admin, {
-      namespace: namespaces[logical], domain: logical, role, catalogue: postgresDomains.get(logical).catalogue });
+      namespace: namespaces[logical], domain: logical, role, catalogue: catalogueOf(logical), ...bound(logical) });
     url.username = role; uri = url.toString();
     mongo = new MongoClient('mongodb://127.0.0.1:' + docker(['port', mg, '27017/tcp']).split(':').pop(), { serverSelectionTimeoutMS: 500 });
     await ready(() => mongo.connect()); db = mongo.db(name);
@@ -115,7 +127,7 @@ module.exports = function frameAcquisition () {
     await seed();
   }
   async function seed (change) {
-    for (const logical of DOMAINS) await admin.query(`DELETE FROM ${namespaces[logical]}.${logical}`);
+    for (const logical of DOMAINS) await admin.query(`DELETE FROM ${namespaces[logical]}.${leanOf(logical) ? logical + '_rows' : logical}`);
     for (const tenant of [A, B]) {
       const docs = documents(tenant);
       if (change) change(docs, tenant);
@@ -124,6 +136,10 @@ module.exports = function frameAcquisition () {
         if (!stores.includes(store.collectionName)) stores.push(store.collectionName);
         await store.deleteMany({});
         if (docs[logical].length) await store.insertMany(docs[logical]);
+        if (leanOf(logical)) {
+          await require('./tenant-insertion-grants').withTenant(admin, tenant, () => upsertLean(admin, leanOf(logical), docs[logical]));
+          continue;
+        }
         for (const document of docs[logical]) {
           const row = encodeDocument(document);
           await require('./tenant-insertion-grants').withTenant(admin, tenant, () =>
@@ -143,12 +159,13 @@ module.exports = function frameAcquisition () {
       const connection = await connect({ connectionString: uri, max: 3 }); connections.push(connection);
       const ports = new Map();
       for (const logical of DOMAINS) ports.set(logical, postgresDomains.get(logical).factory({
-        connection, table: namespaces[logical] + '.' + logical, bus, env, source: 'v1/internal' }));
+        connection, table: namespaces[logical] + '.' + logical, bus, env, source: 'v1/internal',
+        catalogue: catalogueOf(logical), lean: leanOf(logical) }));
       ctx.storagePorts = { resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
       ctx.store = { db: { async stats () {
         let dataSize = 0;
         for (const logical of DOMAINS) dataSize += Number((await connection.query(
-          `SELECT COALESCE(sum(pg_column_size(doc)),0) AS bytes FROM ${namespaces[logical]}.${logical}`)).rows[0].bytes);
+          `SELECT COALESCE(sum(pg_column_size(t)),0) AS bytes FROM ${namespaces[logical]}.${leanOf(logical) ? logical + '_rows' : logical} t`)).rows[0].bytes);
         return { dataSize, indexSize: undefined };
       } } };
     } else {
@@ -209,5 +226,5 @@ module.exports = function frameAcquisition () {
     if (oldMode !== undefined) scope.setTenancyMode(oldMode);
     if (failures.length) throw new globalThis.AggregateError(failures, 'frame acquisition cleanup');
   }
-  return { A, B, NOW, HOUR, HEX, open, seed, context, acquire, properties, liveness, release, close, language };
+  return { A, B, NOW, HOUR, HEX, hex, oid, open, seed, context, acquire, properties, liveness, release, close, language };
 };

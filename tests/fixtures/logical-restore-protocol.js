@@ -7,31 +7,26 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const BASE = 1700000000000;
 const candidates = {
-  entries: require('../../migrations/candidates/postgres-entries-v1.json'),
   profile: require('../../migrations/candidates/postgres-profile-socket-order-v1.json'),
   activity: require('../../migrations/candidates/postgres-activity-v1.json'),
   clock: require('../../migrations/candidates/postgres-write-clock-v1.json'),
   access: require('../../lib/tenant-authorization/access-candidate.json')
 };
+// Profile is the ordered document layout (C3(3): entries and treatments are lean-only, and a lean table is not modelled here).
 const row = (id, value, modified = 4000, ordinal = '1') => ({ tenant_id: A, id_kind: 'string',
-  doc: { _id: id, identifier: id, value, created_at: '2023-11-14T00:00:00.000Z', srvCreated: BASE + 10, srvModified: BASE + modified }, resend_order: ordinal });
+  doc: { _id: id, identifier: id, value, NSCLIENT_ID: 'synthetic', startDate: '2023-11-14', store: { Synthetic: { dia: id === 'stable' ? 3 : 9 } }, created_at: '2023-11-14T00:00:00.000Z', srvCreated: BASE + 10, srvModified: BASE + modified }, resend_order: ordinal });
 function fixture () {
   const catalogues = Object.entries(candidates).map(([kind, candidate]) => ({ kind, candidate,
     tables: kind === 'clock' ? ['tenant_write_clock'] : kind === 'access' ? ['access_tenants', 'access_credentials', 'access_sessions', 'access_keys'] : kind === 'activity' ? ['activity'] : [kind] }));
   const namespaces = Object.fromEntries(catalogues.map(entry => [entry.kind, 'logical_' + entry.kind]));
-  const desired = { entries: [row('missing', 'old-missing', 1000, '3'), row('stable', 'same', 1000, '1'), row('changed', 'old', 1000, '2')],
-    profile: [row('a-second', 'second', 1000, '2'), row('z-first', 'first', 1000, '1')],
+  const desired = { profile: [row('missing', 'old-missing', 1000, '3'), row('stable', 'same', 1000, '1'), row('changed', 'old', 1000, '2')],
     activity: [{ tenant_id: A, id_kind: 'string', doc: { _id: 'activity-old', created_at: '2023-11-14T00:00:00Z', value: 'old' } }] };
-  for (const r of desired.profile) Object.assign(r.doc, { NSCLIENT_ID: 'synthetic', startDate: '2023-11-14', store: { Synthetic: { dia: r.doc._id === 'z-first' ? 3 : 9 } } });
   const durable = { clock: { [A]: String(BASE + 10000), [B]: String(BASE + 20000) },
-    tables: { entries: [row('stable', 'same', 4000, '7'), row('changed', 'newer', 5000, '11'), row('postbackup', 'new', 6000, '17'), { ...row('foreign', 'B-current', 20000, '29'), tenant_id: B }],
-      profile: desired.profile.map(r => ({ ...clone(r), resend_order: r.doc._id === 'z-first' ? '11' : '3' })),
+    tables: { profile: [row('stable', 'same', 4000, '7'), row('changed', 'newer', 5000, '11'), row('postbackup', 'new', 6000, '17'), { ...row('foreign', 'B-current', 20000, '29'), tenant_id: B }],
       activity: [{ tenant_id: A, id_kind: 'string', doc: { _id: 'activity-old', created_at: '2023-11-14T00:00:00Z', value: 'newer' } }, { tenant_id: A, id_kind: 'string', doc: { _id: 'activity-post', created_at: '2023-11-15T00:00:00Z' } }] },
     authority: { active: true, generation: 9, secret: 'CURRENT_SYNTHETIC_SECRET', checkpoint: 9999 } };
-  for (const [i, r] of desired.entries.entries()) r.received_ms = i === 0 ? String(BASE - 1000) : null;
-  for (const r of durable.tables.entries) r.received_ms = String(BASE - 500);
   const described = catalogues.filter(entry => entry.kind !== 'access').map(entry => ({ ...entry, namespace: namespaces[entry.kind], ledger: entry.candidate.migrations,
-    tables: entry.tables.map(table => ({ table, columns: table === 'tenant_write_clock' ? [{ name: 'tenant_id', type: 'uuid' }, { name: 'last_stamp', type: 'bigint' }, { name: 'last_delete_stamp', type: 'bigint' }] : [{ name: 'tenant_id', type: 'uuid' }, { name: 'id_kind', type: 'text' }, { name: 'doc', type: 'jsonb' }, ...(table === 'entries' ? [{name: 'received_ms', type: 'bigint'}] : []), ...(entry.kind !== 'activity' ? [{ name: 'resend_order', type: 'bigint' }] : [])],
+    tables: entry.tables.map(table => ({ table, columns: table === 'tenant_write_clock' ? [{ name: 'tenant_id', type: 'uuid' }, { name: 'last_stamp', type: 'bigint' }, { name: 'last_delete_stamp', type: 'bigint' }] : [{ name: 'tenant_id', type: 'uuid' }, { name: 'id_kind', type: 'text' }, { name: 'doc', type: 'jsonb' }, ...(entry.kind !== 'activity' ? [{ name: 'resend_order', type: 'bigint' }] : [])],
       rows: table === 'tenant_write_clock' ? [{ tenant_id: A, last_stamp: '1000', last_delete_stamp: '0' }] : desired[entry.kind] })) }));
   const artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: 1700000000000, catalogues: described });
   const f = { catalogues, namespaces, desired, artifact, durable, hooks: [], trace: [], token: Object.freeze({}), admissionCalls: 0 };
@@ -40,12 +35,12 @@ function fixture () {
   f.begin = () => { f.working = clone(f.durable); f.hooks = []; };
   f.rollback = () => { delete f.working; f.hooks = []; };
   f.commit = async () => { f.durable = f.working; delete f.working; for (const hook of f.hooks) await hook(); f.hooks = []; };
-  const sequence = { entries: 29, profile: 30 };
+  const sequence = { profile: 29 };
   f.appendB = () => {
-    const witness = String(++sequence.entries);
+    const witness = String(++sequence.profile);
     for (const target of [f.durable, f.working].filter(Boolean)) {
       const next = Number(target.clock[B]) + 1;
-      target.tables.entries.push({ ...row('B-during', 'new-B', next - BASE, witness), tenant_id: B });
+      target.tables.profile.push({ ...row('B-during', 'new-B', next - BASE, witness), tenant_id: B });
       target.clock[B] = String(next);
     }
   };
@@ -60,7 +55,7 @@ function fixture () {
     if (sql.startsWith('UPDATE') && sql.includes('tenant_write_clock')) { assert.equal(s.clock[values[1]], String(values[2])); s.clock[values[1]] = String(values[0]); return { rowCount: 1, rows: [] }; }
     const kind = domain(sql); if (!kind) throw new Error('Unmodelled SQL: ' + sql);
     if (sql.startsWith('DELETE')) { s.tables[kind] = s.tables[kind].filter(r => r.tenant_id !== values[0]); return { rows: [] }; }
-    if (sql.startsWith('INSERT')) { const next = { tenant_id: values[0], id_kind: values[1], doc: JSON.parse(values[2]) }; if (sql.includes(',received_ms)')) next.received_ms = values[3]; if (Object.hasOwn(sequence, kind)) next.resend_order = String(++sequence[kind]); s.tables[kind].push(next); return { rowCount: 1, rows: [] }; }
+    if (sql.startsWith('INSERT')) { const next = { tenant_id: values[0], id_kind: values[1], doc: JSON.parse(values[2]) }; if (Object.hasOwn(sequence, kind)) next.resend_order = String(++sequence[kind]); s.tables[kind].push(next); return { rowCount: 1, rows: [] }; }
     let rows = s.tables[kind].filter(r => r.tenant_id === (values[0] === A || values[0] === B ? values[0] : scope.currentTenant()));
     if (sql.includes('ORDER BY resend_order')) rows = rows.slice().sort((a, b) => BigInt(a.resend_order) < BigInt(b.resend_order) ? -1 : 1);
     if (sql.includes('LIMIT') && kind === 'profile') rows = rows.filter(r => r.doc.NSCLIENT_ID === 'synthetic').slice(0, 1);

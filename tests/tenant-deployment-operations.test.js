@@ -15,7 +15,9 @@ const A = '11111111-1111-4111-8111-111111111111';
 const COMMIT = '74d7b3fc25c7e3c496c438847c95e89ec7fe6061';
 const KINDS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'settings', 'clock', 'checkpoint',
   'authorization', 'access', 'human_session', 'subject_policy', 'operator_policy', 'tenant_settings', 'owner_configuration', 'legacy', 'secrets', 'lifecycle', 'alarm_suppression', 'notification_outbox'];
-const namespaces = () => Object.fromEntries(KINDS.map(kind => [kind, 'deploy_' + kind]));
+const namespaces = () => ({ ...Object.fromEntries(KINDS.map(kind => [kind, 'deploy_' + kind])), storageKeys: 'deploy_storage_keys' });
+// Clinical storage keys are mandatory (C3(3)): an installation without them refuses.
+const unkeyed = () => { const value = namespaces(); delete value.storageKeys; return value; };
 const ROOT = path.resolve(__dirname, '..');
 function defaultExtensions () {
   return [require('./fixtures/tenant-deployment-alarm').alarmInputs({ tenants: [A, '22222222-2222-4222-8222-222222222222'], now: 1700000000000, writerRole: 'alarm_writer', readerRole: 'alarm_reader' }).extension,
@@ -190,10 +192,12 @@ describe('deployment catalogue admission and tenant fixture controls', function 
 
   it('censuses all selected A74/R69 kinds, owner configuration and the independent lifecycle ledger', function () {
     const admission = admit({ namespaces: namespaces() });
-    assert.deepEqual(admission.census.selected.map(entry => entry.kind), KINDS);
-    assert.equal(admission.census.tables, 53);
-    assert.equal(admission.census.candidates.length, 33);
-    assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 8);
+    // The storage-key catalogue and its two tables join the census once keys are mandatory (53 -> 55 tables); four
+    // catalogues are deleted (33 -> 29); the lean pair, the keys and the sealed device-status file stop being alternatives (8 -> 3).
+    assert.deepEqual(admission.census.selected.map(entry => entry.kind), ['storage_keys', ...KINDS]);
+    assert.equal(admission.census.tables, 55);
+    assert.equal(admission.census.candidates.length, 29);
+    assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 3);
     // Pool membership and registry metadata are deployment-operational:
     // censused, digest-pinned and never part of a tenant artifact.
     assert.deepEqual(admission.census.candidates.filter(entry => entry.disposition === 'operational, no tenant data').map(entry => entry.file),
@@ -219,7 +223,8 @@ describe('deployment catalogue admission and tenant fixture controls', function 
       assert.deepEqual(logical.tables, [domain]);
       assert.equal(logical.candidate.migrations[0].operation.kind, 'lean-clinical-v1');
       const unbound = { [domain]: physical.candidatePath };
-      assert.throws(() => admit({ namespaces: namespaces(), selection: unbound }), { code: 'OPERATIONS_STORAGE_KEYS_REQUIRED' });
+      assert.throws(() => admit({ namespaces: unkeyed(), selection: unbound }), { code: 'OPERATIONS_STORAGE_KEYS_REQUIRED' });
+      assert.throws(() => admit({ namespaces: unkeyed() }), { code: 'OPERATIONS_STORAGE_KEYS_REQUIRED' });
       assert.throws(() => admit({ namespaces: ns, selection: { [domain]: 'migrations/candidates/postgres-' + domain + '-v1.json' } }),
         { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
     }
@@ -269,30 +274,13 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert.throws(() => build(crossed), /storage-key catalogue/);
   });
 
-  it('admits an older source without lean files and pins the shared tenant-data catalogue even when unselected', async function () {
-    const keyPath = 'migrations/candidates/postgres-lean-storage-keys-v1.json';
-    for (const { file, candidate } of operations.discoverCatalogues()) {
-      if (file === keyPath || /postgres-(entries|treatments)-lean-v1\.json$/.test(file)) continue;
-      const dest = path.join(scratch, file);
-      await fs.promises.mkdir(path.dirname(dest), { recursive: true });
-      await fs.promises.writeFile(dest, JSON.stringify(candidate));
-    }
-    const old = admit({ namespaces: namespaces(), root: scratch });
-    assert.equal(old.census.candidates.length, 30);
-    assert.equal(old.census.tables, 53);
-    assert.throws(() => admit({ namespaces: { ...namespaces(), storageKeys: 'storage_dictionary' }, root: scratch }),
-      { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
-    const input = structuredClone(require('../migrations/candidates/postgres-lean-storage-keys-v1.json'));
-    input.migrations[0].up.push('CREATE TABLE other (tenant_id uuid)');
-    input.migrations[0].checksum = checksum(input.migrations[0].up);
-    await fs.promises.writeFile(path.join(scratch, keyPath), JSON.stringify(input));
-    assert.throws(() => admit({ namespaces: namespaces(), root: scratch }), { code: 'OPERATIONS_CENSUS_ALTERNATIVE_CHANGED', detail: keyPath });
-  });
-
   it('has an explicit two-tenant populated seed for every selected table; no empty-domain acceptance', function () {
     const { A, B, populatedRows } = require('./fixtures/tenant-deployment-data');
     const rows = populatedRows();
-    const tables = [...new Set(admit({ namespaces: namespaces() }).catalogues.flatMap(entry => entry.tables))];
+    // Lean domains seed their logical rows (the physical `_rows` table is behind the logical view); the
+    // installation's storage-key dictionary is not tenant data.
+    const tables = [...new Set(admit({ namespaces: namespaces() }).catalogues.filter(entry => entry.kind !== 'storage_keys')
+      .flatMap(entry => entry.tables.map(table => table.endsWith('_rows') ? table.slice(0, -5) : table)))];
     assert.deepEqual(Object.keys(rows).sort(), tables.slice().sort());
     for (const table of tables) {
       assert.ok(rows[table].some(row => row.tenant_id === A), table + ' missing A');
@@ -305,12 +293,12 @@ describe('deployment catalogue admission and tenant fixture controls', function 
       await fs.promises.mkdir(path.dirname(path.join(scratch, entry.file)), { recursive: true });
       await fs.promises.copyFile(path.join(ROOT, entry.file), path.join(scratch, entry.file));
     }
-    const oldEntryFile = 'migrations/candidates/postgres-entries-v1.json';
+    const oldEntryFile = 'migrations/candidates/postgres-food-v1.json';
     const older = JSON.parse(await fs.promises.readFile(path.join(scratch, oldEntryFile), 'utf8'));
     older.migrations = older.migrations.slice(0, 1);
     await fs.promises.writeFile(path.join(scratch, oldEntryFile), JSON.stringify(older));
     const oldAdmission = admit({ root: scratch, namespaces: namespaces() });
-    assert.equal(oldAdmission.catalogues.find(entry => entry.kind === 'entries').catalogue.migrations.length, 1, 'old archive retains actual old SQL');
+    assert.equal(oldAdmission.catalogues.find(entry => entry.kind === 'food').catalogue.migrations.length, 1, 'old archive retains actual old SQL');
     const file = 'lib/synthetic-extension/postgres-candidate.json';
     await fs.promises.mkdir(path.dirname(path.join(scratch, file)));
     await fs.promises.writeFile(path.join(scratch, file), JSON.stringify(candidate()));
@@ -322,7 +310,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admitted = { ...options, namespaces: { ...namespaces(), synthetic: 'deploy_synthetic' }, extensions: [extension] };
     assert.throws(() => admit({ ...admitted, extensions: [{ ...extension, tables: [] }] }), { code: 'OPERATIONS_CENSUS_TABLES_MISMATCH' });
     const plan = admit(admitted);
-    assert.equal(plan.census.tables, 54);
+    assert.equal(plan.census.tables, 56);
     // An operational catalogue changed without moving its reviewed pin refuses.
     const pool = 'lib/pool-membership/postgres-candidate.json';
     const changed = JSON.parse(await fs.promises.readFile(path.join(scratch, pool), 'utf8'));
@@ -374,9 +362,9 @@ describe('deployment catalogue admission and tenant fixture controls', function 
       evaluator: { namespace: 'deploy_eval_checkpoint', consumer: 'evaluator-joined-fixture', contractDigest: 'b'.repeat(64) } };
     const checkpoints = checkpointInputs(input);
     const admission = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
-    assert.equal(admission.census.selected.length, 22);
-    assert.equal(admission.census.tables, 54);
-    assert.equal(admission.census.candidates.length, 33);
+    assert.equal(admission.census.selected.length, 23);
+    assert.equal(admission.census.tables, 56);
+    assert.equal(admission.census.candidates.length, 29);
     assert.deepEqual(admission.census.selected.filter(entry => entry.kind.includes('checkpoint')).map(entry => [entry.kind, entry.namespace, entry.instanceOf]),
       [['checkpoint', input.realtime.namespace, null], ['evaluator_checkpoint', input.evaluator.namespace, 'checkpoint']]);
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint'));
@@ -493,14 +481,14 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     await fs.promises.writeFile(path.join(scratch, file), JSON.stringify(candidate));
     const options = { root: scratch, namespaces: { ...namespaces(), alarm_suppression: 'deploy_alarm' }, extensions: [inputs.extension] };
     const admitted = admit(options);
-    assert.equal(admitted.census.tables, 53);
+    assert.equal(admitted.census.tables, 55);
     assert.equal(admitted.census.selected.find(entry => entry.kind === 'alarm_suppression').candidateDigest, inputs.extension.candidateDigest);
     const added = ['ALTER TABLE tenant_alarm_suppression ADD COLUMN synthetic_flag boolean'];
     candidate.migrations.push({ name: '0002_changed_shape', up: added, checksum: checksum(added) });
     await fs.promises.writeFile(path.join(scratch, file), JSON.stringify(candidate));
     assert.throws(() => admit(options), { code: 'OPERATIONS_CENSUS_EXTENSION_CHANGED', detail: file });
     const changed = { ...inputs.extension, candidateDigest: common.sha256(common.canonical(candidate)) };
-    assert.equal(admit({ ...options, extensions: [changed] }).census.tables, 53, 'explicit new admission required');
+    assert.equal(admit({ ...options, extensions: [changed] }).census.tables, 55, 'explicit new admission required');
   });
 
   it('pins the actual notifier catalogue and preserves both normalPolicy key families with narrow outbox grants', function () {
@@ -574,7 +562,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert.deepEqual(profile.catalogue.migrations[0], base.migrations[0]);
     assert.equal(common.sha256(common.canonical(profile.catalogue)), inputs.candidateDigest);
     assert.equal(common.sha256(fs.readFileSync(path.join(ROOT, inputs.selection.profile), 'utf8')), inputs.sourceSha256);
-    assert.equal(selected.census.tables, 53);
+    assert.equal(selected.census.tables, 55);
     assert.equal(profile.catalogue.migrations.length, 5);
     assert.deepEqual(profile.catalogue.migrations.slice(-3),base.migrations.slice(-3),'shared identifier-array tail and the start-time indexes retain exact reviewed SQL/checksums');
     const up = profile.catalogue.migrations[1].up;
@@ -613,9 +601,9 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const ns = namespaces(); delete ns.owner_configuration;
     assert.throws(() => admit({ namespaces: ns }), { code: 'OPERATIONS_NAMESPACE_INVALID' });
     assert.throws(() => admit({ namespaces: namespaces(), selection: { unknown: 'ignored' } }), { code: 'OPERATIONS_CENSUS_SELECTION_INVALID' });
-    const plan = admit({ namespaces: namespaces(), selection: { treatments: 'migrations/candidates/postgres-treatments-socket-order-v1.json' } });
-    assert.match(plan.census.selected.find(entry => entry.kind === 'treatments').candidatePath, /socket-order/);
-    assert.equal(plan.census.tables, 53);
+    const plan = admit({ namespaces: namespaces(), selection: { profile: 'migrations/candidates/postgres-profile-socket-order-v1.json' } });
+    assert.match(plan.census.selected.find(entry => entry.kind === 'profile').candidatePath, /socket-order/);
+    assert.equal(plan.census.tables, 55);
     assert.throws(() => createdTables({ version: 1, migrations: [{ name: '0001_bad', up: ['CREATE TABLE unbound (value text)'], checksum: checksum(['CREATE TABLE unbound (value text)']) }] }), { code: 'OPERATIONS_CENSUS_DDL_UNSUPPORTED' });
   });
 

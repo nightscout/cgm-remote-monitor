@@ -33,7 +33,7 @@ describe('Selected evaluator control-table read admission', function () {
       '../../storage/postgres-clinical-readiness':{selected:() => false}
     });
     const domains = require('../lib/data/tenant-projection-evaluator').domains;
-    const config = {namespaces:Object.fromEntries([...domains,'clock','checkpoint'].map(d => [d,'clinical_'+d]))};
+    const config = {namespaces:Object.fromEntries([...domains,'clock','checkpoint','storageKeys'].map(d => [d,'clinical_'+d]))};
     const lifecycle={controlReads:async()=>['synthetic_window.tenant_lifecycle_windows']};
     let forbiddenWrite = false;
     const client = {async query (sql, values) {

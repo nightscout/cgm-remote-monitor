@@ -33,7 +33,7 @@ function post (app, tenant) {
   return pending;
 }
 async function fixture ({ loseScope = false, uncertain = false } = {}) {
-  const operations = new AsyncLocalStorage(), sql = [];
+  const operations = new AsyncLocalStorage(), sql = [], lean = require('./support/lean-protocol')();
   let recording = false;
   const connection = {
     withTenant: (tenant, fn) => scope.withTenant(tenant, fn),
@@ -43,13 +43,16 @@ async function fixture ({ loseScope = false, uncertain = false } = {}) {
       if (uncertain && scope.currentTenant() === A) throw new Error('synthetic commit acknowledgement lost');
       return result;
     },
-    async query (text) {
+    async query (text, values) {
       if (text.includes("current_setting('server_version')")) return { rows: [{ version: 'recording' }] };
       if (recording) {
         sql.push({ tenant: scope.requireTenant(), operation: operations.getStore(), text });
         assert.equal(operations.getStore(), scope.currentTenant(), 'OPERATION_CONTEXT_REQUIRED');
       }
       await new Promise(resolve => setImmediate(resolve));
+      // Entries are lean-only (C3(3)): the storage keys answers, then the packed-row insert.
+      const keyed = lean.answer(text, values);
+      if (keyed) return keyed;
       if (text.startsWith('WITH locked')) return { rows: [{ matched: 0, modified: 0, over_cap: false, unsortable: false }] };
       if (text.startsWith('SELECT last_stamp')) return { rows: [{ last_stamp: 1 }] };
       if (text.startsWith('UPDATE "test_clock"')) return { rows: [], rowCount: 1 };
@@ -57,7 +60,7 @@ async function fixture ({ loseScope = false, uncertain = false } = {}) {
     }
   };
   const graph = await preview({ config: { domains, legacyEnabled: true,
-    namespaces: Object.fromEntries(domains.map(domain => [domain, 'test_' + domain])), bindings: new Map([[A, {}], [B, {}]]),
+    namespaces: { ...Object.fromEntries(domains.map(domain => [domain, 'test_' + domain])), storageKeys: 'test_storage_keys' }, bindings: new Map([[A, {}], [B, {}]]),
     environments: new Map([A, B].map(tenant => [tenant, environment()])) },
   connection: writeClock(connection, 'test_clock'), exchange: async () => null });
   recording = true;
@@ -87,7 +90,7 @@ describe('stored v1 entries retain the current request context', function () {
     assert.deepEqual(replies.map(r => r.status), [200, 200]);
     for (const tenant of [A, B]) {
       const statements = f.sql.filter(row => row.tenant === tenant);
-      assert(statements.some(row => row.text.startsWith('INSERT INTO "test_entries"')), 'STORED_WRITE_REQUIRED');
+      assert(statements.some(row => row.text.startsWith('INSERT INTO "test_entries"."entries_rows"')), 'STORED_WRITE_REQUIRED');
       assert(statements.some(row => row.text.startsWith('UPDATE "test_clock"')), 'CLOCK_UPDATE_REQUIRED');
       assert(statements.every(row => row.operation === tenant), 'CURRENT_OPERATION_REQUIRED');
     }
@@ -95,13 +98,13 @@ describe('stored v1 entries retain the current request context', function () {
   it('control: a missing operation context refuses before clinical writes', async function () {
     const f = await fixture({ loseScope: true });
     assert.notEqual((await post(f.app, A)).status, 200);
-    assert(!f.sql.some(row => row.text.startsWith('INSERT INTO')));
+    assert(!f.sql.some(row => row.text.startsWith('INSERT INTO') || row.text.startsWith('WITH inserted')));
     assert(f.sql.length > 0, 'control reached the clock boundary');
   });
   it('does not return success when commit acknowledgement is uncertain', async function () {
     const f = await fixture({ uncertain: true });
     assert.notEqual((await post(f.app, A)).status, 200);
-    assert.equal(f.sql.filter(row => row.tenant === A && row.text.startsWith('INSERT INTO "test_entries"')).length, 1, 'uncertain write is attempted once without retry');
+    assert.equal(f.sql.filter(row => row.tenant === A && row.text.startsWith('INSERT INTO "test_entries"."entries_rows"')).length, 1, 'uncertain write is attempted once without retry');
     assert.equal((await post(f.app, B)).status, 200, 'another tenant remains writable');
   });
 });

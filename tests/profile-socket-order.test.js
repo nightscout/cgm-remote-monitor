@@ -48,16 +48,20 @@ describe('explicit profile socket insertion-order source contract', function () 
     const select = require('../lib/server/serve/postgres-domains').cataloguesFor;
     assert.equal(select({ domains: ['profile'] }).profile, old);
     assert.equal(select({ domains: ['profile'], socketForwarding: true }).profile, successor);
+    assert.throws(() => select({ domains: ['entries'], namespaces: {} }), /DEPLOYMENT_STORAGE_KEYS_REQUIRED/);
+    assert.equal(select({ domains: ['entries'], namespaces: { storageKeys: 'synthetic_keys' } }).entries, require('../lib/storage/lean-storage-keys').domainCatalogue('entries'));
     assert.throws(() => profile({ connection: database([]), source: 'v3', naturalOrder: true }), /socket selection/);
     assert.throws(() => profile({ connection: database([]), source: 'socket', naturalOrder: 'true' }), /socket selection/);
   });
   it('reader readiness selects only explicit reviewed successors and preserves base defaults', function () {
     const cataloguesFor = require('../lib/server/serve/evaluator-readiness').cataloguesFor;
-    assert.equal(cataloguesFor({}).profile, old);
-    assert.equal(cataloguesFor({ socketOrderDomains: ['profile'] }).profile, successor);
-    assert.equal(cataloguesFor({ socketOrderDomains: ['profile'] }).entries, require('../migrations/candidates/postgres-entries-v1.json'));
+    const namespaces = { storageKeys: 'synthetic_keys' };
+    assert.equal(cataloguesFor({ namespaces }).profile, old);
+    assert.equal(cataloguesFor({ namespaces, socketOrderDomains: ['profile'] }).profile, successor);
+    assert.equal(cataloguesFor({ namespaces, socketOrderDomains: ['profile'] }).entries, require('../lib/storage/lean-storage-keys').domainCatalogue('entries'));
+    assert.throws(() => cataloguesFor({}), /DEPLOYMENT_STORAGE_KEYS_REQUIRED/);
     for (const value of [['profile', 'profile'], ['entries'], ['unknown'], 'profile', null]) {
-      assert.throws(() => cataloguesFor({ socketOrderDomains: value }), /reviewed/);
+      assert.throws(() => cataloguesFor({ namespaces, socketOrderDomains: value }), /reviewed/);
     }
   });
   it('selected socket composition uses the admin-verified profile port without a catalogue check', async function () {

@@ -142,6 +142,8 @@ describe('parent-owned realtime bootstrap source contract',function(){
     assert(reset.reset.some(row=>row.domain==='control'&&row.table==='tenant_lifecycle_key_retention'));
     assert(reset.reset.some(row=>row.domain==='access'&&row.table==='management_session_requests'));
     assert.deepEqual(reset.reset.filter(row=>row.domain==='devicestatus').map(row=>row.table).sort(), ['devicestatus_days','devicestatus_rows','tenant_seal_lock']);
+    assert.deepEqual(reset.reset.filter(row=>row.domain==='entries').map(row=>row.table),['entries_rows']);
+    assert.deepEqual(reset.reset.filter(row=>row.domain==='treatments').map(row=>row.table),['treatments_rows']);
     assert.deepEqual(reset.reset.filter(row=>row.domain==='storageKeys').map(row=>row.table).sort(), ['storage_labels','storage_tenant_keys']);
     assert(reset.foreignKeys.some(row=>row.domain==='storageKeys'&&row.from==='storage_labels'&&row.to==='storage_tenant_keys'));
     assert(reset.foreignKeys.some(row=>row.from==='tenant_owner_actors'&&row.to==='tenant_owner_policy'));
@@ -173,7 +175,7 @@ describe('parent-owned realtime bootstrap source contract',function(){
     const missingLock=plan.resetTables();missingLock.devicestatus=missingLock.devicestatus.filter(name=>name!=='tenant_seal_lock');
     assert.throws(()=>plan.resetPlan(layout,catalogues,missingLock),/RESET_TABLE_COVERAGE/);
     const alteredOperation = structuredClone(catalogues);
-    const operation = alteredOperation.entries.migrations.find(row => row.name === '0098_entries_identifier_arrays');
+    const operation = alteredOperation.food.migrations.find(row => row.name === '0098_food_identifier_arrays');
     assert.equal(operation?.operation?.kind, 'identifier-array-index-v1');
     operation.up.push('SET LOCAL row_security = on');operation.checksum=require('../lib/migrations/catalogue').checksum(operation.up);
     assert.throws(()=>plan.resetPlan(layout,alteredOperation),error=>error.code==='MIG_OPERATION_SQL','rehashed unknown typed SQL never becomes reset inventory');

@@ -17,7 +17,7 @@ function observe (file) {
 // The maintained worker has no file-backed tenant settings or static roster.
 function evaluatorConfig () {
   return { version: 1, postgres: { connectionEnv: 'EVAL_PG', namespaces: Object.fromEntries(
-    ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'clock', 'checkpoint'].map(name => [name, 'hot_' + name])) },
+    ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'clock', 'checkpoint', 'storageKeys'].map(name => [name, 'hot_' + name])) },
     consumer: 'evaluator-hot', pageSize: 1, maxRows: 10, maxBytes: 10000, maxTenants: 2, timeIntervalMs: 200,
     registry: { namespace: 'hot_registry', refreshMs: 500 },
     tenantSettings: { connectionEnv: 'SETTINGS_PG', namespaces: { settings: 'hot_settings', operatorPolicy: 'hot_policy' } },

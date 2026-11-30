@@ -11,7 +11,6 @@ const shiro = require('shiro-trie');
 const { run } = require('../../lib/migrations/postgres');
 const connect = require('../../lib/storage/postgres-connection');
 const scope = require('../../lib/storage/tenant-scope');
-const { encodeDocument } = require('../../lib/storage/postgres-identity');
 const createAuthority = require('../../lib/tenant-authorization/postgres');
 const createDataAccess = require('../../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../../lib/server/tenant-app');
@@ -23,7 +22,6 @@ const entriesOptions = require('../../lib/server/tenant-app/entries');
 const writeClock = require('./native-write-clock');
 const purifier = require('../../lib/server/purifier');
 const localCredentials = require('./local-data-credentials');
-const baseEntries = require('../../migrations/candidates/postgres-entries-v1.json');
 const storageKeys = require('../../lib/storage/lean-storage-keys');
 const apiDefaults = require('../../lib/api3/const.json');
 
@@ -39,7 +37,7 @@ const GRANTS = ['read', 'create', 'update', 'delete'].map(action => 'api:entries
 // parser, purifier, permission check and intent is the shipping implementation.
 // pool: extra data-connection options (the api's own timeouts, say).
 // tenants: how many tenants the lab serves (A, B, then synthetic UUIDs).
-module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool = {}, tenants: tenantCount = 2 } = {}) {
+module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenantCount = 2 } = {}) {
   const TENANTS = [A, B];
   while (TENANTS.length < tenantCount) {
     TENANTS.push('33333333-3333-4333-8333-' + String(TENANTS.length).padStart(12, '0'));
@@ -47,8 +45,9 @@ module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool
   const hostOf = tenant => tenant === A ? 'one.example.test' : tenant === B ? 'two.example.test'
     : 't' + TENANTS.indexOf(tenant) + '.example.test';
   const name = 'crud_' + crypto.randomBytes(8).toString('hex');
-  const lean = leanClinical ? { domain: 'entries', namespace: name, storageKeysNamespace: name + '_keys' } : undefined;
-  const entriesCatalogue = lean ? storageKeys.domainCatalogue('entries') : baseEntries;
+  // Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
+  const lean = { domain: 'entries', namespace: name, storageKeysNamespace: name + '_keys' };
+  const entriesCatalogue = storageKeys.domainCatalogue('entries');
   const auth = name + '_auth';
   const role = name + '_app';
   const roots = TENANTS.map(() => crypto.randomBytes(24).toString('hex'));
@@ -56,7 +55,7 @@ module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool
   // (decision deployment-signing-secret); no secrets component on DATA.
   const credentials = localCredentials.memory();
   const workers = [];
-  const lab = { A, B, tenants: TENANTS, SUBJECT, GRANTS, workers, name, table: name + '.entries',
+  const lab = { A, B, tenants: TENANTS, SUBJECT, GRANTS, workers, name, table: name + '.entries', lean, storageKeys: lean.storageKeysNamespace, entriesCatalogue,
     mongoEvents: [], mongoGrants: GRANTS, mongoName: 'Current Exact Name' };
   let mode, mongo, admin;
 
@@ -66,15 +65,15 @@ module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool
     admin = lab.admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
     await admin.connect();
     for (const [namespace, catalogue] of [
-      ...(lean ? [[lean.storageKeysNamespace, storageKeys.catalogue]] : []),
+      [lean.storageKeysNamespace, storageKeys.catalogue],
       [name, entriesCatalogue],
       [auth, require('../../lib/tenant-authorization/postgres-candidate.json')]
-    ]) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue, storageKeysNamespace: lean?.storageKeysNamespace });
+    ]) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue, storageKeysNamespace: lean.storageKeysNamespace });
     const password = crypto.randomBytes(24).toString('hex');
     await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
     await admin.query(`GRANT USAGE ON SCHEMA "${name}", "${auth}" TO "${role}"`);
     await require('./tenant-insertion-grants').grant(admin, { namespace: name, domain: 'entries', role,
-      catalogue: entriesCatalogue, storageKeysNamespace: lean?.storageKeysNamespace });
+      catalogue: entriesCatalogue, storageKeysNamespace: lean.storageKeysNamespace });
     await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
     await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
       namespace: name + '_clock', role, tenants: TENANTS });
@@ -217,20 +216,13 @@ module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool
   };
   lab.legacyReference = (method, path) => request(lab.mongoLegacyApp)[method](path).set('Accept', 'application/json');
   lab.seed = async docs => {
-    await admin.query(`DELETE FROM "${name}".${lean ? 'entries_rows' : 'entries'}`);
+    await admin.query(`DELETE FROM "${name}".entries_rows`);
     await lab.mongoCollection.deleteMany({});
     for (const tenant of TENANTS) for (const doc of docs) {
       const stored = { ...doc, ...(tenant === B ? { sgv: 902 } : {}) };
-      if (lean) {
-        const connection = workers[0].connection;
-        const writer = require('../../lib/storage/postgres-entries-write')({ connection, table: lab.table, lean });
-        await scope.withTenant(tenant, () => connection.transaction(() => writer.insertOne(stored)));
-        continue;
-      }
-      const row = encodeDocument(stored);
-      await require('./tenant-insertion-grants').withTenant(admin, tenant, () =>
-        admin.query(`INSERT INTO "${name}".entries (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
-          [tenant, row.id_kind, row.doc]));
+      const connection = workers[0].connection;
+      const writer = require('../../lib/storage/postgres-entries-write')({ connection, table: lab.table, lean });
+      await scope.withTenant(tenant, () => connection.transaction(() => writer.insertOne(stored)));
     }
     if (docs.length) await lab.mongoCollection.insertMany(docs.map(doc => ({ ...doc })));
     await lab.grants(GRANTS);
@@ -263,7 +255,7 @@ module.exports = function crudHTTP ({ legacy = false, leanClinical = false, pool
       }
       if (admin) {
         await admin.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
-        if (lean) await admin.query(`DROP SCHEMA IF EXISTS "${lean.storageKeysNamespace}" CASCADE`);
+        await admin.query(`DROP SCHEMA IF EXISTS "${lean.storageKeysNamespace}" CASCADE`);
         await admin.query(`DROP SCHEMA IF EXISTS "${auth}" CASCADE`);
         await admin.query(`DROP SCHEMA IF EXISTS "${name}_clock" CASCADE`);
         await admin.query(`DROP ROLE IF EXISTS "${role}"`);

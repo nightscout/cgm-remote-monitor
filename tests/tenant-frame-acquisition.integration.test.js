@@ -62,42 +62,29 @@ optInSuite(process.env.NS_FRAME_ACQUISITION_TEST === '1',
         const frame = await lab.acquire(snapshotSetup, 'snapshot');
         assert.equal(frame.ddata.food[0].name, 'Synthetic food');
         assert.equal(frame.ddata.activity[0].steps, 100);
-        assert.ok(!frame.ddata.treatments.some(doc => doc._id === 'too-old'));
-        assert.ok(frame.ddata.treatments.some(doc => doc._id === 'sensor'), 'latest-kind lookup keeps older sensor event');
+        assert.ok(!frame.ddata.treatments.some(doc => doc._id === lab.hex('too-old')));
+        assert.ok(frame.ddata.treatments.some(doc => doc._id === lab.hex('sensor')), 'latest-kind lookup keeps older sensor event');
         assert.ok(alarm.queries.some(value => value.kind === 'entries' && value.q.count === 12));
       });
 
       it(backend + ' distinguishes live framefalse and tenant frametrue upper bounds with future records', async function () {
         await lab.seed(docs => {
-          docs.entries.push({ _id: 'future', type: 'sgv', date: lab.NOW + lab.HOUR, sgv: 777 });
-          docs.treatments.push({ _id: 'future-treatment', eventType: 'Note', created_at: new Date(lab.NOW + lab.HOUR).toISOString() });
-          docs.devicestatus.push({ _id: 'future-status', created_at: new Date(lab.NOW + lab.HOUR).toISOString(), uploader: { battery: 99 } });
+          docs.entries.push({ _id: lab.oid('future'), type: 'sgv', date: lab.NOW + lab.HOUR, sgv: 777 });
+          docs.treatments.push({ _id: lab.oid('future-treatment'), eventType: 'Note', created_at: new Date(lab.NOW + lab.HOUR).toISOString() });
+          docs.devicestatus.push({ _id: lab.oid('future-status'), created_at: new Date(lab.NOW + lab.HOUR).toISOString(), uploader: { battery: 99 } });
         });
         const liveSetup = await lab.context(backend), frameSetup = await lab.context(backend);
         const live = await lab.acquire(liveSetup, 'properties'), framed = await lab.acquire(frameSetup, 'snapshot');
-        assert.ok(live.ddata.sgvs.some(doc => doc._id === 'future'));
-        assert.ok(!framed.ddata.sgvs.some(doc => doc._id === 'future'));
-        assert.ok(live.ddata.treatments.some(doc => doc._id === 'future-treatment'));
-        assert.ok(!framed.ddata.treatments.some(doc => doc._id === 'future-treatment'));
-        assert.ok(live.ddata.devicestatus.some(doc => doc._id === 'future-status'));
-        assert.ok(!framed.ddata.devicestatus.some(doc => doc._id === 'future-status'));
+        assert.ok(live.ddata.sgvs.some(doc => doc._id === lab.hex('future')));
+        assert.ok(!framed.ddata.sgvs.some(doc => doc._id === lab.hex('future')));
+        assert.ok(live.ddata.treatments.some(doc => doc._id === lab.hex('future-treatment')));
+        assert.ok(!framed.ddata.treatments.some(doc => doc._id === lab.hex('future-treatment')));
+        assert.ok(live.ddata.devicestatus.some(doc => doc._id === lab.hex('future-status')));
+        assert.ok(!framed.ddata.devicestatus.some(doc => doc._id === lab.hex('future-status')));
         const liveQuery = liveSetup.trace.find(value => value.logical === 'entries' && value.query);
         const frameQuery = frameSetup.trace.find(value => value.logical === 'entries' && value.query);
         assert.equal(liveQuery.query.find.date.$lte, undefined);
         assert.equal(frameQuery.query.find.date.$lte, lab.NOW);
-      });
-
-      it(backend + ' keeps same-spelling typed identity collision behavior explicit across union and framed acquisition', async function () {
-        await lab.seed((docs, tenant) => docs.entries.push({ _id: lab.HEX, type: 'sgv',
-          date: lab.NOW - 120000, sgv: tenant === lab.A ? 133 : 233 }));
-        const alarmSetup = await lab.context(backend), snapshotSetup = await lab.context(backend);
-        const alarm = await lab.acquire(alarmSetup, 'alarms'), framed = await lab.acquire(snapshotSetup, 'snapshot');
-        const ids = alarmSetup.trace.filter(value => value.logical === 'entries' && value.ids).flatMap(value => value.ids);
-        assert.deepEqual(ids.filter(id => id.shown === lab.HEX).map(id => id.kind).sort(), ['ObjectId', 'string']);
-        assert.equal(alarm.ddata.sgvs.filter(doc => doc._id === lab.HEX).length, 1,
-          'bounded view union keys by shown string identity');
-        assert.equal(framed.ddata.sgvs.filter(doc => doc._id === lab.HEX).length, 2,
-          'framed loader retains both fetched rows before runtime identity normalization');
       });
 
       it(backend + ' keeps stats failure policy explicit for views, tenant snapshots and the resident loader', async function () {
@@ -115,13 +102,12 @@ optInSuite(process.env.NS_FRAME_ACQUISITION_TEST === '1',
         const setup = await lab.context(backend), frame = await lab.acquire(setup, 'properties');
         const raw = setup.trace.find(value => value.logical === 'entries' && value.ids);
         assert.ok(raw.ids.some(id => id.shown === lab.HEX && id.kind === 'ObjectId'));
-        assert.ok(raw.ids.some(id => id.shown === 'typed-string' && id.kind === 'string'));
         assert.ok(frame.ddata.sgvs.some(doc => doc._id === lab.HEX && typeof doc._id === 'string'));
         const recent = frame.ddata.recentDeviceStatus(lab.NOW);
         assert.equal(recent.filter(doc => doc.device === 'synthetic-uploader').length, 10);
-        assert.equal(recent.filter(doc => doc._id === 'multi-kind').length, 1, 'one row shared by two kinds remains one runtime row');
+        assert.equal(recent.filter(doc => doc._id === lab.hex('multi-kind')).length, 1, 'one row shared by two kinds remains one runtime row');
         assert.ok(recent.some(doc => doc.device === 'synthetic-pump'), 'an older pump kind is not displaced by uploader volume');
-        assert.ok(!recent.some(doc => doc._id === 'old-status'));
+        assert.ok(!recent.some(doc => doc._id === lab.hex('old-status')));
         assert.equal(setup.ctx.ddata.sgvs.length, 0, 'private view loader must leave the supplied resident ddata untouched');
         assert.deepEqual(setup.ctx.cache.getDataRef('entries'), [], 'private view loader must leave the supplied resident cache untouched');
       });

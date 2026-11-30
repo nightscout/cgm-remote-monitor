@@ -35,7 +35,7 @@ function layout(prefix = 'nsdemo') {
 }
 const { insertionGrants, ownerGrants, lifetimeGrants } = require('../../lib/server/ordinary-deployment-grants');
 // The migration options of one namespace: sealed device status binds the storage keys schema.
-const migration=(l,kind)=>kind==='devicestatus'?{storageKeysNamespace:l.namespaces.storageKeys}:{};
+const migration=(l,kind)=>kind==='devicestatus'?{storageKeysNamespace:l.namespaces.storageKeys}:['entries','treatments'].includes(kind)?{storageKeysNamespace:l.namespaces.storageKeys,catalogue:require('../../lib/storage/lean-storage-keys').domainCatalogue(kind)}:{};
 function grants(l) {
   const ns=l.namespaces,r=l.roles,sql=[];
   const schema=(name,who)=>sql.push('GRANT USAGE ON SCHEMA '+quote(ns[name])+' TO '+quote(r[who]));

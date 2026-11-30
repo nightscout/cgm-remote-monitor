@@ -29,6 +29,13 @@ function connection () {
       // Sealed device-status days (devicestatus-days storageKeys) find the installation's
       // storage-key namespace in the catalog when the port was not given it.
       if (sql.includes('pg_constraint') && sql.includes('storage_tenant_keys')) return { rows: [{ nspname: 'source_keys' }] };
+      if (sql.includes('FROM "source_keys".storage_tenant_keys t LEFT JOIN')) return { rows: [{ tenant_key: 1, label_key: null, kind: null, value: null }] };
+      // The lean storage keys: the tenant key and label allocation, then the packed-row insert.
+      if (sql.startsWith('WITH binding')) {
+        const labels = JSON.parse(values[0]);
+        return { rows: labels.length ? labels.map(([kind, label], id) => ({ tenant: 1, kind, label, id: id + 1 })) : [{ tenant: 1, kind: null, label: null, id: null }] };
+      }
+      if (sql.startsWith('WITH inserted')) { events.push('INSERT'); queries.at(-1).insert = true; return { rows: [{ n: '1', lowest: null, any_null: true }], rowCount: 1 }; }
       if (sql.startsWith('INSERT INTO')) { events.push('INSERT'); return { rows: [], rowCount: 1 }; }
       if (sql.startsWith('SELECT')) return { rows: [] };
       throw new Error('Unexpected source protocol SQL');
@@ -49,7 +56,7 @@ const env = () => ({ extendedSettings: {}, enable: [], settings: {}, serverSetti
 async function preview (conn, socketForwarding = true) {
   return require('../lib/server/serve/preview-domains')({ connection: conn, config: {
     domains: names, bindings: new Map([[A, {}]]), environments: new Map([[A, env()]]),
-    namespaces: Object.fromEntries(names.map(name => [name, 'source_' + name])),
+    namespaces: { ...Object.fromEntries(names.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' },
     readinessConnectionString: 'postgres://synthetic-source-only', socketForwarding,
     legacyEnabled: false, contextEnabled: false
   } });
@@ -80,7 +87,8 @@ describe('actual preview six-domain trusted socket port composition', function (
   it('characterizes raw T/D/activity steps versus wrapper entries/profile/food without weakening resolver', async function () {
     await withOrderPort(async (ordered, checks) => {
       for (const logical of names) {
-        const conn = connection(), options = { connection: conn, table: 'source_' + logical + '.' + logical, logical, bus: new EventEmitter(), env: env(), source: 'socket' };
+        const conn = connection(), lean = ['entries', 'treatments'].includes(logical) ? { catalogue: require('../lib/storage/lean-storage-keys').domainCatalogue(logical), lean: { domain: logical, namespace: 'source_' + logical, storageKeysNamespace: 'source_keys' } } : {};
+        const options = { connection: conn, table: 'source_' + logical + '.' + logical, logical, bus: new EventEmitter(), env: env(), source: 'socket', ...lean };
         const port = ['treatments', 'devicestatus', 'profile'].includes(logical)
           ? await ordered({ ...options, namespace: 'source_' + logical, readinessConnectionString: 'postgres://synthetic-source-only' })
           : logical === 'activity' ? require('../lib/storage/postgres-collection-intent')(options) : domains.get(logical).factory(options);
@@ -119,10 +127,10 @@ describe('actual preview six-domain trusted socket port composition', function (
       await assert.rejects(graph.socketContextFor({ ...operation('entries'), actor: { tenant: 'foreign' } }), /Socket context refused/);
       // One record insert per domain, plus the sealed device-status catalogue's seal-lock row
       // (devicestatus-days keyShare: a write takes FOR KEY SHARE on it); every one tenant-bound.
-      const inserts = conn.queries.filter(query => query.sql.startsWith('INSERT INTO'));
+      const inserts = conn.queries.filter(query => query.sql.startsWith('INSERT INTO') || query.insert);
       const lock = inserts.filter(query => query.sql.includes('.tenant_seal_lock'));
       assert.equal(lock.length, 1); assert.equal(inserts.length - lock.length, 6);
-      assert(inserts.every(query => query.sql.includes("current_setting('app.current_tenant_id'")));
+      assert(inserts.every(query => query.sql.includes("current_setting('app.current_tenant_id'") || query.sql.includes('storage_tenant_key')));
       conn.hold(); let replied = false;
       const pending = execute(operation('activity')).then(reply => { replied = true; return reply; });
       await conn.writing; assert.equal(replied, false, 'COMPOSED_SOCKET_NO_PRECOMMIT_REPLY'); conn.release();

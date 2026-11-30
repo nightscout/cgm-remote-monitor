@@ -47,9 +47,11 @@ function checkpointInputs ({ namespaces, tenants, realtime, evaluator, realtimeR
 }
 function populatedInstanceRows (admission, tableRows, checkpoints) {
   const result = {};
-  for (const entry of admission.catalogues) for (const table of entry.tables) {
+  // Lean domains seed their logical rows (the physical `_rows` table is behind the logical view); the
+  // installation's storage-key dictionary holds no tenant data.
+  for (const entry of admission.catalogues.filter(entry => entry.kind !== 'storage_keys')) for (const table of entry.tables) {
     const key = entry.kind + '.' + table;
-    const rows = checkpoints.rows[key] || tableRows[table];
+    const rows = checkpoints.rows[key] || tableRows[table.endsWith('_rows') ? table.slice(0, -5) : table];
     if (!Array.isArray(rows) || !rows.length) throw refuse('CHECKPOINT_INPUT_SEED_MISSING', key);
     result[key] = rows;
   }

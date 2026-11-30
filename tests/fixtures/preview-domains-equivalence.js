@@ -43,7 +43,7 @@ async function fingerprints (previewDomains) {
     const config = {
       domains: DOMAINS, bindings: new Map(TENANTS.map(([tenant]) => [tenant, {}])),
       environments: new Map(TENANTS.map(([tenant, input]) => [tenant, environment(input)])),
-      namespaces: Object.fromEntries(DOMAINS.map(name => [name, 'source_' + name])),
+      namespaces: { ...Object.fromEntries(DOMAINS.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' },
       socketForwarding: false, legacyEnabled: true, contextEnabled: true
     };
     const graph = await previewDomains({ config, connection: connection(), exchange: async () => null, deferInitialization: true });

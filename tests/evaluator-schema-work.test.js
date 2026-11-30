@@ -31,7 +31,7 @@ function fixture (count, selected, ordinal = 0, change = text => text, realLifec
   const peers = [0,1].map(id => ({ id: String(id), roles: ['evaluator'], endpoint: {} }));
   const config = { tenants, registry: {}, pgstream:nativeBoot.config({bounds:{recoveryMs:30000,stepMs:5000,pendingMs:30000}}),writerDriven:nativeBoot.writer('work_activity'),
     trustedWorker: { activity: 'work_activity', clock: 'work_clock', settings: 'work_settings', operatorPolicy: 'work_policy' },
-    namespaces: { checkpoint: 'work_checkpoint' }, connectionString: 'postgres://worker:synthetic@localhost/test', consumer: 'work', consumers: clinicalOnly ? undefined : {realtime:{}}, maxTenants: 20000,maxRows:10000,maxBytes:10000,pageSize:64 };
+    namespaces: { checkpoint: 'work_checkpoint', storageKeys: 'work_keys' }, connectionString: 'postgres://worker:synthetic@localhost/test', consumer: 'work', consumers: clinicalOnly ? undefined : {realtime:{}}, maxTenants: 20000,maxRows:10000,maxBytes:10000,pageSize:64 };
   if (selected) Object.assign(config, { partition: { partitioned: true, ordinal, namespace: 'work_membership', leaseMs: 3000 },
     selectedIntake: { profile, workers: ['0','1'], connectionString: 'postgres://intake:synthetic@localhost/test', controlConnectionString: 'postgres://control:synthetic@localhost/test' },
     consumers: { realtime: { partitionMetadata: {}, route: { id: 'synthetic-realtime' } } } });

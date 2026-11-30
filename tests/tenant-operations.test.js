@@ -12,18 +12,18 @@ const B = '22222222-2222-4222-8222-222222222222';
 const HEX = '0123456789abcdef01234567';
 
 const CANDIDATES = {
-  entries: legacyInsertionCatalogue(require('../migrations/candidates/postgres-entries-v1.json')),
+  profile: legacyInsertionCatalogue(require('../migrations/candidates/postgres-profile-socket-order-v1.json')),
   clock: require('../migrations/candidates/postgres-write-clock-v1.json'),
   access: require('../lib/tenant-authorization/access-candidate.json'),
   secrets: require('../lib/secrets/postgres-candidate.json')
 };
 const TABLES = {
-  entries: ['entries'],
+  profile: ['profile'],
   clock: ['tenant_write_clock'],
   access: ['access_tenants', 'access_credentials', 'access_sessions', 'access_keys', 'management_session_requests'],
   secrets: ['secret_records', 'secret_audit']
 };
-const NS = { entries: 'ns_entries', clock: 'ns_clock', access: 'ns_access', secrets: 'ns_secrets' };
+const NS = { profile: 'ns_profile', clock: 'ns_clock', access: 'ns_access', secrets: 'ns_secrets' };
 
 function catalogues (namespaces = NS, overrides = {}) {
   return Object.keys(TABLES).map(kind => ({
@@ -34,26 +34,26 @@ function catalogues (namespaces = NS, overrides = {}) {
 describe('deployment catalogue plan', function () {
   it('validates the injected catalogue list and refuses a shared namespace', function () {
     const steps = operations.plan(catalogues());
-    assert.deepEqual(steps.map(s => s.kind), ['entries', 'clock', 'access', 'secrets']);
+    assert.deepEqual(steps.map(s => s.kind), ['profile', 'clock', 'access', 'secrets']);
     assert.match(steps[0].catalogueChecksum, /^[a-f0-9]{64}$/);
-    assert.throws(() => operations.plan(catalogues({ ...NS, clock: NS.entries })), { code: 'OPERATIONS_NAMESPACE_SHARED' });
+    assert.throws(() => operations.plan(catalogues({ ...NS, clock: NS.profile })), { code: 'OPERATIONS_NAMESPACE_SHARED' });
     assert.throws(() => operations.plan(catalogues({ ...NS, clock: 'public' })), { code: 'OPERATIONS_NAMESPACE_INVALID' });
     assert.throws(() => operations.plan([]), { code: 'OPERATIONS_CATALOGUES_REQUIRED' });
-    assert.throws(() => operations.plan(catalogues(NS, { entries: { version: 1, migrations: [] } })), { code: 'MIG_CATALOGUE' });
+    assert.throws(() => operations.plan(catalogues(NS, { profile: { version: 1, migrations: [] } })), { code: 'MIG_CATALOGUE' });
   });
 });
 
 describe('tenant operations current native fixture contract (recording only)', function () {
   const current = require('./fixtures/tenant-operations-current');
   const restore = require('../tools/lab/tenant-whole-c/fixture-acl');
-  const ns = { entries: 'fixture_entries', clock: 'fixture_clock' };
+  const ns = { profile: 'fixture_profile', clock: 'fixture_clock' };
 
   it('admits the resend-order catalogue while retaining the exact old source for upgrade', async function () {
     const input = current.upgradePlan(ns);
     const target = common.plan(input.catalogues);
-    assert.deepEqual(target[0].tables, ['entries']);
-    assert(target[0].files.some(file => file.name === '0002_entries_resend_order'));
-    assert.deepEqual(common.plan(input.sourceCatalogues)[0].tables, ['entries']);
+    assert.deepEqual(target[0].tables, ['profile']);
+    assert(target[0].files.some(file => file.name === '0002_profile_resend_order'));
+    assert.deepEqual(common.plan(input.sourceCatalogues)[0].tables, ['profile']);
   });
 
   it('binds every actual native seed insert transaction-locally and rolls back interrupted setup', async function () {
@@ -76,11 +76,11 @@ describe('tenant operations current native fixture contract (recording only)', f
     }
     const rows = [{ tenant: A, kind: 'objectid', doc: { _id: HEX, sgv: 100 } },
       { tenant: B, kind: 'string', doc: { _id: HEX, sgv: 200 } }];
-    const ok = recording(); await current.seedEntries(ok, ns.entries, rows);
+    const ok = recording(); await current.seedProfile(ok, ns.profile, rows);
     assert.deepEqual(ok.rows(), rows); assert.equal(ok.binding(), null);
     assert.equal(ok.log.filter(entry => entry.sql.startsWith('INSERT')).length, 2);
     const broken = recording(true);
-    await assert.rejects(current.seedEntries(broken, ns.entries, rows), /synthetic seed interruption/);
+    await assert.rejects(current.seedProfile(broken, ns.profile, rows), /synthetic seed interruption/);
     assert.deepEqual(broken.rows(), []); assert.equal(broken.binding(), null); assert.equal(broken.log.at(-1).sql, 'ROLLBACK');
   });
 
@@ -90,7 +90,7 @@ describe('tenant operations current native fixture contract (recording only)', f
     assert.throws(() => restore.validateAcl({ role: 'fixture_app' }, steps), { code: 'RESTORE_RESEND_ORDER_EXPLICIT_ACL_REQUIRED' });
     for (const privilege of ['INSERT', 'UPDATE']) {
       const broad = current.applicationAcl('fixture_app');
-      const target = broad.grants.find(grant => grant.table === 'entries');
+      const target = broad.grants.find(grant => grant.table === 'profile');
       target.columnPrivileges[privilege].push('resend_order');
       assert.throws(() => restore.validateAcl(broad, steps), { code: 'RESTORE_RESEND_ORDER_BROAD_GRANT' });
     }

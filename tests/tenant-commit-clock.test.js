@@ -228,7 +228,7 @@ describe('admin tenant commit clock floor source contract', function () {
   function fixture () {
     const calls = [];
     const config = { writeClock: true, domains: names,
-      namespaces: Object.fromEntries([...names, 'clock'].map(name => [name, 'test_' + name])),
+      namespaces: { ...Object.fromEntries([...names, 'clock'].map(name => [name, 'test_' + name])), storageKeys: 'test_storage_keys' },
       bindings: new Map([[TENANT, {}], [B, {}]]) };
     const rows = new Map([[TENANT, [{ last_stamp: '101', stored_max: '101' }]],
       [B, [{ last_stamp: '0', stored_max: null }]]]);
@@ -249,7 +249,7 @@ describe('admin tenant commit clock floor source contract', function () {
 
   it('admits valid floors with every actual catalogue using one guarded JSONB maximum statement per tenant', async function () {
     const f = fixture();
-    for (const name of names) {
+    for (const name of names.filter(name => !['entries', 'treatments'].includes(name))) {
       const ddl = domains.get(name).catalogue.migrations.flatMap(m => m.up).find(sql => sql.startsWith('CREATE TABLE ' + name + ' '));
       assert.ok(ddl && /doc jsonb NOT NULL/.test(ddl), name + ' must provide the portable source field');
     }

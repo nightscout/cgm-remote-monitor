@@ -140,7 +140,7 @@ describe('independent tenant startup admission (source protocol)', function () {
     });
     let role;
     try {
-      role = await boot.boot({ bindings: new Map([[A, {}], [B, {}]]), providers: new Map(), namespaces: { clock: 'synthetic_clock' }, socketForwarding: true }, { operationWindow: f.window });
+      role = await boot.boot({ bindings: new Map([[A, {}], [B, {}]]), providers: new Map(), namespaces: { clock: 'synthetic_clock', storageKeys: 'synthetic_keys' }, socketForwarding: true }, { operationWindow: f.window });
       assert.deepEqual(reads, [], 'API_BOOT_MUST_NOT_SCAN_OR_WARM_TENANTS');
       await assert.rejects(f.window.run(A, () => calls.http(A)));
       assert.deepEqual(reads, [], 'SUSPENDED_TENANT_MUST_NOT_BUILD');
@@ -183,7 +183,7 @@ describe('independent tenant startup admission (source protocol)', function () {
       './evaluator-consumers':{prepare:async()=>null}
     });
     const config={registry:{namespace:'synthetic_registry'},trustedWorker:{activity:'synthetic_activity'},pgstream:nativeBoot.config({bounds:{recoveryMs:1000,pendingMs:1000},outputPeer:{}}),writerDriven:nativeBoot.writer(),maxTenants:2,maxRows:10,maxBytes:10000,pageSize:1,
-      namespaces:{clock:'synthetic_clock',checkpoint:'synthetic_checkpoint'},consumer:'evaluator-test',timeIntervalMs:100,
+      namespaces:{clock:'synthetic_clock',checkpoint:'synthetic_checkpoint',storageKeys:'synthetic_keys'},consumer:'evaluator-test',timeIntervalMs:100,
       schedule:()=>1,cancel:()=>{}};
     let role;try{
       role=await boot.boot(config,{operationWindow:f.window});

@@ -36,7 +36,7 @@ describe('forward-only migrations', function () {
 
   describe('F1: a released typed migration is a literal', function () {
     it('has typed operations in the catalogues this test freezes', function () {
-      assert.ok(typed().length >= 10);
+      assert.ok(typed().length >= 9);
     });
 
     it('validates and renders the same after every builder is edited', function () {
@@ -84,7 +84,7 @@ describe('forward-only migrations', function () {
       altered['postgres-settings-v1.json'] = [{ ...altered['postgres-settings-v1.json'][0], checksum: 'b'.repeat(64) }];
       assert.match(ledger.prefixProblems(released, altered).join(), /changed its checksum/);
       const reordered = current();
-      reordered['postgres-entries-v1.json'] = [...reordered['postgres-entries-v1.json']].reverse();
+      reordered['postgres-profile-v1.json'] = [...reordered['postgres-profile-v1.json']].reverse();
       assert.match(ledger.prefixProblems(released, reordered).join(), /is not at position/);
       const removed = current();
       delete removed['postgres-food-v1.json'];

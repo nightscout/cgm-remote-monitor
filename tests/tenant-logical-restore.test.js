@@ -22,32 +22,29 @@ describe('tenant logical restore forward history', function () {
     const f = fixture(), before = clone(f.durable), notifications = []; f.begin();
     const result = await withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onCommitted: value => notifications.push(value) }));
     assert.equal(notifications.length, 0, 'no notification before actual outer commit');
-    for (const row of f.working.tables.entries.filter(row => row.tenant_id === A)) {
-      assert.equal(row.received_ms, String(BASE - (row.doc._id === 'missing' ? 1000 : 500)), row.doc._id);
-    }
     assert.equal(f.durable.clock[A], before.clock[A], 'outer transaction remains uncommitted');
     await f.commit(); assert.equal(notifications.length, 1);
-    const entries = f.durable.tables.entries.filter(row => row.tenant_id === A);
+    const entries = f.durable.tables.profile.filter(row => row.tenant_id === A);
     assert.deepEqual(entries.map(row => row.doc._id), ['stable', 'changed', 'missing', 'postbackup']);
-    assert.deepEqual(entries[0].doc, before.tables.entries[0].doc, 'unchanged public document retains all live metadata');
-    assert.equal(entries[1].doc.value, 'old'); assert.equal(entries[1].doc.srvCreated, before.tables.entries[1].doc.srvCreated);
+    assert.deepEqual(entries[0].doc, before.tables.profile[0].doc, 'unchanged public document retains all live metadata');
+    assert.equal(entries[1].doc.value, 'old'); assert.equal(entries[1].doc.srvCreated, before.tables.profile[1].doc.srvCreated);
     assert.equal(entries[2].doc.srvCreated, entries[2].doc.srvModified, 'missing record uses normal new-record metadata');
     assert.equal(entries[3].doc.isValid, false); assert(entries.slice(1).every(row => row.doc.srvModified > Number(before.clock[A])));
     assert.deepEqual(f.durable.authority, before.authority); assert.equal(f.durable.clock[B], before.clock[B]);
-    assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B), before.tables.entries.filter(row => row.tenant_id === B));
+    assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === B), before.tables.profile.filter(row => row.tenant_id === B));
     assert(entries.every(row => BigInt(row.resend_order) > 29n));
     assert.equal(result.historyScope, 'current-live-and-artifact-identities'); assert(result.preservedKinds.includes('access')); assert(f.admissionCalls >= 2);
   });
 
   it('actual history handler produces changes/deletion consumed by a synthetic incremental cache', async function () {
     const f = fixture(), cursor = Number(f.durable.clock[A]);
-    const cache = new Map(f.durable.tables.entries.filter(row => row.tenant_id === A).map(row => [row.doc.identifier, clone(row.doc)]));
+    const cache = new Map(f.durable.tables.profile.filter(row => row.tenant_id === A).map(row => [row.doc.identifier, clone(row.doc)]));
     f.begin(); await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f))); await f.commit();
     const authenticate = security.authenticate, permission = security.demandPermission; let response, filter;
     try {
       security.authenticate = async () => ({ synthetic: true }); security.demandPermission = async () => true;
-      const col = { colName: 'entries', parseLimit: () => 100, storage: { findMany: async options => {
-        filter = options.filter; return f.durable.tables.entries.filter(row => row.tenant_id === A && row.doc.srvModified > options.filter[0].value)
+      const col = { colName: 'profile', parseLimit: () => 100, storage: { findMany: async options => {
+        filter = options.filter; return f.durable.tables.profile.filter(row => row.tenant_id === A && row.doc.srvModified > options.filter[0].value)
           .sort((a, b) => a.doc.srvModified - b.doc.srvModified).map(row => { const doc = clone(row.doc); utils.normalizeDoc(doc); return doc; });
       } } };
       const req = { params: { lastModified: new Date(cursor).toISOString() }, query: { fields: '_all' } };
@@ -64,16 +61,16 @@ describe('tenant logical restore forward history', function () {
     const f = fixture(), before = clone(f.durable); let notifications = 0; f.begin();
     await assert.rejects(withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onRow: () => { f.appendB(); throw new Error('INTERRUPTED'); }, onCommitted: () => notifications++ })), /INTERRUPTED/);
     f.rollback(); assert.equal(notifications, 0); assert.equal(f.durable.clock[A], before.clock[A]);
-    assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === A), before.tables.entries.filter(row => row.tenant_id === A));
-    assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B).slice(0, -1), before.tables.entries.filter(row => row.tenant_id === B));
-    assert.equal(f.durable.tables.entries.at(-1).doc._id, 'B-during');
+    assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === A), before.tables.profile.filter(row => row.tenant_id === A));
+    assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === B).slice(0, -1), before.tables.profile.filter(row => row.tenant_id === B));
+    assert.equal(f.durable.tables.profile.at(-1).doc._id, 'B-during');
   });
 
   it('keeps artifact relative profile arrival order and physically removes legacy activity without tombstones', async function () {
     const f = fixture(); f.begin(); await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f))); await f.commit();
     const port = require('../lib/server/tenant-app/profile')({ connection: f.connection, table: 'logical_profile.profile', source: 'socket', naturalOrder: true });
     const selected = await scope.withTenant(A, () => require('../lib/server/storage-reads').findOne(port.storage, { NSCLIENT_ID: 'synthetic' }));
-    assert.equal(selected._id, 'z-first'); assert.equal(selected.store.Synthetic.dia, 3);
+    assert.equal(selected._id, 'stable'); assert.equal(selected.store.Synthetic.dia, 3);
     const activityPort = require('../lib/server/tenant-app/activity')({ connection: f.connection, table: 'logical_activity.activity' });
     const activity = require('../lib/server/activity')({}, { storagePorts: { resolve: () => activityPort } });
     const visible = await scope.withTenant(A, () => activity.list({ count: 10 }));
@@ -89,9 +86,9 @@ describe('tenant logical restore forward history', function () {
       if (loseClaim) { await assert.rejects(run(), { code: 'LIFECYCLE_RESTORE_CLAIM_LOST' }); f.rollback(); }
       else { await run(); assert.equal(effects, 0); await f.commit(); }
       assert.equal(effects, loseClaim ? 0 : 1);
-      assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === B).slice(0, -1), before.tables.entries.filter(row => row.tenant_id === B));
-      assert.equal(f.durable.tables.entries.filter(row => row.tenant_id === B).at(-1).doc._id, 'B-during');
-      if (loseClaim) assert.deepEqual(f.durable.tables.entries.filter(row => row.tenant_id === A), before.tables.entries.filter(row => row.tenant_id === A));
+      assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === B).slice(0, -1), before.tables.profile.filter(row => row.tenant_id === B));
+      assert.equal(f.durable.tables.profile.filter(row => row.tenant_id === B).at(-1).doc._id, 'B-during');
+      if (loseClaim) assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === A), before.tables.profile.filter(row => row.tenant_id === A));
     }
   });
 
@@ -105,11 +102,11 @@ describe('tenant logical restore forward history', function () {
   });
 
   it('refuses ambiguous public identifiers and unavailable artifact ordering rather than picking a twin', function () {
-    const f = fixture(), desired = clone(f.desired.entries);
+    const f = fixture(), desired = clone(f.desired.profile);
     desired[0].resend_order = undefined;
-    assert.throws(() => logical.planRows({ kind: 'entries', current: f.durable.tables.entries.filter(row => row.tenant_id === A), desired, ordered: true }), { code: 'LIFECYCLE_LOGICAL_ORDER_UNAVAILABLE' });
-    const twin = clone(f.desired.entries[0]); twin.id_kind = 'objectid'; twin.doc._id = '0123456789abcdef01234567';
-    assert.throws(() => logical.planRows({ kind: 'entries', current: [], desired: [...f.desired.entries, twin], ordered: true }), { code: 'LIFECYCLE_LOGICAL_IDENTITY_AMBIGUOUS' });
+    assert.throws(() => logical.planRows({ kind: 'profile', current: f.durable.tables.profile.filter(row => row.tenant_id === A), desired, ordered: true }), { code: 'LIFECYCLE_LOGICAL_ORDER_UNAVAILABLE' });
+    const twin = clone(f.desired.profile[0]); twin.id_kind = 'objectid'; twin.doc._id = '0123456789abcdef01234567';
+    assert.throws(() => logical.planRows({ kind: 'profile', current: [], desired: [...f.desired.profile, twin], ordered: true }), { code: 'LIFECYCLE_LOGICAL_IDENTITY_AMBIGUOUS' });
   });
 
   it('refuses known captured clocks or modification metadata ahead of the live floor before effects', async function () {
@@ -118,9 +115,9 @@ describe('tenant logical restore forward history', function () {
       { change: tables => { tables['clock.tenant_write_clock'][0].last_stamp = String(BASE + 50000); }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_AHEAD' },
       { change: tables => { tables['clock.tenant_write_clock'][0].last_stamp = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
       { change: tables => { tables['clock.tenant_write_clock'] = []; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
-      { change: tables => { tables['entries.entries'].find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
-      { change: tables => { tables['entries.entries'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
-      { change: tables => { tables['entries.entries'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' }
+      { change: tables => { tables['profile.profile'].find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
+      { change: tables => { tables['profile.profile'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
+      { change: tables => { tables['profile.profile'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' }
     ];
     for (const { change, code, field } of cases) {
       const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables); let effects = 0; change(tables);
@@ -131,7 +128,7 @@ describe('tenant logical restore forward history', function () {
         assert.equal(error.code, code);
         if (field) {
           assert.equal(error.documents.length, 1);
-          assert.equal(error.documents[0].collection, 'entries');
+          assert.equal(error.documents[0].collection, 'profile');
           assert.equal(error.documents[0].index, 0);
           assert.deepEqual(error.documents[0].problems.map(problem => problem.field), [field]);
         }
@@ -142,23 +139,23 @@ describe('tenant logical restore forward history', function () {
       f.rollback(); assert.deepEqual(f.durable, before); assert.equal(effects, 0);
     }
     const fresh = fixture(); fresh.begin(); await withAdmission(fresh, () => logical.restore(fresh.connection, fresh.artifact, args(fresh))); await fresh.commit();
-    assert.equal(fresh.durable.tables.entries.find(row => row.doc._id === 'changed').doc.value, 'old');
+    assert.equal(fresh.durable.tables.profile.find(row => row.doc._id === 'changed').doc.value, 'old');
   });
 
   it('reports a refused captured document, keeps its live row and restores the rest', async function () {
     const artifacts = require('../lib/tenant-lifecycle/artifact');
     const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables);
-    const refusedId = tables['entries.entries'][0].doc._id;
-    tables['entries.entries'][0].doc.dateString = ['malformed'];
+    const refusedId = tables['profile.profile'][0].doc._id;
+    tables['profile.profile'][0].doc.startDate = ['malformed'];
     f.artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: BASE + 60000,
       catalogues: f.artifact.manifest.catalogues.map(c => ({ ...c, tables: c.tables.map(t => ({ ...t, rows: tables[c.kind + '.' + t.table] })) })) });
     f.begin();
     const result = await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f)));
     await f.commit();
-    assert.deepEqual(result.refused.map(doc => [doc.collection, doc.index, doc.problems.map(p => p.field)]), [['entries', 0, ['dateString']]]);
+    assert.deepEqual(result.refused.map(doc => [doc.collection, doc.index, doc.problems.map(p => p.field)]), [['profile', 0, ['startDate']]]);
     const kept = row => row.tenant_id === A && row.doc._id === refusedId;
-    assert.deepEqual(f.durable.tables.entries.filter(kept).map(row => row.doc), before.tables.entries.filter(kept).map(row => row.doc));
-    assert.equal(f.durable.tables.entries.find(row => row.doc._id === 'changed').doc.value, 'old');
+    assert.deepEqual(f.durable.tables.profile.filter(kept).map(row => row.doc), before.tables.profile.filter(kept).map(row => row.doc));
+    assert.equal(f.durable.tables.profile.find(row => row.doc._id === 'changed').doc.value, 'old');
   });
 
   it('default clock-bearing import selects logical reconciliation instead of stale raw metadata replay', async function () {

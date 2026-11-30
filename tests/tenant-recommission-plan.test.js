@@ -18,13 +18,16 @@ const ROOT = Buffer.from('synthetic-recommission-root');
 const signing = require('./fixtures/signing-secret').signing;
 const key = signing.key(A, 'data', 1), material = verifiers.prepare(ROOT, [{ subjectId: 'subject_a', tokenPrefix: 'a' }]);
 const clone = value => JSON.parse(JSON.stringify(value));
-const rankedCatalogues = {
-  entries: require('../migrations/candidates/postgres-entries-v1.json'),
-  ...require('../lib/server/tenant-socket-order-port').catalogues
-};
-const typed = (kind, n) => ({ tenant_id: A, id_kind: 'string',
-  doc: { _id: kind + '-' + n, identifier: kind + '-' + n, srvCreated: 1000, srvModified: 1200,
-    nested: { flag: false, zero: 0, nullable: null, ordered: [3, 1] } }, ...(rankedCatalogues[kind] ? { resend_order: n === 11 ? '2' : '1' } : {}) });
+const keys = require('../lib/storage/lean-storage-keys');
+const socket = require('../lib/server/tenant-socket-order-port').catalogues;
+const rankedCatalogues = { entries: keys.domainCatalogue('entries'), treatments: keys.domainCatalogue('treatments'), devicestatus: socket.devicestatus, profile: socket.profile };
+const ranked = kind => !!rankedCatalogues[kind] && require('../lib/tenant-lifecycle/resend-order').ranked(rankedCatalogues[kind], kind);
+// Lean and sealed kinds carry 24-hex object ids (C3(3)).
+const objectIdKinds = ['entries', 'treatments', 'devicestatus'];
+const hexId = (kind, n) => (kind.length.toString(16) + String(n).padStart(2, '0')).padEnd(24, 'a');
+const typed = (kind, n) => ({ tenant_id: A, id_kind: objectIdKinds.includes(kind) ? 'objectid' : 'string',
+  doc: { _id: objectIdKinds.includes(kind) ? hexId(kind, n) : kind + '-' + n, identifier: kind + '-' + n, srvCreated: 1000, srvModified: 1200,
+    nested: { flag: false, zero: 0, nullable: null, ordered: [3, 1] } }, ...(ranked(kind) ? { resend_order: n === 11 ? '2' : '1' } : {}) });
 
 function input () {
   const rows = {};
@@ -199,12 +202,12 @@ describe('exact artifact recommission reconstruction plan', function () {
 
   it('refuses missing, duplicate or out-of-range resend ranks and invalid or ambiguous public identities', function () {
     for (const change of [
-      rows => { delete rows['entries.entries'][0].resend_order; },
-      rows => { rows['entries.entries'][0].resend_order = '0'; },
-      rows => { rows['entries.entries'][0].resend_order = '3'; },
-      rows => { rows['entries.entries'][0].resend_order = '1'; },
-      rows => { rows['entries.entries'][0].id_kind = 'arbitrary'; },
-      rows => { rows['entries.entries'][1].doc.identifier = rows['entries.entries'][0].doc.identifier; }
+      rows => { delete rows['treatments.treatments'][0].resend_order; },
+      rows => { rows['treatments.treatments'][0].resend_order = '0'; },
+      rows => { rows['treatments.treatments'][0].resend_order = '3'; },
+      rows => { rows['treatments.treatments'][0].resend_order = '1'; },
+      rows => { rows['treatments.treatments'][0].id_kind = 'arbitrary'; },
+      rows => { rows['treatments.treatments'][1].doc.identifier = rows['treatments.treatments'][0].doc.identifier; }
     ]) { const rows = input(); change(rows); assert.throws(() => plan(capture(rows))); }
   });
 

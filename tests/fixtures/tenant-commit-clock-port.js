@@ -8,8 +8,6 @@ const connect = require('../../lib/storage/postgres-connection');
 const decorate = require('../../lib/storage/postgres-write-clock');
 const scope = require('../../lib/storage/tenant-scope');
 const keys = require('../../lib/storage/lean-storage-keys');
-const leanWrite = require('../../lib/storage/lean-clinical-write');
-const codec = require('../../lib/storage/lean-clinical-codec');
 
 const LEAN = ['entries', 'treatments'];
 const leanSelected = (catalogue, domain) => catalogue.migrations.some(m => m.operation?.kind === 'lean-clinical-v1' && m.operation.domain === domain);
@@ -39,14 +37,7 @@ module.exports = function clockPortLab ({ replicas = 2 } = {}) {
     async upsertLean (connection, domain, documents) {
       const options = lab.lean(domain);
       if (!options) throw new TypeError('Fixture lean domain required');
-      const write = leanWrite(connection, domain, options);
-      const columns = codec.columns[domain].map(col => col === '_id' ? 'object_id' : col);
-      const data = await write.payload(documents);
-      await connection.query('INSERT INTO ' + write.rows + ' (tenant,' + columns.join(',') + ') SELECT ' +
-        keys.functions(lab.storageKeys).tenantKey + '(),' + columns.map(col => 'p.' + col).join(',') +
-        ' FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY AS x(v,ord) CROSS JOIN LATERAL jsonb_populate_record(NULL::' +
-        write.rows + ', x.v) AS p ORDER BY x.ord ON CONFLICT (tenant,object_id) DO UPDATE SET ' +
-        columns.filter(col => col !== 'object_id').map(col => col + '=excluded.' + col).join(','), [data]);
+      return require('./lean-seed').upsertLean(connection, options, documents);
     },
     async open () {
       mode = scope.getTenancyMode();

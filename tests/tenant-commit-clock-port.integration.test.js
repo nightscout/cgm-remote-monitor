@@ -343,8 +343,11 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       // record-identity-parity: lean entries and treatments take an ObjectId; entries a date (entries-date-always-present).
       const shaped = (domain, doc) => !lab.lean(domain) ? doc : { ...doc, _id: oid(doc._id), ...(domain === 'entries' ? { date: 1000 } : {}) };
       const seed = (domain, tenant, named) => lab.lean(domain) ? lab.upsertLean(lab.admin, domain, [shaped(domain, named)])
-        : lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
-          '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, 'string', named]);
+        : domain === 'devicestatus' // sealed device status: an ObjectId identity and a created_at day (C1(8))
+          ? lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain + '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)',
+            [tenant, 'objectid', { ...named, _id: oid(named._id).toString(), created_at: '1970-01-01T00:00:01.000Z' }])
+          : lab.admin.query('INSERT INTO "' + lab.namespaces[domain] + '"."' + domain +
+            '" (tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [tenant, 'string', named]);
       // Real catalogues, real serving grants and RLS. Profile has no physical
       // srvModified projection; its fractional JSON value is the highest.
       for (const domain of lab.domains) {
@@ -370,6 +373,9 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
         if (lab.lean(domain)) await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
           '_rows" WHERE tenant=(SELECT tenant_key FROM "' + lab.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1) AND object_id=$2',
         [lab.A, require('../lib/storage/lean-clinical-codec').encodeId(oid('legacy-date-0'))]);
+        else if (domain === 'devicestatus') await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '".devicestatus_rows ' +
+          'WHERE tenant=(SELECT tenant_key FROM "' + lab.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1) AND object_id=decode($2,\'hex\')',
+        [lab.A, oid('legacy-date-0').toString()]);
         else await lab.admin.query('DELETE FROM "' + lab.namespaces[domain] + '"."' + domain +
           '" WHERE tenant_id=$1 AND doc->>\'_id\'=$2', [lab.A, 'legacy-date-0']);
       }

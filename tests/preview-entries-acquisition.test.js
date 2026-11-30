@@ -44,24 +44,30 @@ async function fixture (mutate, populated = false, interleaved = false) {
   const waiting = [];
   let capturing = false;
   let denied = false, badStorage = false, authentications = 0;
+  const lean = require('./support/lean-protocol')();
   const connection = {
     withTenant: (tenant, fn) => scope.withTenant(tenant, fn), transaction: fn => fn(), withSavepoint: fn => fn(),
-    async query (text) {
+    async query (text, values) {
       if (text.includes("current_setting('server_version')")) return { rows: [{ version: 'recording-SQL' }] };
+      const keyed = lean.answer(text, values);
+      if (keyed) return keyed;
+      // Sealed device-status days find the installation's storage-key namespace in the catalog.
+      if (text.includes('pg_constraint') && text.includes('storage_tenant_keys')) return { rows: [{ nspname: 'synthetic_keys' }] };
       sql.push({ tenant: scope.currentTenant(), text });
       if (badStorage) throw new Error('synthetic storage unavailable');
-      if (populated && capturing && /SELECT id_kind, doc/.test(text) && text.includes('source_entries')) {
+      // Entries are lean-only (C3(3)): the read selects typed rows of entries_rows.
+      if (populated && capturing && /SELECT id_kind, lean_object_id/.test(text) && text.includes('source_entries')) {
         const tenant = scope.currentTenant(), index = sequence++;
         if (interleaved) await new Promise(resolve => {
           waiting.push(resolve); entered();
           if (waiting.length === 2) { waiting[1](); setImmediate(waiting[0]); }
         });
         else await new Promise(resolve => setImmediate(resolve));
-        return { rows: Array.from({ length: interleaved ? index + 1 : 1 }, (_, j) => ({ id_kind: 'string', doc: {
+        return { rows: lean.rows('entries', Array.from({ length: interleaved ? index + 1 : 1 }, (_, j) => ({
           _id: 'reading-' + index + '-' + j, type: 'sgv',
           sgv: interleaved ? 100 + index * 10 + j : tenant === A ? 123 : 234,
           date: instant - index * 1000 - j * 1000, device: tenant
-        } })) };
+        }))) };
       }
       // The maintained statistics port returns one aggregate per configured
       // source in a single statement, rather than one statement per source.
@@ -71,7 +77,7 @@ async function fixture (mutate, populated = false, interleaved = false) {
   };
   const graph = await implementation(mutate, graphs, contexts, completed)({ config: { domains, legacyEnabled: true, contextEnabled: true,
     bindings: new Map([[A, {}], [B, {}]]), environments: new Map([A, B].map(t => [t, environment()])),
-    namespaces: Object.fromEntries(domains.map(d => [d, 'source_' + d])) }, connection, exchange: async () => null });
+    namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'synthetic_keys' } }, connection, exchange: async () => null });
   // Measure hot requests after explicitly constructing the two selected wrappers.
   // Cold service construction is measured by the LRU suite.
   for (const tenant of [A, B]) (await graph.prepareTenant(tenant)).legacy();
@@ -182,7 +188,8 @@ describe('ordinary entries acquire only the state their shipping handler consume
         f.sql.length = 0;
         await request(f.app).get('/api/v1/' + domain + '?token=synthetic&find[created_at][$gte]=2020-01-01T00:00:00Z')
           .set('Accept', 'application/json').expect(200);
-        assert.equal(reads(f.sql).length, 1, 'RAW_FILTERED_ONE_STORAGE_READ ' + domain);
+        // Device status is sealed (C3(3), C1(8)): the hot rows plus the sealed days' counts, both its own relations.
+        assert.equal(reads(f.sql).length, domain === 'devicestatus' ? 2 : 1, 'RAW_FILTERED_STORAGE_READS ' + domain);
         assert(reads(f.sql).every(r => r.text.includes('source_' + domain) && !/pg_column_size/.test(r.text)));
       }
     });

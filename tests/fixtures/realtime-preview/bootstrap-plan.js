@@ -31,7 +31,7 @@ function credentials (index,subject,token) {
 // Exact fixture-owned phase reset. Encrypted bootstrap roots must survive phase
 // resets; all other selected data/audit tables reset, never migration ledgers.
 function resetTables () {
-  return {entries:['entries'],treatments:['treatments'],devicestatus:['devicestatus_rows','devicestatus_days','tenant_seal_lock'],
+  return {entries:['entries_rows'],treatments:['treatments_rows'],devicestatus:['devicestatus_rows','devicestatus_days','tenant_seal_lock'],
     profile:['profile'],food:['food'],activity:['activity'],settings:['settings'],
     authorization:['tenant_authorization_config','tenant_authorization_roles','tenant_authorization_subjects','tenant_authorization_subject_roles',
       'tenant_subject_admin_audit','tenant_owner_policy','tenant_owner_actors'],secrets:['secret_audit'],
@@ -59,6 +59,11 @@ function resetPlan (layout, catalogues, reset=resetTables()) {
         if (migration.operation.kind === 'devicestatus-tenant-days-v1') {
           if (domain !== 'devicestatus' || !names.delete(domain)) refuse('JOINED_BOOTSTRAP_RESET_OPERATION');
           for (const table of ['devicestatus_rows','devicestatus_days','tenant_seal_lock']) names.add(table);
+          continue;
+        }
+        if (migration.operation.kind === 'lean-clinical-v1') {
+          if (migration.operation.domain !== domain) refuse('JOINED_BOOTSTRAP_RESET_OPERATION');
+          names.add(domain + '_rows');
           continue;
         }
         if (!reviewed.length) continue;
@@ -144,7 +149,7 @@ function documents ({selected,layout: l,paths}) {
   const tenantSettings={connectionEnv:'RT_BOOTSTRAP_DISPLAY_PG',namespaces:{settings:ns.display_settings,operatorPolicy:ns.operator_policy}};
   const trustedWorker={clock:ns.clock,activity:ns.control,settings:ns.display_settings,operatorPolicy:ns.operator_policy};
   const evaluator={version:1,datastore:{hostname:selected.pg.url.hostname,port:Number(selected.pg.url.port),database:selected.pg.own.database},
-    postgres:{connectionEnv:'RT_BOOTSTRAP_EVAL_PG',namespaces:{...clinical,clock:ns.clock,checkpoint:ns.eval_checkpoint}},
+    postgres:{connectionEnv:'RT_BOOTSTRAP_EVAL_PG',namespaces:{...clinical,clock:ns.clock,checkpoint:ns.eval_checkpoint,storageKeys:ns.storageKeys}},
     consumer:'evaluator-joined-fixture',pageSize:o.pageSize,maxRows:o.evaluatorMaxRows,maxBytes:o.maxBytes,maxTenants:2,timeIntervalMs:o.timeIntervalMs,
     socketOrderDomains:['treatments','devicestatus','profile'],registry,tenantSettings,trustedWorker,
     activity:{connectionEnv:'RT_BOOTSTRAP_ACTIVITY_PG',namespace:ns.control},
@@ -161,7 +166,7 @@ function documents ({selected,layout: l,paths}) {
     registry,tenantSettings,trustedWorker,activity:{namespace:ns.control},completedOutput:{namespace:ns.eval_checkpoint,consumer:evaluator.consumer}};
   const api={version:1,domains:[...Object.keys(clinical),'settings'],legacy:true,context:true,writeClock:true,
     postgres:{connectionEnv:'RT_BOOTSTRAP_API_PG',readinessConnectionEnv:'RT_BOOTSTRAP_READINESS_PG',
-      namespaces:{...clinical,settings:ns.settings,authorization:ns.authorization,secrets:ns.secrets,legacy:ns.legacy,clock:ns.clock}},
+      namespaces:{...clinical,settings:ns.settings,authorization:ns.authorization,secrets:ns.secrets,legacy:ns.legacy,clock:ns.clock,storageKeys:ns.storageKeys}},
     vault:{address:selected.vault.url.origin,mount:l.mount,allowInsecureLoopback:true,timeoutMs:o.timeoutMs,tokenEnv:'RT_BOOTSTRAP_VAULT_ROLE'},resolution:{mode:'direct-alias'},
     registry,tenantSettings,activity:{namespace:ns.control},
     accessTokens:{issuer:'nightscout-joined-fixture',audience:'nightscout-data'},localDataAuthentication:'node',

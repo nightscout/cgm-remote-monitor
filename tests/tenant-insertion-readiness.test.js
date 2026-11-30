@@ -33,7 +33,7 @@ const options = { namespace, domain };
 describe('tenant insertion read-only physical admission protocol', function () {
   it('selects only a reviewed counter-bearing catalogue and validates identifiers', async function () {
     assert.equal(admission.isOrderedCatalogue(require('../migrations/candidates/postgres-activity-v1.json')), false);
-    assert.equal(admission.isOrderedCatalogue(require('../migrations/candidates/postgres-entries-v1.json')), false);
+    assert.equal(admission.isOrderedCatalogue(require('../migrations/candidates/postgres-food-v1.json')), false);
     assert.throws(() => admission.isOrderedCatalogue({ migrations: [{ up: proposal.build(options).up }] }), /catalogue|migration/i);
     for (const name of ['public', 'information_schema', 'pg_catalog', 'x.y', 'bad"']) {
       await assert.rejects(admission.metadata(fixture().connection, { namespace: name, domain }), /Explicit reviewed/);

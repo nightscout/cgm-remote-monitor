@@ -17,7 +17,11 @@ const trustedCapabilities = {
   // Trusted provisioning's per-tenant key names (synthetic; no key material).
   keyInventory: async ({ tenant }) => [{ mount: 'transit', name: 'tenant-' + tenant.slice(0, 8) + '-data' }, { mount: 'transit', name: 'tenant-' + tenant.slice(0, 8) + '-signing' }]
 };
-const selectedCatalogues = [...lifecycleModule.admittedCatalogue().map(legacyInsertionEntry),
+// C3(3): entries, treatments and device status are lean/sealed only and this recording double
+// has no model of them; profile is the ordered document layout that carries the identity vectors.
+const profileOrder = require('../migrations/candidates/postgres-profile-socket-order-v1.json');
+const selectedCatalogues = [...lifecycleModule.admittedCatalogue().filter(entry => !['entries', 'treatments', 'devicestatus'].includes(entry.kind))
+  .map(entry => entry.kind === 'profile' ? { ...entry, candidate: profileOrder } : entry).map(legacyInsertionEntry),
   { kind: 'alarm_suppression', candidate: require('../migrations/candidates/postgres-alarm-suppression-v1.json'), tables: ['tenant_alarm_suppression'], secrets: [] },
   { kind: 'notification_outbox', candidate: require('../lib/tenant-notifications/postgres-candidate.json'), tables: ['tenant_notification_heads', 'tenant_notification_requests', 'tenant_notification_state'], secrets: [] }];
 function currentAdmission ({ catalogues, namespaces }) {
@@ -44,10 +48,7 @@ const CIPHER = 'vault:v1:c3ludGhldGljLWNpcGhlcnRleHQ=';
 // Column specs mirror the reviewed candidates' non-generated columns for the
 // tables this test populates; unpopulated tables keep only their binding.
 const COLUMNS = {
-  entries: 'tenant_id uuid, doc jsonb, id_kind text, insertion_ordinal bigint identity',
-  treatments: 'tenant_id uuid, doc jsonb, id_kind text',
-  devicestatus: 'tenant_id uuid, doc jsonb, id_kind text',
-  profile: 'tenant_id uuid, id_kind text, doc jsonb',
+  profile: 'tenant_id uuid, doc jsonb, id_kind text, insertion_ordinal bigint identity',
   food: 'tenant_id uuid, id_kind text, doc jsonb',
   activity: 'tenant_id uuid, doc jsonb, id_kind text',
   settings: 'tenant_id uuid, doc jsonb, id_kind text',
@@ -88,7 +89,7 @@ function seedRows () {
     return { tenant_id: tenant, id_kind: encoded.id_kind, doc: encoded.doc };
   };
   const seeded = {
-    entries: [
+    profile: [
       typed(A, 'objectid', { _id: HEX, date: 1000, sgv: 100, extension: { nullable: null, ordered: [3, 1, 2] } }),
       typed(A, 'string', { _id: HEX, date: 1000, sgv: 101 }),
       typed(A, 'string', { _id: 'synthetic-a-2', date: 2000, sgv: 102, isValid: false }),
@@ -111,7 +112,7 @@ function seedRows () {
     secret_audit: [{ event_id: '33333333-3333-4333-8333-333333333333', tenant_id: A, principal: 'issuer', consumer: 'runtime',
       operation: 'encrypt', secret_id: 'vendor-a', phase: 'authorized', event_time: '5', target_version: null }]
   };
-  seeded.entries.forEach((row, index) => { row.insertion_ordinal = ['7', '11', '17', '900'][index]; });
+  seeded.profile.forEach((row, index) => { row.insertion_ordinal = ['7', '11', '17', '900'][index]; });
   return seeded;
 }
 
@@ -123,7 +124,7 @@ function recordingConnection (seed = seedRows(), legacy = false) {
   const ledgers = new Map();
   const log = [];
   for (const entry of lifecycle.admittedCatalogue()) {
-    ledgers.set(namespaces[entry.kind], validateCatalogue(legacy && entry.kind === 'entries' ? { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } : entry.candidate).map(m => ({ name: m.name, checksum: m.checksum })));
+    ledgers.set(namespaces[entry.kind], validateCatalogue(legacy && entry.kind === 'profile' ? { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } : entry.candidate).map(m => ({ name: m.name, checksum: m.checksum })));
     for (const table of entry.tables) {
       tables.set('"' + namespaces[entry.kind] + '"."' + table + '"', { columns: columnsFor(table).filter(c => !(legacy && c.identity)), rows: (seed[table] || []).map(row => { const copy = { ...row }; if (legacy) delete copy.insertion_ordinal; return copy; }) });
     }
@@ -293,7 +294,7 @@ function recordingConnection (seed = seedRows(), legacy = false) {
 // Explicit older, non-identity protocol cohort. Current entries0002 is covered
 // separately and refuses tenant import; these successes do not claim otherwise.
 const nonIdentityLifecycle = lifecycleModule.createLifecycle({ ...trustedCapabilities,
-  catalogues: selectedCatalogues.map(entry => entry.kind === 'entries' ? { ...entry, candidate: { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } } : entry) });
+  catalogues: selectedCatalogues.map(entry => entry.kind === 'profile' ? { ...entry, candidate: { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } } : entry) });
 const recordingLegacyConnection = seed => recordingConnection(seed, true);
 
 const sorted = rows => rows.map(artifacts.canonical).sort();
@@ -308,7 +309,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
 
   function unknownArtifact (artifact) {
     const catalogues = artifact.manifest.catalogues.map(entry => ({ ...entry,
-      ledger: entry.kind === 'entries' ? [...entry.ledger, { name: '0999_unknown', checksum: 'a'.repeat(64) }] : entry.ledger,
+      ledger: entry.kind === 'profile' ? [...entry.ledger, { name: '0999_unknown', checksum: 'a'.repeat(64) }] : entry.ledger,
       tables: entry.tables.map(table => ({ ...table, rows: artifact.tables[entry.kind + '.' + table.table], secrets: table.keyReferences !== undefined, keyReferences: table.keyReferences })) }));
     return artifacts.buildArtifact({ tenant: A, sourceCommit: COMMIT, exportedAt: 1, catalogues });
   }
@@ -381,7 +382,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
   });
 
   it('refuses ordinary inheritance participation even when descendant is outside selected namespaces', async function () {
-    const source = recordingConnection(); source.addInheritance(namespaces.entries, 'entries');
+    const source = recordingConnection(); source.addInheritance(namespaces.profile, 'profile');
     let artifact, exportFailure, eraseFailure;
     try { artifact = await lifecycle.exportTenant(source, options()); } catch (error) { exportFailure = error; }
     // Old source accepts parent projection and omits the descendant-only column.
@@ -390,7 +391,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
       await lifecycle.confirmDeletion(source, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId });
       try { await lifecycle.executeDeletion(source, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId }); } catch (error) { eraseFailure = error; }
     }
-    console.log('LIFECYCLE_INHERITANCE_SOURCE', JSON.stringify({ scope: 'actual-component recording model, not PostgreSQL', accepted: Boolean(artifact), omittedExtra: artifact ? artifact.tables['entries.entries'].every(row => !Object.hasOwn(row, 'descendant_only')) : null, deletes: source.log.filter(entry => /^DELETE/.test(entry.text)).length, remainingParentA: source.rows(namespaces.entries, 'entries', A).length }));
+    console.log('LIFECYCLE_INHERITANCE_SOURCE', JSON.stringify({ scope: 'actual-component recording model, not PostgreSQL', accepted: Boolean(artifact), omittedExtra: artifact ? artifact.tables['profile.profile'].every(row => !Object.hasOwn(row, 'descendant_only')) : null, deletes: source.log.filter(entry => /^DELETE/.test(entry.text)).length, remainingParentA: source.rows(namespaces.profile, 'profile', A).length }));
     assert.equal(exportFailure?.code, 'LIFECYCLE_RELATION_UNSUPPORTED');
     assert.equal(eraseFailure, undefined);
     assert.equal(source.log.filter(entry => /^DELETE/.test(entry.text)).length, 0);
@@ -398,18 +399,18 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
 
   it('refuses unadmitted physical relations with an unchanged known ledger before export or erase', async function () {
     const source = recordingConnection(); const artifact = await lifecycle.exportTenant(source, options());
-    source.addRelation(namespaces.entries, 'unreviewed_state');
+    source.addRelation(namespaces.profile, 'unreviewed_state');
     const request = await lifecycle.requestDeletion(source, { tenant: A, ledgerNamespace, artifact });
     await lifecycle.confirmDeletion(source, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId });
     let exportFailure, eraseFailure;
     try { await lifecycle.exportTenant(source, options()); } catch (error) { exportFailure = error; }
     try { await lifecycle.executeDeletion(source, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId }); } catch (error) { eraseFailure = error; }
-    console.log('LIFECYCLE_PHYSICAL_INVENTORY_SOURCE', JSON.stringify({ scope: 'recording-client protocol, not PostgreSQL', deletes: source.log.filter(entry => /^DELETE/.test(entry.text)).length, knownA: totalRows(source, A), hiddenA: source.rows(namespaces.entries, 'unreviewed_state', A).length }));
+    console.log('LIFECYCLE_PHYSICAL_INVENTORY_SOURCE', JSON.stringify({ scope: 'recording-client protocol, not PostgreSQL', deletes: source.log.filter(entry => /^DELETE/.test(entry.text)).length, knownA: totalRows(source, A), hiddenA: source.rows(namespaces.profile, 'unreviewed_state', A).length }));
     assert.equal(exportFailure?.code, 'LIFECYCLE_RELATION_UNADMITTED');
     assert.equal(eraseFailure?.code, 'LIFECYCLE_RELATION_UNADMITTED');
     assert.equal(source.log.filter(entry => /^DELETE/.test(entry.text)).length, 0);
-    const target = recordingConnection({}); target.addRelation(namespaces.entries, 'unreviewed_state');
-    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_RELATION_UNADMITTED', detail: 'entries.unreviewed_state' });
+    const target = recordingConnection({}); target.addRelation(namespaces.profile, 'unreviewed_state');
+    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_RELATION_UNADMITTED', detail: 'profile.unreviewed_state' });
     assert.equal(target.log.some(entry => /^INSERT/.test(entry.text)), false);
   });
 
@@ -420,8 +421,8 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
       [rows => { rows[0].checksum = 'f'.repeat(64); }, 'LIFECYCLE_SCHEMA_DRIFT'],
       [rows => rows.reverse(), 'LIFECYCLE_SCHEMA_HISTORY']
     ]) {
-      const connection = recordingConnection(); mutation(connection.ledgers.get(namespaces.entries));
-      await assert.rejects(lifecycle.exportTenant(connection, options()), { code, detail: 'entries' });
+      const connection = recordingConnection(); mutation(connection.ledgers.get(namespaces.profile));
+      await assert.rejects(lifecycle.exportTenant(connection, options()), { code, detail: 'profile' });
     }
   });
 
@@ -431,9 +432,9 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     const artifact = unknownArtifact(knownArtifact);
     const target = recordingConnection({});
     const unknown = { name: '0999_unknown', checksum: 'a'.repeat(64) };
-    target.ledgers.get(namespaces.entries).push(unknown);
-    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_UNKNOWN', detail: 'entries' });
-    await assert.rejects(lifecycle.importArtifact(target, knownArtifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_UNKNOWN', detail: 'entries' });
+    target.ledgers.get(namespaces.profile).push(unknown);
+    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_UNKNOWN', detail: 'profile' });
+    await assert.rejects(lifecycle.importArtifact(target, knownArtifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_UNKNOWN', detail: 'profile' });
     assert.equal(target.log.filter(entry => /^INSERT|^DELETE/.test(entry.text)).length, 0);
   });
 
@@ -441,7 +442,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     const source = recordingConnection();
     const artifact = unknownArtifact(await lifecycle.exportTenant(source, options()));
     const unknown = { name: '0999_unknown', checksum: 'a'.repeat(64) };
-    source.ledgers.get(namespaces.entries).push(unknown);
+    source.ledgers.get(namespaces.profile).push(unknown);
     const request = await lifecycle.requestDeletion(source, { tenant: A, ledgerNamespace, artifact });
     await lifecycle.confirmDeletion(source, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId });
     let failure;
@@ -457,10 +458,10 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     const artifact = await lifecycle.exportTenant(source, options());
     const foreign = seedRows(); for (const rows of Object.values(foreign)) for (let i = rows.length - 1; i >= 0; i--) if (rows[i].tenant_id === A) rows.splice(i, 1);
     const target = recordingConnection(foreign);
-    const before = target.rows(namespaces.entries, 'entries', B);
-    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_IDENTITY_IMPORT_UNSUPPORTED', detail: 'entries.entries' });
+    const before = target.rows(namespaces.profile, 'profile', B);
+    await assert.rejects(lifecycle.importArtifact(target, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_IDENTITY_IMPORT_UNSUPPORTED', detail: 'profile.profile' });
     assert.equal(target.log.some(entry => /^(INSERT|UPDATE|DELETE|ALTER)|setval|nextval/.test(entry.text)), false);
-    assert.deepEqual(target.rows(namespaces.entries, 'entries', B), before);
+    assert.deepEqual(target.rows(namespaces.profile, 'profile', B), before);
   });
 
   it('includes the accepted owner configuration authority in tenant lifecycle operations', function () {
@@ -509,7 +510,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     assert.equal(artifact.manifest.tenant, A);
     assert.equal(artifact.manifest.sourceCommit, COMMIT);
     assert.equal(artifact.manifest.catalogues.length, lifecycle.CATALOGUE.length);
-    const entries = artifact.tables['entries.entries'];
+    const entries = artifact.tables['profile.profile'];
     assert.equal(entries.length, 3);
     assert.deepEqual(entries.filter(row => row.doc._id === HEX).map(row => row.id_kind).sort(), ['objectid', 'string']);
     const decoded = entries.filter(row => row.doc._id === HEX).map(codec.decodeDocument);
@@ -563,7 +564,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
       mutate(catalogues);
       return artifacts.buildArtifact({ tenant: A, sourceCommit: COMMIT, exportedAt: 1, catalogues });
     };
-    assert.throws(() => rebuilt(c => { c.find(x => x.kind === 'entries').tables[0].rows[0].tenant_id = B; }), { code: 'LIFECYCLE_ROW_TENANT_MISMATCH' });
+    assert.throws(() => rebuilt(c => { c.find(x => x.kind === 'profile').tables[0].rows[0].tenant_id = B; }), { code: 'LIFECYCLE_ROW_TENANT_MISMATCH' });
     assert.throws(() => rebuilt(c => {
       const t = c.find(x => x.kind === 'secrets').tables.find(x => x.table === 'secret_records');
       t.rows = [];
@@ -575,28 +576,28 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     }), { code: 'LIFECYCLE_CIPHERTEXT_FORMAT' });
 
     const tampered = JSON.parse(JSON.stringify(artifact));
-    tampered.tables['entries.entries'].pop();
+    tampered.tables['profile.profile'].pop();
     await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), tampered, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_ARTIFACT_COUNT' });
     tampered.manifest.exportedAt += 1;
     await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), tampered, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_ARTIFACT_DIGEST' });
 
-    const stale = rebuilt(c => { c.find(x => x.kind === 'entries').ledger[0].checksum = 'f'.repeat(64); });
+    const stale = rebuilt(c => { c.find(x => x.kind === 'profile').ledger[0].checksum = 'f'.repeat(64); });
     target = recordingLegacyConnection({});
-    await assert.rejects(nonIdentityLifecycle.importArtifact(target, stale, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_DRIFT', detail: 'entries' });
+    await assert.rejects(nonIdentityLifecycle.importArtifact(target, stale, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_SCHEMA_DRIFT', detail: 'profile' });
     assert.equal(writes(target), 0);
 
-    assert.throws(() => rebuilt(c => { delete c.find(x => x.kind === 'entries').tables[0].rows[0].id_kind; }), { code: 'LIFECYCLE_ARTIFACT_COLUMN', detail: 'entries.entries.id_kind' });
-    const narrowed = rebuilt(c => { c.find(x => x.kind === 'entries').tables[0].columns.pop(); });
-    await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), narrowed, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_COLUMNS_MISMATCH', detail: 'entries.entries' });
-    const retyped = rebuilt(c => { c.find(x => x.kind === 'entries').tables[0].columns[1].type = 'text'; });
-    await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), retyped, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_COLUMNS_MISMATCH', detail: 'entries.entries' });
+    assert.throws(() => rebuilt(c => { delete c.find(x => x.kind === 'profile').tables[0].rows[0].id_kind; }), { code: 'LIFECYCLE_ARTIFACT_COLUMN', detail: 'profile.profile.id_kind' });
+    const narrowed = rebuilt(c => { c.find(x => x.kind === 'profile').tables[0].columns.pop(); });
+    await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), narrowed, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_COLUMNS_MISMATCH', detail: 'profile.profile' });
+    const retyped = rebuilt(c => { c.find(x => x.kind === 'profile').tables[0].columns[1].type = 'text'; });
+    await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), retyped, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_COLUMNS_MISMATCH', detail: 'profile.profile' });
 
     const missing = rebuilt(c => { c.splice(c.findIndex(x => x.kind === 'food'), 1); });
     target = recordingLegacyConnection({});
     await assert.rejects(nonIdentityLifecycle.importArtifact(target, missing, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_CATALOGUE_INCOMPLETE', detail: 'food' });
     assert.equal(writes(target), 0);
 
-    await assert.rejects(nonIdentityLifecycle.importArtifact(source, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_TARGET_NOT_EMPTY', detail: 'entries.entries' });
+    await assert.rejects(nonIdentityLifecycle.importArtifact(source, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_TARGET_NOT_EMPTY', detail: 'profile.profile' });
     await assert.rejects(nonIdentityLifecycle.importArtifact(recordingLegacyConnection({}), artifact, { tenant: A, ledgerNamespace, namespaces: { ...namespaces, food: undefined } }), { code: 'LIFECYCLE_CATALOGUE_UNMAPPED', detail: 'food' });
   });
 
@@ -655,7 +656,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     assert.equal(connection.log.filter(e => e.text === 'BEGIN').at(-1) !== undefined, true);
     await assert.rejects(lifecycle.executeDeletion(connection, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId }), { code: 'LIFECYCLE_REQUEST_ALREADY_EXECUTED' });
 
-    await assert.rejects(lifecycle.importArtifact(connection, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_IDENTITY_IMPORT_UNSUPPORTED', detail: 'entries.entries' });
+    await assert.rejects(lifecycle.importArtifact(connection, artifact, { tenant: A, ledgerNamespace, namespaces }), { code: 'LIFECYCLE_IDENTITY_IMPORT_UNSUPPORTED', detail: 'profile.profile' });
     assert.equal(totalRows(connection, A), 0);
     assert.equal(artifact.tables['secrets.secret_records'][0].ciphertext, CIPHER);
   });
@@ -748,10 +749,10 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     const args = { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId, now: () => 3 };
     await lifecycle.confirmDeletion(connection, { ...args, now: () => 2 });
     const claim = await lifecycle.claimDeletion(connection, args);
-    await connection.withTenant(A, () => connection.query('INSERT INTO "ns_entries"."entries" ("tenant_id", "doc", "id_kind", "insertion_ordinal") OVERRIDING SYSTEM VALUE VALUES ($1::uuid, $2::jsonb, $3::text, $4::bigint)',
+    await connection.withTenant(A, () => connection.query('INSERT INTO "ns_profile"."profile" ("tenant_id", "doc", "id_kind", "insertion_ordinal") OVERRIDING SYSTEM VALUE VALUES ($1::uuid, $2::jsonb, $3::text, $4::bigint)',
       [A, JSON.stringify({ _id: 'after-claim', date: 3000 }), 'string', '999']));
     const before = totalRows(connection, A);
-    await assert.rejects(lifecycle.executeDeletion(connection, { ...args, claimId: claim.claimId, now: () => 4 }), { code: 'LIFECYCLE_ARTIFACT_STALE', detail: 'entries.entries' });
+    await assert.rejects(lifecycle.executeDeletion(connection, { ...args, claimId: claim.claimId, now: () => 4 }), { code: 'LIFECYCLE_ARTIFACT_STALE', detail: 'profile.profile' });
     assert.equal(totalRows(connection, A), before);
     assert.equal(connection.rows(ledgerNamespace, 'tenant_lifecycle_ceremony')[0].phase, 'executing');
     await assert.rejects(lifecycle.cancelDeletion(connection, args), { code: 'LIFECYCLE_EXECUTION_STARTED' });
@@ -825,7 +826,7 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
       const request = await durable.requestDeletion(connection, { tenant: A, ledgerNamespace, artifact, now: () => 1 });
       const args = { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId, now: () => 2 };
       await durable.confirmDeletion(connection, args);
-      const file = path.join(directory, 'tenant-artifact-' + artifact.digest, 'entries.entries.csv');
+      const file = path.join(directory, 'tenant-artifact-' + artifact.digest, 'profile.profile.csv');
       // eslint-disable-next-line security/detect-non-literal-fs-filename -- Owned temporary recovery artifact.
       const text = await fs.promises.readFile(file, 'utf8');
       assert.ok(text.includes('""sgv"":100'));
@@ -845,9 +846,9 @@ describe('tenant lifecycle: typed export, import and two-phase deletion', functi
     const request = await lifecycle.requestDeletion(connection, { tenant: A, ledgerNamespace, artifact });
     await lifecycle.confirmDeletion(connection, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId });
     const count = totalRows(connection, A);
-    await connection.withTenant(A, () => connection.query('INSERT INTO "ns_entries"."entries" ("tenant_id", "doc", "id_kind", "insertion_ordinal") OVERRIDING SYSTEM VALUE VALUES ($1::uuid, $2::jsonb, $3::text, $4::bigint)',
+    await connection.withTenant(A, () => connection.query('INSERT INTO "ns_profile"."profile" ("tenant_id", "doc", "id_kind", "insertion_ordinal") OVERRIDING SYSTEM VALUE VALUES ($1::uuid, $2::jsonb, $3::text, $4::bigint)',
       [A, JSON.stringify({ _id: 'late-row', date: 3000 }), 'string', '999']));
-    await assert.rejects(lifecycle.executeDeletion(connection, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId }), { code: 'LIFECYCLE_ARTIFACT_STALE', detail: 'entries.entries' });
+    await assert.rejects(lifecycle.executeDeletion(connection, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId }), { code: 'LIFECYCLE_ARTIFACT_STALE', detail: 'profile.profile' });
     assert.equal(totalRows(connection, A), count + 1);
 
     const secretsOnly = recordingConnection();
@@ -884,7 +885,7 @@ describe('tenant lifecycle: 30-day key retention, operator destroy and restore w
   // same-ID import can run on this double; admission checks the selected kinds.
   const legacyAdmission = ({ catalogues }) => assert.deepEqual(catalogues.map(entry => entry.kind), selectedCatalogues.map(entry => entry.kind));
   const subject = (keyCustodian, extra = {}) => lifecycleModule.createLifecycle({ ...trustedCapabilities, admissionCheck: legacyAdmission, keyCustodian, removeArtifact: async () => 'removed', ...extra,
-    catalogues: selectedCatalogues.map(entry => entry.kind === 'entries' ? { ...entry, candidate: { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } } : entry) });
+    catalogues: selectedCatalogues.map(entry => entry.kind === 'profile' ? { ...entry, candidate: { ...entry.candidate, migrations: entry.candidate.migrations.slice(0, 1) } } : entry) });
 
   async function deleted (life, connection, at = T0) {
     const artifact = await life.exportTenant(connection, options({ now: () => at - 10 }));

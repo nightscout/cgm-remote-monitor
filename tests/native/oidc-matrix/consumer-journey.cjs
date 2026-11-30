@@ -7,7 +7,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const DOMAIN_NAMES = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
-const KINDS = [...DOMAIN_NAMES, 'clock', 'checkpoint'];
+// Entries and treatments are lean-only and device status is sealed (C3(3)): all three are keyed by the storage keys schema.
+const LEAN = ['entries', 'treatments'];
+const KEYED = [...LEAN, 'devicestatus'];
+const KINDS = [...DOMAIN_NAMES, 'clock', 'checkpoint', 'storageKeys'];
 const OREF_COMMIT = 'd219baf9559d62a8bb0bd42014192a2d7c0839ef';
 const CLIENT_HASHES = {
   'bin/ns-get.sh': 'b13d716d3d9e27249fa3864fdf747ed0eeb6aeaf8396bb6e05d40d2a3ec2fffb',
@@ -21,7 +24,7 @@ const refuse = code => { throw new Error(code || 'CONSUMER_JOURNEY_ADMISSION_REF
 function requirements () {
   return {
     classification: 'native-PG-HTTP-consumer-clinical-issued-DATA-and-pinned-oref0',
-    configuration: 'consumerJourney: connectionEnv, namespaces(all six clinical domains,clock,checkpoint), client(root,commit,tools,caEnv,maxMs)',
+    configuration: 'consumerJourney: connectionEnv, namespaces(all six clinical domains,clock,checkpoint,storageKeys), client(root,commit,tools,caEnv,maxMs)',
     identity: 'one additional distinct NOSUPERUSER/NOBYPASSRLS clinical identity; maxPool=4',
     pools: { clinical: 4, authority: 4, legacy: 4, secrets: 4, migrationTransient: 1 },
     listenerCount: 4, client: { name: 'oref0-ns-get', commit: OREF_COMMIT, scripts: CLIENT_HASHES,
@@ -141,7 +144,7 @@ async function create (ctx) {
   const consumer = 'evaluator-native-' + config.nonce;
   const at = Date.now();
   const rows = config.tenants.map((tenant, index) => ({ tenant, document: {
-    _id: index ? 'native-b-sgv' : 'native-a-sgv', type: 'sgv', sgv: index ? 150 : 190,
+    _id: new (req('mongodb').ObjectId)(index ? 'b0a1b2c3d4e5f60718293a4c' : 'a0a1b2c3d4e5f60718293a4b'), type: 'sgv', sgv: index ? 150 : 190,
     direction: 'Flat', date: at - 60000, utcOffset: 0, srvCreated: at, srvModified: at
   } }));
   async function bound (tenant, action) {
@@ -173,11 +176,14 @@ async function create (ctx) {
     const connection = await req('./lib/storage/postgres-connection')({ connectionString: env[c.connectionEnv],
       max: 4, connectionTimeoutMillis: 1000, statement_timeout: 2000, query_timeout: 2000,
       application_name: 'nightscout-native-owner-consumer' }); resources.push(connection);
-    const catalogues = Object.fromEntries(DOMAIN_NAMES.map(name => [name, req('./lib/server/serve/postgres-domains').get(name).catalogue]));
+    const storageKeys = req('./lib/storage/lean-storage-keys');
+    const catalogues = Object.fromEntries(DOMAIN_NAMES.map(name => [name, LEAN.includes(name) ? storageKeys.domainCatalogue(name) : req('./lib/server/serve/postgres-domains').get(name).catalogue]));
+    catalogues.storageKeys = storageKeys.catalogue;
     catalogues.clock = req('./migrations/candidates/postgres-write-clock-v1.json');
     catalogues.checkpoint = req('./migrations/candidates/postgres-consumer-checkpoint-v1.json');
     const role = q(decodeURIComponent(new URL(env[c.connectionEnv]).username));
-    for (const kind of KINDS) {
+    // The storage keys schema is installed first: every keyed domain's rows reference it.
+    for (const kind of ['storageKeys', ...KINDS.filter(name => name !== 'storageKeys')]) {
       assert.equal((await admin.query('SELECT to_regnamespace($1) AS present', [ns[kind]])).rows[0].present, null,
         'consumer setup never reuses a namespace');
       await admin.query('CREATE SCHEMA ' + q(ns[kind]));
@@ -185,16 +191,26 @@ async function create (ctx) {
       if (!oid) refuse('CONSUMER_SCHEMA_CREATION_UNCONFIRMED');
       created.push({ name: ns[kind], oid });
       const options = { direct: true, connectionString: env[config.adminConnectionEnv], namespace: ns[kind],
-        catalogue: catalogues[kind], statementTimeoutMs: 5000 };
+        catalogue: catalogues[kind], statementTimeoutMs: 5000, ...(KEYED.includes(kind) ? { storageKeysNamespace: ns.storageKeys } : {}) };
       await req('./lib/migrations/postgres').run('up', options);
       await req('./lib/migrations/postgres').run('check', options);
       await admin.query('GRANT USAGE ON SCHEMA ' + q(ns[kind]) + ' TO ' + role);
-      await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + q(ns[kind]) + ' TO ' + role);
+      if (KEYED.includes(kind)) {
+        for (const statement of req('./lib/server/ordinary-deployment-grants').insertionGrants({ namespace: ns[kind], domain: kind,
+          role: decodeURIComponent(new URL(env[c.connectionEnv]).username), mode: 'reader', catalogue: catalogues[kind],
+          storageKeysNamespace: ns.storageKeys })) await admin.query(statement);
+      } else if (kind !== 'storageKeys') await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + q(ns[kind]) + ' TO ' + role);
     }
     await admin.query('GRANT UPDATE(checkpoint,projection,contract_digest) ON ' + table(ns.checkpoint, 'tenant_consumer_checkpoint') + ' TO ' + role);
     for (const row of rows) await bound(row.tenant, async client => {
-      await client.query('INSERT INTO ' + table(ns.entries, 'entries') + ' (tenant_id,id_kind,doc) VALUES ($1,$2,$3)',
-        [row.tenant, 'string', row.document]);
+      // The lean writer's own payload, inserted under the bound tenant: the row's typed columns and extras.
+      const lean = { domain: 'entries', namespace: ns.entries, storageKeysNamespace: ns.storageKeys };
+      const write = req('./lib/storage/lean-clinical-write')(client, 'entries', lean);
+      const columns = req('./lib/storage/lean-clinical-codec').columns.entries.map(col => col === '_id' ? 'object_id' : col);
+      await client.query('SELECT ' + q(ns.storageKeys) + '.ensure_storage_tenant_key()');
+      await client.query('INSERT INTO ' + write.rows + ' (tenant,' + columns.join(',') + ') SELECT ' + q(ns.storageKeys) + '.storage_tenant_key(),' +
+        columns.map(col => 'p.' + col).join(',') + ' FROM jsonb_array_elements($1::jsonb) AS x(v) CROSS JOIN LATERAL jsonb_populate_record(NULL::' +
+        write.rows + ', x.v) AS p', [await write.payload([row.document])]);
       await client.query('INSERT INTO ' + table(ns.clock, 'tenant_write_clock') + ' (tenant_id,last_stamp) VALUES ($1,$2)', [row.tenant, at]);
       await client.query('INSERT INTO ' + table(ns.checkpoint, 'tenant_consumer_checkpoint') +
         ' (tenant_id,consumer,contract_digest,checkpoint,projection) VALUES ($1,$2,$3,0,NULL)', [row.tenant, consumer, '0'.repeat(64)]);
@@ -361,7 +377,7 @@ async function create (ctx) {
         if (timedOut || bytes > 262144) refuse('CONSUMER_CLIENT_BOUND_EXCEEDED');
         let value; try { value = JSON.parse(output); } catch { value = null; }
         assertClientObservation({ ...ended, closed: true, requests: events[key].slice(start), value },
-          { accepted, id: 'native-a-sgv' });
+          { accepted, id: rows[0].document._id.toString() });
       } finally { clearTimeout(timer); abort(); await closed.catch(() => {}); activeClients.delete(owned); }
     }
     async function exercise ({ transport: selectedTransport, ownerRequest }) {

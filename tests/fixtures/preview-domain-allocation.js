@@ -27,7 +27,7 @@ async function fixture ({ configured = 2, legacy = true, file, mutate, source, o
   const config = { domains: names, legacyEnabled: legacy, contextEnabled: true,
     bindings: new Map(tenants.map(t => [t, {}])), environments: new Map(tenants.map((t, i) =>
       [t, environment({ settings: { units: i % 2 ? 'mmol' : 'mg/dl' } })])),
-    namespaces: Object.fromEntries(names.map(n => [n, 'synthetic_' + n])) };
+    namespaces: { ...Object.fromEntries(names.map(n => [n, 'synthetic_' + n])), storageKeys: 'synthetic_keys' } };
   const graph = await impl.create({ config, connection: {
     withTenant: (t, fn) => scope.withTenant(t, fn), transaction: fn => fn(), withSavepoint: fn => fn(),
     async query (sql) {

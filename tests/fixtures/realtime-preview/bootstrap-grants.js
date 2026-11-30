@@ -10,7 +10,7 @@ function grants (layout) {
   const table=(name,logical=name)=>quote(ns[name])+'.'+quote(logical);
   const clinical=['entries','treatments','devicestatus','profile','food','activity'];
   // Sealed device-status days are keyed by the installation's storage tenant keys.
-  const keysFor=name=>name==='devicestatus'?{storageKeysNamespace:ns.storageKeys}:{};
+  const keysFor=name=>['entries','treatments','devicestatus'].includes(name)?{storageKeysNamespace:ns.storageKeys}:{};
   for(const name of [...clinical,'settings','authorization','secrets','legacy','access','clock'])schema(name,'api');
   for(const name of [...clinical,'settings']) {
     sql.push(...require('../tenant-insertion-grants').statements({namespace:ns[name],domain:name,role:roles.api,catalogue:catalogues()[name],...keysFor(name)}));

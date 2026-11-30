@@ -14,7 +14,7 @@ module.exports = function template ({ nonce, tenants, publicKeys, sourceRoot, so
     execution:require('./stage-contract.cjs').template(), operatorCredentialEnv:'OWNER_PRIVATE_OPERATOR_TOKEN',
     singleCompatibility:{apiSecretEnv:'OWNER_SINGLE_API_SECRET',jwtKeyEnv:'OWNER_SINGLE_JWT_KEY'},
     consumerJourney:{connectionEnv:'OWNER_CLINICAL_PG',
-      namespaces:Object.fromEntries(['entries','treatments','devicestatus','profile','food','activity','clock','checkpoint'].map(name=>[name,'cj_'+nonce+'_'+name])),
+      namespaces:Object.fromEntries(['entries','treatments','devicestatus','profile','food','activity','clock','checkpoint','storageKeys'].map(name=>[name,'cj_'+nonce+'_'+(name==='storageKeys'?'storage_keys':name)])),
       client:{root:oref0Root,commit:OREF_COMMIT,maxMs:10000,caEnv:'HUMAN_HTTPS_CERT',tools}},
     fixturePolicy:{ceiling:['*'],delegable:['*']},adminConnectionEnv:'HUMAN_SESSION_PG_ADMIN_URL',
     humanConnectionEnv:'HUMAN_SESSION_PG_APP_URL',settingsReaderConnectionEnv:'OWNER_DISPLAY_PG',

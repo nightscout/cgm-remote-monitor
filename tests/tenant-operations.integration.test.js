@@ -13,7 +13,7 @@ const os = require('node:os');
 const lifecycle = require('../lib/tenant-lifecycle');
 const scope = require('../lib/storage/tenant-scope');
 const { optInSuite } = require('./support/opt-in');
-const { upgradePlan, catalogues, seedEntries, observe: observeState, older } = require('./fixtures/tenant-operations-current');
+const { upgradePlan, catalogues, seedProfile, observe: observeState, older } = require('./fixtures/tenant-operations-current');
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const COMMIT = '83582e876dd193f4448f44c28e379fb5464a26c7';
@@ -35,7 +35,7 @@ optInSuite(process.env.NS_TENANT_OPERATIONS_PG_TEST === '1', 'NS_TENANT_OPERATIO
     // eslint-disable-next-line security/detect-non-literal-fs-filename -- Explicit local evidence destination.
     if (process.env.NS_TENANT_OPERATIONS_AUDIT) fs.appendFileSync(process.env.NS_TENANT_OPERATIONS_AUDIT, JSON.stringify({ ...event, name, at: new Date().toISOString() }) + '\n');
   };
-  const namespaces = () => ({ entries: 'ops_entries_' + (++serial), clock: 'ops_clock_' + serial });
+  const namespaces = () => ({ profile: 'ops_profile_' + (++serial), clock: 'ops_clock_' + serial });
   const migrate = (action, input) => run(action, { ...input, connectionString, direct: true });
   async function prepare (ns, old = false) {
     for (const entry of catalogues(ns, old)) await migrate('up', entry);
@@ -43,7 +43,7 @@ optInSuite(process.env.NS_TENANT_OPERATIONS_PG_TEST === '1', 'NS_TENANT_OPERATIO
   async function source (old = false) {
     const ns = namespaces();
     await prepare(ns, old);
-    await seedEntries(client, ns.entries, [[A, 'objectid', '0123456789abcdef01234567', 100], [A, 'string', '0123456789abcdef01234567', 101], [B, 'string', 'synthetic-b', 200]]
+    await seedProfile(client, ns.profile, [[A, 'objectid', '0123456789abcdef01234567', 100], [A, 'string', '0123456789abcdef01234567', 101], [B, 'string', 'synthetic-b', 200]]
       .map(([tenant, kind, id, value]) => ({ tenant, kind, doc: { _id: id, date: 1000, sgv: value } })));
     await client.query('INSERT INTO "' + ns.clock + '".tenant_write_clock (tenant_id,last_stamp) VALUES ($1,1000),($2,2000)', [A, B]);
     return ns;
@@ -96,7 +96,7 @@ optInSuite(process.env.NS_TENANT_OPERATIONS_PG_TEST === '1', 'NS_TENANT_OPERATIO
     assert.throws(() => operations.assertUpgradeCompatible(record, catalogues(ns, true)), { code: 'OPERATIONS_BINARY_CATALOGUE_NEWER' });
     const after = await observeState(client, ns);
     assert.deepEqual(after.rows, before.rows);
-    await assert.rejects(migrate('check', { namespace: ns.entries, catalogue: older }), { code: 'MIG_UNKNOWN' });
+    await assert.rejects(migrate('check', { namespace: ns.profile, catalogue: older }), { code: 'MIG_UNKNOWN' });
   });
 
   it('exports the bound tenant using COPY, reloads the files and restores the original ciphertext and IDs', async function () {

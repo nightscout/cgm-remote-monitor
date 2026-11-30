@@ -25,8 +25,8 @@ describe('role readiness: isolation expectations come from the migration catalog
     // 0007 turns FORCE off and on again; the policies created before it stay expected.
     assert.deepEqual(windows.policies, ['tenant_lifecycle_windows_provision', 'tenant_lifecycle_windows_read', 'tenant_restore_windows_update']);
     for (const row of rows) assert.ok(row.policies.length, 'every forced table carries a policy: ' + row.table);
-    const entries = readiness.isolationExpected('synthetic_entries', require('../migrations/candidates/postgres-entries-v1.json'));
-    assert.deepEqual(entries.map(row => row.table).sort(), ['synthetic_entries.entries']);
+    const entries = readiness.isolationExpected('synthetic_entries', require('../lib/storage/lean-storage-keys').domainCatalogue('entries'), 'synthetic_keys');
+    assert.deepEqual(entries.map(row => row.table).sort(), ['synthetic_entries.entries_rows']);
     const sealed = readiness.isolationExpected('synthetic_sealed', require('../lib/server/tenant-socket-order-port').catalogues.devicestatus, 'synthetic_keys');
     assert.deepEqual(sealed.map(row => row.table).sort(), ['synthetic_sealed.devicestatus_days',
       'synthetic_sealed.devicestatus_rows', 'synthetic_sealed.tenant_seal_lock']);

@@ -17,12 +17,15 @@ function accessImplementation (mutate) {
   assert.notEqual(source, changed, 'control mutation landed');
   loaded._compile(changed, file); return loaded.exports;
 }
+// Entries and treatments are lean-only (C3(3)): a physical read selects typed rows of <domain>_rows.
 function readsPreviewEntries (sql) {
-  return sql.includes('FROM "source_entries"."entries"');
+  return sql.includes('FROM "source_entries".entries_rows');
 }
+const isRead = sql => sql.startsWith('SELECT id_kind, doc') || sql.startsWith('WITH exception AS MATERIALIZED') || sql.startsWith('SELECT id_kind, lean_object_id');
 async function fixture (mutate) {
   const calls = [], events = [], clients = [], states = new Map([[A, true], [B, true]]);
   let action = async () => undefined;
+  const lean = require('./support/lean-protocol')();
   class Client extends EventEmitter {
     constructor () { super(); this.processID = 100 + clients.length; this._queryable = true; this._ending = false; clients.push(this); }
     connect (done) { queueMicrotask(() => done(null)); }
@@ -35,7 +38,10 @@ async function fixture (mutate) {
         const override = await action(this, text, values);
         if (override) return override;
         if (text.includes("current_setting('server_version')")) return { rows: [{ version: 'synthetic' }] };
-        if (readsPreviewEntries(text) || text.startsWith('SELECT id_kind, doc')) return { rows: [{ id_kind: 'string', doc: { _id: 'reading', type: 'sgv', sgv: 123, date: Date.now() - 1000 } }] };
+        const keyed = lean.answer(text, values);
+        if (keyed) return keyed;
+        if (readsPreviewEntries(text)) return { rows: lean.rows('entries', [{ _id: 'reading', type: 'sgv', sgv: 123, date: Date.now() - 1000 }]) };
+        if (text.startsWith('SELECT id_kind, doc')) return { rows: [{ id_kind: 'string', doc: { _id: 'reading', type: 'sgv', sgv: 123, date: Date.now() - 1000 } }] };
         if (text.includes('FROM pg_roles')) return { rows: [{ rolsuper: false, rolbypassrls: false }] };
         if (text.includes('FROM pg_class')) return { rows: Array.from({ length: 4 }, () =>
           ({ secured: true, owns: false, reads: true, writes: false, column_reads: true })) };
@@ -69,7 +75,7 @@ async function fixture (mutate) {
     return req;
   };
   calls.length = 0;
-  return { connection, authority, access, request, calls, events, clients, states, action: value => { action = value; },
+  return { connection, authority, access, request, calls, events, clients, states, lean, action: value => { action = value; },
     async close () { await authority.close(); await connection.end(); } };
 }
 function oneTransaction (f) {
@@ -150,7 +156,7 @@ describe('private current-authority and raw entries read transaction', function 
       const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
       const graph = await preview({ config: { domains, legacyEnabled: true, contextEnabled: true,
         bindings: new Map([[A, {}], [B, {}]]), environments: new Map([[A, environment()], [B, environment()]]),
-        namespaces: Object.fromEntries(domains.map(d => [d, 'source_' + d])) }, connection: f.connection, exchange: async () => null });
+        namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'source_keys' } }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };
       const app = require('../lib/server/tenant-app').createTenantApp({
         resolver: { resolve: async () => A }, dataAccess: f.access, legacyRouter: graph.legacyRouter,
@@ -180,7 +186,7 @@ describe('private current-authority and raw entries read transaction', function 
       const graph = await require('../lib/server/serve/preview-domains')({ config: {
         domains, legacyEnabled: true, contextEnabled: true,
         bindings: new Map([[A, {}]]), environments: new Map([[A, environment()]]),
-        namespaces: Object.fromEntries(domains.map(name => [name, 'source_' + name]))
+        namespaces: { ...Object.fromEntries(domains.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' }
       }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };
       const access = require('../lib/server/tenant-app/data-access')({ authority: f.authority, readConnection: f.connection,
@@ -196,16 +202,21 @@ describe('private current-authority and raw entries read transaction', function 
           if (text.includes('s.subject_id AS found_subject')) return { rows: [{ anonymous_roles: ['denied'],
             found_subject: null, role_name: null, found_role: null, permissions: null }] };
           // Treatments read a page of the newest rows; this catalogue's device status reads its window.
+          // The treatments page reads typed rows of treatments_rows (an exception arm beside the window).
+          if (logical === 'treatments' && text.includes('lean_object_id') && isRead(text)) {
+            return { rows: f.lean.rows('treatments', [{ _id: 'treatments-synthetic', eventType: 'Note', created_at: new Date().toISOString() }])
+              .map(row => ({ ...row, exception: false, sealed: false, generic: false })) };
+          }
           if (text.startsWith('SELECT id_kind, doc') || text.startsWith('WITH exception AS MATERIALIZED')) return { rows: [{ id_kind: 'string', doc: {
             _id: logical + '-synthetic', eventType: 'Note', created_at: new Date().toISOString(), device: 'synthetic'
           }, exception: false, sealed: false, generic: false }] };
         });
         f.calls.length = 0;
         const result = await request(app, '/api/v' + version + '/' + logical + '?count=1', { headers: { 'api-secret': 'synthetic' } });
-        assert.equal(result.status, 200); assert.equal(result.body[0]._id, logical + '-synthetic');
+        assert.equal(result.status, 200);
+        assert.equal(result.body[0]._id, logical === 'treatments' ? require('./support/object-id').hex('treatments-synthetic') : logical + '-synthetic');
         oneTransaction(f);
-        assert.equal(f.calls.filter(call => call.text.startsWith('SELECT id_kind, doc') || call.text.startsWith('WITH exception AS MATERIALIZED')).length, 1, 'ONE_DOMAIN_ACQUISITION');
-        assert.equal(f.calls.some(call => call.text.startsWith('WITH exception AS MATERIALIZED')), logical === 'treatments', 'PAGE_FOR_TREATMENTS');
+        assert.equal(f.calls.filter(call => isRead(call.text)).length, 1, 'ONE_DOMAIN_ACQUISITION');
         assert.equal(f.calls.filter(call => call.text.includes('s.subject_id AS found_subject')).length, 1, 'FRESH_AUTHORITY_ON_EVERY_READ');
       }
     } finally { await f.close(); }

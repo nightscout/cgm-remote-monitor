@@ -26,7 +26,7 @@ async function statusApp (servingState, display = false) {
     if (booted) clinicalReads++; return { rows: [] }; // actual entry-port restore allowed only during construction
   } };
   const graph = await require('../lib/server/serve/preview-domains')({ config: { domains: ['entries'], legacyEnabled: false, contextEnabled: true,
-    bindings: new Map([[A, {}]]), environments: new Map([[A, environment()]]), namespaces: { entries: 'source_entries' } }, connection,
+    bindings: new Map([[A, {}]]), environments: new Map([[A, environment()]]), namespaces: { entries: 'source_entries', storageKeys: 'source_keys' } }, connection,
   exchange: async () => null, servingState, displaySettings: display ? { read: async tenant => { assert.equal(tenant, A); presentationReads++;
     return { effective: { DISPLAY_UNITS: { value: 'mmol' }, SHOW_SECONDS: { value: true } } }; } } : undefined });
   booted = true;

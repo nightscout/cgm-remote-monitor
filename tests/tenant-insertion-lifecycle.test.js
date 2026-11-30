@@ -7,14 +7,14 @@ const artifacts = require('../lib/tenant-lifecycle/artifact');
 const common = require('../lib/tenant-operations/common');
 const { insertionGrants } = require('../lib/server/ordinary-deployment-grants');
 const { createdTables } = require('../lib/tenant-operations/catalogues');
-const candidate = require('../migrations/candidates/postgres-entries-v1.json');
+const candidate = require('../migrations/candidates/postgres-food-v1.json');
 const A = '11111111-1111-4111-8111-111111111111';
 function artifact () {
   return artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: 1700000000000,
-    catalogues: [{ kind: 'entries', namespace: 'owned_entries', ledger: candidate.migrations,
-      tables: [{ table: 'entries', columns: [{ name: 'tenant_id', type: 'uuid' }, { name: 'id_kind', type: 'text' },
-        { name: 'doc', type: 'jsonb' }, { name: 'resend_order', type: 'bigint' }],
-      rows: [{ tenant_id: A, id_kind: 'string', doc: { _id: 'synthetic' }, resend_order: '1' }] }] }] });
+    catalogues: [{ kind: 'food', namespace: 'owned_food', ledger: candidate.migrations,
+      tables: [{ table: 'food', columns: [{ name: 'tenant_id', type: 'uuid' }, { name: 'id_kind', type: 'text' },
+        { name: 'doc', type: 'jsonb' }],
+      rows: [{ tenant_id: A, id_kind: 'string', doc: { _id: 'synthetic' } }] }] }] });
 }
 
 describe('clinical order lifecycle inventory', function () {
@@ -25,6 +25,13 @@ describe('clinical order lifecycle inventory', function () {
       assert.deepEqual(tables, [kind]);
       for (const catalogue of [candidate, socket[kind]].filter(Boolean)) {
         const step = { kind, namespace: 'owned_' + kind, catalogue, tables };
+        // Lean clinical tables are physical `_rows` tables behind the logical view, and a
+        // plan without the storage_keys step refuses them (C3(3): one layout).
+        if (['entries', 'treatments'].includes(kind)) {
+          assert.deepEqual(createdTables(catalogue), [kind + '_rows']);
+          assert.throws(() => common.plan([step]), { message: 'OPERATIONS_STORAGE_KEYS_BINDING' });
+          continue;
+        }
         assert.deepEqual(createdTables(catalogue), tables);
         // Sealed device-status days reference the installation's storage keys:
         // a plan without the storage_keys step refuses the sealing catalogue.
@@ -47,15 +54,15 @@ describe('clinical order lifecycle inventory', function () {
   });
 
   it('refuses new-schema import without real maintenance before entering any transaction', async function () {
-    const selectedLifecycle = lifecycle.createLifecycle({ catalogues: [{ kind: 'entries', candidate, tables: ['entries'] }] });
+    const selectedLifecycle = lifecycle.createLifecycle({ catalogues: [{ kind: 'food', candidate, tables: ['food'] }] });
     const connection = { transaction: () => assert.fail('no maintenance: no SQL body may start') };
-    await assert.rejects(selectedLifecycle.importArtifact(connection, artifact(), { tenant: A, namespaces: { entries: 'owned_entries' } }), { code: 'LIFECYCLE_MAINTENANCE_REQUIRED' });
+    await assert.rejects(selectedLifecycle.importArtifact(connection, artifact(), { tenant: A, namespaces: { food: 'owned_food' } }), { code: 'LIFECYCLE_MAINTENANCE_REQUIRED' });
   });
 
   it('requires actual held maintenance for clock-bearing logical reconciliation', async function () {
     const clock = require('../migrations/candidates/postgres-write-clock-v1.json');
     const selectedLifecycle = lifecycle.createLifecycle({ catalogues: [
-      { kind: 'entries', candidate, tables: ['entries'] },
+      { kind: 'food', candidate, tables: ['food'] },
       { kind: 'clock', candidate: clock, tables: ['tenant_write_clock'] }
     ] });
     const original = artifact();
@@ -70,17 +77,16 @@ describe('clinical order lifecycle inventory', function () {
     const connection = { transaction: fn => fn(), query: () => assert.fail('forged claim must refuse before SQL') };
     const scope = require('../lib/storage/tenant-scope'), previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
     try { await assert.rejects(selectedLifecycle.importArtifact(connection, snapshot, { tenant: A,
-      namespaces: { entries: 'owned_entries', clock: 'owned_clock' }, maintenanceClaim: Object.freeze({})
+      namespaces: { food: 'owned_food', clock: 'owned_clock' }, maintenanceClaim: Object.freeze({})
     }), { code: 'LIFECYCLE_RESTORE_CLAIM_INVALID' }); } finally { scope.setTenancyMode(previous); }
   });
 
   it('restricts sequence-backed order on serving, reader and restore grants', function () {
     for (const mode of ['serving', 'reader', 'restore']) {
-      const grants = insertionGrants({ namespace: 'owned_entries', domain: 'entries', role: 'actor', mode, catalogue: candidate }).join(' ');
+      const grants = insertionGrants({ namespace: 'owned_profile', domain: 'profile', role: 'actor', mode, catalogue: require('../migrations/candidates/postgres-profile-socket-order-v1.json') }).join(' ');
       assert.doesNotMatch(grants, /resend_order|SEQUENCE/);
       if (mode === 'reader') assert.doesNotMatch(grants, /UPDATE|DELETE|INSERT/);
       else assert.match(grants, /INSERT\(tenant_id,id_kind,doc/);
-      assert.equal(grants.includes('received_ms'), mode === 'restore');
     }
   });
 
