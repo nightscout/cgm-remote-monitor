@@ -15,6 +15,14 @@ document tables; they are retired with those layouts (round-5 coordinator
 decision, 2026-11-30). Retained historical results describe the source and
 cohorts identified in each capture.
 
+The current cohort selects one layout per clinical collection (C3(3)): lean
+entries and treatments with a storage-keys namespace, sealed device status,
+socket-order profile. Clinical seed rows are ObjectId identities written per
+tenant in a bound transaction (lean typed rows; the sealed view's trigger); the
+C5 inheritance descendant inherits `entries_rows`. Fixed by reading and by
+database probes of the admission and seed statements (R5-I phase 3,
+2026-11-30); the native cases remain UNMEASURED.
+
 ## Required parent config and grant
 
 Use a new private output directory. Runtime config must match `config.js`; there

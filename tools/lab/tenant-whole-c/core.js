@@ -130,11 +130,15 @@ async function run (config, selected = 'all') {
     const prefix = config.prefix + '_' + (++serial);
     const runtime = await roles(prefix);
     const kinds = lifecycle.admittedCatalogue().map(e => e.kind).concat(['lifecycle', 'alarm_suppression', 'notification_outbox', 'evaluator_checkpoint']);
-    const ns = await reserve(prefix, kinds);
+    // Storage keys are mandatory (C3(3)): the installation dictionary gets its own namespace.
+    const reserved = await reserve(prefix, kinds.concat(['storage_keys']));
+    const { storage_keys: storageKeys, ...ns } = reserved; ns.storageKeys = storageKeys;
     const epoch = await now();
     const extensions = [alarmInputs({ tenants: [A, B], now: epoch, writerRole: runtime.names.alarm, readerRole: runtime.names.suppression }).extension,
       notificationInputs({ tenants: [A, B], now: epoch, outboxRole: runtime.names.outbox, checkpointWriterRole: runtime.names.evaluator, ackReaderRole: runtime.names.alarm }).extension];
-    const selection = Object.fromEntries(['treatments', 'devicestatus', 'profile'].map(k => [k, 'migrations/candidates/postgres-' + k + '-socket-order-v1.json']));
+    // One layout per clinical collection (C3(3), R1): entries and treatments are lean (fixed by the
+    // census, not selected); device status is the sealed catalogue; profile keeps its socket order.
+    const selection = Object.fromEntries(['devicestatus', 'profile'].map(k => [k, 'migrations/candidates/postgres-' + k + '-socket-order-v1.json']));
     const instances = [{ kind: 'evaluator_checkpoint', of: 'checkpoint' }];
     const admission = operations.deploymentAdmission({ root: sourceRoot, namespaces: ns, selection, extensions, instances });
     const directory = path.join(config.captureDirectory, prefix); await fs.promises.mkdir(directory, { mode: 0o700 });
@@ -158,7 +162,27 @@ async function run (config, selected = 'all') {
       evaluator: { namespace: cohort.ns.evaluator_checkpoint, consumer: 'sql-core-evaluator-fixture', contractDigest: 'b'.repeat(64) },
       realtimeRole: cohort.runtime.names.realtime, evaluatorRole: cohort.runtime.names.evaluator });
     const instanceRows = populatedInstanceRows(cohort.admission, tableRows, checkpoints);
-    for (const entry of cohort.admission.catalogues) for (const table of entry.tables) {
+    // Lean entries/treatments and sealed device status hold ObjectId identities only (C4(1)); their
+    // rows are written per tenant in a bound transaction: lean through the typed rows, sealed through
+    // the view's trigger. The storage-key dictionary holds no seed of its own.
+    const bound = entry => entry.storageKeysNamespace !== undefined;
+    for (const entry of cohort.admission.catalogues.filter(bound)) for (const tenant of [A, B]) {
+      const rows = instanceRows[entry.kind + '.' + entry.tables[0]].filter(row => row.tenant_id === tenant && row.id_kind === 'objectid');
+      assert.ok(rows.length, 'WHOLE_C_SEED_MISSING ' + entry.kind);
+      await admin.query('BEGIN');
+      try {
+        await admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenant]);
+        if (entry.kind === 'devicestatus') {
+          for (const row of rows) await admin.query('INSERT INTO ' + q(entry.namespace) + '.devicestatus(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)', [tenant, row.id_kind, JSON.stringify(row.doc)]);
+        } else {
+          const { decodeDocument } = require('../../../lib/storage/postgres-identity');
+          await require('../../../tests/fixtures/lean-seed').upsertLean(admin, { domain: entry.kind, namespace: entry.namespace, storageKeysNamespace: entry.storageKeysNamespace },
+            rows.map(row => decodeDocument({ id_kind: row.id_kind, doc: row.doc })));
+        }
+        await admin.query('COMMIT');
+      } catch (error) { await admin.query('ROLLBACK'); throw error; }
+    }
+    for (const entry of cohort.admission.catalogues.filter(entry => !bound(entry) && entry.kind !== 'storage_keys')) for (const table of entry.tables) {
       const columns = await common.columnsOf(admin, entry.namespace, table);
       const names = new Set(columns.map(c => c.name));
       for (const row of instanceRows[entry.kind + '.' + table]) {
@@ -169,7 +193,7 @@ async function run (config, selected = 'all') {
     }
     // Fresh private fixture only: no allocator sessions exist yet and all rows
     // are globally visible to this operator. This is not tenant-import recovery.
-    for (const entry of cohort.admission.catalogues) for (const table of entry.tables) {
+    for (const entry of cohort.admission.catalogues.filter(entry => !bound(entry) && entry.kind !== 'storage_keys')) for (const table of entry.tables) {
       for (const column of (await common.columnsOf(admin, entry.namespace, table)).filter(column => column.identity)) {
         await admin.query('SELECT setval(pg_get_serial_sequence($1,$2), (SELECT max(' + q(column.name) + ') FROM ' + q(entry.namespace) + '.' + q(table) + '), true)', [q(entry.namespace) + '.' + q(table), column.name]);
       }
@@ -326,13 +350,15 @@ async function run (config, selected = 'all') {
         const external = (await reserve(config.prefix + '_inherit_' + (++serial), ['outside'])).outside;
         await admin.query('CREATE SCHEMA ' + q(external));
         const descendant = q(external) + '.whole_c_descendant';
-        await admin.query('CREATE TABLE ' + descendant + '(descendant_only text NOT NULL) INHERITS (' + q(state.cohort.ns.entries) + '.entries)');
-        const inheritedA = { tenant_id: A, id_kind: 'string', doc: { _id: 'whole_c_inherited_a', type: 'sgv', sgv: 123, date: state.cohort.epoch }, insertion_ordinal: '991' };
-        const inheritedB = { ...inheritedA, tenant_id: B, doc: { ...inheritedA.doc, _id: 'whole_c_inherited_b' }, insertion_ordinal: '992' };
-        for (const row of [inheritedA, inheritedB]) await admin.query('INSERT INTO ' + descendant + '(tenant_id,id_kind,doc,insertion_ordinal,descendant_only) VALUES($1,$2,$3::jsonb,$4,$5)', [row.tenant_id, row.id_kind, JSON.stringify(row.doc), row.insertion_ordinal, 'synthetic descendant-only ' + (row.tenant_id === A ? 'a' : 'b')]);
+        // Lean entries (C3(3)): the descendant inherits the physical rows table; its rows copy each
+        // tenant's stored rows (no generated columns) and are visible through the logical view.
+        const rowsTable = q(state.cohort.ns.entries) + '.entries_rows';
+        await admin.query('CREATE TABLE ' + descendant + '(descendant_only text NOT NULL) INHERITS (' + rowsTable + ')');
+        const inheritedColumns = (await admin.query("SELECT attname FROM pg_attribute WHERE attrelid=($1)::regclass AND attnum>0 AND NOT attisdropped AND attgenerated='' ORDER BY attnum", [rowsTable])).rows.map(row => q(row.attname));
+        await admin.query('INSERT INTO ' + descendant + '(' + inheritedColumns.join(',') + ',descendant_only) SELECT ' + inheritedColumns.map(c => 'r.' + c).join(',') + ", 'synthetic descendant-only' FROM ONLY " + rowsTable + ' r');
         const inheritedArtifact = require('../../../tests/fixtures/tenant-copy').build({ tenant: A, sourceCommit: config.sourceHead, exportedAt: state.args.artifact.manifest.exportedAt,
           catalogues: state.args.artifact.manifest.catalogues.map(entry => ({ ...entry, tables: entry.tables.map(table => ({ ...table,
-            rows: state.args.artifact.tables[entry.kind + '.' + table.table].concat(entry.kind === 'entries' && table.table === 'entries' ? [inheritedA] : []), secrets: table.keyReferences !== undefined, keyReferences: table.keyReferences })) })) });
+            rows: state.args.artifact.tables[entry.kind + '.' + table.table], secrets: table.keyReferences !== undefined, keyReferences: table.keyReferences })) })) });
         await lifecycle.saveTenantArtifact(inheritedArtifact, { directory: state.artifactDirectory });
         const inheritedRequest = await state.owner.requestDeletion(state.ports.owner, { ...state.args, artifact: inheritedArtifact });
         const inheritedArgs = { ...state.args, artifact: inheritedArtifact, requestId: inheritedRequest.requestId };
@@ -345,7 +371,7 @@ async function run (config, selected = 'all') {
         const inheritanceAfter = await physical('C5-inheritance-after-before-verdict', state.cohort.admission);
         const childAfter = (await observer.query('SELECT * FROM ONLY ' + descendant + ' ORDER BY tenant_id')).rows;
         emit('C5-inheritance-effects-before-verdict', { exportCodes: codes(inheritanceExport), eraseCodes: codes(inheritanceErase), childBefore, childAfter,
-          exportAccepted: Boolean(acceptedInheritedExport), extraOmitted: acceptedInheritedExport ? acceptedInheritedExport.tables['entries.entries'].every(row => !Object.hasOwn(row, 'descendant_only')) : null });
+          exportAccepted: Boolean(acceptedInheritedExport), extraOmitted: acceptedInheritedExport ? (acceptedInheritedExport.tables['entries.entries'] || acceptedInheritedExport.tables['entries.entries_rows'] || []).every(row => !Object.hasOwn(row, 'descendant_only')) : null });
         assert.ok(codes(inheritanceExport).includes('LIFECYCLE_RELATION_UNSUPPORTED'), 'WHOLE_C_INHERITANCE_EXPORT_REFUSED');
         assert.ok(codes(inheritanceErase).includes('LIFECYCLE_RELATION_UNSUPPORTED'), 'WHOLE_C_INHERITANCE_ERASE_REFUSED');
         oracle.sameRows(inheritanceBefore, inheritanceAfter); assert.deepEqual(childAfter, childBefore);
