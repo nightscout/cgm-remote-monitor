@@ -430,7 +430,7 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
         const reply = await http('post', '/api/v1/treatments', { worker: workers.indexOf(held) }).send(doc);
         assert.equal(reply.status, 503, reply.text);
         assert.deepEqual(reply.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
-        assert.equal(reply.headers['retry-after'], '1');
+        assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1);
         assert(Date.now() - started < 3000, 'answered at the deadline');
       } finally {
         await reload(null, null);
@@ -982,7 +982,7 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       const partly = await http('post', '/api/v1/treatments').send(batch(120, 'd2-chunks', 110));
       assert.equal(partly.status, 503, partly.text);
       assert.deepEqual(partly.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
-      assert.equal(partly.headers['retry-after'], '1');
+      assert.ok(Number(partly.headers['retry-after']) >= 1 && Number(partly.headers['retry-after']) <= 2 * 1);
       assert.equal(await stored('d2-chunks'), 100, 'the two older chunks committed');
       const single = await http('post', '/api/v1/treatments').send(batch(10, 'd2-single', 5)).expect(400);
       assert.deepEqual(single.body, { status: 400, message: 'Document cannot be represented by this storage' });

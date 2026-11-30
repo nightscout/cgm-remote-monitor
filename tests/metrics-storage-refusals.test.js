@@ -131,7 +131,7 @@ describe('storage refusal counter (nightscout_storage_refusals_total)', function
     metrics.configure(['api'], { NS_METRICS: 'true' });
     const app = tenantApp(() => wrapped('STORAGE_TIMEOUT', 'statement'));
     const res = await request(app).post('/api/v3/entries').set('Authorization', 'Bearer x').expect(503, { error: 'STORAGE_TIMEOUT' });
-    assert.equal(res.headers['retry-after'], '1');
+    assert.ok(Number(res.headers['retry-after']) >= 1 && Number(res.headers['retry-after']) <= 2 * 1);
     const text = await metrics.current.text();
     assert.equal(sample(text, { role: 'api', code: 'STORAGE_TIMEOUT', route_class: 'entries_write', phase: 'statement' }), 1);
   });

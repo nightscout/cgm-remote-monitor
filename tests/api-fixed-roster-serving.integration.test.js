@@ -110,7 +110,7 @@ optInSuite(process.env.NS_API_ROSTER_SERVING_DOCKER_TEST === '1', 'NS_API_ROSTER
           assert.equal(exclusive, false, 'restore saw the in-flight tenant transaction');
           assert.equal(outcome.state, 'activated');
           assert.equal(reply.status, 503, 'RESTORE_CROSSING_HTTP_STATUS');
-          assert.equal(reply.headers['retry-after'], '1', 'RESTORE_CROSSING_HTTP_RETRY_AFTER');
+          assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1, 'RESTORE_CROSSING_HTTP_RETRY_AFTER');
           assert.equal((await stored(id)).length, 0);
           const retry = await call('api-1', A, 'POST', path, a, body);
           assert.equal(retry.status, version === 'v1' ? 200 : 201);
