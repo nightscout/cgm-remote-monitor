@@ -47,7 +47,7 @@
       },
       {
         "name": "0103_devicestatus_tenant_days",
-        "checksum": "a428568263005a38eff12399a3b7baba484c35e183ff5a739f5937e45d724f87"
+        "checksum": "165b6e40c871b23a34ee555e6a33eec899adeedeffa5a2ecd38eb5988b7ee9e6"
       }
     ],
     "postgres-entries-lean-v1.json": [

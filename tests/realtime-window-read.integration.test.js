@@ -162,6 +162,45 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     assert.ok(pages <= rows * 1.1 + 30, `device-status branch pages ${pages} > rows × 1.1 + 30 (${rows} rows, doc storage '${storage}')`);
   });
 
+  // Kept gate (C3(7) post-cut fix, measured at the round-5 freeze): every varlena column of the hot rows is MAIN, so
+  // the toaster compresses doc inline instead of first moving a small EXTENDED column (created_at) out of line. With
+  // doc alone MAIN, Loop-sized rows (about 1.5 kB of JSON) each sent created_at to TOAST: a heap read of created_at
+  // cost about 3 extra pages per row, and the v1 newest-first count=288 read 6,165 pages instead of 116.
+  it('keeps every hot-row column in the heap for Loop- and Trio-sized device status (no TOAST chunk)', async function () {
+    await lab.reset();
+    const [A] = lab.tenants, base = lab.base, admin = lab.admin, now = Date.now();
+    const ds = base.namespaces.devicestatus, keys = `"${base.storageKeys}".storage_tenant_keys`;
+    await lab.writeDocs(A, 'entries', [lab.sgv(oid('p1b-e'), 110, now - 60000)]);
+    const key = (await admin.query(`SELECT tenant_key FROM ${keys} WHERE tenant_id=$1`, [A])).rows[0].tenant_key;
+    const storage = (await admin.query(`SELECT attname, attstorage FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0
+      AND NOT attisdropped AND attlen=-1 ORDER BY attnum`, [`"${ds}".devicestatus_rows_default`])).rows;
+    assert.deepEqual(storage.filter(c => c.attstorage !== 'm'), [], JSON.stringify(storage));
+    let seed = 11;
+    const noise = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
+    const at = i => new Date(now - 120000 - i * 300000).toISOString();
+    const loop = (name, t) => ({ _id: oid(name).toHexString(), device: 'loop://iPhone', created_at: t, utcOffset: 0,
+      loop: { name: 'Loop', version: '3.4.1', timestamp: t, iob: { iob: 2.75, timestamp: t }, cob: { cob: 58.92, timestamp: t },
+        enacted: { rate: 1.68, duration: 30, received: true, timestamp: t, bolusVolume: 0 },
+        predicted: { startDate: t, values: Array.from({ length: 72 }, () => Math.round(120 + noise() * 160)) },
+        automaticDoseRecommendation: { timestamp: t, bolusVolume: 0, tempBasalAdjustment: { rate: 0.55, duration: 30 } } },
+      pump: { clock: t, model: 'Eros', pumpID: '1a2b3c', battery: { percent: 65 }, bolusing: false, reservoir: 155.73, suspended: false, manufacturer: 'Insulet' },
+      override: { active: false, timestamp: t }, uploader: { name: 'iPhone', battery: 80, timestamp: t } });
+    const trio = (name, t) => ({ _id: oid(name).toHexString(), device: 'Trio', created_at: t, isValid: true,
+      openaps: { suggested: { predBGs: { IOB: Array.from({ length: 496 }, () => Math.round(900 + noise() * 2000) / 10) },
+        reason: 'COB: 12, Dev: -4, BGI: -1.2, ISF: 45, CR: 10, Target: 100, minPredBG 92 '.repeat(8) + name } } });
+    const ROWS = 120;
+    for (let i = 0; i < ROWS; i++) {
+      for (const doc of [loop('p1b-l-' + i, at(i)), trio('p1b-t-' + i, at(i))]) {
+        await admin.query(`INSERT INTO "${ds}".devicestatus_rows (tenant, doc, day) VALUES ($1, $2, $3::date)`, [key, doc, doc.created_at.slice(0, 10)]);
+      }
+    }
+    const widths = (await admin.query(`SELECT min(octet_length(doc::text)) AS loop, max(octet_length(doc::text)) AS trio FROM "${ds}".devicestatus_rows_default WHERE tenant=$1`, [key])).rows[0];
+    assert.ok(widths.loop >= 1300 && widths.trio >= 4000, JSON.stringify(widths));
+    const toast = (await admin.query(`SELECT reltoastrelid::regclass::text AS t FROM pg_class WHERE oid=$1::regclass`, [`"${ds}".devicestatus_rows_default`])).rows[0].t;
+    const chunks = (await admin.query(`SELECT count(*)::int AS n FROM ${toast}`)).rows[0].n;
+    assert.equal(chunks, 0, 'TOAST chunks of the hot rows');
+  });
+
   it('the realtime login reads nothing without a tenant binding, and no sealed day', async function () {
     const unbound = await connection.readOnly(`SELECT count(*)::int AS n FROM "${lab.base.namespaces.entries}"."entries"`).then(r => r.rows[0].n, e => e.code);
     assert.ok(unbound === 0 || unbound === '42501', 'unbound read sees nothing: ' + unbound);
