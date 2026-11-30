@@ -1,4 +1,4 @@
-@import url("/css/ubuntu-font.css");
+﻿@import url("/css/ubuntu-font.css");
 @import url("/css/open-sans-font.css");
 @import url("/glyphs/css/fontello.css");
 
@@ -202,32 +202,32 @@ label {
 .report-filters-title { display: none; }
 
 /* Daily composition: totals and comparisons, with no implied nutrition goal. */
-#daytodaycharts .daily-distribution { display: grid; gap: 12px; min-width: 280px; padding-top: 14px; }
-#daytodaycharts .daily-distribution section { padding: 16px; border: 1px solid #dfe6ef; border-radius: 12px; background: #fff; color: #243246; }
-#daytodaycharts .daily-distribution h3 { margin: 0 0 5px; color: #243246; font-size: 14px; font-weight: 650; letter-spacing: -.015em; }
-#daytodaycharts .daily-summary-caption { margin: 0; color: #718096; font-size: 11px; line-height: 1.5; }
-#daytodaycharts .daily-insulin-body { display: grid; grid-template-columns: 128px minmax(0,1fr); align-items: center; gap: 12px; margin-top: 12px; }
-#daytodaycharts .daily-insulin-ring { display: block; width: 128px; height: 128px; }
-#daytodaycharts .daily-insulin-total { fill: #1d2c40; font-size: 26px; font-weight: 700; letter-spacing: -1px; }
-#daytodaycharts .daily-insulin-unit { fill: #748297; font-size: 11px; font-weight: 500; }
-#daytodaycharts .daily-insulin-legend { display: grid; gap: 14px; }
-#daytodaycharts .daily-insulin-key { display: grid; grid-template-columns: 9px 1fr auto; align-items: center; gap: 8px; text-align: left; font-size: 12px; }
-#daytodaycharts .daily-summary-swatch { width: 8px; height: 8px; border-radius: 3px; }
-#daytodaycharts .daily-insulin-name { color: #46566b; font-weight: 600; }
-#daytodaycharts .daily-insulin-name small { display: block; margin-top: 2px; color: #7c8999; font-size: 11px; font-weight: 400; }
-#daytodaycharts .daily-insulin-key strong { color: #243246; font-weight: 650; font-variant-numeric: tabular-nums; }
-#daytodaycharts .daily-carbs-total { margin: 10px 0 2px; color: #a85c15; font-size: 29px; font-weight: 700; letter-spacing: -.7px; font-variant-numeric: tabular-nums; }
-#daytodaycharts .daily-carbs-total > span { color: #7e8a9a; font-size: 14px; font-weight: 500; letter-spacing: 0; }
-#daytodaycharts .daily-carbs-track { height: 6px; margin-top: 15px; overflow: hidden; border-radius: 6px; background: #f6ecdf; }
-#daytodaycharts .daily-carbs-track > span { display: block; height: 100%; border-radius: inherit; background: #e7a251; }
-#daytodaycharts .daily-carbs-comparison { margin: 7px 0 0; color: #7c8999; font-size: 10px; line-height: 1.5; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-distribution { display: grid; gap: 12px; min-width: 280px; padding-top: 14px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-distribution section { padding: 16px; border: 1px solid #dfe6ef; border-radius: 12px; background: #fff; color: #243246; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-distribution h3 { margin: 0 0 5px; color: #243246; font-size: 14px; font-weight: 650; letter-spacing: -.015em; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-summary-caption { margin: 0; color: #718096; font-size: 11px; line-height: 1.5; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-body { display: grid; grid-template-columns: 128px minmax(0,1fr); align-items: center; gap: 12px; margin-top: 12px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-ring { display: block; width: 128px; height: 128px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-total { fill: #1d2c40; font-size: 26px; font-weight: 700; letter-spacing: -1px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-unit { fill: #748297; font-size: 11px; font-weight: 500; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-legend { display: grid; gap: 14px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-key { display: grid; grid-template-columns: 9px 1fr auto; align-items: center; gap: 8px; text-align: left; font-size: 12px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-summary-swatch { width: 8px; height: 8px; border-radius: 3px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-name { color: #46566b; font-weight: 600; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-name small { display: block; margin-top: 2px; color: #7c8999; font-size: 11px; font-weight: 400; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-insulin-key strong { color: #243246; font-weight: 650; font-variant-numeric: tabular-nums; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-carbs-total { margin: 10px 0 2px; color: #a85c15; font-size: 29px; font-weight: 700; letter-spacing: -.7px; font-variant-numeric: tabular-nums; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-carbs-total > span { color: #7e8a9a; font-size: 14px; font-weight: 500; letter-spacing: 0; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-carbs-track { height: 6px; margin-top: 15px; overflow: hidden; border-radius: 6px; background: #f6ecdf; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-carbs-track > span { display: block; height: 100%; border-radius: inherit; background: #e7a251; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-carbs-comparison { margin: 7px 0 0; color: #7c8999; font-size: 10px; line-height: 1.5; }
 
-#daytodaycharts > table > tbody > tr > td { vertical-align: top; }
-#daytodaycharts .daily-macro-totals { margin: 8px 0 0; color: #7c8999; font-size: 10px; }
-#daytodaycharts .daily-basal-adjustments { margin-top: 12px; border-top: 1px solid #edf1f6; padding-top: 10px; font-size: 11px; color: #617186; }
-#daytodaycharts .daily-basal-adjustments summary { cursor: pointer; }
-#daytodaycharts .daily-basal-adjustments dl { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin: 10px 0 0; }
-#daytodaycharts .daily-basal-adjustments dd { margin: 0; font-variant-numeric: tabular-nums; }
+:is(#daytodaycharts, #weektoweekcharts) > table > tbody > tr > td { vertical-align: top; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-macro-totals { margin: 8px 0 0; color: #7c8999; font-size: 10px; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-basal-adjustments { margin-top: 12px; border-top: 1px solid #edf1f6; padding-top: 10px; font-size: 11px; color: #617186; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-basal-adjustments summary { cursor: pointer; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-basal-adjustments dl { display: grid; grid-template-columns: 1fr auto; gap: 7px; margin: 10px 0 0; }
+:is(#daytodaycharts, #weektoweekcharts) .daily-basal-adjustments dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 /* A compact reading tooltip shared by the daily charts. */
 .tooltip.daytoday-reading-tooltip { position: absolute; z-index: 60; max-width: min(360px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid #b8c7d9; border-radius: 8px; background: #fff; color: #243246; box-shadow: 0 4px 16px #1b2e4426; font-size: 12px; line-height: 1.6; pointer-events: none; }
@@ -280,12 +280,12 @@ label {
 
 /* Daily chart typography, framing and print-safe colours. */
 #daytoday-placeholder {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
-#daytodaycharts text, #daytodaycharts svg text {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
-#daytodaycharts .axis text {  fill: #607d8b;  stroke: none;}
-#daytodaycharts .axis path.domain, #daytodaycharts .axis line {  stroke: #cfd8dc;  stroke-width: 1;  shape-rendering: crispEdges;}
-#daytodaycharts .high-line {  stroke: #eceff1;}
-#daytodaycharts > table {  background: #ffffff;  border: 1px solid #e4e7eb;  border-radius: 12px;  box-shadow: 0 1px 3px rgba(0,0,0,0.06);  padding: 10px 14px;  margin: 0 0 16px 0;  border-collapse: separate;}
-#daytodaycharts svg rect, #daytodaycharts svg path,#daytodaycharts svg circle, #daytodaycharts svg polyline,#daytodaycharts svg line {  -webkit-print-color-adjust: exact;  print-color-adjust: exact;}
+:is(#daytodaycharts, #weektoweekcharts) text, :is(#daytodaycharts, #weektoweekcharts) svg text {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+:is(#daytodaycharts, #weektoweekcharts) .axis text {  fill: #607d8b;  stroke: none;}
+:is(#daytodaycharts, #weektoweekcharts) .axis path.domain, :is(#daytodaycharts, #weektoweekcharts) .axis line {  stroke: #cfd8dc;  stroke-width: 1;  shape-rendering: crispEdges;}
+:is(#daytodaycharts, #weektoweekcharts) .high-line {  stroke: #eceff1;}
+:is(#daytodaycharts, #weektoweekcharts) > table {  background: #ffffff;  border: 1px solid #e4e7eb;  border-radius: 12px;  box-shadow: 0 1px 3px rgba(0,0,0,0.06);  padding: 10px 14px;  margin: 0 0 16px 0;  border-collapse: separate;}
+:is(#daytodaycharts, #weektoweekcharts) svg rect, :is(#daytodaycharts, #weektoweekcharts) svg path,:is(#daytodaycharts, #weektoweekcharts) svg circle, :is(#daytodaycharts, #weektoweekcharts) svg polyline,:is(#daytodaycharts, #weektoweekcharts) svg line {  -webkit-print-color-adjust: exact;  print-color-adjust: exact;}
 
 /* Weekly chart styles share the static report stylesheet. */
 #weektoweekcharts {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
@@ -346,3 +346,8 @@ label {
 .gd-pentagon-label[data-axis="4"] { grid-column: 1; grid-row: 2; }
 .gd-pentagon svg polygon, .gd-pentagon svg circle { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 @media print { .gd-pentagon { break-inside: avoid; } }
+
+
+.wtw-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 12px 0 16px; padding: 10px 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 13px; color: #334155; }
+.wtw-legend-item { display: inline-flex; align-items: center; gap: 6px; }
+.wtw-legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
