@@ -5,7 +5,7 @@
 // differs from one millisecond before it. Synthetic data only.
 // covers: lib/data/evaluator-due.js
 const assert = require('node:assert/strict');
-const { nextDue, timeagoNext } = require('../lib/data/evaluator-due');
+const { nextDue, timeagoNext, cadencePhase, CADENCE_JITTER_MS } = require('../lib/data/evaluator-due');
 const levels = require('../lib/levels');
 
 const MIN = 60000, HOUR = 60 * MIN;
@@ -68,6 +68,42 @@ describe('evaluator due instants follow the plugins\' time comparisons', functio
     assert.equal(low.due.dueAt, t0 + 10 * MIN);
     assert.equal(alarms(evaluate(env, data, t0 + 10 * MIN - 1).result), 'simplealarms:2');
     assert.equal(alarms(evaluate(env, data, t0 + 10 * MIN).result), '', 'EV_DUE_SGV_RECENCY');
+  });
+  it('the tenant phase moves only cadence-only instants, by less than 30 s; alarm thresholds and raise-capable leaves stay exact', function () {
+    // Review R5-EV S1: a pump, loop, openaps or xdripjs row leaving its filter can
+    // raise (the plugin picks its latest row by a device timestamp), as can an
+    // OpenAPS Offline marker or a Profile Switch leaving.
+    const iso = ms => new Date(ms).toISOString();
+    const row = (minsAgo, extra) => ({ mills: t0 - minsAgo * MIN + 7 * minsAgo, created_at: iso(t0 - minsAgo * MIN + 7 * minsAgo), ...extra });
+    const ddata = {
+      sgvs: [{ mills: t0 - 3 * MIN, type: 'sgv', mgdl: 120 }],
+      treatments: [row(100, { eventType: 'Note' }), row(200, { eventType: 'OpenAPS Offline', duration: 0 }), row(300, { eventType: 'Profile Switch', profile: 'p' }),
+        row(400, { eventType: 'Site Change' })],
+      devicestatus: [row(17, { pump: { clock: iso(t0 - 17 * MIN) } }), row(11, { loop: { timestamp: iso(t0 - 11 * MIN) } }),
+        row(13, { openaps: {} }), row(43, { xdripjs: {} }), row(23, { uploader: { battery: 50 } }), row(61, {})]
+    };
+    const env = { settings: { enable: ['timeago', 'pump', 'loop', 'openaps', 'xdripjs', 'upbat', 'cage'], alarmTimeagoWarn: true, alarmTimeagoUrgent: true },
+      extendedSettings: { timeago: { enableAlerts: true }, loop: { enableAlerts: true }, openaps: { enableAlerts: true }, cage: { enableAlerts: true }, devicestatus: { days: 2 } } };
+    const result = { requested: [], properties: { loop: { lastOkMoment: t0 - 11 * MIN }, openaps: { lastLoopMoment: t0 - 13 * MIN } } };
+    const walk = phase => {
+      const seen = {};
+      for (let at = t0, n = 0; n < 200; n++) {
+        const due = nextDue({ ddata, env, result, at, phase });
+        if (due.dueAt === null) break;
+        (seen[due.reason] = seen[due.reason] || []).push(due.dueAt);
+        at = due.dueAt;
+      }
+      return seen;
+    };
+    const phase = cadencePhase('11111111-1111-4111-8111-111111111111');
+    assert.ok(phase > 0 && phase < CADENCE_JITTER_MS);
+    const plain = walk(0), shifted = walk(phase);
+    const cadence = ['treatment-window', 'devicestatus-window', 'upbat-recent', 'loop-recent', 'openaps-recent'];
+    const exact = ['timeago-warn', 'timeago-urgent', 'timeago-display', 'pump-clock-warn', 'pump-clock-urgent', 'loop-warn', 'loop-urgent', 'openaps-warn', 'openaps-urgent',
+      'cage-threshold', 'cage-window-end', 'pump-recent', 'loop-window', 'openaps-window', 'xdripjs-window', 'treatment-window-exact', 'profile-switch-window'];
+    for (const why of exact) assert.deepEqual(shifted[why], plain[why], 'EV_DUE_EXACT_UNDER_PHASE ' + why);
+    for (const why of cadence) assert.deepEqual(shifted[why], plain[why].map(at => at + phase), 'EV_DUE_CADENCE_PHASE ' + why);
+    assert.deepEqual(Object.keys(plain).sort(), [...cadence, ...exact].sort(), 'every reason is exercised');
   });
   it('a quiet tenant with nothing time-dependent has no due instant and no slow timer', function () {
     const env = environment(['bgnow', 'delta', 'direction', 'simplealarms', 'treatmentnotify']);
