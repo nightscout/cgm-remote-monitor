@@ -836,3 +836,5 @@ label {
 .daily-total-bar-bolus { background: #925bd7; }
 .daily-total-nutrition { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-agp-card); }
 .daily-total-nutrition .daily-total-value { font-size: 18px; }
+.report-page .authentication-status .auth-icon { color: var(--text-link); }
+

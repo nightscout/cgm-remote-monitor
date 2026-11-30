@@ -422,3 +422,10 @@ ul.navigation {
    background: #505050;
    margin: 10px;
 }
+
+/* Authentication status lines and icons (markup comes from lib/client/hashauth.js) */
+.auth-line { display: flex; align-items: center; gap: 8px; }
+.auth-icon {
+  flex: none; width: 16px; height: 16px; vertical-align: middle;
+  fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+}
