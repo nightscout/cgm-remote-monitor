@@ -834,3 +834,40 @@ li.tap:focus-visible { outline: 2px solid var(--accent, #7aa2ff); outline-offset
 .tune-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
 .lever input[type=radio], .self-ok input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: 0 0 18px; border: 0; background: none; }
 .lever .lv-mid { flex: 1; }
+
+/* tappable pattern dots: spike only / low only / both */
+button.dot { padding: 0; border: 0; cursor: pointer; font: inherit; background: none; }
+button.dot.ok { border: 2px solid var(--text-2); background: transparent; }
+.dot.hit.k-spike, .pattern-card .dot.hit.k-spike { background: var(--high); box-shadow: 0 0 0 2px color-mix(in srgb, var(--high) 35%, transparent); }
+.dot.hit.k-low, .pattern-card .dot.hit.k-low { background: var(--low); box-shadow: 0 0 0 2px color-mix(in srgb, var(--low) 35%, transparent); }
+.dot.hit.k-both, .pattern-card .dot.hit.k-both { background: linear-gradient(135deg, var(--high) 50%, var(--low) 50%); box-shadow: 0 0 0 2px color-mix(in srgb, var(--text) 25%, transparent); }
+.dot-legend { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.dot-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.dot-legend .dot { width: 11px; height: 11px; box-shadow: none !important; }
+
+/* mini glucose chart */
+.mini-chart { width: 100%; height: auto; display: block; }
+.mc-band { fill: color-mix(in srgb, var(--in) 14%, transparent); }
+.mc-line { stroke: color-mix(in srgb, var(--text) 25%, transparent); stroke-width: .6; stroke-dasharray: 3 3; }
+.mc-grid { stroke: color-mix(in srgb, var(--text) 10%, transparent); stroke-width: .5; }
+.mc-mark { stroke: var(--accent); stroke-width: 1; stroke-dasharray: 2 2; }
+.mc-y, .mc-x { fill: var(--muted); font-size: 8px; }
+.mc-y { text-anchor: end; }
+.mc-x { text-anchor: middle; }
+.mc-path { fill: none; stroke: var(--text); stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; }
+.mc-lo { fill: var(--low); } .mc-hi { fill: var(--high); }
+.mc-tr { stroke-width: .8; stroke-dasharray: 1 2; }
+.mc-tr.mc-carb, .mc-tr.mc-both { stroke: #f0a040; } .mc-tr.mc-ins { stroke: var(--accent); }
+.mc-tr-t { font-size: 8px; text-anchor: middle; font-weight: 700; }
+.mc-tr-t.mc-carb, .mc-tr-t.mc-both { fill: #f0a040; } .mc-tr-t.mc-ins { fill: var(--accent); }
+.mini-modal .modal-card { max-height: 88vh; overflow-y: auto; }
+.mm-logs { list-style: none; padding: 0; margin: 8px 0 0; }
+.mm-logs li { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.mm-time { color: var(--muted); font-size: .85rem; min-width: 64px; }
+.mc-legend { margin-top: 2px; }
+
+/* food tab: flags + chart under the meal strip */
+.tl-cell.tl-flag b { opacity: .75; }
+.tl-cell.tl-flag i { color: var(--text-2); }
+.tl-foot { display: block; width: 100%; text-align: left; background: none; border: 0; color: var(--accent); font: inherit; font-size: .78rem; font-weight: 600; padding: 0 4px 6px; cursor: pointer; }
+.tl-chart { margin: 0 0 8px; padding: 6px; background: var(--card-2); border-radius: 12px; }
