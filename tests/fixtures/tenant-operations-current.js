@@ -8,7 +8,9 @@ const profile = require('../../migrations/candidates/postgres-profile-socket-ord
 const clock = require('../../migrations/candidates/postgres-write-clock-v1.json');
 const { createdTables } = require('../../lib/tenant-operations/catalogues');
 const common = require('../../lib/tenant-operations/common');
-const older = { version: 1, migrations: [profile.migrations[0]] };
+// The older ledger is the resend-order prefix (0001, 0002): 0002 adds the rank only to an empty table
+// (socket_order_requires_empty), so an upgrade over stored rows starts after it and applies 0098, 0101, 0102.
+const older = { version: 1, migrations: profile.migrations.slice(0, 2) };
 
 function catalogues (ns, old = false) {
   const candidate = old ? older : profile;
