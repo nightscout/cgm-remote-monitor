@@ -232,6 +232,28 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       assert.equal(await lab.floor(lab.A), floor);
       assert.equal(events.length, committed);
     });
+    // C3(4), C4(8): a label longer than one b-tree entry (SQLSTATE 54000 on
+    // the lean label dictionary) is refused on a socket write in its slot with
+    // the REST paths' typed 400, never the empty or 'Unable to process update'
+    // reply of a storage failure. Single-site MongoDB stores it (the ruled
+    // difference), so there is no reference comparison.
+    it('refuses a 3,000-character label on socket dbAdd and dbUpdate with the typed 400 slot, writing nothing', async function () {
+      const long = crypto.randomBytes(1500).toString('hex');
+      const stored = pattern.addTreatment(); stored.data._id = '5f41abcdef00000000009f04';
+      assert.equal(pattern.addedId(await send(forwarded, 'dbAdd', stored)), stored.data._id);
+      const before = await rows(), floor = await lab.floor(lab.A), committed = events.length;
+      const refused = { status: 400, message: 'Document cannot be represented by this storage' };
+      const add = pattern.addTreatment(); Object.assign(add.data, { _id: '5f41abcdef00000000009f05', eventType: long });
+      for (const [event, body] of [['dbAdd', add], ['dbUpdate', { collection: 'treatments', _id: stored.data._id, data: { eventType: long } }]]) {
+        const actual = await send(forwarded, event, body);
+        assert.equal(actual.length, 1, event + ' answers once');
+        assert.deepEqual(actual[0][0].refused, refused, event + ' typed refusal');
+        assert.equal(actual[0][0]._id, undefined, event + ' names no stored record');
+      }
+      assert.deepEqual(await rows(), before, 'nothing written');
+      assert.equal(await lab.floor(lab.A), floor, 'no clock advance');
+      assert.equal(events.length, committed, 'no intent event');
+    });
     it('refuses a substituted foreign role credential at current API subject authority without effects or callback', async function () {
       substitute = true;
       let acknowledged = false;
