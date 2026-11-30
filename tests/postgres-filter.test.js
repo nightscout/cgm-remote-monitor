@@ -162,9 +162,17 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     assert.equal(seek(cmp('eq', 'date', 1700000000000), 'entries').sql, 'r.date = $1::double precision');
     const fractional = 1700000000000 + 2 ** -12;
     assert.deepEqual(seek(cmp('eq', 'date', fractional), 'entries'), { sql: 'r.date = $1::double precision', values: [fractional] });
-    // No seek: another domain's field, an unbounded branch, a range, a negation, an empty identifier, no lean table.
+    // C3(2), F50: the clinical time seeks by range and by list, as leanLeaf compiles them.
+    assert.deepEqual(seek(fromMongo({ date: { $gte: 1, $lt: 5 } }), 'entries'),
+      { sql: '(r.date >= $1::double precision AND r.date < $2::double precision)', values: [1, 5] });
+    assert.deepEqual(seek(cmp('in', 'date', [1, 2.5]), 'entries'), { sql: 'r.date = ANY($1::double precision[])', values: [[1, 2.5]] });
+    assert.deepEqual(seek(fromMongo({ created_at: { $gt: at, $lte: '2026-11-28' } }), 'treatments'),
+      { sql: '(r.created_ms >= $1::bigint AND r.created_ms < $2::bigint)', values: [Date.parse(at) + 1, Date.parse('2026-11-28T00:00:00.000Z')] });
+    // No seek: another domain's field, an unbounded branch, a non-numeric or empty date list, a text date range,
+    // a negation, an empty identifier, no lean table.
     for (const [ast, domain] of [[fromMongo({ created_at: at }), 'entries'], [or(cmp('eq', 'identifier', 'x'), cmp('eq', 'notes', 'n')), 'treatments'],
-      [cmp('gte', 'date', 1), 'entries'], [cmp('ne', '_id', 'x'), 'entries'], [cmp('eq', 'identifier', ''), 'entries'], [cmp('eq', '_id', 'x'), undefined]]) {
+      [cmp('in', 'date', ['1']), 'entries'], [cmp('in', 'date', []), 'entries'], [cmp('gte', 'date', '2026'), 'entries'], [cmp('gte', 'created_at', 1), 'treatments'],
+      [cmp('gte', 'date', 1), 'treatments'], [cmp('ne', '_id', 'x'), 'entries'], [cmp('eq', 'identifier', ''), 'entries'], [cmp('eq', '_id', 'x'), undefined]]) {
       assert.equal(seek(ast, domain).sql, null, JSON.stringify(ast));
     }
   });

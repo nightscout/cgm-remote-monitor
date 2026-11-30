@@ -183,6 +183,47 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', funct
     assert.equal(rows.filter(d => d.rate === 1).length, N - 1);
   });
 
+  // C3(2), F50: a write by a range of the clinical time (v1 DELETE by date or
+  // created_at range) or by a list of dates (xDrip4iOS find[date][$in]) that
+  // is written unscoped (no resolved ids) locks the rows of its range only.
+  it('locks only the rows a clinical time range or date list names, however many the tenant holds', async function () {
+    this.timeout(60000);
+    const rollback = new Error('range rollback');
+    // The rows a filter's range holds may include other tests' rows of tenant A: the bound is the rows deleted.
+    const captured = async (domain, filter, least) => {
+      const seen = [];
+      let deleted;
+      const query = conn.query;
+      conn.query = function (text, values) { if (typeof text === 'string' && text.includes('AS row_source')) seen.push({ text, values }); return query.apply(this, arguments); };
+      try {
+        await assert.rejects(tx(A, async () => {
+          deleted = (await write(domain).deleteMany(fromMongo(filter))).deletedCount;
+          throw rollback;
+        }), error => error === rollback);
+      } finally { conn.query = query; }
+      assert.equal(seen.length, 1);
+      assert(deleted >= least && deleted < least + 10, domain + ' deleted ' + deleted);
+      return { ...seen[0], deleted };
+    };
+    const { N, docs } = await seededCapture('range-', async () => {});
+    const treatment = await captured('treatments', { created_at: { $gte: docs[300].created_at, $lte: docs[302].created_at } }, 3);
+    // A deleted row is counted by its index probe and the two lateral rebuilds (3 per row), whatever N is.
+    assert((await examined(A, 'treatments', treatment)) <= 3 * treatment.deleted, 'the created_at range seeks');
+    assert((await examined(A, 'treatments', unseeked(treatment))) >= N, 'the control reads the tenant');
+    // Entries: a year of their own, beside the other tests' rows.
+    const base = Date.UTC(2019, 0, 1);
+    const entries = Array.from({ length: N }, (_, i) => ({ _id: oid('range-entry-' + i), type: 'sgv', sgv: 100, date: base + i * 300000 }));
+    await tx(A, () => write('entries').insertMany(entries.map(d => ({ ...d }))));
+    await tx(B, () => write('entries').insertMany(entries.slice(0, 50).map((d, i) => ({ ...d, _id: oid('range-entry-b-' + i) }))));
+    await admin.query('ANALYZE ' + ns + '.entries_rows');
+    const range = await captured('entries', { date: { $gte: entries[300].date, $lte: entries[302].date } }, 3);
+    const list = await captured('entries', { date: { $in: [entries[7].date, entries[400].date, base + 1] }, type: 'sgv' }, 2);
+    for (const statement of [range, list]) {
+      assert((await examined(A, 'entries', statement)) <= 3 * statement.deleted, 'the date range or list seeks');
+      assert((await examined(A, 'entries', unseeked(statement))) >= N, 'the control reads the tenant');
+    }
+  });
+
   it('deletes by identifier or _id joining the locked rows on their physical key', async function () {
     this.timeout(60000);
     const rollback = new Error('delete rollback');
