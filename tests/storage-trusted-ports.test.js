@@ -87,4 +87,55 @@ describe('preview domain and storage failure boundaries', function () {
     await request(app).get('/food').expect(500);
   });
 
+  // A node-postgres server error as the driver builds it: SQLSTATE, severity
+  // and the database's own text in message and detail.
+  function databaseError (code, message, detail) {
+    const { DatabaseError } = require('pg');
+    return Object.assign(new DatabaseError(message, 100, 'error'), { severity: 'ERROR', code, detail, schema: 'synthetic_ns', table: 'synthetic_rows' });
+  }
+
+  // Delta review D4 (C4(8)): a 54000 on a read names the query; a write keeps
+  // the document wording (tenant-rest-entries/treatments integration tests).
+  it('answers a 54000 on an actual API3 read with the read wording of the typed 400', async function () {
+    const express = require('express');
+    const request = require('supertest');
+    const Collection = require('../lib/api3/generic/collection');
+    const transport = require('../lib/server/tenant-app/profile-food-errors');
+    const app = express();
+    app.setENVTruthy = () => false;
+    const options = transport({ storage: { async findMany () { throw databaseError('54000', 'index row size 3016 exceeds btree version 4 maximum 2704'); } } });
+    new Collection({ ctx: {}, env: {}, app, colName: 'food', storageColName: 'food', ...options }).mapRoutes();
+    const read = await request(app).get('/food').expect(400);
+    assert.deepEqual(read.body, { status: 400, message: 'Query cannot be answered by this storage' });
+    const send = require('../lib/server/tenant-app/storage-unavailable');
+    const reply = method => { const res = { req: { method }, status (code) { this.code = code; return this; }, json (body) { this.body = body; return this; } };
+      assert.equal(send(databaseError('54000', 'index row size exceeds maximum'), res), true); return res.body; };
+    assert.deepEqual(reply('POST'), { status: 400, message: 'Document cannot be represented by this storage' });
+    assert.deepEqual(reply('HEAD'), { status: 400, message: 'Query cannot be answered by this storage' });
+  });
+
+  // S1(b): a v1 body never carries a PostgreSQL error's text. The driver
+  // error's enumerable fields (detail, schema, table) serialize into
+  // `description`; the status and title stay, the description is dropped.
+  it('drops a PostgreSQL error from a v1 JSON status body and keeps any other description', async function () {
+    const { isDatabaseError } = require('../lib/storage/failures');
+    const pg = databaseError('23505', 'duplicate key value violates unique constraint "synthetic_pkey"', 'Key (tenant_id, _id)=(a, b) already exists.');
+    assert.equal(isDatabaseError(pg), true);
+    assert.equal(isDatabaseError(new Error('wrapped', { cause: pg })), true);
+    for (const value of [undefined, null, 'text', new Error('plain'), { code: 'EPIPE' }, { code: 11000, errmsg: 'E11000' }, { code: '23505' }]) {
+      assert.equal(isDatabaseError(value), false, JSON.stringify(value));
+    }
+    const express = require('express');
+    const request = require('supertest');
+    const app = express();
+    app.use(require('../lib/middleware/send-json-status')());
+    app.get('/pg', (req, res) => res.sendJSONStatus(res, 500, 'Mongo Error', pg));
+    app.get('/other', (req, res) => res.sendJSONStatus(res, 400, 'Invalid _id format', 'Must be 24-character hex string.'));
+    const scrubbed = await request(app).get('/pg').expect(500);
+    assert.deepEqual(scrubbed.body, { status: 500, message: 'Mongo Error' });
+    assert.doesNotMatch(scrubbed.text, /synthetic|Key \(|already exists/);
+    assert.deepEqual((await request(app).get('/other').expect(400)).body,
+      { status: 400, message: 'Invalid _id format', description: 'Must be 24-character hex string.' });
+  });
+
 });
