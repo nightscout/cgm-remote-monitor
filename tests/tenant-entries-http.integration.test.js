@@ -211,8 +211,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       };
       try {
         assert.equal((await http(A).expect(200)).body.result.sgv, 100);
-        // Measured: a lean entries GET enters the read-only port twice in one request (the document layout once).
-        assert.ok(entered >= 1, 'PUBLIC_GET_MUST_ENTER_READ_ONLY_PORT');
+        // One read-only snapshot per request: the row read and its label map (C3(9)).
+        assert.equal(entered, 1, 'PUBLIC_GET_MUST_ENTER_READ_ONLY_PORT_ONCE');
       } finally { connection.readOnlyTransaction = readOnly; }
 
       const reader = require('../lib/storage/postgres-entries-read')({ connection, table, lean });
