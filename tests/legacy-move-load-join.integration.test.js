@@ -121,9 +121,10 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
     const row = status.checked.find(item => item.name === 'load');
     assert.ok(row, JSON.stringify(status.checked));
     assert.equal(row.ok, false);
-    assert.equal(row.detail.refused, 4);
-    assert.deepEqual(row.detail.first.map(x => x.reason).sort(), ['BSON Binary', 'BSON Decimal128', 'BSON Timestamp', 'Long outside the safe integer range']);
-    assert.equal(row.detail.refusals.length, 4);
+    // C4(1), C4(4): the lab's client string-id entry is refused per document by the lean writer.
+    assert.equal(row.detail.refused, 5);
+    assert.deepEqual(row.detail.first.map(x => x.reason).sort(), ['BSON Binary', 'BSON Decimal128', 'BSON Timestamp', 'Long outside the safe integer range', 'writer: ObjectId _id required']);
+    assert.equal(row.detail.refusals.length, 5);
     assert.equal(row.detail.refusals.find(value => value.code === 'BSON_BINARY_UNSUPPORTED').subtype, 0);
     assert.equal(row.detail.contentSha256, observed[0].digest);
     // The archive's content digest is the one recorded by the window.
@@ -168,9 +169,9 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
       const restarted = controller({ env: loadEnv(), observed, store });
       const status = (await restarted.apply('status', V)).checked.find(row => row.name === 'load');
       assert.equal(status.ok, false);
-      assert.equal(status.detail.refused, 55);
+      assert.equal(status.detail.refused, 56);
       assert.equal(status.detail.first.length, 50);
-      assert.equal(status.detail.refusals.length, 55);
+      assert.equal(status.detail.refusals.length, 56);
       assert.equal(status.detail.refusals.filter(row => row.code === 'BSON_BINARY_UNSUPPORTED').length, 52);
       assert.equal(status.detail.contentSha256, observed[0].digest);
       assert.equal(JSON.stringify(status.detail.refusals).includes('AQID'), false, 'refusal excludes binary bytes');

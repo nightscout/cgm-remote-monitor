@@ -22,6 +22,7 @@ const CATALOGUES = {
   activity: () => require('../../migrations/candidates/postgres-activity-v1.json')
 };
 const DOMAINS = Object.keys(CATALOGUES);
+const LEAN = new Set(['entries', 'treatments', 'devicestatus']);
 
 // commission(adminUri, tenants) -> { namespaces, roleUri, drop() }
 async function commission (adminUri, tenants) {
@@ -102,6 +103,8 @@ function expectedFrom (sourceDocs, transform) {
     for (const doc of sourceDocs[domain] || []) {
       const t = transform(doc, { collection: domain });
       if (t.refused) continue;
+      // C4(1), C3(3): the lean clinical writer stores ObjectId ids only and refuses any other in the receipt.
+      if (LEAN.has(domain) && !(t.doc._id && t.doc._id._bsontype === 'ObjectId')) continue;
       const stored = encodeDocument(t.doc);
       out[domain].push({ id_kind: stored.id_kind, doc: stored.doc });
     }

@@ -74,7 +74,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     const refused = check(r, 'transform');
     assert.equal(refused.ok, false);
     assert.deepEqual(refused.detail.first.map(x => x.reason).sort(),
-      ['BSON Binary', 'BSON Decimal128', 'BSON Timestamp', 'Long outside the safe integer range']);
+      ['BSON Binary', 'BSON Decimal128', 'BSON Timestamp', 'Long outside the safe integer range', 'writer: ObjectId _id required']);
     assert.equal(r.ok, false, 'refusals keep the receipt from passing');
     const imported = check(r, 'import');
     assert.equal(imported.ok, true, JSON.stringify(imported.detail));
@@ -92,7 +92,9 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     assert.equal(check(r, 'import').ok, true, JSON.stringify(check(r, 'import').detail));
     const back = await lab.readBack(pg, env.namespaces, B, env.roleUri);
     const differences = lab.diff(lab.expectedFrom(sourceA, transform), back);
-    assert.ok(differences.entries && differences.entries.extra.length >= 1, JSON.stringify(differences));
+    // On the lean entries layout the writer refuses the naive rule's mangled rows outright (all missing); the stored
+    // mangle shows where the naive rule's refused value is kept: the Binary treatment.
+    assert.ok(differences.treatments && differences.treatments.extra.length >= 1, JSON.stringify(differences.treatments));
     // Restore B to its own source for the window test.
     await clearTenant(B);
   });
@@ -101,7 +103,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     const first = path.join(dirs[0], 'archive');
     const again = await load({ tenant: A, archive: first, out: dir() }, targetEnv());
     assert.equal(again.ok, false, 'archive-only replay preserves partial load status');
-    assert.equal(check(again, 'transform').detail.refused, 4);
+    assert.equal(check(again, 'transform').detail.refused, 5);
     assert.equal(check(again, 'import').detail.already, true);
     // A different archive: one document changed at the source.
     const c = new (require('mongodb').MongoClient)(mongo);
@@ -172,26 +174,30 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     assert.deepEqual(lab.diff(bBefore, await lab.readBack(pg, env.namespaces, B, env.roleUri)), {}, 'the other tenant is unchanged');
   });
 
-  it('preserves fractional times and typed identities through a BSON cursor, archive replay and COPY', async function () {
+  // Typed identities (string, Int32 and Double _id stored as their own kinds) were retired: C3(3) id-kind-number-removed,
+  // C4(1) `_id` is always an ObjectId, C1(1) for device status. Such documents are refused per document (C4(4)).
+  it('preserves fractional times through a BSON cursor, archive replay and COPY; non-ObjectId ids are refused per document', async function () {
     await clearTenant(B);
     const sourceName = database + '_typed';
     const source = 'mongodb://' + mongoHost + '/' + sourceName;
     const base = Date.UTC(2025, 0, 1);
     const sameHex = '5aa000000000000000000081';
+    const oid = n => new ObjectId('5aa0000000000000000000' + n);
     const row = (id, date, sgv) => ({ _id: id, date, sgv, type: 'sgv' });
     const raw = {
       entries: [
-        row('below', new Double(base - 0.25), 91),
+        row(oid('a1'), new Double(base - 0.25), 91),
         row(new ObjectId(sameHex), new Double(base), 92),
         row(sameHex, new Double(base + 0.25), 93),
         row(new Int32(42), new Double(base + 0.75), 94),
-        row('42', new Double(base + 1), 95),
+        row(oid('a5'), new Double(base + 1), 95),
         { ...row('unsafe-long', new Double(base + 3), 96), extra: Long.fromString('9007199254740992') },
         { ...row('native-regexp', new Double(base + 4), 97), extra: new BSONRegExp('synthetic', 'i') }
       ],
       devicestatus: [
-        { _id: new Double(13.25), device: 'typed-sealed', created_at: new Date(base).toISOString() },
-        { _id: '13.25', device: 'typed-hot', created_at: new Date(end).toISOString(), extra: 'AQID' },
+        { _id: oid('d1'), device: 'typed-sealed', created_at: new Date(base).toISOString() },
+        { _id: oid('d2'), device: 'typed-hot', created_at: new Date(end).toISOString(), extra: 'AQID' },
+        { _id: new Double(13.25), device: 'typed-number', created_at: new Date(end).toISOString() },
         { _id: 'binary-0', device: 'typed-refusal', created_at: new Date(base).toISOString(), diagnostic: [new Binary(Buffer.from([1, 2, 3]))] },
         { _id: 'binary-2', device: 'typed-refusal', created_at: new Date(base - DAY).toISOString(), diagnostic: [new Binary(Buffer.from([1, 2, 3]), 2)] }
       ]
@@ -208,9 +214,10 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       assert.equal(check(initial, 'import').ok, true, JSON.stringify(initial.checked));
       const result = check(initial, 'transform').detail;
       assert.equal(result.perDomain.entries.scanned, 7);
-      assert.equal(result.perDomain.entries.admitted, 5);
-      assert.deepEqual(result.perDomain.entries.idTypes, { Int32: 1, string: 5, ObjectId: 1 });
-      assert.equal(result.refused, 4);
+      assert.deepEqual(result.perDomain.entries.idTypes, { Int32: 1, string: 3, ObjectId: 3 });
+      assert.equal(result.refused, 7);
+      assert.deepEqual(result.first.filter(x => x.reason === 'writer: ObjectId _id required').map(x => [x.collection, x._id]).sort(),
+        [['devicestatus', '13.25'], ['entries', '42'], ['entries', sameHex]]);
       assert.deepEqual(result.first.filter(x => x.code === 'BSON_BINARY_UNSUPPORTED').map(x => [x.path, x.subtype]).sort(),
         [['diagnostic[0]', 0], ['diagnostic[0]', 2]]);
       assert.ok(result.first.some(x => x._id === 'unsafe-long' && x.reason === 'Long outside the safe integer range'));
@@ -218,15 +225,13 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       const read = () => lab.readBack(pg, env.namespaces, B, env.roleUri);
       const typedRows = back => back.entries.map(decodeDocument).sort((a, b) => a.date - b.date).map(({ _id, date, sgv }) => [_id, date, sgv]);
       const known = [
-        ['below', base - 0.25, 91],
+        [oid('a1'), base - 0.25, 91],
         [new ObjectId(sameHex), base, 92],
-        [sameHex, base + 0.25, 93],
-        [42, base + 0.75, 94],
-        ['42', base + 1, 95]
+        [oid('a5'), base + 1, 95]
       ];
       const back = await read();
       assert.deepEqual(typedRows(back), known);
-      assert.deepEqual(back.devicestatus.map(decodeDocument).map(d => d._id).sort((a, b) => Number(typeof b === 'number') - Number(typeof a === 'number')), [13.25, '13.25']);
+      assert.deepEqual(back.devicestatus.map(decodeDocument).map(d => String(d._id)).sort(), [oid('d1').toHexString(), oid('d2').toHexString()]);
       assert.deepEqual([back.sealedDays, back.hot], [1, 1]);
 
       const replay = await load({ tenant: B, archive: path.join(out, 'archive'), out: dir() }, targetEnv());
@@ -244,20 +249,21 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       assert.equal(editedImport.manifestSha256, originalImport.manifestSha256, 'only the report bytes changed');
       assert.notEqual(editedImport.contentSha256, originalImport.contentSha256);
 
-      const noncanonical = dir();
-      fs.cpSync(path.join(out, 'archive'), noncanonical, { recursive: true });
-      const dataFile = path.join(noncanonical, 'entries.csv.zst');
+      // An archive whose lean id is not 12 bytes is refused before any effect (record-identity-parity).
+      const malformed = dir();
+      fs.cpSync(path.join(out, 'archive'), malformed, { recursive: true });
+      const dataFile = path.join(malformed, 'entries.csv.zst');
       const csv = zlib.zstdDecompressSync(fs.readFileSync(dataFile)).toString();
-      const altered = csv.replace('\\x023432,', '\\x02342e326531,');
-      assert.notEqual(altered, csv, 'replace numeric 42 with the same value written as 4.2e1');
+      const altered = csv.replace('\\x' + oid('a1').toHexString(), '\\x' + oid('a1').toHexString().slice(0, 22));
+      assert.notEqual(altered, csv, 'shorten one stored id by a byte');
       fs.writeFileSync(dataFile, zlib.zstdCompressSync(Buffer.from(altered)));
-      await format.writeSums(noncanonical, [...format.DOMAINS.map(domain => domain + '.csv.zst'), 'refused.jsonl']);
-      const invalid = await load({ tenant: B, archive: noncanonical, out: dir() }, targetEnv());
+      await format.writeSums(malformed, [...format.DOMAINS.map(domain => domain + '.csv.zst'), 'refused.jsonl']);
+      const invalid = await load({ tenant: B, archive: malformed, out: dir() }, targetEnv());
       assert.equal(check(invalid, 'import').detail.code, 'IMPORT_IDENTITY');
       assert.deepEqual(typedRows(await read()), known);
 
       const control = await load({ tenant: B, source, out: dir(), exportOnly: true }, e, { controls: { defaultBsonPromotion: true } });
-      assert.ok(!check(control, 'transform').detail.first.some(x => x._id === 'unsafe-long'), 'default promotion erases the unsafe Long discriminator');
+      assert.ok(!check(control, 'transform').detail.first.some(x => x._id === 'unsafe-long' && x.reason === 'Long outside the safe integer range'), 'default promotion erases the unsafe Long discriminator');
 
       const window = { from: base, to: base + 1 };
       const refusedWindow = await load({ tenant: B, source, out: dir(), window }, e);
@@ -266,17 +272,18 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
 
       const db = c.db(sourceName);
       await db.collection('devicestatus').deleteOne({ _id: 'binary-0' });
-      await db.collection('typed_entries').insertOne({ _id: 'unknown-time', type: 'sgv', sgv: 100 });
+      await db.collection('typed_entries').deleteOne({ _id: sameHex });
+      await db.collection('typed_entries').deleteOne({ _id: new Int32(42) });
+      await db.collection('typed_entries').insertOne({ _id: oid('ee'), type: 'sgv', sgv: 100 });
       const unknownWindow = await load({ tenant: B, source, out: dir(), window }, e);
       assert.equal(check(unknownWindow, 'import').detail.code, 'IMPORT_WINDOW_REFUSED');
       assert.equal(check(unknownWindow, 'transform').detail.first[0].code, 'WINDOW_TIME_UNKNOWN');
       assert.deepEqual(typedRows(await read()), known);
-      await db.collection('typed_entries').deleteOne({ _id: 'unknown-time' });
-      await db.collection('typed_entries').deleteOne({ _id: new Int32(42) });
-      await db.collection('typed_entries').updateOne({ _id: sameHex }, { $set: { sgv: 111 } });
+      await db.collection('typed_entries').deleteOne({ _id: oid('ee') });
+      await db.collection('typed_entries').updateOne({ _id: new ObjectId(sameHex) }, { $set: { sgv: 111 } });
       const repaired = await load({ tenant: B, source, out: dir(), window }, e);
       assert.equal(repaired.ok, true, JSON.stringify(repaired.checked));
-      assert.deepEqual(typedRows(await read()), [known[0], known[1], [sameHex, base + 0.25, 111], known[4]]);
+      assert.deepEqual(typedRows(await read()), [known[0], [new ObjectId(sameHex), base, 111], known[2]]);
     } finally {
       await c.db(sourceName).dropDatabase();
       await c.db('admin').command({ dropUser: auth.clusterUser });
@@ -289,8 +296,8 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     await clearTenant(B);
     const archive = dir();
     const date = 1735689600000.25;
-    const _id = 'pre-v2-archive-id';
-    const taggedId = Buffer.concat([Buffer.from([0]), Buffer.from(_id, 'utf8')]);
+    const _id = new ObjectId('5aa0000000000000000000c1'); // C4(1): a lean id is a 12-byte ObjectId
+    const taggedId = Buffer.from(_id.toHexString(), 'hex');
     const domains = {};
     for (const domain of format.DOMAINS) {
       const columns = format.columns(domain);
