@@ -131,18 +131,28 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
   const express = require('express'), shiro = require('shiro-trie'), { Client } = require('pg');
   const authentication = require('../lib/api3/tenant-authentication'), environment = require('../lib/server/tenant-app/environment');
   const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'], ns = 's2_' + process.pid;
-  let admin, connection, mode;
+  const namespaces = () => ({ ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: ns + '_keys' });
+  const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: ns + '_keys' } : {};
+  let admin, connection, mode, catalogues;
   before(async function () {
     mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
     const { run } = require('../lib/migrations/postgres');
-    for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: ns + '_' + d, catalogue: require('../migrations/candidates/postgres-' + d + '-v1.json') });
+    // One layout per clinical collection (C3(3)): lean entries/treatments and sealed device status
+    // bound to the storage-keys namespace; the other domains keep their document catalogues.
+    catalogues = require('../lib/server/serve/postgres-domains').cataloguesFor({ domains, namespaces: namespaces() });
+    await run('up', { direct: true, connectionString: uri, namespace: ns + '_keys', catalogue: require('../lib/storage/lean-storage-keys').catalogue });
+    for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: ns + '_' + d, catalogue: catalogues[d], ...bound(d) });
     await run('up', { direct: true, connectionString: uri, namespace: ns + '_clock', catalogue: require('../migrations/candidates/postgres-write-clock-v1.json') });
     admin = new Client({ connectionString: uri }); await admin.connect();
     for (const t of [A, B]) await admin.query('INSERT INTO "' + ns + '_clock".tenant_write_clock (tenant_id,last_stamp) VALUES ($1,$2)', [t, Date.now()]);
     const role = ns + '_app', password = require('node:crypto').randomBytes(16).toString('hex');
     await admin.query('DROP ROLE IF EXISTS "' + role + '"');
     await admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD \'' + password + '\'');
-    for (const d of domains) { await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_' + d + '" TO "' + role + '"'); await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "' + ns + '_' + d + '" TO "' + role + '"');
+    for (const d of domains.filter(d => bound(d).storageKeysNamespace)) {
+      await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_' + d + '" TO "' + role + '"');
+      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: ns + '_' + d, role, domain: d, catalogue: catalogues[d], ...bound(d) });
+    }
+    for (const d of domains.filter(d => !bound(d).storageKeysNamespace)) { await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_' + d + '" TO "' + role + '"'); await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "' + ns + '_' + d + '" TO "' + role + '"');
       // The windowed time column's function is not executable by PUBLIC (migration 0001).
       await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "' + ns + '_' + d + '" TO "' + role + '"'); }
     await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_clock" TO "' + role + '"'); await admin.query('GRANT SELECT, UPDATE(last_stamp, last_delete_stamp) ON "' + ns + '_clock".tenant_write_clock TO "' + role + '"');
@@ -153,7 +163,7 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
     // The storage connection's teardown is end(); a live one keeps the process
     // from selecting an operation window for a later suite in the corpus.
     await connection?.end();
-    for (const d of [...domains, 'clock']) await admin?.query('DROP SCHEMA IF EXISTS "' + ns + '_' + d + '" CASCADE');
+    for (const d of [...domains, 'clock', 'keys']) await admin?.query('DROP SCHEMA IF EXISTS "' + ns + '_' + d + '" CASCADE');
     await admin?.query('DROP ROLE IF EXISTS "' + ns + '_app"'); await admin?.end(); scope.setTenancyMode(mode);
   });
   async function stack ({ previewModule = require('../lib/server/serve/preview-domains'), deliver } = {}) {
@@ -165,7 +175,7 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
       delivered.push({ hint: h, visible });
       return deliver ? deliver(h, r) : r.protocol.storageHint(h);
     } });
-    const graph = await previewModule({ config: { domains, legacyEnabled: true, namespaces: Object.fromEntries(domains.map(d => [d, ns + '_' + d])),
+    const graph = await previewModule({ config: { domains, legacyEnabled: true, namespaces: namespaces(),
       bindings: new Map([[A, {}], [B, {}]]), environments: new Map([[A, environment()], [B, environment()]]) },
     connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null, storageHint: sender });
     const app = express(); app.use(express.json());

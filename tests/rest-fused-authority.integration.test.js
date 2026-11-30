@@ -14,6 +14,8 @@ const { optInSuite } = require('./support/opt-in');
 const fixture = require('./fixtures/operation-window-minimum-native');
 
 const DOMAINS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
+// A clinical entries read: the lean rows table (C3(3)), or a logical-view read.
+const ENTRIES_READ = /"[a-z_]+"\.(?:"entries"|entries_rows)\b/;
 const GRANTS = DOMAINS.flatMap(d => ['read', 'create', 'update', 'delete'].map(a => 'api:' + d + ':' + a));
 const VERIFIER = /c\.root_verifiers, c\.root_version/;
 const AUTHORITY = /SELECT c\.anonymous_roles, s\.subject_id/;
@@ -107,7 +109,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
   const refusedWithoutReads = async (app, tenant, carrier) => {
     const { result, seen } = await tap(() => get(app, tenant, carrier));
     assert.notEqual(result.status, 200, 'REFUSED');
-    assert.equal(count(seen, VERIFIER) + count(seen, AUTHORITY) + count(seen, /FROM "[a-z_]+"\."entries"/), 0, 'NO_TENANT_READ_AFTER_REFUSAL');
+    assert.equal(count(seen, VERIFIER) + count(seen, AUTHORITY) + count(seen, ENTRIES_READ), 0, 'NO_TENANT_READ_AFTER_REFUSAL');
     return result;
   };
 
@@ -131,7 +133,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     const environment = require('../lib/server/tenant-app/environment');
     graph = await require('../lib/server/serve/preview-domains')({ config: { domains: DOMAINS, legacyEnabled: true, contextEnabled: true,
       bindings: new Map([[f.A, {}], [f.B, {}]]), environments: new Map([f.A, f.B].map(t => [t, environment()])),
-      namespaces: Object.fromEntries(DOMAINS.map(d => [d, f.ns[d]])) }, connection: require('../lib/storage/postgres-write-clock')(admission.writes, f.ns.clock), exchange: async () => null });
+      namespaces: { ...Object.fromEntries(DOMAINS.map(d => [d, f.ns[d]])), storageKeys: f.ns.storageKeys } }, connection: require('../lib/storage/postgres-write-clock')(admission.writes, f.ns.clock), exchange: async () => null });
   });
   after(async () => {
     try { if (original) pg.Client.prototype.query = original; }
@@ -148,7 +150,7 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     for (const carrier of ['token', 'secret']) {
       const read = await tap(() => get(app, f.A, carrier).expect(200));
       oneAuthorityTransaction(read.seen, 1);
-      assert.equal(count(read.seen, /FROM "[a-z_]+"\."entries"/), 1, 'JOINED_CLINICAL_READ');
+      assert.equal(count(read.seen, ENTRIES_READ), 1, 'JOINED_CLINICAL_READ');
       // One credential verification and one authority read per accepted write,
       // both at admission; the effect transaction reads activity only.
       const write = await tap(() => post(app, f.B, carrier).expect(200));
