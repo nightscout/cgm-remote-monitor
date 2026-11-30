@@ -49,6 +49,22 @@
   }
   $('log-time').addEventListener('change', render);
   render();
+  // each time the Food sheet opens: "Now", unless a "bolus earlier" experiment is running for this meal (and you're not low)
+  const panel = document.querySelector('[data-logpanel=food]');
+  let wasHidden = panel ? panel.hidden : true;
+  if (panel) new MutationObserver(() => {
+    if (wasHidden && !panel.hidden) {
+      const T = window.CGMHubTune;
+      const want = T ? T.preBolusFor(new Date()) : 0;
+      const e = latest();
+      const lowish = e && Date.now() - e.t < 15 * MIN && (e.mg < C.toMg(C.S.low) + 25 || /down/i.test(e.dir || ''));
+      sel = want && !lowish ? want : 0;
+      if (sel && !CHOICES.includes(sel)) sel = 15;
+      render();
+      if (want) box.appendChild(el('p', 'muted small', lowish ? '🧪 Your experiment says bolus early, but you’re low or dropping, so “Now” is picked.' : '🧪 Picked for your “bolus earlier” experiment. Tap Now to eat right away.'));
+    }
+    wasHidden = panel.hidden;
+  }).observe(panel, { attributes: true, attributeFilter: ['hidden'] });
 
   // ---------- saving: app.js splits the log when _preBolusMin is set ----------
   C.hooks.beforeLogSave.push((t) => {

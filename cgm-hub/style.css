@@ -812,3 +812,25 @@ li.tap:focus-visible { outline: 2px solid var(--accent, #7aa2ff); outline-offset
 .now-btn { font-size: .8rem; white-space: nowrap; }
 .sheet-card input, .sheet-card select, .sheet-card textarea { scroll-margin-top: 90px; scroll-margin-bottom: 24px; }
 .ft-entry-head .ft-edit + .ft-edit { margin-left: 4px; }
+
+/* meal tuner: pick one lever */
+.tune-why { margin: 6px 0 10px; }
+.levers { display: flex; flex-direction: column; gap: 6px; margin: 6px 0 10px; }
+.lever { display: flex; gap: 10px; align-items: flex-start; padding: 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--card-2); cursor: pointer; }
+.lever:has(input:checked) { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.lever input { margin-top: 3px; accent-color: var(--accent); flex-shrink: 0; }
+.lv-mid { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.lv-label { font-weight: 600; }
+.lv-why { font-size: .82rem; color: var(--muted); }
+.lv-tag { display: inline-block; margin-left: 6px; font-size: .68rem; font-weight: 700; padding: 1px 7px; border-radius: 99px; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); vertical-align: middle; }
+.lv-tag.tried { background: color-mix(in srgb, var(--text) 12%, transparent); }
+.self-ok { display: flex; gap: 8px; align-items: flex-start; margin: 4px 0 10px; color: var(--text-2); }
+.self-ok input { margin-top: 3px; accent-color: var(--accent); }
+.tune-progress { margin: 8px 0; }
+.tune-table { display: grid; gap: 4px; margin: 8px 0; font-size: .88rem; }
+.tt-row { display: grid; grid-template-columns: 1.4fr 1fr auto 1fr; gap: 8px; align-items: center; }
+.tt-row span:nth-child(2), .tt-row span:nth-child(4) { text-align: right; }
+.tt-row span:nth-child(3) { color: var(--muted); }
+.tune-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.lever input[type=radio], .self-ok input[type=checkbox] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: 0 0 18px; border: 0; background: none; }
+.lever .lv-mid { flex: 1; }
