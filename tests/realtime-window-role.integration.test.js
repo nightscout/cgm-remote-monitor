@@ -154,6 +154,29 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role
     } finally { await admin.query(`REVOKE DELETE ON ${table} FROM "${roles.realtime_window}"`); }
   });
 
+  it('revokes direct grants on the realtime login and keeps the inherited reads (C6(3))', async function () {
+    const L = `"${roles.realtime}"`;
+    // A leftover direct grant (an earlier round's fixture): table, view, function, schema.
+    const direct = [`"${ns.entries}".entries_rows`, `"${ns.devicestatus}".devicestatus`, `"${ns.profile}".profile`];
+    for (const name of direct) await admin.query(`GRANT SELECT ON ${name} TO ${L}`);
+    await admin.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "${ns.storage_keys}" TO ${L}`);
+    await admin.query(`GRANT USAGE ON SCHEMA "${ns.treatments}" TO ${L}`);
+    const held = async () => Number((await admin.query(`SELECT
+      (SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = $1 AND table_schema = ANY($2::text[]))
+      + (SELECT count(*) FROM information_schema.role_routine_grants WHERE grantee = $1 AND routine_schema = ANY($2::text[]))
+      + (SELECT count(*) FROM pg_namespace n, aclexplode(n.nspacl) a WHERE n.nspname = ANY($2::text[]) AND a.grantee = $3::regrole) AS n`,
+    [roles.realtime, [ns.entries, ns.treatments, ns.devicestatus, ns.profile, ns.storage_keys], roles.realtime])).rows[0].n);
+    assert(await held() > 0, 'the leftover direct grants are held');
+    for (const sql of realtimeGrants(layout)) await admin.query(sql);
+    assert.equal(await held(), 0, 'no direct grant on the window schemas remains on the login');
+    // The window role keeps its grants, and the login still inherits it (not SET).
+    const membership = (await admin.query(`SELECT m.inherit_option, m.set_option FROM pg_auth_members m
+      WHERE m.roleid = $1::regrole AND m.member = $2::regrole`, [roles.realtime_window, roles.realtime])).rows;
+    assert.deepEqual(membership, [{ inherit_option: true, set_option: false }]);
+    assert.deepEqual(await windowCounts(realtime, A), [1, 2, 2, 2, 2]);
+    assert.deepEqual(await windowCounts(realtime, null), [0, 0, 0, 0, 0]);
+  });
+
   it('serves a window bound from the tenant b-tree index (form 1)', async function () {
     const plan = await bound(realtime, A, async () => JSON.stringify((await realtime.query(
       `EXPLAIN (FORMAT JSON) SELECT * FROM "${ns.entries}".entries_rows WHERE "date" >= $1::double precision`, [now - 2 * DAY])).rows[0]));
