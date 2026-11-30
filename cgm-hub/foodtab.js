@@ -191,6 +191,7 @@
           entry.appendChild(row);
         }
         C.tappable(entry, t);
+        holdToMove(entry, t);
         card.appendChild(entry);
         // after the last log of a meal (logs within 45 min count as one meal): glucose before → 1 h → 2 h → 4 h
         const ci = logs.indexOf(t), nx = logs[ci + 1];
@@ -366,6 +367,59 @@
   const addWin = (b, k) => act(b, () => C.apiPostTreatment({ eventType: 'Daily Win', win: k, notes: WINS[k][2], created_at: whenFor().toISOString(), enteredBy: 'CGM Hub' }), WINS[k][0] + ' +1 ' + WINS[k][1].toLowerCase());
   const removeLast = (b, logs) => act(b, () => C.apiDeleteTreatment(logs[logs.length - 1]._id), '↩️ Removed');
   const removeWin = (b, docs) => act(b, () => C.apiDeleteTreatment(docs.sort((a, c) => Date.parse(a.created_at) - Date.parse(c.created_at))[docs.length - 1]._id), '↩️ Removed');
+
+  // ---------- press and hold a meal: move it to Breakfast / Lunch / Dinner / Snack ----------
+  function holdToMove (node, t) {
+    let timer = null, sx = 0, sy = 0, fired = false;
+    const cancel = () => { clearTimeout(timer); timer = null; node.classList.remove('holding'); };
+    node.addEventListener('pointerdown', (e) => {
+      if (e.target.closest('button')) return;
+      fired = false; sx = e.clientX; sy = e.clientY;
+      node.classList.add('holding');
+      timer = setTimeout(() => { fired = true; node.classList.remove('holding'); try { if (navigator.vibrate) navigator.vibrate(20); } catch (x) { /* ignore */ } moveMenu(t); }, 500);
+    });
+    node.addEventListener('pointermove', (e) => { if (timer && (Math.abs(e.clientX - sx) > 10 || Math.abs(e.clientY - sy) > 10)) cancel(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => node.addEventListener(ev, cancel));
+    node.addEventListener('contextmenu', (e) => e.preventDefault());
+    // a long press must not also open the editor
+    node.addEventListener('click', (e) => { if (fired) { e.stopImmediatePropagation(); e.preventDefault(); fired = false; } }, true);
+  }
+  let menu = null;
+  function moveMenu (t) {
+    if (!menu) {
+      menu = el('div', 'modal sheet-modal'); menu.hidden = true; menu.setAttribute('role', 'dialog'); menu.setAttribute('aria-modal', 'true');
+      menu.addEventListener('click', (e) => { if (e.target === menu) menu.hidden = true; });
+      document.body.appendChild(menu);
+    }
+    menu.textContent = '';
+    const card = el('div', 'modal-card sheet-card move-card');
+    const head = el('div', 'sheet-head'); head.appendChild(el('h2', null, 'Move to…'));
+    const x = el('button', 'link', 'Cancel'); x.type = 'button'; x.addEventListener('click', () => { menu.hidden = true; }); head.appendChild(x);
+    card.appendChild(head);
+    card.appendChild(el('p', 'muted small', (t.notes || 'This meal') + ' · ' + C.clockTime(t.t)));
+    const cur = (t.raw && t.raw.mealGroup) || autoGroup(t.t);
+    const grid = el('div', 'move-grid');
+    for (const [name, icon] of MEALS) {
+      const b = el('button', 'btn' + (name === cur ? ' primary' : ''), icon + ' ' + name); b.type = 'button';
+      b.addEventListener('click', async () => {
+        menu.hidden = true;
+        if (name === cur) return;
+        try {
+          await C.apiPutTreatment(Object.assign({}, t.raw, { mealGroup: name, mealGroupMoved: true }));
+          toast('Moved to ' + name);
+          if (C.refresh) await C.refresh(false);
+          render();
+        } catch (e) { toast(/40[13]/.test(e.message) ? 'Your Nightscout token can’t edit logs.' : 'Couldn’t move it: ' + e.message, true); }
+      });
+      grid.appendChild(b);
+    }
+    card.appendChild(grid);
+    const ed = el('button', 'btn ghost', '✏️ Edit or delete instead'); ed.type = 'button';
+    ed.addEventListener('click', () => { menu.hidden = true; if (window.CGMHubEdit) window.CGMHubEdit.open(t); });
+    card.appendChild(ed);
+    menu.appendChild(card);
+    menu.hidden = false;
+  }
 
   // ---------- + on a meal: the Food sheet, with that meal picked ----------
   function openFood (name) {

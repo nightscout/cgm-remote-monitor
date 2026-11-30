@@ -24,7 +24,7 @@
       n,
       rise: median(list.map((m) => m.rise)),
       peakMin: median(list.map((m) => m.peakMin)),
-      lowRate: n ? list.filter((m) => m.lowAfter).length / n : 0,
+      lowRate: (() => { const k = list.filter((m) => m.lowKnown !== false); return k.length ? k.filter((m) => m.lowAfter).length / k.length : 0; })(),
       end4: median(list.map((m) => m.end4)),
       pre: median(list.map((m) => m.pre)),
       preShare: n ? list.filter((m) => m.bolusLead != null && m.bolusLead >= 10).length / n : 0,
