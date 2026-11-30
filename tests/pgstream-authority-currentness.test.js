@@ -141,8 +141,8 @@ describe('pgstream current authority at output use', function () {
 
   it('control: omitting the actual per-use refresh admits silent pause, then restored source refuses', async function () {
     const file = require.resolve('../lib/server/serve/evaluator-runtime'), source = fs.readFileSync(file, 'utf8');
-    const needle = 'if (readMetadata) await readMetadata([tenant]);'; assert.equal(source.split(needle).length, 2);
-    const broken = source.replace(needle, ''), module = { exports: {} };
+    const needle = 'metadataCurrent?.(tenant))) await readMetadata([tenant]);'; assert.equal(source.split(needle).length, 2);
+    const broken = source.replace(needle, 'metadataCurrent?.(tenant))) {}'), module = { exports: {} };
     vm.runInThisContext('(function(require,module,exports){' + broken + '\n})', { filename: file })(createRequire(file), module, module.exports);
     async function criterion (start) {
       const f = await fixture(start);
