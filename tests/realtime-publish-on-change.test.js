@@ -64,7 +64,8 @@ async function fixture ({ recoveryIntervalMs = 20, authorizationRecheckMs = 6000
     detector.polls++;
     return new Map(list.map(t=>[t,activity&&state.activity.get(t)!=='active'?{eligible:false}:{eligible:true,clock:String(state.writes.get(t))}]));
   }};
-  runtime = await runtimeFactory({ tenants, readCurrent, levelMs:recoveryIntervalMs, flushMs:5, readRevisions: detector.poll, concurrency: 2,
+  // Reads undebounced: the debounce (C2(5)) has its own test (realtime-window-read.test.js).
+  runtime = await runtimeFactory({ tenants, readCurrent, levelMs:recoveryIntervalMs, flushMs:5, readRevisions: detector.poll, concurrency: 2, debounceMs: 0, debounceMaxMs: 0,
     watched: () => protocol.watchedTenants(), isWatched: tenant => protocol.watched(tenant), lagging: () => protocol.lagging(),
     onIneligible: tenant => protocol.invalidateTenant(tenant),
     create: selected => ({ async acquire () {

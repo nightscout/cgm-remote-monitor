@@ -14,6 +14,10 @@
 //     policy generation, no write) re-reads the window once, and the frame
 //     carries the new settings identity (C2(5) as clarified). Red control:
 //     drop the settings key from runtime.js behind().
+//   RT_WINDOW_DEBOUNCE (round 5, C2(5) as amended 2026-11-30): a lone write is
+//     read at once; ten writes within 1 s give at most two reads, the second
+//     1 s after the last write; steady writes are read at least every 5 s.
+//     Red control (R5-P handoff): no debounce (check() starts every read).
 const assert = require('node:assert/strict');
 const runtimeFactory = require('../lib/server/realtime/runtime');
 const windowRead = require('../lib/server/realtime/window-read');
@@ -123,6 +127,47 @@ describe('realtime window read (C2(5), C2(6), C2(9))', function () {
       assert.equal(m.frames.length, sent, 'no frame from a snapshot of another generation');
       m.operationGeneration = undefined; runtime.wake(A);
       assert.ok(await until(() => m.frames.length === sent + 1), 'read again once the generations agree');
+    } finally { await runtime.close(); }
+  });
+
+  it('RT_WINDOW_DEBOUNCE: a lone write reads at once; a burst reads at most twice; steady writes read at least every 5 s', async function () {
+    // Fake time: the runtime's clock and timers (the level pass never comes due).
+    let t = 0, seq = 0; const timers = new Map();
+    const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve)); };
+    const EPOCH = Date.now() - 60000;
+    const time = { now: () => EPOCH + t, setTimer: (fn, ms) => { const id = ++seq; timers.set(id, { at: t + ms, fn }); return id; }, clearTimer: id => timers.delete(id) };
+    async function advance (ms) {
+      const end = t + ms;
+      for (;;) {
+        const next = [...timers].filter(([, timer]) => timer.at <= end).sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0];
+        if (!next) break;
+        timers.delete(next[0]); t = Math.max(t, next[1].at); next[1].fn(); await settle();
+      }
+      t = end; await settle();
+    }
+    const m = model(), starts = [], window = m.replay.window;
+    m.replay = { ...m.replay, window: options => { starts.push(t); return window(options); } };
+    const runtime = await start(m, time);
+    const move = async (value, gap) => { m.write(value, EPOCH + t); runtime.wake(A); await advance(gap); };
+    try {
+      await move(100, 2);
+      assert.deepEqual(starts, [2], 'a lone write is read at once (after the 2 ms wake coalescing)');
+      await advance(10000);
+      starts.length = 0;
+      const burst = t;
+      for (let i = 0; i < 10; i++) await move(101 + i, 90);
+      const last = t - 90;
+      await advance(2000);
+      assert.ok(starts.length <= 2, 'ten writes within 1 s: ' + starts.length + ' reads');
+      assert.ok(starts[0] - burst <= 2, 'the burst is read at its start');
+      assert.ok(starts.at(-1) - last <= 1000 + 2, 'the trailing read is at most 1 s after the last write');
+      assert.deepEqual(m.frames.at(-1).at(-1), 110, 'the last read carries every write');
+      await advance(10000);
+      starts.length = 0;
+      const steady = t;
+      for (let i = 0; i < 50; i++) await move(200 + i, 200);
+      const reads = [steady, ...starts, t];
+      for (let i = 1; i < reads.length; i++) assert.ok(reads[i] - reads[i - 1] <= 5000 + 200, 'steady writes are read at least every 5 s: ' + JSON.stringify(starts.map(x => x - steady)));
     } finally { await runtime.close(); }
   });
 
