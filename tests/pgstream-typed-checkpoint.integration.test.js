@@ -2,7 +2,6 @@
 const assert=require('node:assert/strict');
 const {optInSuite}=require('./support/opt-in');
 const {create,WORK_COLUMNS}=require('../lib/pgstream/checkpoint');
-const {KEPT_FRAME}=require('../lib/pgstream/typed-checkpoint');
 const {run}=require('../lib/migrations/postgres');
 const scope=require('../lib/storage/tenant-scope');
 optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_PGSTREAM_ROLE_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('typed evaluator receipts and output handoff on actual PostgreSQL',function(){
@@ -13,10 +12,10 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
  const result=()=>({checkpoint:1,trigger:'acquisition',properties:{bgnow:123},emitted:[],requested:[],encodedRows:[{synthetic:'x'.repeat(32768)}],frame:{sgvs:[{mgdl:123}],lastUpdated:10},due:{dueAt:8572.42857142857,slow:[]}});
  const row=async tenant=>(await lab.admin.query('SELECT * FROM '+table+' WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];
  it('commits exact source versions and control outbox while tenant work is suspended',async()=>{await store.observe(lab.A,'clock','9007199254740993');await store.observe(lab.B,'activity','1',false);assert.deepEqual(await store.begin(lab.A),{clock:'9007199254740993'});assert.equal((await row(lab.B)).work_enabled,false);assert.equal((await row(lab.B)).delivery_revision,'1','CONTROL_COMMITS_DELIVERY_OBLIGATION');assert.equal((await row(lab.A)).delivery_revision,'0');assert.deepEqual((await store.work()).map(r=>r.tenant),[lab.A]);});
- it('atomically separates typed progress from immutable output and advances durable handoff once',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));const stored=await row(lab.A);assert.equal(stored.work_due_at,'8573');assert.equal(stored.output_restore_generation,'9007199254740993');assert.deepEqual(Object.keys(stored.projection[0]).sort(),['kind','output']);assert(!Object.hasOwn(stored.projection[0].output,'outputRevision'));assert.equal(stored.delivery_revision,'1');assert.equal(first.deliveryPending,true);await store.observe(lab.A,'clock','2');const next=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'2'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result(),retainedOutput:first.output}));assert.equal(next.changed,false);assert.equal(next.output,first.output);const saved=await row(lab.A);assert.deepEqual(saved.projection,stored.projection);assert.equal(saved.delivery_revision,'1');assert.equal(next.deliveryPending,false,'UNCHANGED_OUTPUT_IS_NO_NEW_OBLIGATION');assert.equal(saved.delivery_ack_revision,'0','EVALUATOR_WRITES_NO_DELIVERY_ACK');});
+ it('atomically separates typed progress from immutable output and advances durable handoff once',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));const stored=await row(lab.A);assert.equal(stored.work_due_at,'8573');assert.equal(stored.output_restore_generation,'9007199254740993');assert.deepEqual(Object.keys(stored.projection[0]).sort(),['kind','output']);assert(!Object.hasOwn(stored.projection[0].output,'outputRevision'));assert.equal(stored.delivery_revision,'1');assert.equal(first.deliveryPending,true);await store.observe(lab.A,'clock','2');const next=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'2'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));assert.equal(next.changed,false);assert.deepEqual(next.output,first.output);const saved=await row(lab.A);assert.deepEqual(saved.projection,stored.projection);assert.equal(saved.delivery_revision,'1');assert.equal(next.deliveryPending,false,'UNCHANGED_OUTPUT_IS_NO_NEW_OBLIGATION');assert.equal(saved.delivery_ack_revision,'0','EVALUATOR_WRITES_NO_DELIVERY_ACK');});
  // M1 (lib/metrics): a completion reports the writer's durable mark of the
  // oldest owed input only when it covers that input.
- it('reports coveredAt only when the completion covers the oldest owed input',async()=>{await store.observe(lab.A,'clock','1');const pending=Number((await row(lab.A)).work_pending_at);assert(Number.isSafeInteger(pending)&&pending>0);const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(first.coveredAt,pending,'COVERED_MARK');assert.equal(first.pendingAt,null);await store.observe(lab.A,'clock','2');const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result(),retainedOutput:first.output}));assert.equal(second.coveredAt,null,'UNCOVERED_INPUT_REPORTED_COVERED');assert.equal(second.pendingAt,Number((await row(lab.A)).work_pending_at));});
+ it('reports coveredAt only when the completion covers the oldest owed input',async()=>{await store.observe(lab.A,'clock','1');const pending=Number((await row(lab.A)).work_pending_at);assert(Number.isSafeInteger(pending)&&pending>0);const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(first.coveredAt,pending,'COVERED_MARK');assert.equal(first.pendingAt,null);await store.observe(lab.A,'clock','2');const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(second.coveredAt,null,'UNCOVERED_INPUT_REPORTED_COVERED');assert.equal(second.pendingAt,Number((await row(lab.A)).work_pending_at));});
  // All-input M1 (lane mt-plannable-scale-20261121, R2). The carried mark must
  // stay at or before every input still owed. Counterexample on the old carry
  // (each source's latest mark): U at 3000 and V at 5000 both arrive after
@@ -50,8 +49,8 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
    assert.equal(await unobserved(),1,'UNCONFIRMED_COMMIT_NOT_COUNTED');
   }finally{await lab.admin.query('DROP TRIGGER IF EXISTS r2_fail_at_commit ON '+table);await lab.admin.query('DROP FUNCTION IF EXISTS '+fn+'()');metrics.reset();}
  });
- it('reuses only the current immutable revision, rejecting tampered retained fields',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(await store.output(lab.A,'a'.repeat(64),{retained:first.output}),first.output);// The retained output keeps no frame, only the kept content digest and lastUpdated (decision evaluator-memory-round4, C1); a cold read is the stored output, frame included.
-assert.equal(Object.hasOwn(first.output,'frame'),false);const kept=first.output[KEPT_FRAME];for(const mutate of [o=>({...o,inputCheckpoint:99}),o=>({...o,[KEPT_FRAME]:{...kept,lastUpdated:99}}),o=>({...o,[KEPT_FRAME]:{...kept,content:'0'.repeat(64)}}),o=>({...o,rows:[]})]){const hint=mutate(first.output);const output=await store.output(lab.A,'a'.repeat(64),{retained:hint});assert.notEqual(output,hint);const {frame,...rest}=output;assert.deepEqual(frame,result().frame);assert.deepEqual(rest,JSON.parse(JSON.stringify(first.output)));}await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
+ // Contract C2(2): the stored output holds no frame and no window rows; a cold read is the stored output.
+ it('stores and reads back the computed results only',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));const stored=(await row(lab.A)).projection[0].output;for(const key of ['frame','rows','encodedRows'])assert.equal(Object.hasOwn(stored,key)||Object.hasOwn(stored.result,key),false,'STORED_OUTPUT_HOLDS_NO_'+key.toUpperCase());const cold=await store.output(lab.A,'a'.repeat(64));assert.deepEqual(cold,JSON.parse(JSON.stringify(first.output)));await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
  // The runtime's cold loadOutput: one statement, so a completion landing
  // between two reads cannot label one revision's body with another's version.
  it('reads a cold output in one statement from one snapshot',async()=>{
@@ -61,23 +60,22 @@ assert.equal(Object.hasOwn(first.output,'frame'),false);const kept=first.output[
   await store.observe(lab.A,'clock','1');const one=result();delete one.encodedRows;
   const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:one}));
   queries.length=0;const cold=await store.output(lab.A,'a'.repeat(64));
-  assert.equal(queries.length,1,'COLD_OUTPUT_ONE_STATEMENT');assert.deepEqual(cold.frame,one.frame);assert.equal(cold.outputRevision,first.output.outputRevision);
+  assert.equal(queries.length,1,'COLD_OUTPUT_ONE_STATEMENT');assert.deepEqual(cold.result.properties,one.properties);assert.equal(cold.outputRevision,first.output.outputRevision);
   await store.observe(lab.A,'clock','2');const two={...result(),properties:{bgnow:150},frame:{sgvs:[{mgdl:150}],lastUpdated:20}};delete two.encodedRows;
   let second;between=()=>scope.withTenant(lab.A,async()=>{second=await store.complete(lab.A,{observed:{clock:'2'},identity:'a'.repeat(64),result:two});});
   const raced=await store.output(lab.A,'a'.repeat(64));
   assert(second?.changed,'COMPLETION_INTERLEAVED_AFTER_FIRST_STATEMENT');
   const body=raced.outputRevision===first.output.outputRevision?one:two;
-  assert.deepEqual(raced.frame,body.frame,'COLD_OUTPUT_TORN_ACROSS_REVISIONS');assert.deepEqual(raced.result.properties,body.properties);
+  assert.deepEqual(raced.result.properties,body.properties,'COLD_OUTPUT_TORN_ACROSS_REVISIONS');
  });
  it('persists and reuses row-free clinical completion through cold output recovery',async()=>{
   await store.observe(lab.A,'clock','1');const clinical=result();delete clinical.encodedRows;
   const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
   const stored=(await row(lab.A)).projection[0].output;
-  assert.equal(Object.hasOwn(stored,'rows'),false,'STREAM_OUTPUT_MUST_NOT_PERSIST_RAW_PROJECTION');assert.deepEqual(stored.frame,clinical.frame);
-  const cold=await store.output(lab.A,'a'.repeat(64));assert.deepEqual(cold.frame,clinical.frame);assert.equal(cold.rows,undefined);
-  assert.equal(await store.output(lab.A,'a'.repeat(64),{retained:cold}),cold,'ROW_FREE_OUTPUT_MUST_RETAIN_VALID_CONTENT_DIGEST');
-  const same=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:clinical,retainedOutput:cold}));
-  assert.equal(same.changed,false);assert.equal(same.output,cold);assert.deepEqual((await row(lab.A)).projection[0].output,stored);
+  assert.equal(Object.hasOwn(stored,'rows'),false,'STREAM_OUTPUT_MUST_NOT_PERSIST_RAW_PROJECTION');assert.equal(Object.hasOwn(stored,'frame'),false);
+  const cold=await store.output(lab.A,'a'.repeat(64));assert.equal(cold.rows,undefined);assert.equal(cold.frame,undefined);
+  const same=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
+  assert.equal(same.changed,false);assert.deepEqual(same.output,cold);assert.deepEqual((await row(lab.A)).projection[0].output,stored);
  });
  it('detects a removed actual typed UPDATE grant and succeeds only after restoration',async()=>{await lab.admin.query('REVOKE UPDATE(work_observed) ON '+table+' FROM "'+lab.readerRole+'"');try{await assert.rejects(store.observe(lab.A,'clock','1'),error=>error.code==='42501');assert.deepEqual(await store.begin(lab.A),{});}finally{await lab.admin.query('GRANT UPDATE(work_observed) ON '+table+' TO "'+lab.readerRole+'"');}await store.observe(lab.A,'clock','1');assert.deepEqual(await store.begin(lab.A),{clock:'1'});});
  // Prototype compatibility is retired: preserve old data on refusal, never promote it.

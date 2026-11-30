@@ -276,14 +276,14 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
     const cyclesOf = health => health.tenants.find(row => row.tenant === lab.A).cycles;
     const version = value => BigInt(value || '0');
     // Writer-driven input: the write's transaction marked the completed-work row pending. Activity is
-    // outside clinical membership: its mark is owed and completes with an unchanged (empty) clinical frame.
+    // outside clinical membership: its mark is owed and completes with an unchanged (empty) clinical result.
     async function activityRecovery() {
       const completed=await lab.previewCompleted();
       const row=(await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
       const restore=(await lab.admin.query('SELECT generation FROM "'+lab.registryNamespaces.control+'".tenant_lifecycle_windows WHERE tenant_id=$1',[lab.A])).rows[0].generation;
       const work=require('../lib/pgstream/work-state'),observed=work.map(row.work_observed),done=work.map(row.work_completed);
       return row.work_pending_at===null&&version(observed.clock)>0n&&version(done.clock)>=version(observed.clock)&&
-        completed.projection?.[0]?.output?.frame?.sgvs.length===0&&String(completed.output_restore_generation)===String(restore)
+        (completed.projection?.[0]?.output?.result?.properties?.bgnow?.sgvs??[]).length===0&&String(completed.output_restore_generation)===String(restore)
         ? {completed,observed,done,restore}:null;
     }
 
@@ -325,7 +325,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       const afterRestart = await lab.previewPhysical();
       lab.tracePreview('preview-cli-restart', { beforeRestart, afterRestart, recovered, logs: cli.logs(), removed, activity });
       assert.equal(afterRestart.A.tables.entries.length, 0);
-      assert.equal(recovered.completed.projection[0].output.frame.sgvs.length,0,'M5_EVAL_RESTART_ACTUAL_CLINICAL_ABSENCE');
+      assert.equal((recovered.completed.projection[0].output.result.properties.bgnow?.sgvs??[]).length,0,'M5_EVAL_RESTART_ACTUAL_CLINICAL_ABSENCE');
       assert.equal(afterRestart.A.tables.activity.find(row=>row.doc._id===hex('preview-activity')).doc.steps,1);
       assert.equal(afterRestart.A.floor, beforeRestart.A.floor);
       assert.deepEqual(afterRestart.B.tables,beforeRestart.B.tables,'M5_EVAL_RESTART_FOREIGN_PHYSICAL_ROWS_UNCHANGED');
@@ -349,7 +349,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       committed(removed); committed(activity);
       assert.equal(observed.physical.A.tables.entries.length, 0);
       assert.equal(observed.physical.A.tables.activity.find(row=>row.doc._id===hex('quiet-activity')).doc.steps,2);
-      assert.equal(recovered.completed.projection[0].output.frame.sgvs.length,0,'M5_EVAL_BACKSTOP_ACTUAL_CLINICAL_ABSENCE');
+      assert.equal((recovered.completed.projection[0].output.result.properties.bgnow?.sgvs??[]).length,0,'M5_EVAL_BACKSTOP_ACTUAL_CLINICAL_ABSENCE');
       assert.deepEqual(observed.physical.B,foreignBefore,'M5_EVAL_BACKSTOP_FOREIGN_TENANT_UNCHANGED');
       assert.equal(observed.physical.A.floor,removed.before.floor,'M5_EVAL_NATIVE_DELETE_ACTIVITY_PUBLIC_HISTORY_UNCHANGED');
       assert(version(recovered.done.clock)>=version(recovered.observed.clock),'M5_EVAL_BACKSTOP_PENDING_MARK_COMPLETED');
@@ -361,7 +361,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         const last = await worker.call('last'), completed = await lab.previewCompleted();
         const row = (await lab.admin.query('SELECT work_observed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
         const work = require('../lib/pgstream/work-state');
-        return completed.projection?.[0]?.output?.frame?.sgvs.some(row=>row._id===hex('preview-reading')&&row.mgdl===111) &&
+        return (completed.projection?.[0]?.output?.result?.properties?.bgnow?.sgvs??[]).some(row=>row._id===hex('preview-reading')&&row.mgdl===111) &&
           version(work.map(completed.work_completed).clock)>=version(work.map(row.work_observed).clock) && row.work_pending_at===null &&
           last?.eligible === true && value(last) === 111 ? { first: last } : null;
       });

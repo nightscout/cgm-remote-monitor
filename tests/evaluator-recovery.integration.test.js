@@ -55,7 +55,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
       return { ...rows[0], observed: work.map(rows[0].work_observed), completed: work.map(rows[0].work_completed) };
     }
     const covers = async (stamp, tenant = lab.A) => floor((await state(tenant)).completed.clock) >= stamp;
-    const frameValue = async (id, tenant = lab.A) => (await lab.previewCompleted(tenant)).projection[0].output.frame.sgvs.find(row => String(row._id) === String(toObjectId(id)))?.mgdl;
+    const frameValue = async (id, tenant = lab.A) => ((await lab.previewCompleted(tenant)).projection[0].output.result.properties.bgnow?.sgvs ?? []).find(row => String(row._id) === String(toObjectId(id)))?.mgdl;
     async function firstUsefulOutput (worker, expected) {
       await wait(async () => {
         for (const wanted of expected) {

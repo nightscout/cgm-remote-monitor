@@ -82,7 +82,7 @@ optInSuite(enabled, 'NS_EVALUATOR_STATEMENTS_TEST=1 with disposable NS_TEST_POST
         }
         const writes = summarize(await worker.call('statements', lab.A, { reset: true }), WRITES);
         const output = await lab.previewCompleted();
-        assert.equal(output.projection[0].output.frame.sgvs.find(row => String(row._id) === String(toObjectId('statement-' + (WRITES - 1)))).mgdl, 120 + WRITES - 1, 'LAST_WRITE_IN_DURABLE_FRAME');
+        assert.equal((output.projection[0].output.result.properties.bgnow?.sgvs ?? []).find(row => String(row._id) === String(toObjectId('statement-' + (WRITES - 1)))).mgdl, 120 + WRITES - 1, 'LAST_WRITE_IN_DURABLE_RESULT');
         // One time-only cycle: no new input.
         const before = await lab.previewCompleted();
         await worker.call('tick', lab.A);

@@ -42,7 +42,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
  it('refuses persisted output across pause and unpause until current control versions complete',async()=>{await store.observe(lab.A,'clock','1');await store.observe(lab.A,'activity','1',true);let observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));await store.observe(lab.A,'activity','2',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);await store.observe(lab.A,'activity','3',true);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));});
  it('reads pending and begin metadata without transferring the persisted clinical output',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();
-   cycle.frame.sgvs=[{synthetic:'x'.repeat(32768)}];
+   cycle.properties={synthetic:'x'.repeat(32768)};
    await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle}));
    await store.observe(lab.A,'clock','2');
    const received=[];const bounded=create({typed:true,connection:{...lab.reader,
@@ -53,20 +53,21 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    const snapshot=await bounded.begin(lab.A);assert.deepEqual(snapshot,{clock:'2'});snapshot.clock='999';
    assert(received.every(bytes=>bytes<2048),'CHECKPOINT_METADATA_MUST_NOT_TRANSFER_CLINICAL_OUTPUT');
    const persisted=await output(lab.A);assert.equal(persisted.observed.clock,'2');assert.equal(persisted.completed.clock,'1');
-   assert.equal(persisted.output.frame.sgvs[0].synthetic.length,32768);
+   assert.equal(persisted.output.result.properties.synthetic.length,32768);
  });
- it('reuses matched completed output without transferring frame/rows and atomically patches TIME due metadata',async()=>{
+ // Contract C2(2): no frame or window rows are stored, so none is transferred or sent again.
+ it('carries matched completed output without resending it and atomically patches TIME due metadata',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();cycle.frame.sgvs=[{synthetic:'x'.repeat(32768)}];
    const first=await store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle});
    const received=[],sent=[];
    const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[0].includes('projection=$13')?args[1][12]:undefined);return value;}},namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
    await store.close();await bounded.own(()=>{});
    try{
-     const next=await bounded.complete(lab.A,{observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}},retainedOutput:{...first.output,runtimeId:'existing-runtime'}});
+     const next=await bounded.complete(lab.A,{observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}}});
      assert.equal(next.changed,false);assert.equal(next.output.outputRevision,1);
      assert(received.every(bytes=>bytes<4096),'MATCHED_COMPLETION_MUST_NOT_TRANSFER_CLINICAL_FRAME');
      assert.equal(sent.length,1);assert.equal(sent[0],undefined,'UNCHANGED_OUTPUT_MUST_NOT_BE_SENT');
-     const persisted=await output(lab.A),{frame,...stored}=persisted.output;assert.deepEqual(stored,JSON.parse(JSON.stringify(first.output)));assert.deepEqual(frame,cycle.frame,'STORED_FRAME_UNCHANGED');assert.deepEqual(persisted.completed,observed);assert.equal(persisted.nextDueAt,cycle.due.dueAt+1000);
+     const persisted=await output(lab.A);assert.deepEqual(persisted.output,JSON.parse(JSON.stringify(first.output)));assert.equal(Object.hasOwn(persisted.output,'frame'),false,'NO_STORED_FRAME');assert.deepEqual(persisted.completed,observed);assert.equal(persisted.nextDueAt,cycle.due.dueAt+1000);
    }finally{await bounded.close();}
  });
  it('aborts completion after actual ownership-backend death while the row update is held',async()=>{
@@ -103,7 +104,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
      await started;await service[due.pendingAt!==null?'acquire':'tick'](due.tenant);
      const current=await output(lab.B),progress=service.health([lab.B]).tenants[0].progress;
      assert.equal(progress.failedCompletions,0,'NATIVE_COLD_DUE_MUST_ACQUIRE');assert.equal(progress.completedAcquisitions,1);
-     assert.equal(current.output.frame.sgvs[0].mgdl,123);assert.equal(current.output.outputRevision,before.output.outputRevision,'RETAINED_CONTENT_REVISION_MUST_NOT_DUPLICATE');
+     assert.equal(Object.hasOwn(current.output,'frame'),false,'NO_STORED_FRAME');assert.equal(current.output.outputRevision,before.output.outputRevision,'RETAINED_CONTENT_REVISION_MUST_NOT_DUPLICATE');
      assert.deepEqual(current.completed,current.observed);
      assert.equal(seeded.due.dueAt,null);assert.deepEqual(seeded.due.slow,[]);
      assert.equal(current.nextDueAt,seeded.due.dueAt);assert.deepEqual(current.output.result.due,seeded.due);
