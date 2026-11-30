@@ -8,6 +8,9 @@ const assert = require('node:assert/strict');
 const { optInSuite } = require('./support/opt-in');
 const { summarize } = require('./lib/statement-summary');
 const createLab = require('./fixtures/evaluator-consumers-native');
+// C4(1): `_id` is always an ObjectId. A named synthetic reading is keyed by its
+// stable ObjectId (record-identity-parity), not by the name itself.
+const { toObjectId } = require('./support/object-id');
 const WRITES = Number(process.env.NS_EVALUATOR_STATEMENTS_WRITES || 5);
 
 optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
@@ -38,7 +41,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     }
     async function write (worker, value, id) {
       const now = await lab.epoch();
-      await lab.persistDomains({ entries: [{ _id: id, type: 'sgv', sgv: value, date: now - 1000, dateString: new Date(now - 1000).toISOString(), direction: 'Flat' }] });
+      await lab.persistDomains({ entries: [{ _id: toObjectId(id), type: 'sgv', sgv: value, date: now - 1000, dateString: new Date(now - 1000).toISOString(), direction: 'Flat' }] });
       const stamp = await accepted(value, id);
       await wait(async () => await completedFloor() >= stamp, 10000, 'COMPLETION');
       await worker.call('flush', lab.A);
@@ -46,7 +49,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     }
     it('reports statements per quiet write and per alarming write; the alarm still reaches the sink', async function () {
       const seed = await lab.epoch();
-      await lab.persistDomains({ entries: [{ _id: 'consumer-seed', type: 'sgv', sgv: 100, date: seed - 1000, dateString: new Date(seed - 1000).toISOString(), direction: 'Flat' }] });
+      await lab.persistDomains({ entries: [{ _id: toObjectId('consumer-seed'), type: 'sgv', sgv: 100, date: seed - 1000, dateString: new Date(seed - 1000).toISOString(), direction: 'Flat' }] });
       await lab.provisionPreview(); await lab.openSink();
       const worker = await lab.workerConsumers(lab.configureConsumers());
       try {
