@@ -1,23 +1,23 @@
 {
- "about": "sha256 of each cycle result text (JSON.stringify) of tests/lib/evaluator-adopted/scenarios.js, recorded at core c0c460d82 with NS_EVALUATOR_WINDOW_LEVERS, NS_EVAL_RESIDENT_WORKING_SET and NS_EVAL_ENCODE_DELTA off (the full rebuild); the same with all on. Synthetic data. Re-recorded at the round-5 delta lane EV (B1): the due instants of the cadence-only reasons (treatment-window, devicestatus-window, the device-status plugins' recent filters, clinical-window-expiry) now carry the tenant's constant phase (lib/data/evaluator-due.js cadencePhase); with the phase forced to 0 every cycle equals the earlier recording, so the plugin output is unchanged.",
+ "about": "sha256 of each cycle result text (JSON.stringify) of tests/lib/evaluator-adopted/scenarios.js, recorded at core c0c460d82 with NS_EVALUATOR_WINDOW_LEVERS, NS_EVAL_RESIDENT_WORKING_SET and NS_EVAL_ENCODE_DELTA off (the full rebuild); the same with all on. Synthetic data. Re-recorded at the round-5 delta lane EV (B1): the due instants of the cadence-only reasons (treatment-window, devicestatus-window, the upbat and loop/openaps recent filters, clinical-window-expiry) now carry the tenant's constant phase (lib/data/evaluator-due.js cadencePhase); with the phase forced to 0 every cycle equals the earlier recording, so the plugin output is unchanged. Re-recorded again at the R5-EV review fix (S1): the pump, loop/openaps 6 h and xdripjs 24 h leaves are exact again, since a row leaving them can raise.",
  "cycles": {
   "loopingDay loop warm": [
-   "10a0d2cd91687d8491a59708d245d5973aff37cc20807483ce5fd5654dee58f5",
+   "52130450cb09f65404674c7593f77204a76efec1a9924666f60e7225bd88d500",
    "86868b9008828ed8b693901413ba6ad696973a5f7a929137f1a1f0b1fa990e8f",
-   "e5ed6377d18650b40ceece064c77eec1edbc92a0857a0eb437b47544629f948a",
-   "3d0ff6e92eb2aa2309cb242e348889edbdbae69a27cde5c2c544fab60cc14694",
-   "04de3f46407f9f19d5aa6232597119f93be0859f8d5af8bda615574d99753305",
-   "21856aa8f535d2191c089395a1bf68ab794ecf3d46258856c0ed3043f3c6ec83",
+   "07d5db7f6ddc3b7d239c00678ac5740474a5b311b8ae0eb58ea23010fd61cdb3",
+   "ce0bac7c0830a6c7d55a9caeb9b6dbfd1f8beacb8da3c08876a824581c7d2fbf",
+   "c4441d6a28e34f839d1ea97667633819987444cce3a8774c66f16f029974f14e",
+   "b070b8fa32e19c8ea8e42a68fb50bfc10261b724bc5e65da9c4aac6e539e6fdb",
    "d6667be0c966bd91552f011a45fbd958b46cd0812075006b876cf97cbb5b7452",
    "bddef68f2bf47e3b8cf2c716daf4863e6155a8fdf75528f86e0e19be0dc36b78"
   ],
   "loopingDay loop cold": [
-   "10a0d2cd91687d8491a59708d245d5973aff37cc20807483ce5fd5654dee58f5",
+   "52130450cb09f65404674c7593f77204a76efec1a9924666f60e7225bd88d500",
    "86868b9008828ed8b693901413ba6ad696973a5f7a929137f1a1f0b1fa990e8f",
-   "e5ed6377d18650b40ceece064c77eec1edbc92a0857a0eb437b47544629f948a",
-   "3d0ff6e92eb2aa2309cb242e348889edbdbae69a27cde5c2c544fab60cc14694",
-   "04de3f46407f9f19d5aa6232597119f93be0859f8d5af8bda615574d99753305",
-   "21856aa8f535d2191c089395a1bf68ab794ecf3d46258856c0ed3043f3c6ec83",
+   "07d5db7f6ddc3b7d239c00678ac5740474a5b311b8ae0eb58ea23010fd61cdb3",
+   "ce0bac7c0830a6c7d55a9caeb9b6dbfd1f8beacb8da3c08876a824581c7d2fbf",
+   "c4441d6a28e34f839d1ea97667633819987444cce3a8774c66f16f029974f14e",
+   "b070b8fa32e19c8ea8e42a68fb50bfc10261b724bc5e65da9c4aac6e539e6fdb",
    "d6667be0c966bd91552f011a45fbd958b46cd0812075006b876cf97cbb5b7452",
    "bddef68f2bf47e3b8cf2c716daf4863e6155a8fdf75528f86e0e19be0dc36b78"
   ],
