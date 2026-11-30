@@ -188,7 +188,14 @@
       for (const p of win) if (p.mg > peak.mg) peak = p;
       const after = windowPts(series, t.t + 2 * HOUR, t.t + 5 * HOUR);
       const lowAfter = after.some((p) => p.mg < L);
-      meals.push({ t: t.t, slot: mealSlot(t.t), name: (t.notes || '').trim(), carbs: t.carbs, insulin: t.insulin, pre, rise: peak.mg - pre, peakMin: (peak.t - t.t) / MIN, lowAfter });
+      // when the insulin went in, relative to the food (minutes before; pre-bolus logs are separate records)
+      const sep = insulinTrs.filter((b) => b !== t && !(b.carbs > 0) && b.t >= t.t - 60 * MIN && b.t <= t.t + 30 * MIN).sort((a, b) => Math.abs(a.t - t.t) - Math.abs(b.t - t.t))[0];
+      const units = (t.insulin || 0) + (sep ? sep.insulin : 0) || Number(t.raw && t.raw.bolusUnits) || 0;
+      const bolusLead = t.insulin > 0 ? 0 : sep ? (t.t - sep.t) / MIN : null;
+      const end4 = valueNear(series, t.t + 4 * HOUR);
+      const nadir = after.length ? Math.min(...after.map((p) => p.mg)) : null;
+      const foods = Array.isArray(t.raw && t.raw.foods) ? t.raw.foods.map((f) => f.name).filter(Boolean) : [];
+      meals.push({ t: t.t, slot: mealSlot(t.t), name: (t.notes || '').trim(), carbs: t.carbs, insulin: units, pre, rise: peak.mg - pre, peakMin: (peak.t - t.t) / MIN, lowAfter, bolusLead, end4: end4 == null ? null : end4 - pre, nadir, foods });
     }
     const slots = {};
     for (const m of meals) (slots[m.slot] = slots[m.slot] || []).push(m);
@@ -197,6 +204,9 @@
       const pk = median(list.map((m) => m.peakMin));
       const lowRate = list.filter((m) => m.lowAfter).length / list.length;
       out.meals.push({ slot, n: list.length, rise: r, peakMin: pk, lowRate });
+      // spike and lows after the same meal are one problem (timing vs amount): the meal tuner reads them together
+      const T = window.CGMHubTune;
+      if (T && slot !== 'snack') { const tuned = T.forSlot(slot, list, out); if (tuned && !(off.includes(tuned.id) || (tuned.id === 'mealtune' && off.includes('mealspike') && off.includes('meallows')))) out.insights.push(tuned); continue; }
       if (list.length >= 3 && r >= 63) {
         const fast = pk <= 75, slow = pk >= 120;
         add('mealspike', {
@@ -600,18 +610,19 @@
         const [a, b] = BLOCK_H[ins.block.replace(/^\S+\s/, '')] || [0, 0];
         fn = (d0) => { const w = inBlock(d0, a, b); if (w.length < (b - a) * 6) return null; const share = w.filter((p) => (ins.id === 'toughhigh' ? p.mg > H : p.mg < L)).length / w.length; return ins.id === 'toughhigh' ? share >= 0.35 : share >= 0.08; }; // same thresholds as the pattern itself
       }
-      if (!fn && ins.id === 'mealspike' && slots[ins.slot]) {
-        ins.dots = slots[ins.slot].map((m) => ({ label: dayLabel(m.t), hit: m.rise >= 63 }));
+      if (!fn && /^meal(spike|lows|tune)$/.test(ins.id) && slots[ins.slot]) {
+        ins.dots = slots[ins.slot].map((m) => ({ label: dayLabel(m.t), hit: ins.id === 'meallows' ? m.lowAfter : ins.id === 'mealtune' ? (m.rise >= 63 || m.lowAfter) : m.rise >= 63 }));
       } else if (fn) ins.dots = dotsFor(fn);
       if (ins.dots) {
         const elig = ins.dots.filter((x) => x.hit !== null);
         const hits = elig.filter((x) => x.hit).length;
         ins.hits = hits;
-        ins.occ = `${hits} of ${elig.length} ${ins.id === 'mealspike' ? 'meals' : ins.id === 'nightlows' ? 'nights' : ins.id === 'dawn' ? 'mornings' : 'days'}`;
+        ins.occ = `${hits} of ${elig.length} ${/^meal/.test(ins.id) ? 'meals' : ins.id === 'nightlows' ? 'nights' : ins.id === 'dawn' ? 'mornings' : 'days'}`;
       }
       ins.experiment = experimentFor(ins);
     }
     out.insights.sort((a, b) => b.sev - a.sev);
+    out.mealList = meals;
     return out;
   }
 
@@ -677,7 +688,11 @@
       card.appendChild(dotRow(ins.dots));
       card.appendChild(el('div', 'muted small', ins.occ + ' · ● yes  ○ no  · too few readings'));
     }
-    if (ins.experiment) {
+    if (ins.levers && window.CGMHubTune) {
+      const ex = el('div', 'experiment');
+      window.CGMHubTune.renderLevers(ex, ins);
+      card.appendChild(ex);
+    } else if (ins.experiment) {
       const ex = el('div', 'experiment');
       ex.appendChild(el('div', 'ex-kicker', '🧪 EXPERIMENT'));
       ex.appendChild(el('p', null, ins.experiment));
@@ -688,9 +703,10 @@
     if (ins.causes.length) { d.appendChild(el('div', 'small b', '🤔 What might be causing it')); const ul = el('ul'); ins.causes.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); }
     if (ins.tries.length) { d.appendChild(el('div', 'small b', '💡 Other ideas')); const ul = el('ul'); ins.tries.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); }
     card.appendChild(d);
-    if (ins.care) card.appendChild(el('p', 'muted small', 'Anything involving insulin doses: check with your care team first.'));
+    if (ins.care) card.appendChild(el('p', 'muted small', careLine()));
     box.appendChild(card);
   }
+  const careLine = () => (C.S.selfAdjust ? 'You’ve agreed small changes with your care team: change one thing at a time, and undo it if lows get more frequent.' : 'Anything involving insulin doses: check with your care team first.');
   function mainOf (insights) {
     const cands = insights.filter((i) => i.sev > 0 && i.id !== 'goal' && i.id !== 'progress');
     return cands.sort((a, b) => b.sev - a.sev || (b.hits || 0) - (a.hits || 0))[0] || null;
@@ -717,7 +733,10 @@
       card.appendChild(head);
       card.appendChild(el('p', null, ins.what));
       if (ins.dots) { card.appendChild(dotRow(ins.dots)); card.appendChild(el('div', 'muted small', ins.occ)); }
-      if (ins.experiment) {
+      if (ins.levers && window.CGMHubTune) {
+        const d = el('details'); d.open = true; d.appendChild(el('summary', null, '🧪 Pick one thing to try'));
+        window.CGMHubTune.renderLevers(d, ins); card.appendChild(d);
+      } else if (ins.experiment) {
         const d = el('details'); d.appendChild(el('summary', null, '🧪 Experiment'));
         d.appendChild(el('p', 'small', ins.experiment)); d.appendChild(expButton(ins)); card.appendChild(d);
       }
@@ -729,7 +748,7 @@
         const d = el('details'); d.appendChild(el('summary', null, '💡 Ideas to try'));
         const ul = el('ul'); ins.tries.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); card.appendChild(d);
       }
-      if (ins.care) card.appendChild(el('p', 'muted small', 'Anything involving insulin doses: check with your care team first.'));
+      if (ins.care) card.appendChild(el('p', 'muted small', careLine()));
       box.appendChild(card);
     }
   }
@@ -933,5 +952,5 @@
   }
 
   // exposed for tests and other modules
-  window.CGMHubInsights = { analyze, downsample, latest, TYPES, loadData, renderWindow, renderMainPattern, mainOf };
+  window.CGMHubInsights = { analyze, downsample, latest, TYPES, loadData, renderWindow, renderMainPattern, mainOf, SLOT };
 })();

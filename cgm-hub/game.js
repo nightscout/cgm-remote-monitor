@@ -779,8 +779,12 @@
   function startExperiment (ins) {
     if (G.experiment && !G.experiment.finished && G.experiment.id !== ins.id && !confirm('Stop your current experiment (' + G.experiment.title + ') and start this one?')) return false;
     if (G.experiment && G.experiment.id === ins.id && !G.experiment.finished) { C.go('game'); return true; }
-    if (G.experiment && Object.keys(G.experiment.days || {}).length) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, G.experiment, { finished: true })]);
+    const prev = G.experiment;
+    // a ratio change from the previous meal experiment: keep it (it helped) or put it back
+    if (prev && prev.tune && prev.tune.applied && window.CGMHubTune && !confirm('Keep the ' + prev.tune.slot + ' carb ratio change from your last experiment?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(prev);
+    if (prev && (Object.keys(prev.days || {}).length || prev.tune)) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, prev, { finished: true })]);
     G.experiment = { id: ins.id, title: ins.title, icon: ins.icon, text: ins.experiment, start: todayKey(), days: {}, finished: false };
+    if (ins.tune) G.experiment.tune = ins.tune;
     save();
     toast('🧪 Experiment started! Check in each day.');
     C.go('game');
@@ -796,7 +800,7 @@
     if (ex.success) ex.bonusDay = todayKey();
     G.pastExperiments = (G.pastExperiments || []).concat([ex]);
     save();
-    measureResult(ex);
+    if (!ex.tune) measureResult(ex); // meal-tuner experiments compare before vs during themselves
   }
   // before (14 days before the start) vs during (the 7 experiment days), using the same pattern detector
   async function measureResult (ex) {
@@ -831,6 +835,7 @@
     card.appendChild(head);
     card.appendChild(el('div', 'b', ex.icon + ' ' + ex.title));
     card.appendChild(el('p', null, ex.text));
+    if (ex.tune && window.CGMHubTune) window.CGMHubTune.renderProgress(card, ex, () => { save(); render(); });
     const dots = el('div', 'exp-dots');
     const idx = expDayIndex(ex);
     for (let i = 1; i <= EXP_DAYS; i++) {
@@ -850,15 +855,15 @@
       } else card.appendChild(el('p', 'small', '✅ Done for today. See you tomorrow!'));
     } else {
       card.appendChild(el('p', 'b', ex.success ? `🏆 Finished! You did it on ${n} of ${EXP_DAYS} days.` : `Finished: ${n} of ${EXP_DAYS} days. Want to try again?`));
-      if (ex.result) {
+      if (ex.tune) { /* results above */ } else if (ex.result) {
         const r = ex.result;
         card.appendChild(el('p', null, `Before: ${r.before.hits} of ${r.before.elig} · During: ${r.during.hits} of ${r.during.elig}. ` + (r.better ? 'It happened less often. 🎉 Worth keeping up, and worth telling your care team.' : r.worse ? 'It happened more often this week. That’s useful to know too. Try a different experiment, or talk it over with your care team.' : 'About the same so far. One week is short; patterns can take longer to shift.')));
       } else card.appendChild(el('p', 'muted small', 'Working out before vs after…'));
       const again = el('button', 'btn', 'Clear and pick a new one in Trends'); again.type = 'button';
-      again.addEventListener('click', () => { G.experiment = null; save(); C.go('trends'); });
+      again.addEventListener('click', () => { if (ex.tune && ex.tune.applied && window.CGMHubTune && !confirm('Keep the ' + ex.tune.slot + ' carb ratio change?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(ex); G.experiment = null; save(); C.go('trends'); });
       card.appendChild(again);
     }
   }
 
-  window.CGMHubGame = { levelFor, xpForLevel, scoreDay, startExperiment, get experiment () { return G.experiment; }, get state () { return lastState; }, get side () { return G.on ? lastSide : null; } };
+  window.CGMHubGame = { levelFor, xpForLevel, scoreDay, startExperiment, get experiment () { return G.experiment; }, get past () { return G.pastExperiments || []; }, get state () { return lastState; }, get side () { return G.on ? lastSide : null; } };
 })();
