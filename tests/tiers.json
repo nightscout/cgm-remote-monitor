@@ -501,6 +501,7 @@
         "tests/s1-level-triggered.integration.test.js",
         "tests/s1b-window-rows.integration.test.js",
         "tests/realtime-window-read.integration.test.js",
+        "tests/realtime-window-incremental.integration.test.js",
         "tests/resident-window.integration.test.js",
         "tests/writer-driven-pending.integration.test.js",
         "tests/v1-resend-official-parity.integration.test.js",
