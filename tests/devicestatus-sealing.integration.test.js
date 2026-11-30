@@ -552,6 +552,59 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
   });
 
+  // C3(2) (maintainer ruling 2026-11-29 on S4c's items): the v3 default order
+  // (C4(7): created_at, identifier, _id) and sort=created_at read only the
+  // sealed days that fill the page, and a history page from the epoch skips
+  // the straddler statement; pages, measured as EXPLAIN (ANALYZE, BUFFERS) of
+  // each sealed-read statement with its output detoasted, stay flat with depth.
+  async function sealedPages (fn) {
+    const query = conn.query;
+    let pages = 0;
+    conn.query = async function (sql, values, ...rest) {
+      if (typeof sql === 'string' && sql.includes('devicestatus-sealed-read')) {
+        const { rows } = await query.call(conn, 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT md5(x::text) FROM (' + sql + ') x', values);
+        const plan = rows[0]['QUERY PLAN'][0].Plan;
+        pages += (plan['Shared Hit Blocks'] || 0) + (plan['Shared Read Blocks'] || 0);
+      }
+      return query.call(conn, sql, values, ...rest);
+    };
+    try { await fn(); } finally { conn.query = query; }
+    return pages;
+  }
+  it('reads the v3 default and created_at pages and a history page from the epoch in pages flat with depth (2, 14, 2,190 days)', async function () {
+    this.timeout(600000);
+    const PER = 3, pages = {};
+    for (const depth of [2, 14, 2190]) {
+      await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days');
+      const docs = [];
+      for (let age = depth - 1; age >= 0; age--) {
+        for (let i = 0; i < PER; i++) {
+          const at = today - age * DAY + i * 3600000;
+          docs.push({ _id: oid('f-' + age + '-' + i), created_at: iso(at), device: 'synthetic', srvModified: at + 1000 + i, identifier: 'f-' + age + '-' + i });
+        }
+      }
+      await withTenant(admin, A, () => admin.query('INSERT INTO ' + table + '(tenant_id,id_kind,doc) SELECT $1, $2, d FROM jsonb_array_elements($3::jsonb) d',
+        [A, encodeDocument(docs[0]).id_kind, JSON.stringify(docs.map(d => encodeDocument(d).doc))]));
+      await sealTenant(A);
+      await admin.query('ANALYZE ' + ns + '.devicestatus_days');
+      const page = sort => read(A, r => r.findMany({ sort, limit: 10, skip: 0, onlyValid: true, filter: [], options: { normalize: false } }));
+      const measure = async fn => { await fn(); return sealedPages(fn); };
+      pages[depth] = {
+        default: await measure(() => page({ created_at: 1, identifier: 1, _id: 1 })),
+        desc: await measure(() => page({ created_at: -1, identifier: 1, _id: 1 })),
+        history: await measure(() => read(A, r => r.findMany({ ...historyPage(1, 10), options: { normalize: false } })))
+      };
+      const first = await page({ created_at: 1, identifier: 1, _id: 1 });
+      assert.deepEqual(first.map(d => d.identifier), docs.slice(0, 10).map(d => d.identifier), 'default page at ' + depth + ' days');
+    }
+    // Flat by the scan audit's rule: the 2,190-day tenant pays at most twice
+    // the larger of the 2- and 14-day tenants plus 50 pages (b-tree height).
+    // Red control (once): with `timed` forced false the default page read 2,292 pages at 2,190 days.
+    for (const kind of ['default', 'desc', 'history']) {
+      assert(pages[2190][kind] <= 2 * Math.max(pages[2][kind], pages[14][kind]) + 50, kind + ' ' + JSON.stringify(pages));
+    }
+  });
+
   it('counts sealed members without keeping them, and a match-all count from the stored cardinalities', async function () {
     const { whole } = await deepSealed();
     const { selectRows } = require('../lib/storage/projection-memory-read');
