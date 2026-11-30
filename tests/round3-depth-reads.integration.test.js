@@ -208,6 +208,34 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     console.log('DEPTH_READ dateString', JSON.stringify(read));
   });
 
+  // C3(2), F52 (round 5): a lean entries read sorted by date that no fast
+  // path takes (v1's default four-day window with another term, K4's
+  // find[device]&count=5) reads the (tenant, date, type) index in its order
+  // and stops at its limit. The control states the NULLS placement the
+  // NOT NULL column does not need: the read sorts the whole window.
+  it('reads a lean entries date sort in the date index order and stops at its limit', async function () {
+    const read = {};
+    for (const tenant of [SHALLOW, HISTORIC]) {
+      for (const direction of [-1, 1]) {
+        const ast = fromMongo({ date: { $gte: NOW - 4 * DAY }, sgv: { $gte: 40 } });
+        const work = r => r.findFiltered(ast, { sort: { date: direction }, limit: 5, options: { normalize: false } });
+        const { reply, examined } = await measured(tenant, 'entries', work);
+        const expected = selectRows(plain(docs[tenant].entries).map(doc => ({ id_kind: 'objectid', doc })), ast, { sort: { date: direction }, limit: 5 }).map(r => r.doc._id);
+        assert.deepEqual(ids(reply), expected, 'parity ' + direction + ' ' + tenant);
+        read[tenant + direction] = examined;
+        assert(examined <= 30, 'index order with an early stop: ' + examined);
+        if (tenant === HISTORIC) {
+          const nulls = direction === -1 ? 'DESC NULLS LAST' : 'ASC NULLS FIRST';
+          const control = await measured(tenant, 'entries', work, text => text.replace(/lean_date (DESC|ASC)/, 'lean_date ' + nulls));
+          assert.deepEqual(ids(control.reply), expected);
+          const window = docs[tenant].entries.filter(d => d.date >= NOW - 4 * DAY).length;
+          assert(control.examined >= window, 'control sorts the window: ' + control.examined + ' of ' + window);
+        }
+      }
+    }
+    console.log('DEPTH_READ entries date sort', JSON.stringify(read));
+  });
+
   it('pages v3 treatments sort$desc=created_at through (tenant, created_ms), answering as the generic order does', async function () {
     const read = [];
     const sort = { created_at: -1, identifier: -1, _id: -1 };

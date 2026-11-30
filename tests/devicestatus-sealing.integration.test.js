@@ -295,6 +295,40 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     } finally { conn.query = original; }
   });
 
+  // C1(4), F49 (round 5): an insert's `_id` rule reads the ObjectId's own day
+  // and the created_at days of the statuses it inserts, never a scan of every
+  // sealed day. The control is the general read by _id: a hint miss scans.
+  it('reads an insert\'s ObjectId identity in its own day and its created_at day, never a scan', async function () {
+    const docs = await load(A);
+    await sealTenant(A);
+    const hotReader = createRead({ connection: conn, table, naturalOrder: true, objectKeyed: true });
+    const queries = [];
+    const original = conn.query.bind(conn);
+    conn.query = (text, values) => { if (/devicestatus-sealed-read/.test(text)) queries.push(/hinted/.test(text) ? 'hinted' : 'scan'); return original(text, values); };
+    const identity = (ids, createdAt) => read(A, r => r.select(fromMongo({ _id: { $in: ids } }), raw, o => hotReader.findFiltered(fromMongo({ _id: { $in: ids } }), o),
+      { identityDays: createdAt.map(at => at.slice(0, 10)) }));
+    try {
+      // A status created now, by ObjectId and created_at: every day it names is hot, no sealed day is read.
+      const fresh = new ObjectId();
+      assert.deepEqual(await identity([fresh], [iso(Date.now())]), []);
+      assert.deepEqual(queries, []);
+      // docs[1]: an ObjectId minted now, stored on a sealed day eight days back. Its created_at day finds it.
+      assert.deepEqual((await identity([docs[1]._id], [docs[1].created_at])).map(d => String(d._id)), [String(docs[1]._id)]);
+      assert.deepEqual(queries, ['hinted']);
+      // Another created_at day: it is not found there, and nothing is scanned for it (the C1(4) bound).
+      queries.length = 0;
+      assert.deepEqual(await identity([docs[1]._id], [iso(today - 6 * DAY)]), []);
+      assert.deepEqual(queries, ['hinted']);
+      // Control: the general read by _id falls back to a scan of the tenant's days, for both.
+      queries.length = 0;
+      await read(A, r => r.findFiltered(fromMongo({ _id: { $in: [docs[1]._id] } }), raw));
+      assert.deepEqual(queries, ['hinted', 'scan']);
+      queries.length = 0;
+      await read(A, r => r.findFiltered(fromMongo({ _id: { $in: [fresh] } }), raw));
+      assert.deepEqual(queries, ['hinted', 'scan']);
+    } finally { conn.query = original; }
+  });
+
   // C1(6), MT-R4-SCAN-COUNTER: each fallback scan counted once, by reason.
   it('counts a fallback scan by reason: a hint miss, an absent ObjectId and a lookup by identifier, never a hinted hit', async function () {
     const metrics = require('../lib/metrics');

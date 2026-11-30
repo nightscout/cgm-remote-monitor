@@ -580,6 +580,39 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await same('delete','/api/v3/devicestatus/sealed-5?permanent=true');
     });
 
+    // F51 (maintainer ruling 2026-11-30): the admin tool's "delete older than
+    // N days" (lib/admin_plugins/cleanstatusdb.js:121, find[created_at][$lte])
+    // deletes as single tenant does under RESOLVE_CAP; over it, the oldest
+    // RESOLVE_CAP by created_at, with the true count (getDeletedCount,
+    // cleanstatusdb.js:124), and running it again continues.
+    if (sealed) it('deletes device status older than a date as single tenant does, and the oldest first over the write cap', async function () {
+      this.timeout(120000);
+      const getDeletedCount = require('../lib/admin_plugins/delete-count');
+      const at = Date.parse('2020-01-02T00:00:00Z');
+      // _id order is the reverse of created_at order: oldest-first must not follow _id.
+      const statuses = n => Array.from({ length: n }, (_, i) => ({ _id: new ObjectId((n - i).toString(16).padStart(24, '0')),
+        created_at: new Date(at + i * 60000).toISOString(), device: 'synthetic', srvCreated: at + i, srvModified: at + i }));
+      const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
+        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+      const older = '/api/v1/devicestatus/?find[created_at][$lte]=2020-01-04';
+      const left = async () => (await http('get', '/api/v1/devicestatus.json?count=2000&find[created_at][$gte]=2019-12-31')).body;
+      await seed('devicestatus', statuses(12));
+      await seal();
+      await same('delete', older);
+      assert.equal((await left()).length, 0);
+      const { RESOLVE_CAP } = require('../lib/storage/write-limits');
+      const docs = statuses(RESOLVE_CAP + 3);
+      await seed('devicestatus', docs);
+      await seal();
+      const first = await http('delete', older);
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      assert.equal(getDeletedCount(first.body), RESOLVE_CAP);
+      assert.deepEqual((await left()).map(d => d.created_at).sort(), docs.slice(RESOLVE_CAP).map(d => d.created_at), 'the oldest went first');
+      const again = await http('delete', older);
+      assert.equal(getDeletedCount(again.body), 3);
+      assert.equal((await left()).length, 0);
+    });
+
     // Pages over hot rows and sealed days keep single tenant's order, ties,
     // cursors and headers while reading only what the page needs: crossed
     // modification order (an old day modified last), a tombstone, created_at
