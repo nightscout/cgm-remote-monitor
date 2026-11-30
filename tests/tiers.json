@@ -204,7 +204,6 @@
         "tests/tenant-write-clock.test.js",
         "tests/postgres-collection-intent.test.js",
         "tests/private-acquisition-contract.test.js",
-        "tests/pgstream-fixed-protocol.test.js",
         "tests/pgstream-held-owner.test.js",
         "tests/pgstream-static-slice.test.js",
         "tests/tenant-slice-ownership.test.js",

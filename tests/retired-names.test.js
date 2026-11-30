@@ -71,6 +71,10 @@ const RETIRED = [
     'migrations/candidates/postgres-devicestatus-v1.json', 'migrations/candidates/postgres-treatments-socket-order-v1.json'].map(file => ({ path: file, cite: 'C3(3) dropped as unjustified: one layout per clinical collection; the entries importer wrote only the deleted document layout (the legacy-move loader is the import path)' })),
   // The importer is named by word: the path's basename (entries) is too common to rule on.
   ...['import/entries', 'import-entries'].map(word => ({ word, scope: 'lib', cite: 'C3(3) dropped as unjustified: lib/import/entries.js and tools/import-entries.js wrote only the deleted document layout (the legacy-move loader is the import path)', allowIn: [] })),
+  // Lane R5-I (round 5): the fixed-roster pool-mutation protocol is a retired branch; no deployment selects it.
+  ...['lib/pool-membership/fixed-protocol.js', 'migrations/candidates/postgres-pool-mutation-v1.json'].map(file => ({ path: file,
+    cite: 'legacy-topology-retirement, C7(5): the fixed-protocol pool-mutation branch and its catalogue (no caller passed fixedProtocol)' })),
+  { word: 'fixedProtocol', scope: 'lib', cite: 'legacy-topology-retirement, C7(5): the fixed-protocol pool-mutation branch', allowIn: [] },
   ...['lib', 'migrations'].flatMap(scope => ['received_ms', 'key_exempt'].map(word => ({ word, scope, cite: 'C3(3) dropped as unjustified: the document layouts\' receipt and key-exemption columns are deleted with them', allowIn: [] })))
 ];
 
