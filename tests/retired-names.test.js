@@ -81,6 +81,10 @@ const RETIRED = [
   // listener is unrelated and stays, so the runtime option is named by its refusal text.
   ...['revisedWakes', '.revised(', 'Evaluator revision callback', 'assignedTenants', 'EVALUATOR_PROCESS_ASSIGNMENT_EXCLUSIVE'].map(word => ({ word, scope: 'lib',
     cite: 'R3 (2026-11-30), C7(5): the revision wake, fixed-roster delivery and the assignedTenants option are retired; C7(4) control: evaluator-consumer-wake.integration', allowIn: [] })),
+  // Lane R5-I phase 3: the arms R3 left unreachable. The explicit tenant-list assignment (one advisory key per
+  // tenant) and the polled full-roster registry set with its follow hooks served only fixed-roster mode.
+  ...["'clinical-tenant-owner'", 'TENANT_REGISTRY_FOLLOW_REFUSED', 'treatments_tenant_follower_exception'].map(word => ({ word, scope: 'lib',
+    cite: 'R3 (2026-11-30), C7(5): unreachable after fixed-roster mode was removed; demand admission (registry-demand.js) and the static slice remain', allowIn: [] })),
   ...['lib', 'migrations'].flatMap(scope => ['received_ms', 'key_exempt'].map(word => ({ word, scope, cite: 'C3(3) dropped as unjustified: the document layouts\' receipt and key-exemption columns are deleted with them', allowIn: [] })))
 ];
 

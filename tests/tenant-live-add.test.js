@@ -1,54 +1,9 @@
 'use strict';
 const assert=require('node:assert/strict');
-const {create}=require('../lib/server/serve/registry-tenant-set');
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222';
-const deferred=()=>{let resolve;const promise=new Promise(done=>{resolve=done;});return {promise,resolve};};
-function registry(first=[B],extra={}){
-  let version=1,at=0;const ids=new Set(first),calls={pages:0,enumerations:0};
-  const store={revision:async()=>String(version),enumerate:async()=>{calls.enumerations++;return {revision:String(version),tenants:[...ids].sort()};},page:async(after,size)=>{calls.pages++;return {revision:String(version),tenants:[...ids].sort().filter(t=>after===null||t>after).slice(0,size)};}};
-  const value=create({store,first:{revision:'1',tenants:first},settings:{namespace:'registry',refreshMs:100},maxTenants:1000,build:tenant=>({tenant}),now:()=>at,schedule:()=>null,cancel:()=>{},alert:()=>{},...extra});
-  return {value,calls,add:t=>{ids.add(t);version++;},remove:t=>{ids.delete(t);version++;},advance:()=>{at+=101;}};
-}
-describe('live registry admission and dynamic worker rosters',function(){
-  it('keeps a new tenant invisible until preparation commits, then activates without restarting B',async function(){
-    const r=registry(),gate=deferred(),events=[];
-    await r.value.follow({prepare:async t=>{events.push('prepare:'+t);await gate.promise;return ()=>events.push('rollback:'+t);},activate:t=>events.push('activate:'+t),remove:async t=>events.push('remove:'+t)});
-    try{r.add(A);await r.value.poll();assert.equal(r.value.isActive(A),false);assert.equal(r.value.tenants.has(A),false);assert.equal(r.value.isActive(B),true);
-      gate.resolve();await r.value.drained();assert.equal(r.value.isActive(A),true,'LIVE_TENANT_ADMITTED_WITHOUT_RESTART');assert.equal(r.value.tenants.get(B).tenant,B);assert.ok(events.includes('activate:'+A));}
-    finally{gate.resolve();await r.value.close();}
-  });
-  it('retries failed warm and rolls back activation failure rather than exposing a ghost tenant',async function(){
-    const r=registry();let prepared=0,activated=0,rollbacks=0;
-    await r.value.follow({prepare:async()=>{if(prepared++===0)throw new Error('synthetic warm');return ()=>{rollbacks++;};},activate:()=>{if(activated++===0)throw new Error('synthetic activation');},remove:async()=>{}});
-    try{r.add(A);await r.value.poll();await r.value.drained();assert.equal(r.value.isActive(A),false);
-      r.advance();await r.value.poll();await r.value.drained();assert.equal(r.value.isActive(A),false);assert.equal(rollbacks,1);
-      r.advance();await r.value.poll();await r.value.drained();assert.equal(r.value.isActive(A),true);assert.equal(r.value.isActive(B),true);}
-    finally{await r.value.close();}
-  });
-  it('hides removal before drain and cannot resurrect a removed tenant from late preparation',async function(){
-    const r=registry(),hold=deferred(),removed=deferred();let rolled=false;
-    await r.value.follow({prepare:async()=>{await hold.promise;return ()=>{rolled=true;};},activate:()=>{throw new Error('must not activate');},remove:async()=>{await removed.promise;}});
-    try{r.add(A);await r.value.poll();r.remove(A);r.remove(B);await r.value.poll();assert.equal(r.value.isActive(B),false);assert.equal(r.value.tenants.has(B),false);
-      hold.resolve();removed.resolve();await r.value.drained();assert.equal(r.value.isActive(A),false,'LIVE_NO_LATE_PREPARE_RESURRECTION');assert.equal(rolled,true);}
-    finally{hold.resolve();removed.resolve();await r.value.close();}
-  });
-  it('reports over-bound legacy discovery until the registered population fits again',async function(){
-    const alerts=[];
-    const r=registry([B],{maxTenants:1,alert:code=>alerts.push(code)});
-    try {
-      r.add(A);await r.value.poll();await r.value.poll();
-      assert.deepEqual(alerts,['TENANT_REGISTRY_OVER_BOUND']);
-      assert.equal(r.value.stats().failure,'TENANT_REGISTRY_OVER_BOUND');
-      r.remove(A);await r.value.poll();assert.equal(r.value.stats().failure,null);
-    } finally {await r.value.close();}
-  });
-  it('starts empty, bounds burst admission concurrency, and reads no full roster on unchanged revision',async function(){
-    const r=registry([]);let inflight=0,peak=0;
-    await r.value.follow({concurrency:1,prepare:async()=>{inflight++;peak=Math.max(peak,inflight);await Promise.resolve();inflight--;return ()=>{};},activate:()=>{},remove:async()=>{}});
-    try{for(let i=0;i<50;i++)r.add('10000000-0000-4000-8000-'+i.toString(16).padStart(12,'0'));await r.value.poll();await r.value.drained();assert.equal(r.value.tenants.size,50);assert.equal(peak,1);
-      const count=r.calls.enumerations;await r.value.poll();assert.equal(r.calls.enumerations,count);}
-    finally{await r.value.close();}
-  });
+// Registry admission is demand admission (registry-demand.test.js); the polled
+// set's follow hooks were removed with fixed-roster mode (R3, C7(5)).
+describe('dynamic worker rosters',function(){
   it('adds and removes empty evaluator/realtime/feed rosters while static empty contracts still refuse',async function(){
     const evalFactory=require('../lib/server/serve/evaluator-runtime'),rtFactory=require('../lib/server/realtime/runtime');
     const tenants=new Map(),evaluated=[],frames=[];

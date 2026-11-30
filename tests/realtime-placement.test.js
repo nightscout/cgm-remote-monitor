@@ -1,27 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const ownership = require('../lib/realtime-ownership');
-const slice = require('../lib/pool-membership/slice');
 const A = '00000000-0000-4000-8000-000000000001', B = '00000000-0000-4000-8000-000000000003';
 const peers = () => ownership.peers({NS_REALTIME_SLICE_PEERS:JSON.stringify([{socket:'/synthetic/a.sock'},{socket:'/synthetic/b.sock'}])}, undefined, {maxBytes:10000,timeoutMs:100});
-
-describe('registry static slice selection', function () {
-  it('SHARD_ROSTER: warms only assigned tenants, admits live additions without restart and leaves unchanged polling constant', async function () {
-    let revision='1',enumerations=0,predicates=0;
-    const ids=[A,B],built=[],activated=[],removed=[],selected=ownership.create({count:2,ordinal:0});
-    let C; for(let i=4;!C;i++){const id='00000000-0000-4000-8000-'+String(i).padStart(12,'0');if(selected.owns(id))C=id;}
-    const registry=require('../lib/server/serve/registry-tenant-set').create({
-      store:{revision:async()=>revision,enumerate:async()=>{enumerations++;return{revision,tenants:[...ids]};},page:async(after,limit)=>({tenants:ids.filter(id=>after===null||id>after).slice(0,limit)})},
-      first:{revision,tenants:[...ids]},settings:{namespace:'synthetic_registry',refreshMs:100},maxTenants:10,
-      build:tenant=>{built.push(tenant);return{tenant};},accept:tenant=>{predicates++;return selected.owns(tenant);},selectionKey:()=>selected.identity,schedule:()=>null,cancel(){},alert(){}});
-    try{
-      assert.deepEqual(built,[A]);await registry.follow({prepare:async()=>()=>{},activate:tenant=>activated.push(tenant),remove:async tenant=>removed.push(tenant)});
-      const before={enumerations,predicates};await registry.poll();await registry.poll();assert.deepEqual({enumerations,predicates},before);
-      ids.push(C);ids.sort();revision='2';await registry.poll();await registry.drained();assert.equal(registry.isActive(C),true);assert.deepEqual(activated,[C]);assert(!built.includes(B));
-      ids.splice(ids.indexOf(A),1);revision='3';await registry.poll();await registry.drained();assert.equal(registry.isActive(A),false);assert.deepEqual(removed,[A]);
-    }finally{await registry.close();}
-  });
-});
 
 describe('static alarm and completed-output routing',function(){
   it('SHARD_ALARM: unchanged request and origin reach only the owner; wrong slice and uncertain transport never accept',async function(){
