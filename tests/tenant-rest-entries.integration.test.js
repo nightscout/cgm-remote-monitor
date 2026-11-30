@@ -296,4 +296,19 @@ for (const layout of ['legacy', 'lean']) optInSuite(process.env.NS_ENTRIES_CRUD_
       await lab.legacyHttp('put', '/api/v1/entries').send(record()).expect(405);
       await lab.legacyHttp('patch', '/api/v2/entries/' + ID).send({ sgv: 125 }).expect(405);
     });
+
+    // C3(4), C4(8): a label longer than one b-tree entry (about 2.7 kB) is the
+    // documented 400 of a document the storage cannot represent, on v1 and
+    // v3, with no database error in the body (the 2,400-character label is
+    // stored: lean-storage-keys.integration.test.js).
+    if (layout === 'lean') it('refuses a 3,000-character label with 400 on v1 and v3, without the database error', async function () {
+      const device = require('node:crypto').randomBytes(1500).toString('hex');
+      const before = await lab.rows();
+      const refused = { status: 400, message: 'Document cannot be represented by this storage' };
+      const v1 = await lab.legacyHttp('post', '/api/v1/entries').send({ type: 'sgv', sgv: 131, date: BASE + 7000, device }).expect(400);
+      assert.deepEqual(v1.body, refused);
+      const v3 = await lab.http('post', '/entries').send({ type: 'sgv', sgv: 132, date: BASE + 8000, device, app: 'synthetic' }).expect(400);
+      assert.deepEqual(v3.body, refused);
+      assert.deepEqual(await lab.rows(), before);
+    });
   });
