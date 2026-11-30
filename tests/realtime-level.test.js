@@ -10,7 +10,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function lab (options = {}) {
   const state = { revision: new Map([[A, 1], [B, 1], [C, 1]]), watched: new Set([A, B]), refused: new Set(), failing: new Set(), hung: new Set(),
     asked: [], reads: [], sent: [], ineligible: [], revisionsFail: false };
-  const runtime = await runtimeFactory({ levelMs: 60000, flushMs: 5, concurrency: 2, readCurrent: async tenant => ({ tenant, identity: 'same' }),
+  // Reads undebounced: the debounce (C2(5)) has its own test (realtime-window-read.test.js).
+  const runtime = await runtimeFactory({ levelMs: 60000, flushMs: 5, concurrency: 2, debounceMs: 0, debounceMaxMs: 0, readCurrent: async tenant => ({ tenant, identity: 'same' }),
     watched: () => [...state.watched], isWatched: tenant => state.watched.has(tenant), onIneligible: tenant => state.ineligible.push(tenant),
     async readRevisions (list) {
       state.asked.push([...list]);

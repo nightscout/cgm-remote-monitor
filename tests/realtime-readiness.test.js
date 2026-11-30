@@ -49,7 +49,9 @@ async function lab ({ tenants, broken = new Set(), gate = new Map(), levelMs = 2
     retry: { minMs: 5, maxMs: 40 },
     api: { executeSocketMutation: async () => ({ replyArgs: [] }),
       authorizeSocket: async () => ({ permissions: { read: true, write: false, write_treatment: false, ack: false }, collections: ['entries'] }) } });
-  runtime = await runtimeFactory({ operationWindow, readCurrent, concurrency: 2, levelMs, flushMs: 5,
+  // Time is compressed (levelMs of tens of ms) and reads undebounced: the
+  // debounce (C2(5)) has its own test (realtime-window-read.test.js).
+  runtime = await runtimeFactory({ operationWindow, readCurrent, concurrency: 2, levelMs, flushMs: 5, debounceMs: 0, debounceMaxMs: 0,
     watched: () => protocol.watchedTenants(), isWatched: tenant => protocol.watched(tenant), lagging: () => protocol.lagging(),
     readRevisions: async list => new Map(list.map(t => [t, { eligible: known.has(t), clock: '1' }])),
     create: selected => ({ async acquire () {
