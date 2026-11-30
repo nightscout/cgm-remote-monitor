@@ -125,9 +125,19 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       await base.upsertLean(base.raw[0], logical, documents.map(input => decodeDocument(encodeDocument({ ...input, srvModified: modified, srvCreated: modified }))));
       return modified;
     }
+    // Sealed device status (C1(8), C3(3)): the view's INSTEAD OF trigger takes an
+    // ObjectId _id and stores under the bound tenant. It has no ON CONFLICT
+    // target, so an existing identity is replaced by UPDATE, otherwise inserted.
+    const sealed = logical === 'devicestatus';
     for (const input of documents) {
       const row = encodeDocument({ ...input, srvModified: modified, srvCreated: modified });
-      await base.raw[0].query(`INSERT INTO "${base.namespaces[logical]}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
+      const table = `"${base.namespaces[logical]}"."${logical}"`;
+      if (sealed) {
+        const updated = await base.raw[0].query(`UPDATE ${table} SET doc=$2::jsonb WHERE tenant_id=$1 AND "_id"=$3`, [tenant, JSON.stringify(row.doc), String(row.doc._id)]);
+        if (!updated.rowCount) await base.raw[0].query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
+        continue;
+      }
+      await base.raw[0].query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)
         ON CONFLICT(tenant_id,id_kind,"_id") DO UPDATE SET doc=excluded.doc`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
     }
     return modified;

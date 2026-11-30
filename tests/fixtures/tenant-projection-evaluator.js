@@ -25,7 +25,10 @@ module.exports = function evaluatorLab () {
     await open();
     for (const logical of domains) {
       await lab.admin.query(`GRANT USAGE ON SCHEMA "${lab.namespaces[logical]}" TO "${lab.readerRole}"`);
-      if (lab.lean(logical)) await require('./tenant-insertion-grants').grant(lab.admin, { namespace: lab.namespaces[logical], domain: logical,
+      // Lean entries/treatments and sealed device status: the read view plus the physical rows, the
+      // sealed days and the storage keys a resident read touches (the deployment's reader grants).
+      const sealed = logical === 'devicestatus' && require('../../lib/storage/devicestatus-sealing').selected(lab.catalogues[logical]);
+      if (lab.lean(logical) || sealed) await require('./tenant-insertion-grants').grant(lab.admin, { namespace: lab.namespaces[logical], domain: logical,
         role: lab.readerRole, mode: 'reader', catalogue: lab.catalogues[logical], storageKeysNamespace: lab.storageKeys });
       else await lab.admin.query(`GRANT SELECT ON "${lab.namespaces[logical]}"."${logical}" TO "${lab.readerRole}"`);
     }
