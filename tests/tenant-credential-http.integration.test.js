@@ -31,6 +31,11 @@ const { createTenantApp } = require('../lib/server/tenant-app');
 const createResolver = require('../lib/tenant-resolution');
 const Api3Collection = require('../lib/api3/generic/collection');
 const writer = require('../lib/storage/postgres-entries-write');
+// Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
+const keysModule = require('../lib/storage/lean-storage-keys');
+const leanEntries = { domain: 'entries', namespace: 'credential_data', storageKeysNamespace: 'credential_keys' };
+const oid = name => require('./support/object-id').oid(name);
+const entryKey = tenant => '(SELECT tenant_key FROM credential_keys.storage_tenant_keys WHERE tenant_id = ' + (tenant ? "'" + tenant + "'" : '$1') + ')';
 const entriesOptions = require('../lib/server/tenant-app/entries');
 const purifier = require('../lib/server/purifier');
 const provider = require('./fixtures/tenant-credential-provider');
@@ -89,7 +94,8 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   let owned = false, admin, previousMode, adminURI, appURI, time = Date.now(), subjectTokens, jwt;
   const signing = localCredentials.signer(), seconds = () => Math.floor(time / 1000);
   const schemas = [
-    ['credential_data', require('../migrations/candidates/postgres-entries-v1.json')],
+    ['credential_keys', keysModule.catalogue],
+    ['credential_data', keysModule.domainCatalogue('entries')],
     ['credential_auth', require('../lib/tenant-authorization/postgres-candidate.json')],
     ['credential_secrets', require('../lib/secrets/postgres-candidate.json')],
     ['credential_identity', require('../lib/secrets/legacy-credentials-candidate.json')]
@@ -166,7 +172,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         env, app: routeApp, colName: 'entries', storageColName: 'entries',
         fallbackGetDate: doc => new Date(doc.srvModified),
         dedupFallbackFields: ['date', 'type'], fallbackDateField: 'date',
-        ...entriesOptions({ connection: writeClock.clocked(worker.connection, 'credential_clock'), table: 'credential_data.entries', bus, env })
+        ...entriesOptions({ connection: writeClock.clocked(worker.connection, 'credential_clock'), table: 'credential_data.entries', catalogue: keysModule.domainCatalogue('entries'), lean: leanEntries, bus, env })
       });
       routeCollection.mapRoutes();
       worker.collections.set(tenant, routeCollection);
@@ -227,7 +233,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     }
     assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true');
     for (const [namespace, catalogue] of schemas) {
-      const options = { direct: true, connectionString: adminURI, namespace, catalogue };
+      const options = { direct: true, connectionString: adminURI, namespace, catalogue, ...(namespace === 'credential_data' ? { storageKeysNamespace: 'credential_keys' } : {}) };
       await run('up', options);
       assert.equal((await run('check', options)).current, true);
     }
@@ -235,9 +241,9 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     await admin.connect();
     const appPassword = crypto.randomBytes(24).toString('hex');
     await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA credential_data, credential_auth, credential_secrets, credential_identity TO ${role}`);
+    await admin.query(`GRANT USAGE ON SCHEMA credential_data, credential_keys, credential_auth, credential_secrets, credential_identity TO ${role}`);
     await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: 'credential_data', domain: 'entries', role,
-        catalogue: require('../migrations/candidates/postgres-entries-v1.json') });
+        catalogue: keysModule.domainCatalogue('entries'), storageKeysNamespace: 'credential_keys' });
     await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA credential_auth, credential_identity TO ${role}`);
     await admin.query(`GRANT SELECT, INSERT ON credential_secrets.secret_records TO ${role}`);
     await admin.query(`GRANT INSERT ON credential_secrets.secret_audit TO ${role}`);
@@ -271,8 +277,8 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await workers[0].secrets.encrypt(ctx(tenant, 'issuer'), index === 0 ? 'operator-import-a' : 'operator-import-b',
         Buffer.from(roots[index]));
       await workers[0].connection.withTenant(tenant, () => writer({
-        connection: workers[0].connection, table: 'credential_data.entries'
-      }).insertOne({ _id: 'same-id', identifier: 'shared-entry', sgv: index === 0 ? 101 : 202,
+        connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries
+      }).insertOne({ _id: oid('same-id'), identifier: 'shared-entry', sgv: index === 0 ? 101 : 202,
         date: 1793664000000, srvModified: 1793664000000, type: 'sgv' }, { normalize: false }));
     }
     subjectTokens = shippingSources.map(source =>
@@ -296,7 +302,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const source = shippingSources[0];
     const sourceSubjects = source.subjects;
     for (const [namespace, catalogue] of schemas) {
-      const state = await run('up', { direct: true, connectionString: adminURI, namespace, catalogue });
+      const state = await run('up', { direct: true, connectionString: adminURI, namespace, catalogue, ...(namespace === 'credential_data' ? { storageKeysNamespace: 'credential_keys' } : {}) });
       assert.deepEqual(state.done, []);
     }
     const metadata = await admin.query(`SELECT subject_id, token_prefix FROM credential_identity.legacy_credential_subjects
@@ -341,7 +347,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 });
       assert.equal(created.status, expectedCreate);
       if (created.status === 201) {
-        await admin.query('DELETE FROM credential_data.entries WHERE tenant_id = $1 AND identifier = $2',
+        await admin.query('DELETE FROM credential_data.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2',
           [A, 'operator-fidelity-' + index]);
       }
     }
@@ -438,7 +444,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     assert.equal(response.body.identifier, 'packet-synthetic-entry');
     assert.equal(response.headers.location, '/api/v3/entries/packet-synthetic-entry');
     assert.ok(response.headers['last-modified']);
-    await admin.query("DELETE FROM credential_data.entries WHERE identifier = 'packet-synthetic-entry'");
+    await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier = 'packet-synthetic-entry'");
   });
 
   it('accepts legitimate extension field names and JSON values through the actual PostgreSQL entries handler', async function () {
@@ -448,7 +454,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       'vendor-field': { '測定': [true, null, 2.5, 'synthetic'] }, '測定': 'synthetic'
     });
     assert.equal(response.status, 201);
-    await admin.query("DELETE FROM credential_data.entries WHERE identifier = 'extension-synthetic-entry'");
+    await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier = 'extension-synthetic-entry'");
   });
 
   describe('actual entries POST mutations', function () {
@@ -462,7 +468,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           WHERE tenant_id = $2 AND name = 'viewer'`, [values, tenant]);
       }
       afterEach(async function () {
-        await admin.query("DELETE FROM credential_data.entries WHERE identifier LIKE 'mutation-%'");
+        await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier LIKE 'mutation-%'");
         for (const tenant of [A, B]) await permissions(['api:entries:read'], tenant);
         for (const worker of workers) {
           worker.events.length = 0;
@@ -610,7 +616,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         const before = await rows();
         await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries').type('json').send('{').expect(500);
         assert.deepEqual(await rows(), before);
-        await admin.query('DELETE FROM credential_data.entries WHERE tenant_id = $1 AND identifier = $2', [A, identifier]);
+        await admin.query('DELETE FROM credential_data.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2', [A, identifier]);
       });
 
       it('requires current display metadata only for subject POST and distinguishes metadata outage', async function () {
@@ -638,9 +644,9 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         }
         await post(doc('mutation-refused', { _id: 'client-id' })).expect(400);
         assert.deepEqual(await rows(), before);
-        await admin.query(`REVOKE INSERT ON credential_data.entries FROM ${role}`);
+        await admin.query(`REVOKE INSERT ON credential_data.entries_rows FROM ${role}`);
         try { await post(doc()).expect(503); }
-        finally { await admin.query(`GRANT INSERT ON credential_data.entries TO ${role}`); }
+        finally { await admin.query(`GRANT INSERT ON credential_data.entries_rows TO ${role}`); }
         const storage = workers[0].collections.get(A).storage;
         const original = storage.findOneFilter;
         storage.findOneFilter = async () => { throw Object.assign(new TypeError('synthetic stored shape'), { unsupported: true }); };
@@ -664,8 +670,8 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           assert.deepEqual((await rows()).find(row => row.doc.identifier === 'mutation-entry').doc, stored);
         }
         await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-          admin.query(`UPDATE credential_data.entries SET doc = doc || '{"isValid":false}'::jsonb
-            WHERE tenant_id = $1 AND identifier = 'mutation-entry'`, [A]));
+          admin.query(`UPDATE credential_data.entries_rows SET extras = coalesce(extras, '{}'::jsonb) || '{"isValid":false}'::jsonb
+            WHERE tenant = ${entryKey()} AND identifier = 'mutation-entry'`, [A]));
         workers[0].events.length = 0;
         const acknowledged = await post(doc(), 0, A, bearer(jwt[0])).expect(200);
         assert.equal(acknowledged.body.lastModified, stored.srvModified);
@@ -681,7 +687,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           collection.autoPruneDays = '30';
           collection.nextAutoPrune = new Date(0);
           await workers[0].connection.withTenant(tenant, () => writer({
-            connection: workers[0].connection, table: 'credential_data.entries'
+            connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries
           }).insertOne(doc('mutation-old', { date: Date.now() - 40 * 86400000, srvCreated: Date.now() })));
         }
         workers[0].events.length = 0;
@@ -1020,13 +1026,13 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const baseDate = 1793664000000;
     for (const [tenant, offset] of [[A, 0], [B, 100]]) {
       await workers[0].connection.withTenant(tenant, async () => {
-        const insert = writer({ connection: workers[0].connection, table: 'credential_data.entries' });
+        const insert = writer({ connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries });
         for (const [label, delta, isValid] of [
           ['search-low', 10, true], ['search-mid', 20, undefined],
           ['search-high', 30, true], ['search-invalid', 40, false]
         ]) {
           await insert.insertOne({
-            _id: label, identifier: label, sgv: 110 + offset + delta,
+            _id: oid(label), identifier: label, sgv: 110 + offset + delta,
             date: baseDate + delta, srvModified: baseDate + delta, type: 'sgv',
             ...(isValid === undefined ? {} : { isValid })
           }, { normalize: false });
@@ -1087,12 +1093,12 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     await search(1, A, bearer(jwt[0]), { 'sgv$re': '.*' }).expect(500);
     await search(1, A, bearer(jwt[0]), { limit: '1' }).expect(200);
 
-    await admin.query(`REVOKE SELECT ON credential_data.entries FROM ${role}`);
+    await admin.query(`REVOKE SELECT ON credential_data.entries_rows FROM ${role}`);
     try {
       const outage = await search(1, A, bearer(tokens[0]), query).expect(503);
       assert.deepEqual(outage.body, { error: 'STORAGE_UNAVAILABLE' });
     } finally {
-      await admin.query(`GRANT SELECT ON credential_data.entries TO ${role}`);
+      await admin.query(`GRANT SELECT ON credential_data.entries_rows TO ${role}`);
     }
     await search(1, A, bearer(tokens[0]), query).expect(200);
     assert.deepEqual(await rows(), afterSeed);

@@ -27,9 +27,9 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       await lab.open();
       await lab.mongoCollection.createIndex({ identifier: 1 }, identifierIndex.indexOptions());
       assert.equal((await identifierIndex.existingIndex(lab.mongoCollection)).unique, true);
-      const index = await lab.admin.query(`SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'identifier_unique'`, [lab.name]);
+      const index = await lab.admin.query(`SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'entries_identifier_unique'`, [lab.name]);
       assert.equal(index.rows.length, 1);
-      assert.match(index.rows[0].indexdef, /CREATE UNIQUE INDEX.*tenant_id.*identifier/);
+      assert.match(index.rows[0].indexdef, /CREATE UNIQUE INDEX.*entries_rows.*\(tenant, identifier\)/);
     });
     after(() => lab.close());
 
@@ -37,10 +37,8 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       it('index-on ' + mode + ' settles a real duplicate race without hiding stored outcomes', async function () {
         const identifier = 'synthetic-race-' + mode;
         await lab.seed([]);
-        const foreign = encodeDocument({ _id: 'foreign-same-id', ...first(identifier), sgv: 902 });
         await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.B, () =>
-          lab.admin.query(`INSERT INTO ${lab.table} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
-            [lab.B, foreign.id_kind, foreign.doc]));
+          require('./fixtures/lean-seed').upsertLean(lab.admin, lab.lean, [{ _id: require('./support/object-id').oid('foreign-same-id'), ...first(identifier), sgv: 902 }]));
         const foreignBefore = await lab.rows(lab.B);
         const observed = {};
 

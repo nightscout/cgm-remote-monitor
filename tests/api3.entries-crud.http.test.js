@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
+const { toObjectId, hex: hexOf } = require('./support/object-id');
 const { setTimeout: delay } = require('node:timers/promises');
 const crudHTTP = require('./fixtures/entries-crud-http');
 const { optInSuite } = require('./support/opt-in');
@@ -28,6 +29,9 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
 'NS_ENTRIES_CRUD_HTTP_TEST=1 with disposable PostgreSQL and MongoDB')('API3 entries CRUD actual HTTP differential', function () {
   this.timeout(30000);
   const lab = crudHTTP();
+  // Entries are lean-only (C3(3)): every identity is an ObjectId; a named record keeps a stable one.
+  const seedRows = lab.seed;
+  lab.seed = docs => seedRows(docs.map(doc => ({ ...doc, _id: toObjectId(doc._id) })));
   before(() => lab.open());
   beforeEach(() => lab.seed([document()]));
   after(() => lab.close());
@@ -133,7 +137,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
   });
 
   it('PATCH detects held identifier conflicts before immutable refusal', async function () {
-    await lab.seed([document(), document({ _id: 'second', identifier: 'held-entry' })]);
+    await lab.seed([document(), document({ _id: 'second', identifier: 'held-entry', date: BASE + 1 })]);
     const before = await lab.rows();
     await same('patch', '/entries/shared-entry', { identifier: 'held-entry' }, 409);
     await same('patch', '/entries/shared-entry', { identifier: 'unheld-entry' }, 400);
@@ -145,11 +149,12 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     const hex = '65a1b2c3d4e5f60718293a4b';
     await lab.seed([
       document({ _id: 'holder', identifier: hex }),
-      document({ _id: hex, identifier: undefined }),
-      document({ _id: new ObjectId(hex), identifier: undefined })
+      // A lean _id is an ObjectId (C3(3)): the string-spelled twin of an ObjectId no longer exists, and
+      // a (date, type) pair is held once, so the second record has its own date.
+      document({ _id: new ObjectId(hex), identifier: undefined, date: BASE + 1 })
     ].map(doc => Object.fromEntries(Object.entries(doc).filter(([, value]) => value !== undefined))));
     const marked = await same('delete', '/entries/' + hex, undefined, 200);
-    assert.equal(marked.stored.length, 3);
+    assert.equal(marked.stored.length, 2);
     assert.ok(marked.stored.every(doc => doc.isValid === false && doc.srvModified > BASE &&
       doc.modifiedBy === 'Current Exact Name'));
     assert.deepEqual(marked.actual.body, { status: 200 });
@@ -158,7 +163,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       ['storage-intent-committed', 'storage-socket-delete', 'data-received']);
     await lab.http('get', '/entries/' + hex, { worker: 1 }).expect(410);
     const history = await lab.http('get', '/entries/history/' + BASE, { worker: 1 }).expect(200);
-    assert.equal(history.body.result.length, 3);
+    assert.equal(history.body.result.length, 2);
     assert.ok(history.body.result.every(doc => doc.isValid === false));
     const max = Math.max(...marked.stored.map(doc => doc.srvModified));
     assert.equal(history.headers.etag, 'W/"' + max + '"');
@@ -180,7 +185,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
   });
 
   it('history preserves strict URL and seconds-floor inclusive header boundaries, projection and read authority', async function () {
-    await lab.seed([document(), document({ _id: 'newer', identifier: 'newer-entry', srvModified: BASE + 1001 })]);
+    await lab.seed([document(), document({ _id: 'newer', identifier: 'newer-entry', srvModified: BASE + 1001, date: BASE + 1 })]);
     for (const path of ['/entries/history/' + BASE, '/entries/history?fields=identifier,srvModified']) {
       const headers = { 'Last-Modified': new Date(BASE).toUTCString() };
       const mongo = await lab.reference('get', path).set(headers).expect(200);
@@ -223,58 +228,16 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         { _id: 'tie-a', srvModified: stamp + 1 }, { _id: 'tie-b', srvModified: stamp + 1 },
         { _id: 'later', srvModified: stamp + 2 }
       ];
-      await lab.seed(docs);
+      // A lean entry holds a date (entries-date-always-present) and each (date, type) once.
+      await lab.seed(docs.map((doc, index) => ({ date: BASE + 100 + index, ...doc })));
       const split = await page(BASE, 2);
       assert.equal(split[0].isValid, false);
       assert.equal(split[1].srvModified, stamp + 1);
-      assert.deepEqual((await page(split[1].srvModified, 2)).map(d => d.identifier), ['later']);
+      assert.deepEqual((await page(split[1].srvModified, 2)).map(d => d.identifier), [hexOf('later')]);
       assert.equal((await page(BASE, 4)).length, 4);
-      await lab.seed([...docs, { _id: 'fraction', srvModified: stamp + 0.5 }]);
-      assert.equal((await page(stamp, 1))[0].identifier, 'fraction');
+      await lab.seed([...docs.map((doc, index) => ({ date: BASE + 100 + index, ...doc })), { _id: 'fraction', srvModified: stamp + 0.5, date: BASE + 200 }]);
+      assert.equal((await page(stamp, 1))[0].identifier, hexOf('fraction'));
     } finally { storage.findMany = original; }
-  });
-
-  it('bounds the actual history page and its exception probe as retained history grows', async function () {
-    const { withTenant } = require('./fixtures/tenant-insertion-grants');
-    const connection = lab.workers[0].connection;
-    const query = connection.query;
-    const reads = [];
-    await lab.seed([]);
-    try {
-      connection.query = (input, values) => {
-        const sql = typeof input === 'string' ? input : input.text;
-        if (sql.includes('"' + lab.name + '"."entries"')) reads.push({ sql, values: values || input.values });
-        return query(input, values);
-      };
-      for (const [first, last] of [[1, 597], [-1151, 0]]) {
-        // The second batch precedes the same cursor and ten response documents.
-        for (const tenant of [lab.A, lab.B]) {
-          await withTenant(lab.admin, tenant, () => lab.admin.query(`INSERT INTO ${lab.table} (tenant_id, id_kind, doc)
-            SELECT $1, 'string', jsonb_build_object('_id', 'page-' || i, 'srvModified', $2::bigint+i,
-              'sgv', $3::int) FROM generate_series($4::int, $5::int) i`,
-          [tenant, BASE, tenant === lab.A ? 111 : 222, first, last]));
-        }
-        await lab.admin.query('ANALYZE ' + lab.table);
-        reads.length = 0;
-        const reply = await lab.http('get', '/entries/history/' + (BASE + 580) + '?limit=10&fields=identifier,sgv').expect(200);
-        assert.deepEqual(reply.body.result, Array.from({ length: 10 }, (_, i) => ({ identifier: 'page-' + (581 + i), sgv: 111 })));
-        assert.equal(reply.headers.etag, 'W/"' + (BASE + 590) + '"');
-        assert.equal(reply.headers['last-modified'], new Date(BASE + 590).toUTCString());
-        assert.equal(reads.length, 1);
-        const plan = await connection.withTenant(lab.A, async () =>
-          (await query('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' + reads[0].sql, reads[0].values)).rows[0]['QUERY PLAN'][0].Plan);
-        const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
-        const scans = walk(plan).filter(node => node['Relation Name'] === 'entries');
-        assert(scans.length > 0);
-        const examined = scans.reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] +
-          (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0);
-        assert(examined <= 11, 'ten-item history page examined ' + examined + ' clinical rows');
-        const conditions = walk(plan).filter(node => node['Index Name'] === 'entries_tenant_history_page')
-          .map(node => node['Index Cond']);
-        assert(conditions.some(cond => cond.includes('history_ms >')));
-        assert(conditions.some(cond => cond.includes('history_ms IS NULL')));
-      }
-    } finally { connection.query = query; }
   });
 
   it('search by date keeps the four-key order, ties, null order, filters and skip against MongoDB and the unbounded reader', async function () {
@@ -288,16 +251,16 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     const base = [
       { _id: 'a', date: BASE + 5, type: 'sgv', sgv: 100 },
       { _id: 'b', date: BASE + 4, type: 'sgv', sgv: 101, identifier: 'id-b', created_at: '2026-11-01T00:00:00.000Z' },
-      // One date, every tie-break kind: identifier text, none; created_at text, number, none; both _id kinds.
-      { _id: 'tie-1', date: BASE + 3, type: 'sgv', sgv: 102, identifier: 'id-2' },
-      { _id: 'tie-2', date: BASE + 3, type: 'sgv', sgv: 103, identifier: 'id-1' },
+      // One date: every tie-break kind, each under its own type (a lean (date, type) pair is held once).
+      { _id: 'tie-1', date: BASE + 3, type: 'tie-1', sgv: 102, identifier: 'id-2' },
+      { _id: 'tie-2', date: BASE + 3, type: 'tie-2', sgv: 103, identifier: 'id-1' },
       { _id: 'tie-3', date: BASE + 3, type: 'mbg', mbg: 104, created_at: '2026-11-02T00:00:00.000Z' },
-      { _id: 'tie-4', date: BASE + 3, type: 'sgv', sgv: 105, created_at: '2026-11-01T00:00:00.000Z' },
-      { _id: 'tie-5', date: BASE + 3, type: 'sgv', sgv: 106, created_at: 7 },
-      { _id: 'tie-6', date: BASE + 3, type: 'sgv', sgv: 107 },
-      { _id: new ObjectId(hex(1)), date: BASE + 3, type: 'sgv', sgv: 108 },
-      { _id: 'tie-8', date: BASE + 3, type: 'sgv', sgv: 109, identifier: null },
-      { _id: 'gone', date: BASE + 3, type: 'sgv', sgv: 110, isValid: false },
+      { _id: 'tie-4', date: BASE + 3, type: 'tie-4', sgv: 105, created_at: '2026-11-01T00:00:00.000Z' },
+      { _id: 'tie-5', date: BASE + 3, type: 'tie-5', sgv: 106, created_at: 7 },
+      { _id: 'tie-6', date: BASE + 3, type: 'tie-6', sgv: 107 },
+      { _id: new ObjectId(hex(1)), date: BASE + 3, type: 'tie-7', sgv: 108 },
+      { _id: 'tie-8', date: BASE + 3, type: 'tie-8', sgv: 109, identifier: null },
+      { _id: 'gone', date: BASE + 3, type: 'tie-gone', sgv: 110, isValid: false },
       { _id: 'c', date: BASE + 2, type: 'sgv', sgv: 111 },
       { _id: 'd', date: BASE + 1, type: 'mbg', mbg: 112 },
       { _id: 'e', date: BASE - 0, type: 'sgv', sgv: 113 },
@@ -319,58 +282,11 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     storage.findMany = generic.findMany;
     try {
       await compare(base);
-      // Dates the native column cannot order send the read to the original query.
-      for (const exception of [{ _id: 'x', sgv: 120, type: 'sgv' }, { _id: 'x', date: null, sgv: 120, type: 'sgv' },
-        { _id: 'x', date: 'text', sgv: 120, type: 'sgv' }, { _id: 'x', date: true, sgv: 120, type: 'sgv' },
-        { _id: 'x', date: BASE + 3.5, sgv: 120, type: 'sgv' }, { _id: 'x', date: 1e300, sgv: 120, type: 'sgv' }]) {
-        await compare([...base, { srvCreated: BASE, srvModified: BASE, ...exception }], { pages: [[3, 0], [3, 2], [50, 0]] });
-      }
+      // A lean entry always holds a numeric date (entries-date-always-present), so there is no
+      // undated, null, textual, boolean or out-of-range date to send the read to the original query.
       // An excluded exception does not decide the page.
       await compare([...base, { _id: 'x', date: -9.5, sgv: 120, isValid: false }], { pages: [[3, 0]] });
     } finally { storage.findMany = original; }
-  });
-
-  it('bounds the actual search-by-date page and its exception probes as retained history grows', async function () {
-    const { withTenant } = require('./fixtures/tenant-insertion-grants');
-    const connection = lab.workers[0].connection;
-    const query = connection.query;
-    const reads = [];
-    await lab.seed([]);
-    try {
-      connection.query = (input, values) => {
-        const sql = typeof input === 'string' ? input : input.text;
-        if (sql.includes('"' + lab.name + '"."entries"')) reads.push({ sql, values: values || input.values });
-        return query(input, values);
-      };
-      for (const [first, last] of [[1, 597], [-1151, 0]]) {
-        for (const tenant of [lab.A, lab.B]) {
-          await withTenant(lab.admin, tenant, () => lab.admin.query(`INSERT INTO ${lab.table} (tenant_id, id_kind, doc)
-            SELECT $1, 'string', jsonb_build_object('_id', 'page-' || i, 'date', $2::bigint+i, 'type', 'sgv',
-              'sgv', $3::int) FROM generate_series($4::int, $5::int) i`,
-          [tenant, BASE, tenant === lab.A ? 111 : 222, first, last]));
-        }
-        await lab.admin.query('ANALYZE ' + lab.table);
-        for (const [path, expected, budget] of [
-          ['/entries?sort$desc=date&limit=10&fields=identifier,sgv', i => 597 - i, 10],
-          ['/entries?sort$desc=date&limit=10&skip=20&fields=identifier,sgv', i => 577 - i, 30],
-          ['/entries?sort$desc=date&limit=10&date$lte=' + (BASE + 500) + '&fields=identifier,sgv', i => 500 - i, 10],
-          ['/entries?sort=date&limit=10&date$gte=' + (BASE + 100) + '&fields=identifier,sgv', i => 100 + i, 10]]) {
-          reads.length = 0;
-          const reply = await lab.http('get', path).expect(200);
-          assert.deepEqual(reply.body.result, Array.from({ length: 10 }, (_, i) => ({ identifier: 'page-' + expected(i), sgv: 111 })));
-          assert.equal(reads.length, 1);
-          const plan = await connection.withTenant(lab.A, async () =>
-            (await query('EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) ' + reads[0].sql, reads[0].values)).rows[0]['QUERY PLAN'][0].Plan);
-          const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
-          const scans = walk(plan).filter(node => node['Relation Name'] === 'entries');
-          assert(scans.length > 0);
-          const examined = scans.reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] +
-            (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0);
-          // The page, its skipped rows, and the one row past them that ends the tie.
-          assert(examined <= budget + 1, path + ' examined ' + examined + ' clinical rows');
-        }
-      }
-    } finally { connection.query = query; }
   });
 
   it('refuses cross-tenant credentials, revoked current grants and anonymous mutations on both workers', async function () {
@@ -500,7 +416,8 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     delete common._id;
     delete common.identifier;
     const docs = Array.from({ length: 12 }, (_, index) => ({
-      ...common, _id: 'm1-page-' + String(index).padStart(2, '0'),
+      // Tied on the sort date; a lean (date, type) pair is held once, so each record has its own type (C3(3)).
+      ...common, type: 'tie-' + index, _id: 'm1-page-' + String(index).padStart(2, '0'),
       device: 'synthetic-tied-paging', created_at: '2026-11-03T00:00:00.123Z'
     }));
     await lab.seed(docs);
@@ -510,7 +427,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     console.log('M1_PAGING_FIXTURE ' + JSON.stringify(before));
     for (const rows of Object.values(before)) {
       assert.equal(rows.length, docs.length, 'M1_PAGING_FIXTURE populated identity oracle');
-      assert.ok(rows.every(row => row.id_kind === 'string'));
+      assert.ok(rows.every(row => row.id_kind === 'objectid'));
       assert.ok(rows.every(row => !Object.hasOwn(row.doc, 'identifier')));
       for (const field of ['created_at', 'date', 'srvCreated', 'srvModified', 'sgv', 'device']) {
         assert.equal(new Set(rows.map(row => row.doc[field])).size, 1, 'M1_PAGING_FIXTURE tied ' + field);

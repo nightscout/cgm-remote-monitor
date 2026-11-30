@@ -72,17 +72,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
     }
     before(async function () {
       await lab.open();
-      // Tenant-day sealing (devicestatus 0103) binds the installation's storage keys.
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: lab.storageKeys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      // Lean treatments are installed and granted by the clock-port lab; device status gains socket order.
-      for (const logical of ['treatments', 'devicestatus'].filter(logical => !lab.lean(logical))) {
-        const bound = logical === 'devicestatus' ? { storageKeysNamespace: lab.storageKeys } : {};
-        await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-          namespace: lab.namespaces[logical], catalogue: createOrderPort.catalogues[logical], ...bound });
-        await require('./fixtures/tenant-insertion-grants').grant(lab.admin, { namespace: lab.namespaces[logical], domain: logical,
-          role: lab.role, catalogue: require('../lib/server/tenant-socket-order-port').catalogues[logical], ...bound });
-      }
+      // The clock-port lab installs and grants the storage keys, lean treatments and sealed device status.
       await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
       const password = crypto.randomBytes(24).toString('hex');

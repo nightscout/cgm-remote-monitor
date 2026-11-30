@@ -17,6 +17,8 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
   this.timeout(60000);
   const prefix = 'ordread_' + crypto.randomBytes(7).toString('hex');
   const schemas = [], roles = [], clients = [], selected = {};
+  // Entries and treatments are lean-only and device status is sealed (C3(3)): all three bind the storage keys.
+  const keys = prefix + '_keys';
   let admin;
   const observations = [], capture = process.env.NS_TENANT_INSERTION_READINESS_CAPTURE;
   function observe (client, role) {
@@ -39,7 +41,7 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
   }
   const check = (domain, role = 'serving') => bind(selected[domain][role], async () => {
     await admission.metadata(selected[domain][role], { namespace: selected[domain].namespace, domain, mode: role,
-      catalogue: selected[domain].catalogue });
+      catalogue: selected[domain].catalogue, ...(['entries', 'treatments', 'devicestatus'].includes(domain) ? { storageKeysNamespace: keys } : {}) });
   });
   before(async () => {
     const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI; assert.match(new URL(uri).pathname, /test/i);
@@ -53,17 +55,14 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
       const client = observe(new Client({ connectionString: url.toString(), statement_timeout: 10000 }), mode); await client.connect();
       clients.push(client); selected[mode] = { client, role };
     }
-    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
-    const keys = prefix + '_keys';
     await admin.query('CREATE SCHEMA ' + q(keys)); schemas.push(keys);
     await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
     for (const domain of domains) {
       const namespace = prefix + '_' + domain;
-      const bound = domain === 'devicestatus' ? { storageKeysNamespace: keys } : {};
+      const bound = ['entries', 'treatments', 'devicestatus'].includes(domain) ? { storageKeysNamespace: keys } : {};
       await admin.query('CREATE SCHEMA ' + q(namespace)); schemas.push(namespace);
-      const catalogue = ['treatments', 'devicestatus', 'profile'].includes(domain)
-        ? require('../lib/server/tenant-socket-order-port').catalogues[domain]
-        : require('../lib/server/serve/postgres-domains').get(domain).catalogue;
+      const catalogue = ['entries', 'treatments'].includes(domain) ? require('../lib/storage/lean-storage-keys').domainCatalogue(domain)
+        : require('../lib/server/tenant-socket-order-port').catalogues[domain];
       assert(admission.selected(catalogue, domain));
       await run('up', { direct: true, connectionString: uri, namespace, catalogue, ...bound });
       for (const mode of ['reader','serving','restore']) {
@@ -72,6 +71,8 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
         await grant(admin, { namespace, domain, role, mode, catalogue, ...bound });
       }
       selected[domain] = { namespace, catalogue, ...Object.fromEntries(['serving', 'reader', 'restore'].map(mode => [mode, selected[mode].client])) };
+      // The lean tables take no document insert; profile and device status are seeded.
+      if (!['profile', 'devicestatus'].includes(domain)) continue;
       await admin.query('BEGIN');
       try {
         await admin.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
@@ -94,33 +95,33 @@ optInSuite(process.env.NS_TENANT_INSERTION_READINESS_TEST === '1' && !!process.e
     if (capture) fs.writeFileSync(capture, JSON.stringify({ observations, cleanupErrors: errors.map(error => error.code || 'UNKNOWN') }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
     if (errors.length) throw new globalThis.AggregateError(errors, 'Owned clinical readiness cleanup refused');
   });
-  it('admits all four sequence-backed schemas for serving, reader and restore roles', async () => {
+  it('admits all four clinical schemas for serving, reader and restore roles', async () => {
     for (const domain of domains) for (const mode of ['serving', 'reader', 'restore']) await check(domain, mode);
   });
 
   it('refuses an inherited writable witness and a reader with mutation privileges', async () => {
-    const namespace = selected.entries.namespace, table = q(namespace) + '.entries';
+    const namespace = selected.profile.namespace, table = q(namespace) + '.profile';
     await admin.query('GRANT USAGE ON SCHEMA ' + q(namespace) + ' TO ' + q(selected.inherited.role));
     await admin.query('GRANT INSERT(resend_order) ON ' + table + ' TO ' + q(selected.inherited.role));
     await admin.query('GRANT ' + q(selected.inherited.role) + ' TO ' + q(selected.serving.role));
-    try { await assert.rejects(check('entries'), /Unsafe clinical storage/); }
+    try { await assert.rejects(check('profile'), /Unsafe clinical storage/); }
     finally { await admin.query('REVOKE ' + q(selected.inherited.role) + ' FROM ' + q(selected.serving.role)); }
-    await check('entries');
+    await check('profile');
     await admin.query('GRANT UPDATE(doc) ON ' + table + ' TO ' + q(selected.reader.role));
-    try { await assert.rejects(check('entries', 'reader'), /Unsafe clinical storage/); }
+    try { await assert.rejects(check('profile', 'reader'), /Unsafe clinical storage/); }
     finally { await admin.query('REVOKE UPDATE(doc) ON ' + table + ' FROM ' + q(selected.reader.role)); }
-    await check('entries', 'reader');
+    await check('profile', 'reader');
   });
 
   it('refuses sequence UPDATE on the selected resend order witness', async () => {
-    const { namespace } = selected.entries, role = q(selected.serving.role);
-    const found = await admin.query("SELECT pg_get_serial_sequence($1, 'resend_order') AS name", [namespace + '.entries']);
+    const { namespace } = selected.profile, role = q(selected.serving.role);
+    const found = await admin.query("SELECT pg_get_serial_sequence($1, 'resend_order') AS name", [namespace + '.profile']);
     const sequence = found.rows[0].name;
-    assert.equal(sequence, namespace + '.entries_resend_order_seq');
+    assert.equal(sequence, namespace + '.profile_resend_order_seq');
     await admin.query('GRANT UPDATE ON SEQUENCE ' + sequence + ' TO ' + role);
-    try { await assert.rejects(check('entries'), /Unsafe clinical storage/); }
+    try { await assert.rejects(check('profile'), /Unsafe clinical storage/); }
     finally { await admin.query('REVOKE UPDATE ON SEQUENCE ' + sequence + ' FROM ' + role); }
-    await check('entries');
+    await check('profile');
   });
 
   it('refuses a seal lock without forced row security and readmits it after repair', async () => {

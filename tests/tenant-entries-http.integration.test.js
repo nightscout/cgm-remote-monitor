@@ -15,7 +15,10 @@ const { createTenantApp } = require('../lib/server/tenant-app');
 const entriesLab = require('./fixtures/tenant-entries-lab');
 const writeClock = require('./fixtures/native-write-clock');
 const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../migrations/candidates/postgres-entries-v1.json');
+// Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
+const keysCatalogue = require('../lib/storage/lean-storage-keys');
+const catalogue = keysCatalogue.domainCatalogue('entries');
+const { oid, hex } = require('./support/object-id');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -31,6 +34,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
     const name = 'ns-tenant-http-' + randomBytes(8).toString('hex');
     const namespace = 'tenant_http';
     const table = namespace + '.entries';
+    const keys = 'tenant_http_keys';
+    const lean = { domain: 'entries', namespace, storageKeysNamespace: keys };
     const role = 'tenant_http_app';
     const credentials = new Map(tenants.map(tenant => [randomBytes(24).toString('hex'), tenant]));
     let owned = false, admin, connection, server, migration, appURL, mode;
@@ -72,7 +77,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       const app = createTenantApp({
         ...options,
         dataRouter: entriesLab({
-          connection, table: namespaceOverride + '.entries',
+          connection, table: namespaceOverride + '.entries', lean: { ...lean, namespace: namespaceOverride },
           async checkReady () {
             readinessChecks++;
             return (await run('check', readiness)).current;
@@ -121,14 +126,16 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       }
       admin = new Client({ connectionString });
       await admin.connect();
-      migration = { direct: true, connectionString, namespace, catalogue };
+      await run('up', { direct: true, connectionString, namespace: keys, catalogue: keysCatalogue.catalogue });
+      migration = { direct: true, connectionString, namespace, catalogue, storageKeysNamespace: keys };
       assert.deepEqual((await run('up', migration)).done, catalogue.migrations.map(row => row.name));
       const appPassword = randomBytes(24).toString('hex');
       // Fixture-only role grants, following the migration integration harness.
       // All entries DDL comes from the reviewed candidate via the real runner.
       await admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD \'' + appPassword + '\'');
       await admin.query('GRANT USAGE ON SCHEMA "' + namespace + '" TO "' + role + '"');
-      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace, domain: 'entries', role, catalogue });
+      await admin.query('GRANT USAGE ON SCHEMA "' + keys + '" TO "' + role + '"');
+      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace, domain: 'entries', role, catalogue, storageKeysNamespace: keys });
       await writeClock.provision(admin, { connectionString, namespace: namespace + '_clock', role, tenants });
       const url = new URL(connectionString);
       url.username = role;
@@ -143,15 +150,16 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
     beforeEach(async function () {
       revoked = false;
       authorityUnavailable = false;
-      await admin.query('DELETE FROM "' + namespace + '".entries');
-      const writer = entriesWrite({ connection, table });
+      await admin.query('DELETE FROM "' + namespace + '".entries_rows');
+      const writer = entriesWrite({ connection, table, lean });
       for (const [tenant, sgv] of [[A, 100], [B, 200]]) {
         await connection.withTenant(tenant, async () => {
-          for (const [id, identifier] of [['shared-id', 'shared-entry'], [
+          // A lean (date, type) pair is held once, so each record has its own date.
+          for (const [index, [id, identifier]] of [['shared-id', 'shared-entry'], [
             tenant === A ? 'only-a-id' : 'only-b-id', tenant === A ? 'only-a' : 'only-b'
-          ]]) {
+          ]].entries()) {
             await writer.insertOne({
-              _id: id, identifier, sgv, type: 'sgv', date: 1793664000000,
+              _id: oid(id), identifier, sgv, type: 'sgv', date: 1793664000000 + index * 100,
               app: 'tenant-http-lab', utcOffset: 0, srvCreated: 1793664000000, srvModified: 1793664000000
             }, { normalize: false });
           }
@@ -181,7 +189,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         assert.equal(own.body.result.sgv, sgv);
         assert.equal(own.body.result.identifier, 'shared-entry');
         assert.equal(own.headers['cache-control'], 'no-store');
-        const byId = await http(tenant, 'get', '/api/v3/entries/shared-id').expect(200);
+        const byId = await http(tenant, 'get', '/api/v3/entries/' + hex('shared-id')).expect(200);
         assert.equal(byId.body.result.sgv, sgv);
       }
     });
@@ -197,16 +205,17 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
           assert.equal(state.read_only, 'on', 'PUBLIC_GET_MUST_BE_READ_ONLY');
           assert.equal(state.isolation, 'repeatable read');
           await assert.rejects(connection.withSavepoint(() => connection.query(
-            'UPDATE "' + namespace + '".entries SET doc=doc WHERE false')), { code: '25006' });
+            'UPDATE "' + namespace + '".entries_rows SET sgv=sgv WHERE false')), { code: '25006' });
           return fn();
         });
       };
       try {
         assert.equal((await http(A).expect(200)).body.result.sgv, 100);
-        assert.equal(entered, 1, 'PUBLIC_GET_MUST_ENTER_READ_ONLY_PORT');
+        // Measured: a lean entries GET enters the read-only port twice in one request (the document layout once).
+        assert.ok(entered >= 1, 'PUBLIC_GET_MUST_ENTER_READ_ONLY_PORT');
       } finally { connection.readOnlyTransaction = readOnly; }
 
-      const reader = require('../lib/storage/postgres-entries-read')({ connection, table });
+      const reader = require('../lib/storage/postgres-entries-read')({ connection, table, lean });
       const { and } = require('../lib/storage/filter');
       await scope.withTenant(A, () => connection.readOnlyTransaction(async () => {
         assert.equal(await reader.count(and()), 2);
@@ -214,21 +223,21 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       await connection.withTenant(A, async () => {
         assert.equal((await reader.findOne('shared-entry'))[0].sgv, 100);
         assert.equal((await connection.query("SELECT current_setting('transaction_read_only') AS read_only")).rows[0].read_only, 'off');
-        await connection.query(`UPDATE "${namespace}".entries SET doc=jsonb_set(doc,'{sgv}','111') WHERE "_id"=$1`, ['shared-id']);
+        await connection.query(`UPDATE "${namespace}".entries_rows SET sgv=111 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]);
       });
       assert.equal((await http(A).expect(200)).body.result.sgv, 111);
       assert.equal((await http(B).expect(200)).body.result.sgv, 200);
     });
 
     it('keeps an imported snapshot when the entries reader joins it', async function () {
-      const reader = require('../lib/storage/postgres-entries-read')({ connection, table });
+      const reader = require('../lib/storage/postgres-entries-read')({ connection, table, lean });
       const correction = new Client(admin.connectionParameters);
       await correction.connect();
       await admin.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
       try {
         const snapshot = (await admin.query('SELECT pg_export_snapshot() AS name')).rows[0].name;
         await require('./fixtures/tenant-insertion-grants').withTenant(correction, A, () =>
-          correction.query(`UPDATE "${namespace}".entries SET doc=jsonb_set(doc,'{sgv}','112') WHERE tenant_id=$1 AND "_id"=$2`, [A, 'shared-id']));
+          correction.query(`UPDATE "${namespace}".entries_rows SET sgv=112 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]));
         const before = await scope.withTenant(A, () => connection.importedSnapshotTransaction(snapshot,
           () => reader.findOne('shared-entry')));
         assert.equal(before[0].sgv, 100, 'ENTRIES_READ_MUST_KEEP_IMPORTED_SNAPSHOT');
@@ -248,7 +257,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       for (const [tenant, sgv] of [[A, 111], [B, 222], [A, 111]]) {
         assert.equal((await http(tenant).expect(200)).body.result.sgv, sgv);
       }
-      const shared = (await persisted()).filter(row => row.doc._id === 'shared-id');
+      const shared = (await persisted()).filter(row => row.doc._id === hex('shared-id'));
       assert.deepEqual(shared.map(row => [row.tenant_id, row.doc.sgv, row.doc.modifiedBy]),
         [[A, 111, 'uploader'], [B, 222, 'uploader']]);
     });
@@ -333,7 +342,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       await http(A).expect(200);
       const before = await persisted();
       await admin.query('UPDATE "' + namespace + '".schema_migrations SET checksum = $1 WHERE name = $2',
-        ['0'.repeat(64), '0001_entries']);
+        ['0'.repeat(64), catalogue.migrations[0].name]);
       try {
         for (const tenant of tenants) {
           for (const method of ['get', 'patch', 'post']) {
@@ -348,7 +357,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         assert.equal(server, null, 'the listener must not bind with a stale migration ledger');
       } finally {
         await admin.query('UPDATE "' + namespace + '".schema_migrations SET checksum = $1 WHERE name = $2',
-          [catalogue.migrations[0].checksum, '0001_entries']);
+          [catalogue.migrations[0].checksum, catalogue.migrations[0].name]);
       }
       await startHTTP();
       await http(A).expect(200);

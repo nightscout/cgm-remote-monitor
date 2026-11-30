@@ -46,6 +46,11 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
     const name = 'derived_test_' + random();
     const namespaces = Object.fromEntries(catalogue.names.map(n => [n, name + '_' + n]));
     namespaces.authorization = name + '_auth';
+    // Entries and treatments are lean-only and device status is sealed (C3(3)): the storage keys come first.
+    namespaces.storageKeys = name + '_keys';
+    const keyed = logical => ['entries', 'treatments', 'devicestatus'].includes(logical);
+    const catalogueOf = logical => ['entries', 'treatments'].includes(logical) ? require('../lib/storage/lean-storage-keys').domainCatalogue(logical) : postgresDomains.get(logical).catalogue;
+    const leanOf = logical => ({ domain: logical, namespace: namespaces[logical], storageKeysNamespace: namespaces.storageKeys });
     const role = name + '_app';
     const roots = [random(), random()], local = require('./fixtures/local-data-credentials').memory();
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
@@ -114,8 +119,11 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
     }
     before(async function () {
       mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
+      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: namespaces.storageKeys,
+        catalogue: require('../lib/storage/lean-storage-keys').catalogue });
       for (const logical of catalogue.names) await run('up', { direct: true,
-        connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: namespaces[logical], catalogue: postgresDomains.get(logical).catalogue });
+        connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: namespaces[logical], catalogue: catalogueOf(logical),
+        ...(keyed(logical) ? { storageKeysNamespace: namespaces.storageKeys } : {}) });
       await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
         namespace: namespaces.authorization, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
       admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI }); await admin.connect();
@@ -123,7 +131,8 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       const password = random(); await admin.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
       await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(namespaces).join(',')} TO ${role}`);
       for (const logical of catalogue.names) await require('./fixtures/tenant-insertion-grants').grant(admin, {
-        namespace: namespaces[logical], domain: logical, role, catalogue: postgresDomains.get(logical).catalogue });
+        namespace: namespaces[logical], domain: logical, role, catalogue: catalogueOf(logical),
+        ...(keyed(logical) ? { storageKeysNamespace: namespaces.storageKeys } : {}) });
       await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${namespaces.authorization} TO ${role}`);
       const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = role; url.password = password; uri = url.toString();
       for (const tenant of [A, B]) {
@@ -131,7 +140,14 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
         await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_subjects VALUES ($1,$2,'Synthetic Viewer')`, [tenant, SUBJECT]);
         await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_roles VALUES ($1,'reader',ARRAY['api:*:read'])`, [tenant]);
         await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_subject_roles VALUES ($1,$2,'reader')`, [tenant, SUBJECT]);
-        for (const logical of catalogue.names) for (const doc of documents(logical, tenant)) {
+        for (const logical of catalogue.names) for (const given of documents(logical, tenant)) {
+          // Named 24-hex identities are ObjectIds on the lean and sealed layouts.
+          const doc = keyed(logical) ? { ...given, _id: new (require('mongodb').ObjectId)(given._id) } : given;
+          if (['entries', 'treatments'].includes(logical)) {
+            await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
+              require('./fixtures/lean-seed').upsertLean(admin, leanOf(logical), [doc]));
+            continue;
+          }
           const row = encodeDocument(doc);
           await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
             admin.query(`INSERT INTO ${namespaces[logical]}.${logical} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,

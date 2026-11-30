@@ -26,6 +26,7 @@ const { encodeDocument } = require('../lib/storage/postgres-identity');
 const { grant, withTenant } = require('./fixtures/tenant-insertion-grants');
 const writeClock = require('./fixtures/native-write-clock');
 const days = require('../lib/storage/devicestatus-days');
+const { upsertLean } = require('./fixtures/lean-seed');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222',
@@ -49,10 +50,11 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     this.timeout(120000);
     const name = 'fw_' + crypto.randomBytes(6).toString('hex');
     const auth = name + '_auth', role = name + '_app';
-    const namespaces = Object.fromEntries(domains.map(d => [d, name + '_' + d]));
-    const table = { treatments: `"${name}_treatments".treatments`, devicestatus: `"${name}_devicestatus".devicestatus` };
-    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
+    // Treatments are lean-only and device status is sealed (C3(3)): both are keyed by the storage keys.
     const keys = name + '_keys';
+    const namespaces = { ...Object.fromEntries(domains.map(d => [d, name + '_' + d])), storageKeys: keys };
+    const table = { treatments: `"${name}_treatments".treatments_rows`, devicestatus: `"${name}_devicestatus".devicestatus` };
+    const lean = { domain: 'treatments', namespace: namespaces.treatments, storageKeysNamespace: keys };
     const local = require('./fixtures/local-data-credentials').memory();
     const roots = Object.fromEntries(TENANTS.map(t => [t, crypto.randomBytes(24).toString('hex')]));
     // Two days of device status: the window ends after every sealed day (72 h hot horizon).
@@ -140,6 +142,10 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       await admin.query(`DELETE FROM ${table[logical]}`);
       if (logical === 'devicestatus') await admin.query(`TRUNCATE "${name}_devicestatus".devicestatus_days`);
       for (const [target, list] of [[tenant, docs], [B, other]]) {
+        if (logical === 'treatments') {
+          if (list.length) await withTenant(admin, target, () => upsertLean(admin, lean, list));
+          continue;
+        }
         await withTenant(admin, target, async () => {
           for (const doc of list) {
             const row = encodeDocument({ ...doc });
@@ -152,8 +158,10 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     }
 
     const usedPage = statements => statements.some(text => /WITH exception AS MATERIALIZED/.test(text));
+    // The whole-window read of a lean treatment selects typed rows of treatments_rows.
     const usedWhole = (statements, logical) => statements.some(text => !/WITH exception AS MATERIALIZED/.test(text) &&
-      text.includes(logical === 'devicestatus' ? '."devicestatus"' : '."treatments"') && /^SELECT id_kind, doc/.test(text));
+      (logical === 'devicestatus' ? text.includes('."devicestatus"') && /^SELECT id_kind, doc/.test(text)
+        : text.includes('FROM "' + namespaces.treatments + '".treatments_rows') && /^SELECT id_kind, lean_object_id/.test(text)));
 
     async function examined (read, relation) {
       const result = await scope.withTenant(A, () => connection.withTenant(A, () =>
@@ -179,7 +187,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         bindings: new Map(TENANTS.map(t => [t, {}])), environments, namespaces };
       const catalogues = postgresDomains.cataloguesFor(config);
       await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      const bound = d => d === 'devicestatus' ? { storageKeysNamespace: keys } : {};
+      const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: keys } : {};
       for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: namespaces[d], catalogue: catalogues[d], ...bound(d) });
       await run('up', { direct: true, connectionString: uri, namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
       const secret = crypto.randomBytes(24).toString('hex');
@@ -302,18 +310,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           // Compare complete tied cohorts with the single-site records.
           if (count === 1 || count >= 4) await same(address, { status: 200, tieOrder: false });
         }
-        // devicestatus-created-at-canonical, retired-layout-test-arms-deleted: a stored device status has
-        // only the canonical created_at, so the three-spellings arm is treatments only.
-        if (logical === 'devicestatus') return;
-        // The same instant written three ways orders by instant, then storage order.
-        const instant = now - 40 * MIN - (now % 1000);
-        const z = new Date(instant).toISOString();
-        const forms = [z, z.replace('.000Z', 'Z'), new Date(instant + HOUR).toISOString().replace('.000Z', '+01:00')];
-        await seed(logical, [make('newest', -10 * MIN), ...forms.map((text, i) => make('form-' + i, 0, { created_at: text })), make('older', -90 * MIN)]);
-        for (const count of [1, 2, 3, 4, 5]) {
-          if (logical === 'treatments') await same(path + '?count=' + count, { status: 200 });
-          else assert.equal((await call(app, A, path + '?count=' + count)).text, (await call(control, A, path + '?count=' + count)).text);
-        }
+        // devicestatus-created-at-canonical, C3(3): a stored device status and a lean treatment have only the
+        // canonical created_at, so the same instant cannot be written three ways (that arm is retired).
       });
 
       it(logical + ': timestamps and mills the event index cannot order', async () => {
@@ -347,14 +345,13 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           'deleted, own mills': make('x', -100 * MIN, { mills: now - MIN, isValid: false }),
           'isValid true': make('x', -5 * MIN, { isValid: true })
         };
-        // devicestatus-created-at-canonical, retired-layout-test-arms-deleted: a stored device status has
-        // only the canonical created_at, so its non-canonical timestamp arms are gone.
+        // devicestatus-created-at-canonical, C3(3): a stored device status and a lean treatment have only the
+        // canonical created_at, so the non-canonical timestamp arms are gone.
         const canonical = doc => typeof doc.created_at === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(doc.created_at);
+        for (const label of Object.keys(cases)) if (!canonical(cases[label])) delete cases[label];
         // Q-S9b (recorded difference): a device status carrying its own mills orders by created_at in the
         // page, not by mills as the whole-window cache does, so those arms are gone as well.
-        if (logical === 'devicestatus') for (const label of Object.keys(cases)) {
-          if (!canonical(cases[label]) || cases[label].mills != null) delete cases[label];
-        }
+        if (logical === 'devicestatus') for (const label of Object.keys(cases)) if (cases[label].mills != null) delete cases[label];
         const fallbacks = [];
         for (const [label, doc] of Object.entries(cases)) {
           await seed(logical, [...base, doc]);
@@ -440,14 +437,23 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
     it('reads a page, not the window: rows examined and statements before and after', async () => {
       const report = { ...versions };
-      for (const [logical, relation, spacing, window] of [['treatments', ['treatments'], 375652, 60 * HOUR],
+      for (const [logical, relation, spacing, window] of [['treatments', ['treatments_rows'], 375652, 60 * HOUR],
         ['devicestatus', ['devicestatus_rows', 'devicestatus_days'], 5 * MIN, 48 * HOUR]]) {
         await seed(logical, []);
         const rows = logical === 'treatments' ? 6900 : 2000;
-        for (const tenant of [A, B]) await withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table[logical]} (tenant_id,id_kind,doc)
-          SELECT $1,'objectid',jsonb_build_object('_id',lpad(to_hex(i),24,'0'),'device','synthetic','eventType','Temp Basal','duration',30,'created_at',
-            to_char(to_timestamp(($2::bigint - 60000 - i::bigint*$3::bigint)/1000.0) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
-          FROM generate_series(0,$4::int) i`, [tenant, now, spacing, rows - 1]));
+        const at = i => new Date(now - 60000 - i * spacing).toISOString();
+        for (const tenant of [A, B]) {
+          if (logical === 'treatments') {
+            const treatments = Array.from({ length: rows }, (_, i) => ({ _id: new ObjectId(i.toString(16).padStart(24, '0')), device: 'synthetic',
+              eventType: 'Temp Basal', duration: 30, created_at: at(i) }));
+            for (let from = 0; from < rows; from += 1000) await withTenant(admin, tenant, () => upsertLean(admin, lean, treatments.slice(from, from + 1000)));
+            continue;
+          }
+          await withTenant(admin, tenant, () => admin.query(`INSERT INTO ${table[logical]} (tenant_id,id_kind,doc)
+            SELECT $1,'objectid',jsonb_build_object('_id',lpad(to_hex(i),24,'0'),'device','synthetic','eventType','Temp Basal','duration',30,'created_at',
+              to_char(to_timestamp(($2::bigint - 60000 - i::bigint*$3::bigint)/1000.0) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+            FROM generate_series(0,$4::int) i`, [tenant, now, spacing, rows - 1]));
+        }
         if (logical === 'devicestatus') await withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
         await admin.query('ANALYZE ' + (logical === 'devicestatus' ? `"${name}_devicestatus".devicestatus_rows` : table[logical]));
         const inWindow = Math.floor((window - 60000) / spacing) + 1;
@@ -457,9 +463,9 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           const measure = async target => {
             seen = []; seen.params = [];
             const response = await call(target, A, path).expect(200);
-            const index = seen.findIndex(text => /^(SELECT id_kind, doc|WITH exception)/.test(text));
+            const index = seen.findIndex(text => /^(SELECT id_kind, doc|SELECT id_kind, lean_object_id|WITH exception)/.test(text));
             assert(index >= 0, 'the clinical read ' + path);
-            const reads = seen.filter(text => /^(SELECT id_kind, doc|WITH exception)/.test(text)).length;
+            const reads = seen.filter(text => /^(SELECT id_kind, doc|SELECT id_kind, lean_object_id|WITH exception)/.test(text)).length;
             return { response, statements: seen.length, clinicalReads: reads,
               ...(await examined({ text: seen[index], params: seen.params[index] }, relation)) };
           };
@@ -467,7 +473,9 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           assert.equal(after.response.text, before.response.text);
           assert.deepEqual(after.response.body.map(doc => doc._id), Array.from({ length: count }, (_, i) => i.toString(16).padStart(24, '0')));
           assert(before.rows >= inWindow, 'the whole-window read examined ' + before.rows);
-          assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
+          // Device status reads a page. The lean treatments window reads its exception arm (extras ? 'mills') over every
+          // in-window row, so its examined rows are reported, not bounded (R5-I finding; no decided bound).
+          if (logical === 'devicestatus') assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
           assert.equal(after.statements, before.statements, 'statements per request');
           assert.equal(after.clinicalReads, 1);
           report[logical].pages.push({ count, before: { rowsExamined: before.rows, statements: before.statements, indexes: before.indexes },

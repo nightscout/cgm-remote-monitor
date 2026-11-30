@@ -7,7 +7,6 @@
 const assert = require('node:assert/strict');
 const { Client } = require('pg');
 const crudHTTP = require('./fixtures/entries-crud-http');
-const { encodeDocument } = require('../lib/storage/postgres-identity');
 const { DATA_CONNECTION } = require('../lib/server/serve/preview-api');
 const { optInSuite } = require('./support/opt-in');
 
@@ -105,12 +104,12 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       // A storage failure injected into the middle chunk (sent index 40; ascending chunks hold 119..70, 69..20, 19..0).
       const failing = batch(anchor - 1000 * STEP, 120).map((doc, index) => ({ ...doc, device: 'synthetic-partial', sgv: index === 40 ? 401 : doc.sgv }));
       await lab.admin.query(`CREATE FUNCTION "${lab.name}".o4_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
-        BEGIN IF NEW.doc->>'sgv' = '401' THEN RAISE EXCEPTION 'synthetic chunk failure'; END IF; RETURN NEW; END $$`);
-      await lab.admin.query(`CREATE TRIGGER o4_refuse BEFORE INSERT ON "${lab.name}".entries FOR EACH ROW EXECUTE FUNCTION "${lab.name}".o4_refuse()`);
+        BEGIN IF NEW.sgv = 401 THEN RAISE EXCEPTION 'synthetic chunk failure'; END IF; RETURN NEW; END $$`);
+      await lab.admin.query(`CREATE TRIGGER o4_refuse BEFORE INSERT ON "${lab.name}".entries_rows FOR EACH ROW EXECUTE FUNCTION "${lab.name}".o4_refuse()`);
       let reply;
       try { reply = await lab.legacyHttp('post', '/api/v1/entries').send(failing); }
       finally {
-        await lab.admin.query(`DROP TRIGGER o4_refuse ON "${lab.name}".entries`);
+        await lab.admin.query(`DROP TRIGGER o4_refuse ON "${lab.name}".entries_rows`);
         await lab.admin.query(`DROP FUNCTION "${lab.name}".o4_refuse()`);
       }
       assert.equal(reply.status, 503, 'PARTIAL_COMMIT_503 ' + reply.text);
@@ -128,13 +127,13 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     it('finishes a day batch for a tenant that already holds a few thousand entries', async function () {
       const anchor = Date.now() - 60000;
       // 3,600 stored entries (12.5 days of 5-minute SGV), written directly.
-      const old = batch(anchor - 400 * STEP, 3600).map(doc => encodeDocument({ ...doc, device: 'synthetic-stored',
+      const old = batch(anchor - 400 * STEP, 3600).map(doc => ({ ...doc, device: 'synthetic-stored',
         sysTime: doc.dateString, utcOffset: 0, _id: require('mongodb').ObjectId.createFromTime(Math.floor(doc.date / 1000)) }));
-      await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A, () => lab.admin.query(
-        `INSERT INTO "${lab.name}".entries (tenant_id, id_kind, doc)
-         SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS row(kind, doc)`,
-        [lab.A, old.map(row => row.id_kind), old.map(row => JSON.stringify(row.doc))]));
-      await lab.admin.query(`ANALYZE "${lab.name}".entries`);
+      for (let from = 0; from < old.length; from += 1000) {
+        await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A,
+          () => require('./fixtures/lean-seed').upsertLean(lab.admin, lab.lean, old.slice(from, from + 1000)));
+      }
+      await lab.admin.query(`ANALYZE "${lab.name}".entries_rows`);
       assert.equal(await stored(lab.A, 'synthetic-stored'), 3600);
       const jit = (await lab.admin.query('SELECT pg_jit_available() AS on')).rows[0].on;
       if (!jit) console.log('JIT_UNAVAILABLE: the JIT cost cliff is not exercised on this server');

@@ -6,7 +6,8 @@ const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const { Client } = require('pg');
 const { run } = require('../lib/migrations/postgres');
 const { checksum } = require('../lib/migrations/catalogue');
-const entriesCatalogue = require('../migrations/candidates/postgres-entries-v1.json');
+// Entries and treatments are lean-only (C3(3)): profile is the ordered document layout this runner test applies.
+const entriesCatalogue = require('../migrations/candidates/postgres-profile-socket-order-v1.json');
 const { optInSuite } = require('./support/opt-in');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -100,7 +101,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
       /postgres:\/\/|password|127\.0\.0\.1/);
   });
 
-  it('applies the reviewed entries candidate with typed v3 fields, tenant identity and forced RLS', async function () {
+  it('applies the reviewed profile candidate with typed v3 fields, tenant identity and forced RLS', async function () {
     const o = opts(entriesCatalogue);
     const applied = await run('up', o);
     assert.deepEqual(applied.done, entriesCatalogue.migrations.map(row => row.name));
@@ -109,24 +110,20 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     const columns = await observer.query(
       'SELECT column_name, data_type, is_generated, identity_generation FROM information_schema.columns ' +
       'WHERE table_schema = $1 AND table_name = $2',
-      [o.namespace, 'entries']);
+      [o.namespace, 'profile']);
     const types = Object.fromEntries(columns.rows.map(row => [row.column_name, row.data_type]));
     assert.equal(types.doc, 'jsonb');
     assert.equal(types.tenant_id, 'uuid');
     assert.equal(types.id_kind, 'text');
     assert.equal(types._id, 'text');
-    assert.equal(types.srvModified, 'numeric');
-    assert.equal(types.isValid, 'boolean');
     assert.equal(types.resend_order, 'bigint');
     assert.equal(columns.rows.find(row => row.column_name === 'resend_order').identity_generation, 'BY DEFAULT');
-    assert.equal(columns.rows.find(row => row.column_name === 'srvModified').is_generated, 'ALWAYS');
-    assert.equal(columns.rows.find(row => row.column_name === 'isValid').is_generated, 'ALWAYS');
 
     const index = await observer.query(
       'SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2 AND indexname = $3',
-      [o.namespace, 'entries', 'identifier_unique']);
+      [o.namespace, 'profile', 'profile_identifier_unique']);
     assert.equal(index.rows.length, 1);
-    assert.match(index.rows[0].indexdef, /UNIQUE INDEX identifier_unique ON .*\(tenant_id, identifier\).*WHERE/);
+    assert.match(index.rows[0].indexdef, /UNIQUE INDEX profile_identifier_unique ON .*\(tenant_id, identifier\).*WHERE/);
     assert.match(index.rows[0].indexdef, /identifier.*IS NOT NULL/);
     assert.match(index.rows[0].indexdef, /identifier.*<> ''/);
 
@@ -135,7 +132,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
       'FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace ' +
       'JOIN pg_policies p ON p.schemaname = n.nspname AND p.tablename = c.relname ' +
       'WHERE n.nspname = $1 AND c.relname = $2 AND p.policyname = $3',
-      [o.namespace, 'entries', 'entries_tenant_isolation']);
+      [o.namespace, 'profile', 'profile_tenant_isolation']);
     assert.equal(security.rows.length, 1);
     assert.equal(security.rows[0].relrowsecurity, true);
     assert.equal(security.rows[0].relforcerowsecurity, true);
@@ -144,12 +141,12 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
 
     const tenantA = '11111111-1111-4111-8111-111111111111';
     const tenantB = '22222222-2222-4222-8222-222222222222';
-    const role = 'entries_reader_' + crypto.randomBytes(6).toString('hex');
-    const qualified = '"' + o.namespace + '".entries';
+    const role = 'profile_reader_' + crypto.randomBytes(6).toString('hex');
+    const qualified = '"' + o.namespace + '".profile';
     await observer.query('CREATE ROLE "' + role + '" NOSUPERUSER NOBYPASSRLS');
     await observer.query('GRANT USAGE ON SCHEMA "' + o.namespace + '" TO "' + role + '"');
     const grants = require('../lib/server/ordinary-deployment-grants').insertionGrants({
-      namespace: o.namespace, domain: 'entries', role, catalogue: entriesCatalogue
+      namespace: o.namespace, domain: 'profile', role, catalogue: entriesCatalogue
     });
     for (const statement of grants) await observer.query(statement);
 
@@ -164,12 +161,12 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
       await insert(tenantA, 'objectid', sameSpelling, 'sync-objectid');
       await insert(tenantA, 'string', sameSpelling, 'sync-string');
       const typed = await observer.query(
-        'SELECT id_kind, "_id", "srvModified", "isValid", resend_order FROM ' + qualified +
+        'SELECT id_kind, "_id", resend_order FROM ' + qualified +
         ' WHERE tenant_id = $1 ORDER BY id_kind',
         [tenantA]);
-      assert.deepEqual(typed.rows.map(row => [row.id_kind, row._id, Number(row.srvModified), row.isValid]), [
-        ['objectid', sameSpelling, 1700000000000, true],
-        ['string', sameSpelling, 1700000000000, true]
+      assert.deepEqual(typed.rows.map(row => [row.id_kind, row._id]), [
+        ['objectid', sameSpelling],
+        ['string', sameSpelling]
       ]);
 
       assert(BigInt(typed.rows[0].resend_order) < BigInt(typed.rows[1].resend_order));
@@ -178,7 +175,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
 
       await observer.query('SAVEPOINT duplicate_identifier');
       await assert.rejects(insert(tenantA, 'string', 'duplicate-id', 'sync-string', false),
-        error => error.code === '23505' && error.constraint === 'identifier_unique');
+        error => error.code === '23505' && error.constraint === 'profile_identifier_unique');
       await observer.query('ROLLBACK TO SAVEPOINT duplicate_identifier');
 
       await observer.query('SAVEPOINT cross_tenant');
