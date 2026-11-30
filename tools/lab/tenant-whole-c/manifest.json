@@ -6,18 +6,14 @@
   "core": "tools/lab/tenant-whole-c/core.js",
   "controls": "tools/lab/tenant-whole-c/controls.json",
   "cases": [
-    "C3",
     "C4",
     "C5"
   ],
   "inventory": {
     "candidateFiles": 23,
     "CURRENTinstances": 21,
-    "CURRENTtables": 37,
-    "OLDinstances": 18,
-    "OLDtables": 31
+    "CURRENTtables": 37
   },
-  "oldSource": "a7f5cbf71ab9016855976fae74730727d0a78024",
   "sourceBase": "94c09afdc4466bc2257300570587237d7fb6fed3",
   "sqlCoreResources": [
     "explicit parent-owned loopback PostgreSQL test database",
@@ -40,14 +36,14 @@
     "broad Batch C/M5/M6 promotion"
   ],
   "requiredInputs": [
-    "committed coherent head and exact OLD archive/dependency locks",
+    "committed coherent head and exact dependency lock",
     "physically reviewed actual-role manifest mapped to C instance kinds",
     "parent resource identity/volume/owner/endpoint and exclusive runtime grant",
     "root-approved outage reference and narrow fixture authority/window review"
   ],
   "priorEvidence": "f77 representative native, prior source capsules and bounded root profile captures remain separate; this instrument does not relabel them",
   "bounds": {
-    "allCasesPerInvocation": 3,
+    "allCasesPerInvocation": 2,
     "maximumReservedSchemasPerAllInvocation": 214,
     "createdRolesPerAllInvocation": 108,
     "NodeBirthsPerAllInvocation": 5,
@@ -69,5 +65,5 @@
   },
   "physicalInventory": "Exact ordinary reviewed relations + ordinary schema_migrations in each selected owned namespace; unlisted r/p/f/m/v and partitions refuse. Point-in-time snapshot, requires coordinated no-DDL operator window; no namespace DDL fence implied. Ordinary inheritance participation in either pg_inherits direction refuses even across namespace boundaries; foreign descendants not adopted.",
   "lockOrder": "current same-transaction authority fence then parent request then ceremony for confirm/cancel/claim/execute; C5 execute/cancel barriers in both orderings with destructive rollback and no cancellation reopening",
-  "aclProjection": "Explicit source-derived OLD/CURRENT contexts bind whole selected candidate digests/tables. Source ALL SEQUENCES expansion is empty for OLD profile. Complete table/column/sequence compilation upfront; product guards strict; CURRENT fixture grants explicitly applied after successful upgrade; interrupted source/rollback remain OLD."
+  "aclProjection": "Explicit source-derived CURRENT context binds whole selected candidate digests/tables. Complete table/column/sequence compilation upfront; product guards strict. The OLD context, the OLD-source cohort and the C3 upgrade case are retired (round-5 coordinator decision, 2026-11-30)."
 }

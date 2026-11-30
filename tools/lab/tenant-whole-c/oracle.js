@@ -42,14 +42,7 @@ function sameRows (before, after) {
     assert.deepEqual(after[key].isolation, before[key].isolation, 'WHOLE_C_PHYSICAL_ISOLATION ' + key);
   }
 }
-function preserved (before, after) {
-  for (const [key, value] of Object.entries(before)) {
-    assert.ok(after[key], 'WHOLE_C_OLD_TABLE ' + key);
-    const names = value.columns.map(column => column.attname);
-    assert.deepEqual(sorted(after[key].rows.map(row => Object.fromEntries(names.map(name => [name, row[name]])))), value.rows, 'WHOLE_C_OLD_ROWS ' + key);
-  }
-}
 // Independent closed-file validation, including SQL row projection. No artifact
 // serializer/decoder/digest implementation is imported. Call before any NEW up.
 
-module.exports = { physical, sameRows, preserved, sorted, quote };
+module.exports = { physical, sameRows, sorted, quote };

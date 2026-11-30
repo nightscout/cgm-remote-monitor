@@ -1,19 +1,15 @@
 'use strict';
-/* eslint-disable security/detect-non-literal-fs-filename -- Explicit private parent configs/immutable source archive metadata. */
+/* eslint-disable security/detect-non-literal-fs-filename -- Explicit private parent configs/source archive metadata. */
 const crypto = require('node:crypto');
 const path = require('node:path');
 const fs = require('node:fs');
 const assert = require('node:assert/strict');
-const OLD = 'a7f5cbf71ab9016855976fae74730727d0a78024';
 function parse (value, env = process.env, sourceRoot = path.resolve(__dirname, '../../..')) {
-  const keys = ['version','sourceHead','oldHead','oldRoot','captureDirectory','prefix','adminEnv','expectedEndpoint','grant','acl','outageContract','parentResource','actualRoleManifestPath','actualRoleManifestSha256'];
+  const keys = ['version','sourceHead','captureDirectory','prefix','adminEnv','expectedEndpoint','grant','acl','outageContract','parentResource','actualRoleManifestPath','actualRoleManifestSha256'];
   assert.ok(Object.keys(value).every(key => keys.includes(key) || ['controlName','guardCandidatePath','allocatorResearch'].includes(key)));
   assert.equal(value.version, 1);
   assert.match(value.sourceHead, /^[a-f0-9]{40}$/);
   assert.equal(JSON.parse(fs.readFileSync(path.join(sourceRoot, 'whole-c-source.json'), 'utf8')).head, value.sourceHead);
-  assert.equal(value.oldHead, OLD);
-  assert.ok(path.isAbsolute(value.oldRoot));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(value.oldRoot, 'whole-c-source.json'), 'utf8')).head, OLD);
   assert.ok(path.isAbsolute(value.captureDirectory));
   const directory = fs.lstatSync(value.captureDirectory);
   assert.ok(directory.isDirectory() && !directory.isSymbolicLink() && directory.uid === process.getuid() && (directory.mode & 0o777) === 0o700);
@@ -41,7 +37,7 @@ function parse (value, env = process.env, sourceRoot = path.resolve(__dirname, '
   assert.equal(crypto.createHash('sha256').update(roleManifest).digest('hex'), value.actualRoleManifestSha256);
   const parsedManifest = JSON.parse(roleManifest);
   assert.deepEqual(parsedManifest.grants, value.acl);
-  require('./versioned-acl').validateManifest(parsedManifest, value.sourceHead, OLD);
+  require('./versioned-acl').validateManifest(parsedManifest, value.sourceHead);
   if (value.guardCandidatePath) {
     assert.equal(value.controlName, 'profile-populated-guard');
     assert.equal(value.guardCandidatePath, path.join(value.captureDirectory, 'profile-guard-mutant.json'));
@@ -49,4 +45,4 @@ function parse (value, env = process.env, sourceRoot = path.resolve(__dirname, '
   if (value.allocatorResearch !== undefined) assert.equal(value.allocatorResearch, 'private-cache-counterexample-v1');
   return { ...value, roleManifest: parsedManifest, connectionString: url.toString(), classes: [...classes, 'lifecycle_operator', 'lifecycle_owner'] };
 }
-module.exports = { parse, OLD };
+module.exports = { parse };

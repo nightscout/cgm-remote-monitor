@@ -17,7 +17,6 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-OLD = 'a7f5cbf71ab9016855976fae74730727d0a78024'
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
@@ -155,16 +154,10 @@ def campaign(args):
     before = inventory(); write(out / 'inventory-before.json', before)
     write(out / 'parent-resource-before.json', parent_resource(config))
     archives = {}
-    for name, commit in [('source', head), ('old', OLD)]:
-        archive = out / (name + '.tar')
-        with archive.open('wb') as handle:
-            subprocess.run(['git', '-C', str(worktree), 'archive', commit], stdout=handle, check=True)
-        archives[name] = {'head': commit, 'sha256': digest(archive.read_bytes())}
-    extract(out / 'old.tar', out / 'old-source')
-    write(out / 'old-source' / 'whole-c-source.json', {'head': OLD})
-    old_deps = args.old_deps.resolve() if args.old_deps else deps
-    assert (out / 'old-source' / 'package-lock.json').read_bytes() == (old_deps / '.codex-source-package-lock.json').read_bytes()
-    (out / 'old-source' / 'node_modules').symlink_to(old_deps, target_is_directory=True)
+    archive = out / 'source.tar'
+    with archive.open('wb') as handle:
+        subprocess.run(['git', '-C', str(worktree), 'archive', head], stdout=handle, check=True)
+    archives['source'] = {'head': head, 'sha256': digest(archive.read_bytes())}
     write(out / 'source-index.json', archives)
     controls = json.loads((HERE / 'controls.json').read_text())
     sequence = []
@@ -181,7 +174,7 @@ def campaign(args):
             capture = out / label; capture.mkdir(mode=0o700)
             source = capture / 'source'; extract(out / 'source.tar', source)
             write(source / 'whole-c-source.json', {'head': head})
-            current = {**config, 'oldRoot': str(out / 'old-source'), 'oldHead': OLD,
+            current = {**config,
                        'captureDirectory': str(capture), 'prefix': 'wc_' + os.urandom(6).hex(),
                        'actualRoleManifestPath': str(capture / 'actual-role-manifest.json')}
             (capture / 'actual-role-manifest.json').write_bytes(role_bytes)
@@ -253,7 +246,6 @@ if __name__ == '__main__':
     parser.add_argument('--worktree', type=Path, default=ROOT)
     parser.add_argument('--out', type=Path)
     parser.add_argument('--deps', type=Path)
-    parser.add_argument('--old-deps', type=Path, help='dependency tree matching the immutable OLD source lock')
     parser.add_argument('--config', type=Path)
     parser.add_argument('--grant')
     parser.add_argument('--timeout', type=int, default=600)

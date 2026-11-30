@@ -5,23 +5,24 @@ explicitly selected and owned local PostgreSQL database.
 
 | Case | Scope |
 | --- | --- |
-| C3 | Migrate the reviewed OLD catalogues to NEW, compare retained data and observe transactional rollback on interruption. |
-| C4 | Check that the old binary refuses the new ledger and record. Exercise populated and empty migration guards. |
+| C4 | Exercise populated and empty migration guards. |
 | C5 | Observe tenant-scoped export, authority, writer quiescence, deletion, retry and foreign-tenant preservation. |
 
 Whole-deployment database recovery belongs to the platform operator. Cases C1 and
-C2 exercised the retired application backup format. Retained historical results
-describe the source and cohorts identified in each capture.
+C2 exercised the retired application backup format. Cases C3 (OLD-to-NEW upgrade) and the
+OLD-binary refusal in C4 used an OLD-source cohort that seeded the deleted
+document tables; they are retired with those layouts (round-5 coordinator
+decision, 2026-11-30). Retained historical results describe the source and
+cohorts identified in each capture.
 
 ## Required parent config and grant
 
-Pass `--old-deps` with the dependency tree matching the OLD source lock when it differs from the current lock.
 Use a new private output directory. Runtime config must match `config.js`; there
 are no automatic runtime defaults for the parent fixture, role rights or outage.
 The config contains:
 
-- `version:1`, exact `sourceHead`, `oldHead` (a7), and parent-extracted `oldRoot`;
-  the parent fills immutable source markers and overrides per-invocation paths.
+- `version:1` and exact `sourceHead`; the parent fills the immutable source
+  marker and overrides per-invocation paths.
 - `captureDirectory`, `prefix` (`wc_` plus twelve hex), `adminEnv` naming the
   environment-only admin URI, and `expectedEndpoint:{host:'127.0.0.1',port,database}`
   for the owned test database. The URI never goes into capture/config/logs.
@@ -64,8 +65,7 @@ python3 tools/lab/tenant-whole-c/run.py \
 `--stages initial|controls|final` supports a root-approved stopped-run continuation;
 it does not waive the final unmodified run. Source repair requires a new head and
 capture. `--timeout` bounds each child (default600seconds); it is not the human
-outage contract. C4 target controls also execute the real C3 precondition and label
-those observations; the top-level selected result remains C4.
+outage contract.
 
 ## Independent observations
 

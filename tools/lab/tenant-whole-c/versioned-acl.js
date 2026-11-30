@@ -1,6 +1,7 @@
 'use strict';
 
-// Fixture-only source contexts. No permission is inferred from a live database,
+// Fixture-only source context (CURRENT; the OLD context is retired with the
+// OLD cohort, round-5 coordinator decision 2026-11-30). No permission is inferred from a live database,
 // and a failed product ACL guard never triggers a fallback or a wider grant.
 const assert = require('node:assert/strict');
 const common = require('../../../lib/tenant-operations/common');
@@ -9,11 +10,11 @@ const CLASSES = ['api', 'readiness', 'alarm', 'realtime', 'evaluator', 'suppress
 function fingerprint (admission) {
   return admission.catalogues.map(entry => ({ kind: entry.kind, candidateDigest: common.sha256(common.canonical(entry.catalogue)), tables: entry.tables.slice() }));
 }
-function validateManifest (manifest, currentHead, oldHead) {
+function validateManifest (manifest, currentHead) {
   assert.equal(manifest.versionedAclVersion, 1, 'WHOLE_C_VERSIONED_ACL_REQUIRED');
-  assert.deepEqual(Object.keys(manifest.contexts).sort(), ['CURRENT', 'OLD'], 'WHOLE_C_EXACT_ACL_CONTEXTS');
+  assert.deepEqual(Object.keys(manifest.contexts), ['CURRENT'], 'WHOLE_C_EXACT_ACL_CONTEXTS');
   assert.deepEqual(manifest.contexts.CURRENT.grants, manifest.grants, 'WHOLE_C_CURRENT_ACL_CHANGED');
-  for (const [context, head] of [['CURRENT', currentHead], ['OLD', oldHead]]) {
+  for (const [context, head] of [['CURRENT', currentHead]]) {
     const selected = manifest.contexts[context];
     assert.equal(selected.sourceHead, head, 'WHOLE_C_ACL_SOURCE_HEAD');
     assert.ok(Array.isArray(selected.catalogues) && selected.catalogues.length > 0, 'WHOLE_C_ACL_CATALOGUES');
@@ -22,7 +23,7 @@ function validateManifest (manifest, currentHead, oldHead) {
   }
 }
 function project (manifest, admission, context, names) {
-  assert.ok(['CURRENT', 'OLD'].includes(context), 'WHOLE_C_ACL_CONTEXT_UNKNOWN');
+  assert.equal(context, 'CURRENT', 'WHOLE_C_ACL_CONTEXT_UNKNOWN');
   const selected = manifest.contexts[context];
   assert.deepEqual(fingerprint(admission), selected.catalogues, 'WHOLE_C_ACL_CATALOGUE_CHANGED');
   const grants = selected.grants.map(grant => {

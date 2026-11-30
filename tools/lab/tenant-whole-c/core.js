@@ -1,5 +1,5 @@
 'use strict';
-/* eslint-disable security/detect-non-literal-fs-filename -- Explicit private parent capture and immutable OLD archive. */
+/* eslint-disable security/detect-non-literal-fs-filename -- Explicit private parent capture. */
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -123,44 +123,41 @@ async function run (config, selected = 'all') {
     for (const statement of prepared.statements) await admin.query(statement);
     emit('explicit-acl', { grants: selectedAcl.grants, statements: prepared.statements });
   }
-  async function make ({ old = false, existing, prepare = true, seed = true } = {}) {
+  // One cohort: the current source. The OLD-source cohort (an old archive and
+  // the document tables it seeded) is retired with those layouts (round-5
+  // coordinator decision, 2026-11-30).
+  async function make ({ prepare = true, seed = true } = {}) {
     const prefix = config.prefix + '_' + (++serial);
     const runtime = await roles(prefix);
-    const baseKinds = lifecycle.admittedCatalogue().map(e => e.kind).concat(['lifecycle']);
-    const kinds = old ? baseKinds : baseKinds.concat(['alarm_suppression', 'notification_outbox', 'evaluator_checkpoint']);
-    const ns = existing || await reserve(prefix, kinds);
+    const kinds = lifecycle.admittedCatalogue().map(e => e.kind).concat(['lifecycle', 'alarm_suppression', 'notification_outbox', 'evaluator_checkpoint']);
+    const ns = await reserve(prefix, kinds);
     const epoch = await now();
-    const extensions = old ? [] : [alarmInputs({ tenants: [A, B], now: epoch, writerRole: runtime.names.alarm, readerRole: runtime.names.suppression }).extension,
+    const extensions = [alarmInputs({ tenants: [A, B], now: epoch, writerRole: runtime.names.alarm, readerRole: runtime.names.suppression }).extension,
       notificationInputs({ tenants: [A, B], now: epoch, outboxRole: runtime.names.outbox, checkpointWriterRole: runtime.names.evaluator, ackReaderRole: runtime.names.alarm }).extension];
-    const selection = Object.fromEntries((old ? ['treatments', 'devicestatus'] : ['treatments', 'devicestatus', 'profile']).map(k => [k, 'migrations/candidates/postgres-' + k + '-socket-order-v1.json']));
-    const instances = old ? [] : [{ kind: 'evaluator_checkpoint', of: 'checkpoint' }];
-    const admission = operations.deploymentAdmission({ root: old ? config.oldRoot : sourceRoot, namespaces: ns, selection, extensions, instances });
+    const selection = Object.fromEntries(['treatments', 'devicestatus', 'profile'].map(k => [k, 'migrations/candidates/postgres-' + k + '-socket-order-v1.json']));
+    const instances = [{ kind: 'evaluator_checkpoint', of: 'checkpoint' }];
+    const admission = operations.deploymentAdmission({ root: sourceRoot, namespaces: ns, selection, extensions, instances });
     const directory = path.join(config.captureDirectory, prefix); await fs.promises.mkdir(directory, { mode: 0o700 });
-    const deployment = operations.createDeploymentOperations({ directory, root: old ? config.oldRoot : sourceRoot, namespaces: ns, selection, extensions, instances });
+    const deployment = operations.createDeploymentOperations({ directory, root: sourceRoot, namespaces: ns, selection, extensions, instances });
     const cohort = { prefix, ns, admission, deployment, directory, epoch, runtime, selection, instances, extensions };
-    cohort.acl = acl(admission, runtime.names, old ? 'OLD' : 'CURRENT');
-    emit('cohort-admission', { prefix, old, census: admission.census, selectedRoleClasses: Object.keys(runtime.names) });
+    cohort.acl = acl(admission, runtime.names, 'CURRENT');
+    emit('cohort-admission', { prefix, census: admission.census, selectedRoleClasses: Object.keys(runtime.names) });
     if (prepare) {
       for (const entry of admission.catalogues) await migrate('up', entry);
-      if (seed) await seedRows(cohort, old);
+      if (seed) await seedRows(cohort);
       await applyAcl(admission, cohort.acl);
     }
     return cohort;
   }
-  async function seedRows (cohort, old) {
-    const tableRows = populatedRows({ now: cohort.epoch, profileSocketOrder: !old });
+  async function seedRows (cohort) {
+    const tableRows = populatedRows({ now: cohort.epoch, profileSocketOrder: true });
     // This is a SQL-fidelity cohort, not runtime-ready clinical/plugin/provider data.
     for (const row of tableRows.tenant_operator_policy) row.policy = { wholeCFixtureActors: [identity, ownerIdentity].map(actor => ({ ...actor, active: true, actions })) };
-    let instanceRows;
-    if (old) {
-      instanceRows = Object.fromEntries(cohort.admission.catalogues.flatMap(e => e.tables.map(table => [e.kind + '.' + table, table === 'profile' ? [] : tableRows[table]])));
-    } else {
-      const checkpoints = checkpointInputs({ namespaces: cohort.ns, tenants: [A, B],
-        realtime: { namespace: cohort.ns.checkpoint, consumer: 'sql-core-realtime-fixture', contractDigest: 'a'.repeat(64) },
-        evaluator: { namespace: cohort.ns.evaluator_checkpoint, consumer: 'sql-core-evaluator-fixture', contractDigest: 'b'.repeat(64) },
-        realtimeRole: cohort.runtime.names.realtime, evaluatorRole: cohort.runtime.names.evaluator });
-      instanceRows = populatedInstanceRows(cohort.admission, tableRows, checkpoints);
-    }
+    const checkpoints = checkpointInputs({ namespaces: cohort.ns, tenants: [A, B],
+      realtime: { namespace: cohort.ns.checkpoint, consumer: 'sql-core-realtime-fixture', contractDigest: 'a'.repeat(64) },
+      evaluator: { namespace: cohort.ns.evaluator_checkpoint, consumer: 'sql-core-evaluator-fixture', contractDigest: 'b'.repeat(64) },
+      realtimeRole: cohort.runtime.names.realtime, evaluatorRole: cohort.runtime.names.evaluator });
+    const instanceRows = populatedInstanceRows(cohort.admission, tableRows, checkpoints);
     for (const entry of cohort.admission.catalogues) for (const table of entry.tables) {
       const columns = await common.columnsOf(admin, entry.namespace, table);
       const names = new Set(columns.map(c => c.name));
@@ -186,63 +183,10 @@ async function run (config, selected = 'all') {
     assert.ok(failure && codes(failure).includes(expectedCode), 'WHOLE_C_REFUSAL ' + label + ' expected ' + expectedCode);
     return failure;
   }
-  let upgradeState;
   const cases = {
-    async C3 () {
-      // Actual OLDsource, no invented migration. Guarded OLDprofile is empty.
-      const old = await make({ old: true });
-      const extra = await reserve(config.prefix + '_new_' + (++serial), ['alarm_suppression', 'notification_outbox', 'evaluator_checkpoint']);
-      const target = await make({ existing: { ...old.ns, ...extra }, prepare: false });
-      const before = await physical('C3-OLD-before-verdict', old.admission);
-      assert.equal(old.admission.census.tables, 31);
-      assert.equal(before['profile.profile'].rows.length, 0);
-      assert.ok(before['lifecycle.tenant_lifecycle_requests'].rows.length > 0);
-      const result = await target.deployment.upgrade(admin, { source: { root: config.oldRoot, sourceCommit: config.oldHead, namespaces: old.ns, selection: old.selection }, sourceCommit: config.sourceHead, migrate });
-      // Fixture bootstrap explicitly applies the reviewed CURRENT role context
-      // after successful schema migration; product upgrade does not grant rights.
-      await applyAcl(target.admission, target.acl);
-      emit('C3-upgrade-record', result.record);
-      const after = await physical('C3-NEW-before-verdict', target.admission);
-      oracle.preserved(before, after);
-      assert.equal(after['lifecycle.tenant_lifecycle_ceremony'].rows.length, 0, 'WHOLE_C_NO_IMPLICIT_CONFIRMATION');
-      assert.equal(after['lifecycle.tenant_lifecycle_requests'].ledger.length, 2);
-      upgradeState = { old, target, before, after, result };
-      // Real failure within unchanged lifecycle0002, after its first ALTER has
-      // executed. A scoped ddl_command_end trigger raises57014 in that same tx.
-      const interruptedOld = await make({ old: true });
-      const interruptedExtra = await reserve(config.prefix + '_int_' + (++serial), ['alarm_suppression', 'notification_outbox', 'evaluator_checkpoint']);
-      const interruptedTarget = await make({ existing: { ...interruptedOld.ns, ...interruptedExtra }, prepare: false });
-      const life = { catalogues: interruptedOld.admission.catalogues.filter(e => e.kind === 'lifecycle') };
-      const prior = await physical('C3-interruption-lifecycle-before', life);
-      const trigger = config.prefix + '_abort_lifecycle', functionName = q(interruptedOld.ns.lifecycle) + '.whole_c_abort';
-      await admin.query('CREATE FUNCTION ' + functionName + "() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN IF current_schema() = '" + interruptedOld.ns.lifecycle + "' AND current_query() LIKE 'ALTER TABLE tenant_lifecycle_requests ADD CONSTRAINT%' THEN RAISE EXCEPTION USING ERRCODE='57014', MESSAGE='whole-c-owned-interruption'; END IF; END $$");
-      emit('C3-owned-DDL-interruption', { trigger, functionName, namespace: interruptedOld.ns.lifecycle });
-      await admin.query('CREATE EVENT TRIGGER ' + q(trigger) + ' ON ddl_command_end WHEN TAG IN (\'ALTER TABLE\') EXECUTE FUNCTION ' + functionName + '()');
-      let failure;
-      try {
-        try { await interruptedTarget.deployment.upgrade(admin, { source: { root: config.oldRoot, sourceCommit: config.oldHead, namespaces: interruptedOld.ns, selection: interruptedOld.selection }, sourceCommit: config.sourceHead, migrate }); } catch (error) { failure = error; }
-      } finally {
-        await admin.query('DROP EVENT TRIGGER ' + q(trigger)); await admin.query('DROP FUNCTION ' + functionName + '()');
-      }
-      const physicalAfter = await physical('C3-interrupted-lifecycle-before-verdict', life);
-      emit('C3-interruption-failure', { codes: codes(failure) });
-      assert.ok(codes(failure).includes('57014'), 'WHOLE_C_ACTUAL_MIGRATION_INTERRUPTION');
-      oracle.sameRows(prior, physicalAfter);
-      assert.deepEqual(physicalAfter['lifecycle.tenant_lifecycle_requests'].constraints, prior['lifecycle.tenant_lifecycle_requests'].constraints, 'WHOLE_C_MIGRATION_CONSTRAINT_ATOMICITY');
-    },
     async C4 () {
-      if (!upgradeState) await cases.C3();
-      const { old, result } = upgradeState;
-      // eslint-disable-next-line security/detect-non-literal-require -- Parent-extracted exact immutable OLDsource archive.
-      const oldOperations = require(path.join(config.oldRoot, 'lib/tenant-operations'));
-      // eslint-disable-next-line security/detect-non-literal-require -- Parent-extracted exact immutable OLDsource archive.
-      const oldMigrations = require(path.join(config.oldRoot, 'lib/migrations/postgres'));
-      const oldBinary = oldOperations.createDeploymentOperations({ root: config.oldRoot, namespaces: old.ns, selection: old.selection, directory: old.directory });
-      let refusal; try { oldBinary.checkRecord(result.record); } catch (error) { refusal = error.code; }
-      emit('C4-actual-OLD-record-refusal', { refusal });
-      assert.ok(['OPERATIONS_BINARY_CATALOGUE_NEWER', 'OPERATIONS_BINARY_CATALOGUE_UNKNOWN'].includes(refusal));
-      const oldMigrate = (action, input) => oldMigrations.run(action, { ...input, connectionString: config.connectionString, direct: true });
-      await expectedFailure(() => oldMigrate('check', old.admission.catalogues.find(e => e.kind === 'lifecycle')), 'MIG_UNKNOWN', 'actual-OLD-lifecycle-readiness');
+      // Populated and empty migration guards (the OLD-binary refusal and the
+      // C3 OLD-to-NEW upgrade are retired with the OLD cohort).
       for (const family of ['profile', 'heads', 'requests']) for (const populated of [true, false]) {
         const kind = family === 'profile' ? 'profile' : 'notification_outbox';
         const candidate = kind === 'profile' ? (config.guardCandidatePath ? JSON.parse(fs.readFileSync(config.guardCandidatePath, 'utf8')) : require('../../../migrations/candidates/postgres-profile-socket-order-v1.json')) : require('../../../lib/tenant-notifications/postgres-candidate.json');
@@ -538,7 +482,7 @@ async function run (config, selected = 'all') {
   try {
     await observerReady; emit('owned-observer-birth', processIdentity(observerChild.pid));
     assert.equal((await observer.query('SELECT rolsuper FROM pg_roles WHERE rolname=current_user')).rows[0].rolsuper, true, 'WHOLE_C_OWNED_TEST_ADMIN_REQUIRED');
-    emit('native-server', { version: (await observer.query('SHOW server_version')).rows[0].server_version, sourceHead: config.sourceHead, oldHead: config.oldHead, roleManifest: config.actualRoleManifestSha256 });
+    emit('native-server', { version: (await observer.query('SHOW server_version')).rows[0].server_version, sourceHead: config.sourceHead, roleManifest: config.actualRoleManifestSha256 });
     for (const [name, execute] of Object.entries(cases)) {
       if (selected !== 'all' && selected !== name) continue;
       try { await execute(); results.push({ case: name, status: 'passed' }); }

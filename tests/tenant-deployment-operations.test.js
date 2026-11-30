@@ -110,26 +110,24 @@ describe('deployment catalogue admission and tenant fixture controls', function 
   });
 
   it('whole-C independent physical oracle exposes second-instance row loss and preserves typed values', function () {
-    const { sameRows, sorted, preserved } = require('../tools/lab/tenant-whole-c/oracle');
+    const { sameRows, sorted } = require('../tools/lab/tenant-whole-c/oracle');
     const before = { 'evaluator_checkpoint.tenant_consumer_checkpoint': { rows: sorted([{ tenant_id: A, checkpoint: '9007199254740993', projection: [false, 0, null] }]), ledger: [], columns: [{ attname: 'tenant_id' }, { attname: 'checkpoint' }, { attname: 'projection' }], policies: [], isolation: [] } };
     const after = structuredClone(before);
     sameRows(before, after);
     after['evaluator_checkpoint.tenant_consumer_checkpoint'].rows = [];
     assert.throws(() => sameRows(before, after), /WHOLE_C_PHYSICAL_ROWS evaluator_checkpoint/);
-    assert.throws(() => preserved(before, after), /WHOLE_C_OLD_ROWS evaluator_checkpoint/);
   });
 
   it('whole-C runtime config binds immutable heads, role manifest and explicit loopback fixture without opening services', async function () {
-    const { parse, OLD } = require('../tools/lab/tenant-whole-c/config');
-    const source = path.join(scratch, 'source'), oldRoot = path.join(scratch, 'old'), captureDirectory = path.join(scratch, 'capture');
-    for (const directory of [source, oldRoot, captureDirectory]) await fs.promises.mkdir(directory, { mode: 0o700 });
+    const { parse } = require('../tools/lab/tenant-whole-c/config');
+    const source = path.join(scratch, 'source'), captureDirectory = path.join(scratch, 'capture');
+    for (const directory of [source, captureDirectory]) await fs.promises.mkdir(directory, { mode: 0o700 });
     const head = 'a'.repeat(40);
     await fs.promises.writeFile(path.join(source, 'whole-c-source.json'), JSON.stringify({ head }));
-    await fs.promises.writeFile(path.join(oldRoot, 'whole-c-source.json'), JSON.stringify({ head: OLD }));
     const acl = ['api', 'readiness', 'alarm', 'realtime', 'evaluator', 'suppression', 'outbox'].map(role => ({ role, kind: 'entries', table: 'entries', privileges: ['SELECT'] }));
-    const manifest = JSON.stringify({ versionedAclVersion: 1, grants: acl, contexts: Object.fromEntries([['CURRENT', head], ['OLD', OLD]].map(([context, sourceHead]) => [context, { sourceHead, catalogues: [{ kind: 'entries' }], grants: acl }])) }), actualRoleManifestPath = path.join(captureDirectory, 'roles.json');
+    const manifest = JSON.stringify({ versionedAclVersion: 1, grants: acl, contexts: Object.fromEntries([['CURRENT', head]].map(([context, sourceHead]) => [context, { sourceHead, catalogues: [{ kind: 'entries' }], grants: acl }])) }), actualRoleManifestPath = path.join(captureDirectory, 'roles.json');
     await fs.promises.writeFile(actualRoleManifestPath, manifest);
-    const config = { version: 1, sourceHead: head, oldHead: OLD, oldRoot, captureDirectory, prefix: 'wc_0123456789ab', adminEnv: 'WHOLE_C_FIXTURE_URI',
+    const config = { version: 1, sourceHead: head, captureDirectory, prefix: 'wc_0123456789ab', adminEnv: 'WHOLE_C_FIXTURE_URI',
       expectedEndpoint: { host: '127.0.0.1', port: 5432, database: 'whole_c_test' }, grant: 'synthetic-source-contract-only',
       acl, actualRoleManifestPath, actualRoleManifestSha256: common.sha256(manifest), outageContract: { status: 'approved-by-root', reference: 'synthetic-source-test' },
       parentResource: { containerId: 'synthetic', image: 'synthetic', owner: 'synthetic', database: 'whole_c_test' } };
@@ -143,51 +141,23 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert.throws(() => parse(config, env, source));
   });
 
-  function versionedAclFixture () {
+  // The whole-C OLD ACL context is retired with the OLD cohort (round-5 coordinator decision, 2026-11-30).
+  it('binds the CURRENT ACL context to exact selected catalogues and refuses unknown or changed contexts and role substitution', function () {
     const versioned = require('../tools/lab/tenant-whole-c/versioned-acl');
-    const old = { catalogues: [{ kind: 'profile', namespace: 'fixture_profile', tables: ['profile'], catalogue: require('../migrations/candidates/postgres-profile-v1.json') }] };
-    const current = { catalogues: [{ ...old.catalogues[0], catalogue: legacyInsertionCatalogue(require('../migrations/candidates/postgres-profile-socket-order-v1.json')) }] };
-    const baseGrant = { role: 'api', kind: 'profile', table: 'profile', privileges: ['SELECT', 'INSERT'] };
-    const grants = [{ ...baseGrant, sequencePrivileges: ['USAGE'] }];
-    const manifest = { versionedAclVersion: 1, grants, contexts: {
-      CURRENT: { sourceHead: COMMIT, catalogues: versioned.fingerprint(current), grants },
-      OLD: { sourceHead: 'a7f5cbf71ab9016855976fae74730727d0a78024', catalogues: versioned.fingerprint(old), grants: [baseGrant] }
-    } };
-    return { versioned, old, current, manifest, names: { api: 'fixture_api' } };
-  }
-
-  it('binds OLD and CURRENT ACL contexts to exact selected catalogues without copying identity rights', function () {
-    const { versioned, old, current, manifest, names } = versionedAclFixture();
-    versioned.validateManifest(manifest, COMMIT, manifest.contexts.OLD.sourceHead);
-    const oldPlan = versioned.project(manifest, old, 'OLD', names), currentPlan = versioned.project(manifest, current, 'CURRENT', names);
-    assert.equal(oldPlan.grants[0].sequencePrivileges, undefined);
-    assert.deepEqual(currentPlan.grants[0].sequencePrivileges, ['USAGE']);
-    assert.equal(oldPlan.grants[0].role, 'fixture_api');
-    assert.notEqual(oldPlan.evidence.candidateSetDigest, currentPlan.evidence.candidateSetDigest);
-  });
-
-  it('refuses unknown, crossed or changed ACL catalogue contexts and operational role substitution', function () {
-    const { versioned, old, current, manifest, names } = versionedAclFixture();
-    assert.throws(() => versioned.project(manifest, old, 'CURRENT', names), /WHOLE_C_ACL_CATALOGUE_CHANGED/);
-    assert.throws(() => versioned.project(manifest, current, 'OLD', names), /WHOLE_C_ACL_CATALOGUE_CHANGED/);
-    assert.throws(() => versioned.project(manifest, old, 'FALLBACK', names), /WHOLE_C_ACL_CONTEXT_UNKNOWN/);
+    const current = { catalogues: [{ kind: 'profile', namespace: 'fixture_profile', tables: ['profile'], catalogue: legacyInsertionCatalogue(require('../migrations/candidates/postgres-profile-socket-order-v1.json')) }] };
+    const grants = [{ role: 'api', kind: 'profile', table: 'profile', privileges: ['SELECT', 'INSERT'], sequencePrivileges: ['USAGE'] }];
+    const manifest = { versionedAclVersion: 1, grants, contexts: { CURRENT: { sourceHead: COMMIT, catalogues: versioned.fingerprint(current), grants } } };
+    const names = { api: 'fixture_api' };
+    versioned.validateManifest(manifest, COMMIT);
+    const plan = versioned.project(manifest, current, 'CURRENT', names);
+    assert.equal(plan.grants[0].role, 'fixture_api'); assert.deepEqual(plan.grants[0].sequencePrivileges, ['USAGE']);
+    assert.throws(() => versioned.validateManifest({ ...manifest, contexts: { ...manifest.contexts, OLD: manifest.contexts.CURRENT } }, COMMIT), /WHOLE_C_EXACT_ACL_CONTEXTS/);
+    assert.throws(() => versioned.project(manifest, current, 'OLD', names), /WHOLE_C_ACL_CONTEXT_UNKNOWN/);
     const changed = JSON.parse(JSON.stringify(current)); changed.catalogues[0].tables.push('unreviewed');
     assert.throws(() => versioned.project(manifest, changed, 'CURRENT', names), /WHOLE_C_ACL_CATALOGUE_CHANGED/);
-    const widened = JSON.parse(JSON.stringify(manifest)); widened.contexts.OLD.grants[0].role = 'lifecycle_operator';
-    assert.throws(() => versioned.project(widened, old, 'OLD', { ...names, lifecycle_operator: 'fixture_operator' }), /WHOLE_C_ACL_ROLE_CLASS/);
-    assert.throws(() => versioned.validateManifest({ ...manifest, versionedAclVersion: 0 }, COMMIT, manifest.contexts.OLD.sourceHead), /WHOLE_C_VERSIONED_ACL_REQUIRED/);
-  });
-
-  it('retains strict sequence and column guards while the explicit OLD ACL compiles without a sequence', async function () {
-    const { versioned, old, manifest, names } = versionedAclFixture();
-    const restore = require('../tools/lab/tenant-whole-c/fixture-acl'), steps = common.plan(old.catalogues);
-    const work = [{ kind: 'profile', table: 'profile', columns: [{ name: 'doc', identity: false }] }];
-    const connection = { query: async () => { throw new Error('OLD profile must not resolve any identity sequence'); } };
-    const selected = versioned.project(manifest, old, 'OLD', names).grants;
-    const compiled = await restore.prepareAcl(connection, steps, work, { grants: selected });
-    assert.equal(compiled.statements.some(sql => sql.includes('ON SEQUENCE')), false);
-    await assert.rejects(() => restore.prepareAcl(connection, steps, work, { grants: [{ ...selected[0], sequencePrivileges: ['USAGE'] }] }), { code: 'RESTORE_ACL_SEQUENCE_INVALID' });
-    await assert.rejects(() => restore.prepareAcl(connection, steps, work, { grants: [{ ...selected[0], columnPrivileges: { UPDATE: ['unknown'] } }] }), { code: 'RESTORE_ACL_COLUMN_INVALID' });
+    const widened = JSON.parse(JSON.stringify(manifest)); widened.contexts.CURRENT.grants[0].role = 'lifecycle_operator';
+    assert.throws(() => versioned.project(widened, current, 'CURRENT', { ...names, lifecycle_operator: 'fixture_operator' }), /WHOLE_C_ACL_ROLE_CLASS/);
+    assert.throws(() => versioned.validateManifest({ ...manifest, versionedAclVersion: 0 }, COMMIT), /WHOLE_C_VERSIONED_ACL_REQUIRED/);
   });
 
   it('censuses all selected A74/R69 kinds, owner configuration and the independent lifecycle ledger', function () {
