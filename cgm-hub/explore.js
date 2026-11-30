@@ -230,22 +230,85 @@
     ch.appendChild(overlay(list));
     ch.appendChild(el('div', 'muted small', 'Every event lined up at the start · bold = typical · red = went low'));
     res.appendChild(ch);
-    // the events
-    const det = el('details', 'ex-events'); det.appendChild(el('summary', null, '📋 See all ' + list.length + ' events'));
-    const ul = el('ul', 'mm-logs');
-    for (const e of list.slice().sort((a, b) => b.t - a.t).slice(0, 60)) {
-      const li = el('li', 'tap');
-      li.appendChild(el('span', 'mm-time', new Date(e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + C.clockTime(e.t)));
-      const mid = el('span', 'grow');
-      mid.appendChild(el('div', null, e.name));
-      mid.appendChild(el('div', 'muted small', C.fmtBG(e.pre) + ' → 2 h ' + (e.at[2] != null ? C.fmtBG(e.at[2]) : '–') + ' → 4 h ' + (e.at[4] != null ? C.fmtBG(e.at[4]) : '–') + (e.lowIn ? ' · ⬇️ low' : '') + (e.cutBy ? ' · stops at ' + e.cutBy : '')));
-      li.appendChild(mid);
-      li.appendChild(el('span', 'muted small', [e.carbs ? Math.round(e.carbs) + ' g' : '', e.units ? Math.round(e.units * 10) / 10 + ' u' : ''].filter(Boolean).join(' · ')));
-      li.addEventListener('click', () => { if (window.CGMHubMini) window.CGMHubMini.open('🔎 ' + e.name, e.t - 30 * MIN, e.t + 4.5 * HOUR, { mark: e.t, cut: e.end < e.t + 4 * HOUR ? e.end : null, sub: e.cutBy ? 'counted until ' + C.clockTime(e.end) + ' (' + e.cutBy + ')' : '' }); });
-      ul.appendChild(li);
+    // every event in a table, with average and median at the bottom
+    res.appendChild(eventTable(list));
+  }
+
+  // ---------- the table: one row per event + Average / Median ----------
+  const mean = (a) => { a = a.filter((x) => x != null && isFinite(x)); return a.length ? a.reduce((s2, x) => s2 + x, 0) / a.length : null; };
+  const dropPerUnit = (e) => { if (!(e.units > 0)) return null; const v = e.at[3] != null ? e.at[3] : e.end - e.t >= 2 * HOUR ? e.nadir : null; return v == null ? null : (e.pre - v) / e.units; };
+  function eventTable (list) {
+    const f = st.f;
+    const r1 = (v) => Math.round(v * 10) / 10;
+    // [header, value(e) as number|null, format(number) → text, text for the copy]
+    const cols = [
+      ['Date', null],
+      f.type === 'meal' && f.slot === 'any' ? ['Meal', null] : null,
+      ['Start', (e) => e.pre, (v) => C.fmtBG(v)],
+      f.type !== 'corr' ? ['Carbs', (e) => e.carbs || null, (v) => Math.round(v) + 'g'] : null,
+      f.type !== 'treat' ? ['Insulin', (e) => e.units || null, (v) => r1(v) + 'u'] : null,
+      ['1 h', (e) => (e.at[1] != null ? e.at[1] - e.pre : null), signed],
+      ['2 h', (e) => (e.at[2] != null ? e.at[2] - e.pre : null), signed],
+      ['3 h', (e) => (e.at[3] != null ? e.at[3] - e.pre : null), signed],
+      ['4 h', (e) => (e.at[4] != null ? e.at[4] - e.pre : null), signed],
+      f.type === 'corr' ? ['Drop / u', dropPerUnit, (v) => amt(v)] : ['Peak', (e) => e.peak - e.pre, signed],
+      ['Low', (e) => (e.lowIn ? 1 : 0), (v) => (v ? '⬇️' : '–')],
+    ].filter(Boolean);
+    const rows = list.slice().sort((a, b) => b.t - a.t).slice(0, 120);
+    const wrap = el('div', 'ex-tbl-wrap');
+    const head = el('div', 'ex-tbl-head');
+    head.appendChild(el('div', 'small b', '📋 All ' + list.length + ' events'));
+    const copy = el('button', 'link small', 'Copy table'); copy.type = 'button';
+    head.appendChild(copy);
+    wrap.appendChild(head);
+    const scroller = el('div', 'ex-tbl-scroll');
+    const tbl = el('table', 'ex-tbl');
+    const thead = el('thead'); const hr = el('tr');
+    cols.forEach((c) => hr.appendChild(el('th', null, c[0])));
+    thead.appendChild(hr); tbl.appendChild(thead);
+    const tb = el('tbody');
+    const text = [cols.map((c) => c[0]).join('\t')];
+    for (const e of rows) {
+      const tr = el('tr', 'tap' + (e.lowIn ? ' low' : ''));
+      const cells = [];
+      for (const c of cols) {
+        let v;
+        if (c[0] === 'Date') v = new Date(e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + new Date(e.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([ap])\.?m\.?/i, (m, x) => x.toLowerCase());
+        else if (c[0] === 'Meal') v = e.slot.charAt(0).toUpperCase() + e.slot.slice(1, 3);
+        else { const n = c[1](e); v = n == null ? '–' : c[2](n); }
+        const td = el('td', /^[+−-]/.test(v) ? (v[0] === '+' ? 'up' : 'down') : null, v);
+        tr.appendChild(td); cells.push(v);
+      }
+      tr.title = e.name + (e.cutBy ? ' · counted until ' + C.clockTime(e.end) + ' (' + e.cutBy + ')' : '');
+      tr.addEventListener('click', () => { if (window.CGMHubMini) window.CGMHubMini.open('🔎 ' + e.name, e.t - 30 * MIN, e.t + 4.5 * HOUR, { mark: e.t, cut: e.end < e.t + 4 * HOUR ? e.end : null, sub: e.cutBy ? 'counted until ' + C.clockTime(e.end) + ' (' + e.cutBy + ')' : '' }); });
+      tb.appendChild(tr);
+      text.push(cells.join('\t'));
     }
-    det.appendChild(ul);
-    res.appendChild(det);
+    tbl.appendChild(tb);
+    const tf = el('tfoot');
+    for (const [label, fn] of [['Average', mean], ['Median', median]]) {
+      const tr = el('tr'); const cells = [];
+      for (const c of cols) {
+        let v;
+        if (c[0] === 'Date') v = label;
+        else if (c[0] === 'Meal') v = '';
+        else if (c[0] === 'Low') { const n = list.filter((e) => e.lowIn).length; v = label === 'Average' ? Math.round((n / list.length) * 100) + '%' : n + '/' + list.length; }
+        else { const n = fn(list.map(c[1])); v = n == null ? '–' : c[2](n); }
+        tr.appendChild(el('td', null, v)); cells.push(v);
+      }
+      tf.appendChild(tr); text.push(cells.join('\t'));
+    }
+    tbl.appendChild(tf);
+    scroller.appendChild(tbl);
+    wrap.appendChild(scroller);
+    wrap.appendChild(el('p', 'muted small', 'Changes are from the start, in ' + C.unitLabel() + '. – = something else (food or a dose) happened before then, so it isn’t counted. Tap a row for its chart. Swipe sideways for more columns.'));
+    copy.addEventListener('click', async () => {
+      const txt = text.join('\n');
+      try { await navigator.clipboard.writeText(txt); copy.textContent = '✅ Copied'; }
+      catch (e) { const ta = el('textarea', 'ex-copy'); ta.value = txt; ta.readOnly = true; wrap.appendChild(ta); ta.select(); copy.textContent = 'Select all & copy below'; }
+      setTimeout(() => { copy.textContent = 'Copy table'; }, 2500);
+    });
+    return wrap;
   }
 
   C.hooks.view.push((v) => { if (v === 'trends') render(); });
