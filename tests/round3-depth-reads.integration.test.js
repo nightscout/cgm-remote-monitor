@@ -11,6 +11,8 @@
 // Round 4 (C3(2), C4(7)): the v3 search that names no sort pages entries and
 // treatments through the same (tenant, date) indexes, flat at 2 / 14 / 2,190
 // days, answering exactly as the generic order does, ties and skip included.
+// Delta review D1 (C4(7), C3(2)): a tenant with more rows without a usable
+// created_at than the page end still pages in the generic order.
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
@@ -27,6 +29,7 @@ const { optInSuite } = require('./support/opt-in');
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const SHALLOW = '33333333-3333-4333-8333-333333333333', DEEP = '44444444-4444-4444-8444-444444444444';
 const MID = '55555555-5555-4555-8555-555555555555', HISTORIC = '66666666-6666-4666-8666-666666666666';
+const SPARSE = '77777777-7777-4777-8777-777777777777';
 const DAY = 86400000, FIVE = 300000;
 const NOW = Math.floor(Date.now() / FIVE) * FIVE;
 
@@ -36,7 +39,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
   const lean = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
   let admin, conn, previousMode;
   const DAYS = { [SHALLOW]: 2, [MID]: 14, [DEEP]: 400, [HISTORIC]: 2190 };
-  const docs = Object.fromEntries(Object.keys(DAYS).map(tenant => [tenant, { entries: [], treatments: [] }]));
+  const TENANTS = [...Object.keys(DAYS), SPARSE];
+  const docs = Object.fromEntries(TENANTS.map(tenant => [tenant, { entries: [], treatments: [] }]));
 
   function entriesOf (days) {
     const out = [];
@@ -77,6 +81,19 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     }
     return out.map(d => JSON.parse(JSON.stringify(d), (k, v) => k === '_id' ? new ObjectId(v) : v));
   }
+  // 20 canonical treatments, 30 without created_at whose identifiers run down
+  // in insertion order (they sort first ascending), and 30 with a boolean
+  // created_at whose identifiers run up and _ids run down in insertion order
+  // (they sort first descending): an unordered LIMIT over the rows without
+  // created_ms takes the wrong ones.
+  function sparseTreatments () {
+    const t0 = NOW - DAY, out = [];
+    for (let i = 0; i < 20; i++) out.push({ _id: new ObjectId(), created_at: new Date(t0 + i * 60000).toISOString(), eventType: 'Note', identifier: 'c-' + String(i).padStart(2, '0') });
+    for (let i = 29; i >= 0; i--) out.push({ _id: new ObjectId(), eventType: 'Note', identifier: 'n-' + String(i).padStart(2, '0') });
+    const down = Array.from({ length: 30 }, () => new ObjectId()).reverse();
+    for (let i = 0; i < 30; i++) out.push({ _id: down[i], created_at: true, eventType: 'Note', identifier: 'b-' + String(i).padStart(2, '0') });
+    return out;
+  }
 
   before(async function () {
     assert.match(new URL(uri).pathname, /test/i);
@@ -95,12 +112,13 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ', ' + ns + '.' + domain + '_rows TO ' + role);
     }
     await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
-    for (const [tenant, days] of Object.entries(DAYS)) {
+    for (const tenant of TENANTS) {
+      const days = DAYS[tenant];
       const key = (await admin.query('INSERT INTO ' + kn + '.storage_tenant_keys (tenant_id) VALUES ($1) RETURNING tenant_key', [tenant])).rows[0].tenant_key;
       const labels = new Map();
       const label = (kind, value) => labels.get(kind + '\0' + value);
-      docs[tenant].entries = entriesOf(days);
-      docs[tenant].treatments = treatmentsOf(days);
+      docs[tenant].entries = days ? entriesOf(days) : [];
+      docs[tenant].treatments = days ? treatmentsOf(days) : sparseTreatments();
       for (const [kind, value] of [['type', 'sgv'], ['type', 'mbg'], ['type', 'cal'], ['eventType', 'Note'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
         labels.set(kind + '\0' + value, (await admin.query('INSERT INTO ' + kn + '.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
       }
@@ -235,4 +253,31 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
       console.log('DEPTH_READ no-sort ' + domain, JSON.stringify(read), 'control', control.examined);
     });
   }
+  // D1: the rows without a usable created_at are ranked by the full order
+  // before their limit, on the no-sort search page and on the v1 latest page.
+  it('pages treatments in the generic order when more rows than the page end have no usable created_at', async function () {
+    const ast = fromMongo({ isValid: { $ne: false } });
+    const all = plain(docs[SPARSE].treatments).map(doc => ({ id_kind: 'objectid', doc }));
+    const generic = (sort, skip, limit) => scope.withTenant(SPARSE, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
+      connection: conn, table: ns + '.treatments', lean: lean('treatments') }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
+    for (const dir of [1, -1]) {
+      for (const [skip, limit] of [[0, 5], [3, 4], [0, 10], [28, 4]]) {
+        const sort = { created_at: dir, identifier: dir, _id: dir };
+        const { reply } = await measured(SPARSE, 'treatments', r => r.findMany({ filter: [], limit, skip, sort, onlyValid: true, options: { normalize: false } }));
+        const expected = selectRows(all, ast, { sort, skip, limit }).map(r => r.doc._id);
+        assert.deepEqual(ids(await generic(sort, skip, limit)), expected, 'generic ' + [skip, limit, dir]);
+        assert.deepEqual(ids(reply), expected, 'no-sort page ' + [skip, limit, dir]);
+      }
+    }
+    // v1 latest (sort created_at: -1 only): the boolean created_at rows sort first.
+    for (const limit of [5, 10]) {
+      const sort = { created_at: -1 };
+      const reply = await scope.withTenant(SPARSE, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
+        connection: { query: (t, v) => conn.query(t, v), readOnlyTransaction: fn => fn() }, table: ns + '.treatments', lean: lean('treatments'),
+        latestTimeDomain: 'treatments' }).findFiltered(ast, { sort, limit, options: { normalize: false } })));
+      const expected = selectRows(all, ast, { sort: { created_at: -1, _id: 1 }, limit }).map(r => r.doc._id);
+      assert.deepEqual(ids(await generic(sort, 0, limit)), expected, 'generic latest ' + limit);
+      assert.deepEqual(ids(reply), expected, 'latest page ' + limit);
+    }
+  });
 });
