@@ -143,8 +143,9 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
     assert.equal(after.find(row => row.payload.clear).state, 'accepted');
   });
 
-// Lane plannable-scale H3 (NS_CONSUMER_PASS_PREREAD): the producer may read ACKs
-// before its outbox transaction. ACK admission takes the same producer lock, so
+// Lane plannable-scale H3 (producer `preread`, which the coordinator passes
+// wherever the ACK witness holds; its switch was deleted, C8(2)): the producer
+// may read ACKs before its outbox transaction. ACK admission takes the same producer lock, so
 // an ACK admitted between that read and the lock must still be applied by the
 // pass, or stay marked pending for the next one. Never consumed unapplied.
 it('an ACK admitted between the suppression pre-read and the producer lock is applied or stays pending', async function () {
@@ -205,7 +206,7 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
       const racing = { allows: reader.allows, async read (args) {
         const rows = await reader.read(args);
         if (!ack) {
-          // Without the switch this read is under the producer lock, so the ACK
+          // Without preread this read is under the producer lock, so the ACK
           // waits for this pass; with it the ACK commits before the lock.
           ack = writer.ack({ tenant: lab.A, args: [2, 'default', 600000] });
           await Promise.race([ack.catch(() => {}), new Promise(resolve => setTimeout(resolve, 750))]);
@@ -236,8 +237,9 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
   }
 });
 
-// Lane INC-C (NS_CONSUMER_ONE_SELECT): one producer selection per consumer
-// pass. An ACK admitted after the pass's selection, before its attempt, must
+// Lane INC-C: one producer selection per consumer pass (the coordinator's
+// only path; the NS_CONSUMER_ONE_SELECT switch and its two-selection arm here
+// were deleted, C8(2), round-5 delta B1). An ACK admitted after the pass's selection, before its attempt, must
 // still stop the alarm and stay pending (or applied) for the next selection.
 // Control: the same component without the attempt's own suppression read (the
 // naive move of the ACK read into the pass's selection) dispatches the alarm.
@@ -283,7 +285,7 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
     const reader = createReader({ connection: readDb, namespace: ns, maxRows: 10, maxBytes: 65536 });
     const state = async () => (await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
 
-    async function criterion (makeComponent, onePerPass) {
+    async function criterion (makeComponent) {
       await lab.admin.query('TRUNCATE "' + lab.name + '".tenant_notification_requests,"' + lab.name + '".tenant_notification_heads,"' + lab.name + '".tenant_notification_state,"' + ns + '".tenant_alarm_suppression');
       const output = Object.freeze({ tenant: lab.A, identity, runtimeId: 'inc-c-runtime', outputRevision: 1, inputCheckpoint: 0, eligible: true, contentDigest: 'c'.repeat(64),
         result: { now: Date.now(), requested: [{ kind: 'notify', level: 2, group: 'default', title: 'Synthetic urgent', message: 'Synthetic', plugin: { name: 'synthetic' } }] } });
@@ -294,32 +296,30 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
       const component = makeComponent({ store: lab.store, adapter: { id: consumer, send (row, callback) { sends.push(row.notification); callback(null, { accepted: true }); } },
         selectCycle: tenant => { selections++; return p.select(tenant); }, isCurrent: async () => true, allows: request => reader.allows(request),
         now: () => Date.now(), normalPolicy: 'realtime-cycle', requireIntentOrigin: true, maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1,
-        attemptTimeoutMs: 1000, retryDelayMs: 1, ...(onePerPass ? { revalidate: (tenant, selection) => p.revalidate(selection) } : {}) });
+        attemptTimeoutMs: 1000, retryDelayMs: 1, revalidate: (tenant, selection) => p.revalidate(selection) });
       try {
         // A pass: the coordinator's selection, an ACK admitted, then the attempt.
         selections++; const first = await p.select(lab.A);
         assert(first.result.emitted.some(row => row.level === 2), 'the pass selected the urgent alarm');
         const admitted = await writer.ack({ tenant: lab.A, args: [2, 'default', 600000] });
         assert.equal(admitted.accepted, true, 'ACK_ADMITTED');
-        const attempted = await component.retry(lab.A, onePerPass ? first : undefined);
+        const attempted = await component.retry(lab.A, first);
         const between = await state();
-        lab.trace('inc-c-one-select', { onePerPass, selections, sends: sends.length, results: attempted.results.map(row => row.state), ackPending: between.ackPending === true, acks: between.acks.length });
-        // Without the switch the attempt selects again (here twice; up to three per row).
-        assert(onePerPass ? selections === 1 : selections > 1, 'SELECTIONS_PER_PASS');
+        lab.trace('inc-c-one-select', { selections, sends: sends.length, results: attempted.results.map(row => row.state), ackPending: between.ackPending === true, acks: between.acks.length });
+        assert.equal(selections, 1, 'SELECTIONS_PER_PASS');
         assert.equal(sends.filter(row => row.level === 2).length, 0, 'ACKED_ALARM_NOT_DISPATCHED');
         assert(between.acks.length > 0 || between.ackPending === true, 'ADMITTED_ACK_APPLIED_OR_PENDING');
         // The next pass's selection applies it.
         const next = await p.select(lab.A);
-        await component.retry(lab.A, onePerPass ? next : undefined);
+        await component.retry(lab.A, next);
         const after = await state();
         assert(after.acks.length > 0 && after.ackPending !== true, 'ACK_APPLIED_BY_NEXT_SELECTION');
         assert.equal(sends.filter(row => row.level === 2).length, 0, 'ACKED_ALARM_NOT_DISPATCHED');
       } finally { p.close(); await component.close(); }
     }
-    await criterion(productionComponent, false);
-    await criterion(productionComponent, true);
-    await assert.rejects(criterion(withoutAttemptRead(), true), /ACKED_ALARM_NOT_DISPATCHED/);
-    await criterion(productionComponent, true);
+    await criterion(productionComponent);
+    await assert.rejects(criterion(withoutAttemptRead()), /ACKED_ALARM_NOT_DISPATCHED/);
+    await criterion(productionComponent);
   } finally {
     for (const db of dbs) await db.end();
     await lab.admin.query('DROP SCHEMA IF EXISTS "' + ns + '" CASCADE');

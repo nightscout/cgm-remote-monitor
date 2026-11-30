@@ -1,22 +1,15 @@
 'use strict';
 
-// Lane INC-C (#8898 round, 2026-11-22): the overload inputs. Every switch is
-// off unless set (lib/server/serve/overload-switches.js). The one-select ACK
-// race against actual PostgreSQL is in tenant-notifications.integration.test.js.
-// covers: lib/server/serve/overload-switches.js
+// Lane INC-C (#8898 round, 2026-11-22): the overload instruments. Its switch
+// (NS_CONSUMER_ONE_SELECT, lib/server/serve/overload-switches.js) is deleted,
+// C8(2), round-5 delta B1: one selection per pass is the only path. The
+// one-select ACK race against actual PostgreSQL is in
+// tenant-notifications.integration.test.js.
 const assert = require('node:assert/strict');
-const switches = require('../lib/server/serve/overload-switches');
 const startRuntime = require('../lib/server/serve/evaluator-runtime');
 const metrics = require('../lib/metrics');
 
 const A = '11111111-1111-4111-8111-111111111111';
-
-describe('INC-C overload switches', function () {
-  it('every switch is off unless set, and refuses anything but its values', function () {
-    assert.equal(switches.oneSelect({}), false); assert.equal(switches.oneSelect({ NS_CONSUMER_ONE_SELECT: ' TRUE ' }), true);
-    assert.throws(() => switches.oneSelect({ NS_CONSUMER_ONE_SELECT: '1' }), /NS_CONSUMER_ONE_SELECT/);
-  });
-});
 
 describe('INC-C instruments', function () {
   it('notification-delivery and time-driven alarm lag carry no tenant label', async function () {

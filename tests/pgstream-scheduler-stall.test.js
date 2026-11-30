@@ -3,8 +3,8 @@
 // interval. Three controls, each red before the change it names:
 //  1. a tenant whose run fails while the dispatch pass stays busy is considered
 //     again after NS_EVALUATOR_RETRY_MS, not when the queue next runs empty;
-//  2. under NS_EVALUATOR_ORDER=oldest-first that retry keeps the instant the
-//     work became owed, so it is not placed behind every newer write;
+//  2. that retry keeps the instant the work became owed (write-driven work is
+//     dispatched oldest first; the NS_EVALUATOR_ORDER switch is deleted, C8(2)), so it is not placed behind every newer write;
 //  3. a recovery read that lists a tenant whose cycle is in flight does not mark
 //     it pending in memory with the durable mark that cycle is about to cover:
 //     the completed tenant is ready, not EVALUATOR_CLINICAL_PROGRESS_STALLED.
@@ -15,10 +15,11 @@ const settle=async(turns=40)=>{for(let i=0;i<turns;i++)await new Promise(resolve
 
 // One slot, a queue that never runs empty: every run takes STEP ms of the
 // injected clock and, while `feed` lasts, one new tenant is woken per run.
-function saturated({oldestFirst,feed=60,retryMs=1000,STEP=200}){
+function saturated({feed=60,retryMs=1000,STEP=200}){
  let clock=10000,fed=0,failed=false;const ran=[],timers=new Map();let id=0;
  const store={async work(){return [];},async nextDue(){return null;},async pending(){return [];}};
- const s=scheduler.start({store,oldestFirst,concurrency:1,retryMs,now:()=>clock,scan:async()=>{},
+ // random 0.5: the nominal retry wait (the backoff jitters both ways).
+ const s=scheduler.start({store,concurrency:1,retryMs,random:()=>0.5,now:()=>clock,scan:async()=>{},
   setTimer(fn,delay){const key=++id;timers.set(key,{fn,at:clock+delay});return key;},clearTimer:key=>timers.delete(key),
   run:async tenant=>{
    ran.push(tenant);clock+=STEP;
@@ -31,9 +32,9 @@ function saturated({oldestFirst,feed=60,retryMs=1000,STEP=200}){
 }
 
 describe('evaluator scheduler: a set-aside tenant under saturation',()=>{
- for(const oldestFirst of [true,false]){
-  it((oldestFirst?'oldest-first':'arrival')+': a failed run is considered again after one retry interval while the pass stays busy',async()=>{
-   const l=saturated({oldestFirst});
+ {
+  it('a failed run is considered again after one retry interval while the pass stays busy',async()=>{
+   const l=saturated({});
    try{
     l.s.wake('X');l.advance(1);for(const t of ['a','b','c','d'])l.s.wake(t);
     await l.pump();
@@ -42,12 +43,12 @@ describe('evaluator scheduler: a set-aside tenant under saturation',()=>{
     // 200 ms per run, 1000 ms retry: five runs pass before it is eligible. The
     // queue holds 60 more tenants; base serves all of them first (index 65).
     const waited=second-first-1;
-    assert(waited<=(oldestFirst?6:12),'SET_ASIDE_OUTLIVES_RETRY_INTERVAL: '+waited+' other runs before the retry (retry interval is 5 runs)');
+    assert(waited<=6,'SET_ASIDE_OUTLIVES_RETRY_INTERVAL: '+waited+' other runs before the retry (retry interval is 5 runs)');
    }finally{await l.s.close();}
   });
  }
- it('oldest-first: the retry keeps the instant the work became owed',async()=>{
-  const l=saturated({oldestFirst:true});
+ it('the retry keeps the instant the work became owed',async()=>{
+  const l=saturated({});
   try{
    l.s.wake('X');l.advance(1);for(const t of ['a','b','c','d'])l.s.wake(t);
    await l.pump();
@@ -74,7 +75,7 @@ describe('evaluator scheduler and runtime: a recovery read during a cycle in fli
   const store={async nextDue(){return null;},async pending(){return [];},
    // The durable row as a reader sees it before the cycle's commit.
    async work(){return durablePendingAt===null?[]:[{tenant:A,pendingAt:durablePendingAt,nextDueAt:null}];}};
-  const s=scheduler.start({store,oldestFirst:true,concurrency:1,now:()=>now,scan:async()=>{},
+  const s=scheduler.start({store,concurrency:1,now:()=>now,scan:async()=>{},
    onPending:(tenant,at)=>runtime.markPending(tenant,at),
    // The serving evaluator's run step (lib/server/serve/evaluator-preview.js).
    async run(tenant,kind){await runtime[kind==='due'?'tick':'acquire'](tenant);const state=runtime.health([tenant]).tenants[0];if(!state.ready)throw new Error(state.code||'EVALUATOR_ACTIVITY_RETRY');}});
@@ -99,14 +100,14 @@ describe('evaluator scheduler and runtime: a recovery read during a cycle in fli
 // a saturated pass does not end, so a sweep that waits for the pass before it
 // re-arms runs once and leaves the lost hint to whatever else reads the row.
 describe('evaluator scheduler: the periodic sweep under saturation',()=>{
- for(const oldestFirst of [true,false]){
-  it((oldestFirst?'oldest-first':'arrival')+': a write whose hint was lost is found within one sweep interval while the pass stays busy',async()=>{
+ {
+  it('a write whose hint was lost is found within one sweep interval while the pass stays busy',async()=>{
    const STEP=200,SWEEP=5000,LOST_AT=12000;
    let clock=10000,fed=0,id=0;const ran=[],timers=new Map(),done=new Set();
    // No hint, no recovery row and no due instant for L: only the sweep reads its mark.
    const store={async work(){return [];},async nextDue(){return null;},
     async pending(){return clock>=LOST_AT&&!done.has('L')?[{tenant:'L',pendingAt:LOST_AT}]:[];}};
-   const s=scheduler.start({store,oldestFirst,concurrency:1,retryMs:1000,sweepMs:SWEEP,now:()=>clock,scan:async()=>{},
+   const s=scheduler.start({store,concurrency:1,retryMs:1000,sweepMs:SWEEP,now:()=>clock,scan:async()=>{},
     setTimer(fn,delay){const key=++id;timers.set(key,{fn,at:clock+delay});return key;},clearTimer:key=>timers.delete(key),
     run:async tenant=>{ran.push([tenant,clock]);done.add(tenant);clock+=STEP;if(fed<300)s.wake('n'+String(fed++).padStart(3,'0'));await new Promise(resolve=>setImmediate(resolve));}});
    const pump=async()=>{for(let turn=0;turn<2000;turn++){await settle(4);const due=[...timers].filter(([,t])=>t.at<=clock);if(!due.length){if(!timers.size||done.has('L')&&fed>=300)return;clock=Math.min(...[...timers.values()].map(t=>t.at));continue;}for(const [key,t]of due){timers.delete(key);t.fn();}}};

@@ -61,7 +61,8 @@ describe('multitenant evaluator reads no tenant statistic', function () {
 
 describe('evaluator failed-cycle backoff', function () {
   const tick = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
-  function lab ({ random = () => 0, fails = Infinity, retryMs = 1000, backoffCapMs } = {}) {
+  // random 0.5 is the nominal (unjittered) wait.
+  function lab ({ random = () => 0.5, fails = Infinity, retryMs = 1000, backoffCapMs } = {}) {
     let clock = 0, failing = fails; const timers = [], runs = [], lines = [], counts = [];
     const log = { warn: line => lines.push(line) };
     const metrics = { cycleFailure: code => counts.push(code) };
@@ -88,15 +89,22 @@ describe('evaluator failed-cycle backoff', function () {
       assert.equal(l.stats().failing, 1);
     } finally { await l.s.close(); }
   });
-  it('jitter only shortens: with the largest draw no wait exceeds the cap', async function () {
-    const l = lab({ random: () => 0.999999 });
+  // Jitter both ways (maintainer ruling 2026-11-30, D6 H9): a constant ±20 % spread,
+  // never below the retry interval, at most 36 s: inside the 120 s clinical deadline.
+  async function gaps (random) {
+    const l = lab({ random });
     try {
       l.s.wake(A); await l.step();
       for (let i = 0; i < 9; i++) await l.step();
-      const gaps = l.runs.slice(1).map((t, i) => t - l.runs[i]);
-      assert.ok(gaps.every(g => g <= 30000 && g >= 800), String(gaps));
-      assert.ok(gaps.slice(-2).every(g => g >= 24000));
+      return l.runs.slice(1).map((t, i) => t - l.runs[i]);
     } finally { await l.s.close(); }
+  }
+  it('jitter spreads both ways: the largest draw lengthens to at most 36 s, the smallest shortens but never below the retry interval', async function () {
+    const high = await gaps(() => 0.999999), low = await gaps(() => 0);
+    assert.deepEqual(high.slice(0, 5), [1200, 2400, 4800, 9600, 19200], String(high));
+    assert.ok(high.every(g => g <= 36000) && high.slice(-2).every(g => g > 30000), String(high));
+    assert.deepEqual(low.slice(0, 5), [1000, 1600, 3200, 6400, 12800], String(low));
+    assert.ok(low.slice(-2).every(g => g === 24000), String(low));
   });
   it('recovery logs once, clears the gauge figure and resets the backoff', async function () {
     const l = lab({ fails: 3 });
