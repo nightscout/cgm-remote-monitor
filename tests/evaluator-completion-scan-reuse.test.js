@@ -11,7 +11,7 @@ const A = '11111111-1111-4111-8111-111111111111';
 const ns = { activity: 'current_activity', clock: 'current_clock', settings: 'current_settings', operatorPolicy: 'current_policy' };
 const CONSUMER_CHECKS = 5; // producer 2 + notifier 2 + alarm cycle 1 per completion (read-derived call sites)
 
-async function fixture ({ scansMetadata = true } = {}) {
+async function fixture ({ scansMetadata = true, leavePending = false } = {}) {
   const row = { version: 1, policy: 1, activity: '1', paused: false, suspended: false };
   let scans = 0;
   const connection = { async readOnly (text, values) {
@@ -30,7 +30,7 @@ async function fixture ({ scansMetadata = true } = {}) {
     async complete (tenant, { result, identity }) {
       await readMetadata([tenant]); const current = reader.current(tenant);
       if (current.activity.paused || current.activity.suspended) throw new Error('EVALUATOR_COMPLETION_ACTIVITY_CHANGED');
-      return { changed: true, pendingAt: null, output: { tenant, identity, outputRevision: 1, contentDigest: 'b'.repeat(64), result } };
+      return { changed: true, pendingAt: leavePending ? 100 : null, output: { tenant, identity, outputRevision: 1, contentDigest: 'b'.repeat(64), result } };
     } };
   const service = await runtime({ tenants: [A], readMetadata, metadataCurrent: reader.current, readSource: () => base.identity, durable,
     readCurrent: async tenant => config.applySettings(base, await reader.read(tenant)),
@@ -84,6 +84,26 @@ describe('delivery consumers reuse the completion scan (R5-Q E2)', function () {
       const scans = f.scans();
       assert.equal(await f.service.isCurrent(A, identity), false, 'LATER_CHECK_MUST_NOT_REUSE_THE_COMPLETION_SCAN');
       assert.equal(f.scans(), scans + 1);
+    } finally { await f.close(); }
+  });
+
+  // Review S2: a pause committed after the completion's scan is not in that scan. Its pending wake,
+  // or the completion's own report that input is still owed, ends the reuse.
+  it('a pending wake observed after the completion drops the reuse, so a paused tenant stops', async function () {
+    const f = await fixture();
+    try {
+      await f.service.acquire(A); const identity = f.service.last(A).identity;
+      f.row.paused = true; f.row.activity = '2'; // committed after the completion's scan
+      f.service.markPending(A, 100); // the pause's pending wake (hint or sweep)
+      assert.equal(await f.service.isCurrent(A, identity), false, 'PAUSE_WAKE_MUST_END_THE_COMPLETION_SCAN_REUSE');
+    } finally { await f.close(); }
+  });
+  it('a completion that leaves input pending does not offer its scan for reuse', async function () {
+    const f = await fixture({ leavePending: true });
+    try {
+      await f.service.acquire(A); const identity = f.service.last(A).identity;
+      f.row.paused = true; f.row.activity = '2'; // committed between the completion's scan and its UPDATE
+      assert.equal(await f.service.isCurrent(A, identity), false, 'OWED_INPUT_MUST_NOT_REUSE_THE_COMPLETION_SCAN');
     } finally { await f.close(); }
   });
 
