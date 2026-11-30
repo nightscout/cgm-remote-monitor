@@ -191,6 +191,7 @@
       try { hd = window.CGMHubHealth ? await window.CGMHubHealth.load(a, b) : []; } catch (e) { /* no health data */ }
       summary(d.trs, a, b, hd);
       if (window.CGMHubNutrition) window.CGMHubNutrition.renderNutrition($('hist-nut'), d.trs, mode === 'day');
+      nutSummary(d.trs, mode === 'day', a, b);
     } catch (e) {
       $('ins-status').textContent = '⚠️ ' + e.message;
     } finally { busy = false; if (again) { again = false; render(); } }
@@ -205,4 +206,28 @@
   C.hooks.render.push(() => { if (!$('view-trends').hidden && Date.now() - lastRun > 2 * MIN && range(mode, anchor)[1] > Date.now()) render(); });
 
   window.CGMHubHistory = { render, glucoseStats, range, setMode: (m) => { mode = m; render(); } };
+  // 🥗 small card: a few key averages; the full list is one tap away
+  function nutSummary (trs, isDay, a, b) {
+    const box = $('hist-nut-sum');
+    const N = window.CGMHubNutrition;
+    if (!box || !N) return;
+    box.textContent = '';
+    const days = isDay ? 1 : Math.max(1, Math.round((Math.min(b, Date.now()) - a) / C.DAY));
+    const food = trs.filter((t) => t.carbs > 0 && !/\b(low|hypo)\b|jelly|juice|glucose|gatorade/i.test(t.notes || ''));
+    const carbs = food.reduce((s2, t) => s2 + t.carbs, 0);
+    const { sum, meals, days: nd } = N.totalsOf(trs);
+    const per = isDay ? 1 : Math.max(1, nd);
+    const T = N.targets ? N.targets() : {};
+    const chip = (label, v, unit, goal) => {
+      const c = el('div', 'nut-chip');
+      c.appendChild(el('b', null, v == null ? '–' : Math.round(v) + (unit ? ' ' + unit : '')));
+      c.appendChild(el('span', 'muted small', label + (goal ? ' · goal ' + Math.round(goal) : '')));
+      box.appendChild(c);
+    };
+    chip(isDay ? 'Carbs' : 'Carbs / day', food.length ? carbs / days : null, 'g', T.carbs);
+    chip(isDay ? 'Fibre' : 'Fibre / day', meals && sum.fiber != null ? sum.fiber / per : null, 'g', T.fiber || 25);
+    chip(isDay ? 'Protein' : 'Protein / day', meals && sum.protein != null ? sum.protein / per : null, 'g', T.protein);
+    chip(isDay ? 'Meals' : 'Meals / day', food.length / days, '', null);
+    if (!meals) box.appendChild(el('p', 'muted small nut-note', 'Fibre and protein show up for foods added with 🔎 search, 📷 scan or Cronometer.'));
+  }
 })();
