@@ -432,18 +432,18 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         // Raw entry frames read the entries backend, independently of activity.
         const entryCount = async () => (await admin.query('SELECT count(*)::int AS n FROM preview_entries.entries WHERE tenant_id=$1', [A])).rows[0].n;
         const entriesBeforeFault = await entryCount();
-        await admin.query(`REVOKE SELECT ON preview_entries.entries FROM ${fixture.platform.roles.api}`);
+        await admin.query(`REVOKE SELECT ON preview_entries.entries_rows FROM ${fixture.platform.roles.api}`);
         try {
           const unavailable = await http(worker, A, 'GET', '/api/v1/entries', credentials[0]);
           assert.equal(unavailable.status, 503);
           assert.deepEqual(unavailable.body, { error: 'TENANT_SNAPSHOT_UNAVAILABLE' });
-        } finally { await admin.query(`GRANT SELECT ON preview_entries.entries TO ${fixture.platform.roles.api}`); }
-        await admin.query('ALTER TABLE preview_entries.entries RENAME TO entries_fault_fixture');
+        } finally { await admin.query(`GRANT SELECT ON preview_entries.entries_rows TO ${fixture.platform.roles.api}`); }
+        await admin.query('ALTER TABLE preview_entries.entries_rows RENAME TO entries_rows_fault_fixture');
         try {
           const failed = await http(worker, A, 'GET', '/api/v2/entries', credentials[0]);
           assert.equal(failed.status, 500);
           assert.deepEqual(failed.body, { error: 'TENANT_SNAPSHOT_INTERNAL' });
-        } finally { await admin.query('ALTER TABLE preview_entries.entries_fault_fixture RENAME TO entries'); }
+        } finally { await admin.query('ALTER TABLE preview_entries.entries_rows_fault_fixture RENAME TO entries_rows'); }
         assert.equal(await entryCount(), entriesBeforeFault, 'read backend faults have no clinical write effect');
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries/' + id, credentials[0])).status, 200, 'restored entry backend serves addressed reads');
         assert.equal((await http(worker, B, 'GET', '/api/v2/entries', credentials[0])).status, 401);
