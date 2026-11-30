@@ -197,7 +197,7 @@
       const [a, b] = [lv.change.a, lv.change.b];
       if (confirm(`Change the ${ins.slot} carb ratio in CGM Hub’s calculator from ${fmtR(lv.change.from)} to ${fmtR(lv.change.to)} (${hhmm(a)}–${hhmm(b)}) for this experiment?\n\nYou can undo it any time from the experiment card.`)) {
         tune.prevSched = sched();
-        C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: shiftWindow(sched(), a, b, lv.change.d) });
+        C.S.changeNote = 'meal tuner experiment'; C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: shiftWindow(sched(), a, b, lv.change.d) });
         C.saveSettings();
         applied = true;
       }
@@ -210,7 +210,7 @@
   function undo (ex) {
     const t = ex.tune;
     if (!t || !t.applied || !t.prevSched) return;
-    C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: t.prevSched });
+    C.S.changeNote = 'undid meal tuner change'; C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: t.prevSched });
     C.saveSettings();
     t.applied = false; t.undone = true;
   }
@@ -236,7 +236,7 @@
     if (t.change && t.applied) box.appendChild(el('p', 'small', `🧮 The calculator is using ${fmtR(t.change.to)} at ${t.slot} (was ${fmtR(t.change.from)}).`));
     if (t.change && !t.applied && !t.undone && C.S.selfAdjust) {
       const ap = el('button', 'btn slim', `Use ${fmtR(t.change.to)} in the calculator`); ap.type = 'button';
-      ap.addEventListener('click', () => { t.prevSched = sched(); C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: shiftWindow(sched(), t.change.a, t.change.b, t.change.d) }); C.saveSettings(); t.applied = true; save(); });
+      ap.addEventListener('click', () => { t.prevSched = sched(); C.S.changeNote = 'meal tuner experiment'; C.S.sched = Object.assign({}, C.S.sched || {}, { ratio: shiftWindow(sched(), t.change.a, t.change.b, t.change.d) }); C.saveSettings(); t.applied = true; save(); });
       box.appendChild(ap);
     }
     if (t.lever === 'prebolus') box.appendChild(el('p', 'small', `⏱️ At ${t.slot}, the Food sheet pre-picks “eat in ${t.min || 15} min”.`));

@@ -1,0 +1,254 @@
+/* CGM Hub: 🔎 Explore. Pick the kind of event (corrections only, meals, a meal with a correction,
+ * low treatments), which meal, where you started, and a time span, and see what really happened:
+ * all the curves on one chart, the typical change at 1/2/3/4 h, how often you went low, and for
+ * corrections, how far 1 unit actually dropped you vs your ISF. Each event only counts until the
+ * next food or dose. Can split before / after a settings change from 📜 Settings history. */
+(function () {
+  'use strict';
+  const C = window.CGMHubCore;
+  if (!C) return;
+  const { $, el, sv, MIN, HOUR, DAY } = C;
+  const TREAT = /\b(low|hypo)\b|jelly ?beans?|juice|glucose|dex(tro)?|skittles|gummies|smarties|rockets|candy|sugar tabs?|gatorade|g ?perform/i;
+  const median = (a) => { a = a.filter((x) => x != null && isFinite(x)); if (!a.length) return null; const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  const amt = (mg) => (C.mmol() ? (mg / C.MGDL_PER_MMOL).toFixed(1) : String(Math.round(mg)));
+  const signed = (mg) => (mg == null ? '–' : (mg >= 0 ? '+' : '−') + amt(Math.abs(mg)));
+  const HOURS = [1, 2, 3, 4];
+
+  const PRESETS = [
+    { key: 'corr', label: '💧 Corrections only', f: { type: 'corr', slot: 'any', start: 'any' }, tip: 'Insulin with no food. Shows how far 1 unit really drops you: the best check of your ISF.' },
+    { key: 'mealcorr', label: '🍽️💧 Meal + correction', f: { type: 'meal', slot: 'any', start: 'high' }, tip: 'Meals where you started high, so the dose had a correction in it.' },
+    { key: 'lunchin', label: '🥪 Lunch, starting in range', f: { type: 'meal', slot: 'lunch', start: 'in' }, tip: 'Starting in range takes the correction out of it: what’s left is how well your carb ratio fits lunch.' },
+    { key: 'mealin', label: '🍽️ Any meal, starting in range', f: { type: 'meal', slot: 'any', start: 'in' }, tip: 'Carb-ratio check for all meals.' },
+    { key: 'treat', label: '🍬 Low treatments', f: { type: 'treat', slot: 'any', start: 'any' }, tip: 'How fast and how far your low treatments bring you up.' },
+  ];
+  const st = { f: Object.assign({}, PRESETS[0].f), preset: 'corr', days: 30, split: '' };
+
+  // ---------- helpers on the 5-minute series ----------
+  function lb (s, t) { let a = 0, b = s.length; while (a < b) { const m = (a + b) >> 1; if (s[m].t < t) a = m + 1; else b = m; } return a; }
+  function near (s, t, tol) { tol = tol || 12 * MIN; const i = lb(s, t); let best = null, bd = Infinity; for (const j of [i - 1, i]) { if (j < 0 || j >= s.length) continue; const d = Math.abs(s[j].t - t); if (d < bd) { bd = d; best = s[j]; } } return best && bd <= tol ? best.mg : null; }
+  function pts (s, a, b) { const out = []; for (let i = lb(s, a); i < s.length && s[i].t <= b; i++) out.push(s[i]); return out; }
+  const slotOf = (t) => { const g = String((t.raw && t.raw.mealGroup) || '').toLowerCase(); if (/^(breakfast|lunch|dinner|snack)$/.test(g)) return g; const h = new Date(t.t).getHours() + new Date(t.t).getMinutes() / 60; return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : 'snack'; };
+  function isfAt (t) {
+    const S = C.S; const list = S.sched && Array.isArray(S.sched.isf) && S.sched.isf.length ? S.sched.isf : S.isf != null ? [{ t: '00:00', v: S.isf }] : [];
+    if (!list.length) return null;
+    const d = new Date(t); const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    let v = list[0].v; for (const x of list) if (x.t <= hm) v = x.v;
+    return C.toMg(Number(v)); // per unit, in mg/dL
+  }
+
+  // ---------- find the events ----------
+  function events (series, trs) {
+    const L = C.toMg(C.S.low), H = C.toMg(C.S.high);
+    const all = trs.filter((x) => x.carbs >= 5 || (x.insulin > 0 && !C.isBasal(x))).sort((a, b) => a.t - b.t);
+    const out = [];
+    let last = -Infinity;
+    for (const t of all) {
+      if (t.t - last < 30 * MIN && !(t.insulin > 0 && !(t.carbs > 0))) continue; // part of the previous meal
+      const ownBolus = all.find((b) => b !== t && b.insulin > 0 && !(b.carbs > 0) && Math.abs(b.t - t.t) <= 30 * MIN);
+      const ownFood = all.find((b) => b !== t && b.carbs >= 5 && Math.abs(b.t - t.t) <= 45 * MIN);
+      let type;
+      const pre = near(series, t.t);
+      const units = (t.insulin || 0) + (t.carbs > 0 && ownBolus ? ownBolus.insulin : 0) || Number(t.raw && t.raw.bolusUnits) || 0;
+      if (t.carbs > 0) {
+        const lowNow = pts(series, t.t - 30 * MIN, t.t + 5 * MIN).some((p) => p.mg < L);
+        type = !units && (TREAT.test(t.notes || '') || lowNow || (pre != null && pre < L + 10)) ? 'treat' : 'meal';
+      } else {
+        if (ownFood) continue; // the bolus for a meal (counted with the meal)
+        type = 'corr';
+      }
+      last = t.t;
+      if (pre == null) continue;
+      // clean until the next unrelated food or dose
+      const next = all.find((x) => x !== t && x !== ownBolus && x.t > t.t + 20 * MIN);
+      const end = Math.min(t.t + 4 * HOUR, next ? next.t : Infinity);
+      const at = {};
+      for (const h of HOURS) at[h] = t.t + h * HOUR <= end + 5 * MIN ? near(series, t.t + h * HOUR) : null;
+      const w = pts(series, t.t, end);
+      if (w.length < 6) continue;
+      const lowIn = w.some((p) => p.mg < L);
+      const peak = Math.max(...w.map((p) => p.mg)), nadir = Math.min(...w.map((p) => p.mg));
+      out.push({ t: t.t, type, slot: slotOf(t), name: t.notes || (type === 'corr' ? 'Correction' : 'Food'), carbs: t.carbs || 0, units, pre, at, end, lowIn, peak, nadir,
+        startState: pre < L ? 'low' : pre > H ? 'high' : 'in', isf: isfAt(t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
+    }
+    return out;
+  }
+  function filter (list, f) {
+    return list.filter((e) => e.type === f.type && (f.slot === 'any' || e.slot === f.slot) && (f.start === 'any' || e.startState === f.start) && (f.type !== 'corr' || e.units > 0));
+  }
+  function summarize (list) {
+    const out = { n: list.length, d: {}, nAt: {} };
+    for (const h of HOURS) { const ds = list.map((e) => (e.at[h] != null ? e.at[h] - e.pre : null)).filter((x) => x != null); out.d[h] = median(ds); out.nAt[h] = ds.length; }
+    out.low = list.length ? list.filter((e) => e.lowIn).length / list.length : 0;
+    out.units = median(list.map((e) => e.units));
+    out.carbs = median(list.map((e) => e.carbs));
+    out.pre = median(list.map((e) => e.pre));
+    out.rise = median(list.map((e) => e.peak - e.pre));
+    // corrections: how far one unit really dropped you (by 3 h, or the lowest point if it was cut short)
+    const per = list.filter((e) => e.units > 0).map((e) => { const v = e.at[3] != null ? e.at[3] : e.end - e.t >= 2 * HOUR ? e.nadir : null; return v == null ? null : (e.pre - v) / e.units; }).filter((x) => x != null);
+    out.perUnit = median(per); out.nPer = per.length;
+    out.isf = median(list.map((e) => e.isf));
+    return out;
+  }
+
+  // ---------- what it means ----------
+  function verdict (s) {
+    const f = st.f;
+    const self = !!C.S.selfAdjust;
+    const ask = self ? '' : ' Talk it over with your care team before changing it.';
+    if (s.n < 3) return { cls: '', text: `Only ${s.n} event${s.n === 1 ? '' : 's'} match. Try a longer time span or looser filters.` };
+    if (f.type === 'corr') {
+      if (s.perUnit == null || s.isf == null || s.nPer < 3) return { cls: '', text: 'Not enough clean corrections (3+ hours without food or another dose) to judge your ISF yet.' };
+      const ratio = s.perUnit / s.isf;
+      const real = amt(s.perUnit), set = amt(s.isf);
+      if (s.low >= 0.3 || ratio > 1.25) return { cls: 'warn', text: `1 unit dropped you about ${real} ${C.unitLabel()}, but your ISF says ${set}. Corrections are hitting harder than your setting expects${s.low >= 0.3 ? ` (${Math.round(s.low * 100)}% went low)` : ''}: a bigger ISF number (less insulin per correction) may fit better.` + ask };
+      if (ratio < 0.75) return { cls: 'warn', text: `1 unit dropped you about ${real} ${C.unitLabel()}, but your ISF says ${set}. Corrections aren’t bringing you down as far as expected: a smaller ISF number (a bit more insulin per correction) may fit better.` + ask };
+      return { cls: 'ok', text: `1 unit dropped you about ${real} ${C.unitLabel()}; your ISF says ${set}. That’s a good match. ✅` };
+    }
+    if (f.type === 'meal') {
+      const d4 = s.d[4] != null && s.nAt[4] >= 3 ? s.d[4] : s.d[3] != null && s.nAt[3] >= 3 ? s.d[3] : null;
+      const hrs = s.d[4] != null && s.nAt[4] >= 3 ? 4 : 3;
+      if (f.start === 'in') {
+        if (s.low >= 0.3 || (d4 != null && d4 <= -27)) return { cls: 'warn', text: `Starting in range, you usually end ${d4 != null ? amt(Math.abs(d4)) + ' lower ' : 'lower '}${hrs} h later${s.low >= 0.3 ? `, and ${Math.round(s.low * 100)}% went low` : ''}. The carb ratio may be a bit strong for this meal (a bigger number = less insulin).` + ask };
+        if (d4 != null && d4 >= 36) return { cls: 'warn', text: `Starting in range, you’re usually ${amt(d4)} higher ${hrs} h later. The carb ratio may be a bit weak for this meal (a smaller number = more insulin).` + ask };
+        if (d4 != null) return { cls: 'ok', text: `Starting in range, you end close to where you started (${signed(d4)} at ${hrs} h). The carb ratio fits.${s.rise >= 63 ? ' The spike in between is about timing (bolus earlier) more than the ratio.' : ''} ✅` };
+        return { cls: '', text: 'Most of these meals had something else (food or a dose) within 3 hours, so the end result can’t be judged yet.' };
+      }
+      if (f.start === 'high') return { cls: '', text: `These meals had a correction built in. ${d4 != null ? `You ended ${signed(d4)} at ${hrs} h.` : ''} If you’re fine with starting-in-range meals but these end low, the ISF part is the stronger piece; if they stay high, it’s weaker.` };
+    }
+    if (f.type === 'treat') return { cls: '', text: `A low treatment brought you up ${s.d[1] != null ? signed(s.d[1]) + ' in 1 h' : ''}${s.d[2] != null ? ' and ' + signed(s.d[2]) + ' by 2 h' : ''}.` };
+    return { cls: '', text: '' };
+  }
+
+  // ---------- drawing ----------
+  function overlay (list) {
+    const W = 320, Hh = 150, padL = 26, padR = 8, padT = 8, padB = 18;
+    const T = 4 * HOUR;
+    const curves = list.map((e) => ({ e, p: e.raw.filter((p) => p.t >= e.t && p.t <= e.end).map((p) => ({ x: p.t - e.t, y: p.mg - e.pre })) }));
+    const ys = curves.flatMap((c) => c.p.map((p) => p.y));
+    const lo = Math.min(-90, ...ys), hi = Math.max(90, ...ys);
+    const x = (v) => padL + (v / T) * (W - padL - padR), y = (v) => padT + (1 - (v - lo) / (hi - lo)) * (Hh - padT - padB);
+    const svg = sv('svg', { viewBox: `0 0 ${W} ${Hh}`, class: 'mini-chart ex-chart', role: 'img', 'aria-label': 'All matching events, lined up at the start' });
+    svg.appendChild(sv('line', { x1: padL, x2: W - padR, y1: y(0), y2: y(0), class: 'mc-line' }));
+    svg.appendChild(sv('text', { x: padL - 3, y: y(0) + 3, class: 'mc-y' }, '0'));
+    for (const v of [-54, 54]) svg.appendChild(sv('text', { x: padL - 3, y: y(v) + 3, class: 'mc-y' }, (v > 0 ? '+' : '−') + amt(Math.abs(v))));
+    for (const h of HOURS) { svg.appendChild(sv('line', { x1: x(h * HOUR), x2: x(h * HOUR), y1: padT, y2: Hh - padB, class: 'mc-grid' })); svg.appendChild(sv('text', { x: x(h * HOUR), y: Hh - 5, class: 'mc-x' }, h + ' h')); }
+    for (const c of curves) {
+      let d = ''; let prev = null;
+      for (const p of c.p) { d += (prev && p.x - prev.x <= 15 * MIN ? 'L' : 'M') + x(p.x).toFixed(1) + ' ' + y(p.y).toFixed(1); prev = p; }
+      if (d) svg.appendChild(sv('path', { d, class: 'ex-path' + (c.e.lowIn ? ' low' : '') }));
+    }
+    // the typical (median) curve every 15 min
+    const med = [];
+    for (let m = 0; m <= 240; m += 15) { const v = median(curves.map((c) => { const q = c.p.find((p) => Math.abs(p.x - m * MIN) <= 8 * MIN); return q ? q.y : null; })); if (v != null) med.push([m * MIN, v]); }
+    if (med.length > 1) svg.appendChild(sv('path', { d: med.map(([a, b], i) => (i ? 'L' : 'M') + x(a).toFixed(1) + ' ' + y(b).toFixed(1)).join(''), class: 'ex-med' }));
+    return svg;
+  }
+
+  // ---------- UI ----------
+  let data = null, busy = false;
+  async function load () {
+    const b = Date.now(), a = b - st.days * DAY;
+    const key = st.days;
+    if (data && data.key === key && Date.now() - data.at < 5 * MIN) return data;
+    const I = window.CGMHubInsights;
+    const d = await I.loadData(a, b);
+    const ev = events(d.series, d.trs);
+    for (const e of ev) e.raw = pts(d.series, e.t - 15 * MIN, e.t + 4 * HOUR);
+    let changes = [];
+    try { if (window.CGMHubChanges) changes = (await window.CGMHubChanges.list()).filter((c) => c.t >= a); } catch (e) { /* none */ }
+    data = { key, at: Date.now(), ev, changes };
+    return data;
+  }
+  function chips (box, items, cur, on) {
+    const row = el('div', 'chips ex-chips');
+    for (const [v, label] of items) { const c = el('button', 'chip' + (cur === v ? ' on' : ''), label); c.type = 'button'; c.setAttribute('aria-pressed', String(cur === v)); c.addEventListener('click', () => on(v)); row.appendChild(c); }
+    box.appendChild(row);
+  }
+  async function render () {
+    const box = $('ex-body');
+    if (!box || busy) return;
+    box.textContent = '';
+    // presets
+    const pre = el('div', 'chips ex-presets');
+    for (const p of PRESETS) { const c = el('button', 'chip' + (st.preset === p.key ? ' on' : ''), p.label); c.type = 'button'; c.addEventListener('click', () => { st.preset = p.key; st.f = Object.assign({}, p.f); render(); }); pre.appendChild(c); }
+    box.appendChild(pre);
+    const P = PRESETS.find((p) => p.key === st.preset);
+    if (P) box.appendChild(el('p', 'muted small ex-tip', P.tip));
+    // filters
+    const fl = el('details', 'ex-filters'); fl.appendChild(el('summary', null, '⚙️ Filters: ' + [{ corr: 'corrections', meal: 'meals', treat: 'low treatments' }[st.f.type], st.f.slot !== 'any' ? st.f.slot : '', st.f.start !== 'any' ? 'starting ' + { in: 'in range', high: 'high', low: 'low' }[st.f.start] : '', 'last ' + st.days + ' days'].filter(Boolean).join(' · ')));
+    const set = (k, v) => { st.f[k] = v; st.preset = ''; render(); };
+    fl.appendChild(el('div', 'small b', 'What'));
+    chips(fl, [['corr', '💧 Correction only'], ['meal', '🍽️ Meal'], ['treat', '🍬 Low treatment']], st.f.type, (v) => set('type', v));
+    if (st.f.type === 'meal') { fl.appendChild(el('div', 'small b', 'Which meal')); chips(fl, [['any', 'Any'], ['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack']], st.f.slot, (v) => set('slot', v)); }
+    fl.appendChild(el('div', 'small b', 'Glucose before'));
+    chips(fl, [['any', 'Any'], ['in', 'In range'], ['high', 'High'], ['low', 'Low']], st.f.start, (v) => set('start', v));
+    fl.appendChild(el('div', 'small b', 'Time span'));
+    chips(fl, [[14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
+    fl.open = !st.preset;
+    box.appendChild(fl);
+    const res = el('div', 'ex-res'); box.appendChild(res);
+    res.appendChild(el('p', 'muted small', 'Looking…'));
+    busy = true;
+    let d;
+    try { d = await load(); } catch (e) { res.textContent = ''; res.appendChild(el('p', 'muted', 'Couldn’t load your data (offline?).')); busy = false; return; }
+    busy = false;
+    res.textContent = '';
+    const list = filter(d.ev, st.f);
+    // before / after a settings change
+    if (d.changes.length) {
+      const sp = el('label', 'field ex-split'); sp.appendChild(el('span', null, '📜 Compare before / after a change'));
+      const sel = el('select');
+      sel.appendChild(new Option('No comparison', ''));
+      for (const c of d.changes) sel.appendChild(new Option(new Date(c.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' · ' + (window.CGMHubChanges.KINDS[c.what] || ['', c.what])[1] + ': ' + c.from + ' → ' + c.to, String(c.t)));
+      sel.value = st.split; sel.addEventListener('change', () => { st.split = sel.value; render(); });
+      sp.appendChild(sel); res.appendChild(sp);
+    }
+    if (!list.length) { res.appendChild(el('p', 'muted', 'Nothing matches. Try another preset, a longer time span, or looser filters.')); return; }
+    const split = Number(st.split) || 0;
+    const groups = split ? [['Before', list.filter((e) => e.t < split)], ['After', list.filter((e) => e.t >= split)]] : [['', list]];
+    const sums = groups.map(([n, l]) => [n, l, summarize(l)]);
+    // the numbers
+    const tbl = el('div', 'ex-table' + (split ? ' two' : ''));
+    const row = (label, vals, cls) => { const r = el('div', 'ex-row' + (cls ? ' ' + cls : '')); r.appendChild(el('span', null, label)); vals.forEach((v) => r.appendChild(el('b', null, v))); tbl.appendChild(r); };
+    if (split) row('', sums.map(([n, l]) => n + ' (' + l.length + ')'), 'head');
+    else row('Events', [String(list.length)]);
+    row('Starting at', sums.map(([, , s]) => (s.pre != null ? C.fmtBG(s.pre) : '–')));
+    for (const h of HOURS) row(h + ' h later', sums.map(([, , s]) => (s.nAt[h] ? signed(s.d[h]) + (s.nAt[h] < s.n ? ' (' + s.nAt[h] + ')' : '') : '–')));
+    row('Went low', sums.map(([, , s]) => Math.round(s.low * 100) + '%'));
+    if (st.f.type !== 'corr') row(st.f.type === 'treat' ? 'Carbs' : 'Carbs · insulin', sums.map(([, , s]) => (s.carbs != null ? Math.round(s.carbs) + ' g' : '–') + (st.f.type === 'meal' ? ' · ' + (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–') : '')));
+    if (st.f.type === 'corr') {
+      row('Insulin', sums.map(([, , s]) => (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–')));
+      row('1 unit dropped you', sums.map(([, , s]) => (s.perUnit != null ? amt(s.perUnit) + ' ' + C.unitLabel() : '–')), 'key');
+      row('Your ISF says', sums.map(([, , s]) => (s.isf != null ? amt(s.isf) + ' ' + C.unitLabel() : '–')));
+    }
+    res.appendChild(tbl);
+    res.appendChild(el('p', 'muted small', 'Changes are the typical (median) value from where you started. Each event only counts until the next food or dose; (n) = how many lasted that long.'));
+    // what it means
+    for (const [n, , s] of sums) { const v = verdict(s); if (v.text) res.appendChild(el('p', 'ex-verdict ' + v.cls, (n ? n + ': ' : '') + v.text)); }
+    // chart
+    const ch = el('div', 'ex-chart-box');
+    ch.appendChild(overlay(list));
+    ch.appendChild(el('div', 'muted small', 'Every event lined up at the start · bold = typical · red = went low'));
+    res.appendChild(ch);
+    // the events
+    const det = el('details', 'ex-events'); det.appendChild(el('summary', null, '📋 See all ' + list.length + ' events'));
+    const ul = el('ul', 'mm-logs');
+    for (const e of list.slice().sort((a, b) => b.t - a.t).slice(0, 60)) {
+      const li = el('li', 'tap');
+      li.appendChild(el('span', 'mm-time', new Date(e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + C.clockTime(e.t)));
+      const mid = el('span', 'grow');
+      mid.appendChild(el('div', null, e.name));
+      mid.appendChild(el('div', 'muted small', C.fmtBG(e.pre) + ' → 2 h ' + (e.at[2] != null ? C.fmtBG(e.at[2]) : '–') + ' → 4 h ' + (e.at[4] != null ? C.fmtBG(e.at[4]) : '–') + (e.lowIn ? ' · ⬇️ low' : '') + (e.cutBy ? ' · stops at ' + e.cutBy : '')));
+      li.appendChild(mid);
+      li.appendChild(el('span', 'muted small', [e.carbs ? Math.round(e.carbs) + ' g' : '', e.units ? Math.round(e.units * 10) / 10 + ' u' : ''].filter(Boolean).join(' · ')));
+      li.addEventListener('click', () => { if (window.CGMHubMini) window.CGMHubMini.open('🔎 ' + e.name, e.t - 30 * MIN, e.t + 4.5 * HOUR, { mark: e.t, cut: e.end < e.t + 4 * HOUR ? e.end : null, sub: e.cutBy ? 'counted until ' + C.clockTime(e.end) + ' (' + e.cutBy + ')' : '' }); });
+      ul.appendChild(li);
+    }
+    det.appendChild(ul);
+    res.appendChild(det);
+  }
+
+  C.hooks.view.push((v) => { if (v === 'trends') render(); });
+  C.hooks.logSaved.push(() => { data = null; });
+  window.CGMHubExplore = { render, events, summarize, filter };
+})();

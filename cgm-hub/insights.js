@@ -658,6 +658,10 @@
       }
       ins.experiment = experimentFor(ins);
     }
+    // the same lows seen twice (e.g. "lows in the afternoon" = the lows after lunch): keep the meal one
+    const BLOCK_OF = { breakfast: 'Morning', lunch: 'Afternoon', dinner: 'Evening' };
+    const mealLowBlocks = new Set(out.insights.filter((i) => /^meal(lows|tune)$/.test(i.id) && i.slot).map((i) => BLOCK_OF[i.slot]));
+    out.insights = out.insights.filter((i) => !(i.id === 'lowblock' && i.block && mealLowBlocks.has(i.block.replace(/^\S+\s/, ''))));
     out.insights.sort((a, b) => b.sev - a.sev);
     out.mealList = meals;
     return out;
@@ -725,7 +729,25 @@
     return row;
   }
   // big "main pattern" card (also used by the morning brief)
-  function renderMainPattern (box, ins, periodLabel) {
+  // what to try + why: the same for the big card and the compact rows
+  function bodyParts (box, ins) {
+    if (ins.levers && window.CGMHubTune) {
+      const ex = el('div', 'experiment');
+      window.CGMHubTune.renderLevers(ex, ins);
+      box.appendChild(ex);
+    } else if (ins.experiment) {
+      const ex = el('div', 'experiment');
+      ex.appendChild(el('div', 'ex-kicker', '🧪 EXPERIMENT'));
+      ex.appendChild(el('p', null, ins.experiment));
+      ex.appendChild(expButton(ins));
+      box.appendChild(ex);
+    }
+    if (ins.causes.length && !(ins.levers && ins.causes.length === 1 && ins.causes[0] === ins.why)) { box.appendChild(el('div', 'small b', '🤔 What might be causing it')); const ul = el('ul'); ins.causes.forEach((c) => ul.appendChild(el('li', null, c))); box.appendChild(ul); }
+    if (ins.tries.length) { box.appendChild(el('div', 'small b', '💡 Other ideas')); const ul = el('ul'); ins.tries.forEach((c) => ul.appendChild(el('li', null, c))); box.appendChild(ul); }
+    if (ins.care) box.appendChild(el('p', 'muted small', careLine()));
+  }
+  // big "main pattern" card (also used by the morning brief); compact = what to try folds away
+  function renderMainPattern (box, ins, periodLabel, compact) {
     const card = el('div', 'pattern-card sev-' + ins.sev);
     card.appendChild(el('div', 'pt-kicker', '🔁 PATTERN · ' + (periodLabel || 'LAST 14 DAYS').toUpperCase()));
     card.appendChild(el('div', 'pt-title', ins.icon + ' ' + ins.title));
@@ -734,22 +756,10 @@
       card.appendChild(dotRow(ins.dots, ins));
       card.appendChild(el('div', 'muted small', ins.occ + (ins.legend ? '' : ' · ● yes  ○ no')));
     }
-    if (ins.levers && window.CGMHubTune) {
-      const ex = el('div', 'experiment');
-      window.CGMHubTune.renderLevers(ex, ins);
-      card.appendChild(ex);
-    } else if (ins.experiment) {
-      const ex = el('div', 'experiment');
-      ex.appendChild(el('div', 'ex-kicker', '🧪 EXPERIMENT'));
-      ex.appendChild(el('p', null, ins.experiment));
-      ex.appendChild(expButton(ins));
-      card.appendChild(ex);
-    }
-    const d = el('details'); d.appendChild(el('summary', null, 'Details'));
-    if (ins.causes.length) { d.appendChild(el('div', 'small b', '🤔 What might be causing it')); const ul = el('ul'); ins.causes.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); }
-    if (ins.tries.length) { d.appendChild(el('div', 'small b', '💡 Other ideas')); const ul = el('ul'); ins.tries.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); }
-    card.appendChild(d);
-    if (ins.care) card.appendChild(el('p', 'muted small', careLine()));
+    if (compact) {
+      const d = el('details', 'pt-more'); d.appendChild(el('summary', null, ins.levers ? '🧪 What to try' : '🧪 What to try & why'));
+      bodyParts(d, ins); card.appendChild(d);
+    } else bodyParts(card, ins);
     box.appendChild(card);
   }
   const careLine = () => (C.S.selfAdjust ? 'You’ve agreed small changes with your care team: change one thing at a time, and undo it if lows get more frequent.' : 'Anything involving insulin doses: check with your care team first.');
@@ -768,34 +778,22 @@
       return;
     }
     const main = mainOf(res.insights);
-    if (main) renderMainPattern(box, main, periodLabel);
+    if (main) renderMainPattern(box, main, periodLabel, true);
     const rest = res.insights.filter((i) => i !== main);
-    if (rest.length) box.appendChild(el('div', 'split-title more-h', main ? 'More patterns' : 'Patterns'));
+    if (rest.length) box.appendChild(el('div', 'split-title more-h', main ? 'More patterns · tap to open' : 'Patterns · tap to open'));
     for (const ins of rest) {
-      const card = el('div', 'ins-card sev-' + ins.sev);
-      const head = el('div', 'ins-head');
-      head.appendChild(el('span', 'ins-ic', ins.icon));
-      head.appendChild(el('b', null, ins.title));
-      card.appendChild(head);
-      card.appendChild(el('p', null, ins.what));
-      if (ins.dots) { card.appendChild(dotRow(ins.dots, ins)); card.appendChild(el('div', 'muted small', ins.occ)); }
-      if (ins.levers && window.CGMHubTune) {
-        const d = el('details'); d.open = true; d.appendChild(el('summary', null, '🧪 Pick one thing to try'));
-        window.CGMHubTune.renderLevers(d, ins); card.appendChild(d);
-      } else if (ins.experiment) {
-        const d = el('details'); d.appendChild(el('summary', null, '🧪 Experiment'));
-        d.appendChild(el('p', 'small', ins.experiment)); d.appendChild(expButton(ins)); card.appendChild(d);
-      }
-      if (ins.causes.length) {
-        const d = el('details'); d.appendChild(el('summary', null, '🤔 What might be causing it'));
-        const ul = el('ul'); ins.causes.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); card.appendChild(d);
-      }
-      if (ins.tries.length) {
-        const d = el('details'); d.appendChild(el('summary', null, '💡 Ideas to try'));
-        const ul = el('ul'); ins.tries.forEach((c) => ul.appendChild(el('li', null, c))); d.appendChild(ul); card.appendChild(d);
-      }
-      if (ins.care) card.appendChild(el('p', 'muted small', careLine()));
-      box.appendChild(card);
+      const row = el('details', 'ins-row sev-' + ins.sev);
+      const sum = el('summary');
+      sum.appendChild(el('span', 'ins-ic', ins.icon));
+      sum.appendChild(el('span', 'grow b', ins.title));
+      if (ins.dots) sum.appendChild(el('span', 'muted small ins-n', ins.hits + '/' + ins.dots.filter((x) => x.hit !== null).length));
+      row.appendChild(sum);
+      const body = el('div', 'ins-body');
+      body.appendChild(el('p', null, ins.what));
+      if (ins.dots) { body.appendChild(dotRow(ins.dots, ins)); body.appendChild(el('div', 'muted small', ins.occ)); }
+      bodyParts(body, ins);
+      row.appendChild(body);
+      box.appendChild(row);
     }
   }
 

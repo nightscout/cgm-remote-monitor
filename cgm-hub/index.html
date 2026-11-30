@@ -481,10 +481,6 @@
         <div class="sum-grid" id="hist-sum"></div>
       </div>
 
-      <div class="card mode-hist">
-        <h2>🥗 Nutrition</h2>
-        <div id="hist-nut"></div>
-      </div>
 
       <div class="card mode-hist">
         <h2>💡 Patterns</h2>
@@ -493,15 +489,24 @@
         <p class="muted small">Only things that happened more than once are shown. These are patterns, not diagnoses. Check anything involving insulin doses with your care team.</p>
       </div>
 
-      <div class="card mode-hist">
-        <h2>Time of day</h2>
-        <div id="tod-rows"></div>
+      <div class="card mode-hist" id="ex-card">
+        <div class="card-head"><h2>🔎 Explore</h2></div>
+        <p class="muted small">Pick what to look at, like corrections only, or lunches where you started in range, and see what really happened.</p>
+        <div id="ex-body"></div>
       </div>
+
       <div class="card mode-hist">
-        <h2>Meals &amp; foods</h2>
-        <div id="meal-rows"></div>
-        <div id="food-rows"></div>
+        <div class="card-head"><h2>🥗 Nutrition</h2></div>
+        <div class="nut-chips" id="hist-nut-sum"></div>
+        <details class="more-det"><summary>All nutrients &amp; food ideas</summary><div id="hist-nut"></div></details>
       </div>
+
+      <div class="card mode-hist">
+        <h2>More breakdowns</h2>
+        <details class="more-det"><summary>🕐 Time of day</summary><div id="tod-rows"></div></details>
+        <details class="more-det"><summary>🍽️ Meals &amp; foods</summary><div id="meal-rows"></div><div id="food-rows"></div></details>
+      </div>
+
       <div class="card mode-hist mode-day-only">
         <div class="card-head"><h2>Logbook</h2><span class="muted small" id="hist-log-n"></span></div>
         <ul class="ob-list" id="hist-log"></ul>
@@ -588,6 +593,26 @@
         <label class="check"><input type="checkbox" id="set-confirmed"> I’ve checked these numbers match what my care team gave me.</label>
         <button class="btn primary" id="set-save">Save</button>
         <div class="notice" id="set-msg" hidden></div>
+      </div>
+      <div class="card" id="chg-card">
+        <h2>📜 Settings history</h2>
+        <p class="muted small">Changes to your carb ratio, correction factor, target, insulin duration and long-acting dose are saved here automatically, so you can see later what changed and when (and compare before vs after in Trends → 🔎 Explore).</p>
+        <div id="chg-list"></div>
+        <details class="chg-add">
+          <summary>＋ Add a change you made earlier</summary>
+          <form id="chg-form" class="chg-form">
+            <div class="grid2">
+              <label class="field"><span>When (roughly is fine)</span><input type="date" id="chg-when"></label>
+              <label class="field"><span>What</span><select id="chg-what">
+                <option value="isf">💧 Correction factor (ISF)</option><option value="ratio">🍞 Carb ratio (ICR)</option><option value="target">🎯 Target</option><option value="basal">🌙 Long-acting dose</option><option value="dia">⏳ Insulin duration</option><option value="other">⚙️ Other</option></select></label>
+              <label class="field"><span>From</span><input type="text" id="chg-from" maxlength="60" placeholder="e.g. 2.5"></label>
+              <label class="field"><span>To</span><input type="text" id="chg-to" maxlength="60" placeholder="e.g. 2.0"></label>
+            </div>
+            <label class="field"><span>Note (optional)</span><input type="text" id="chg-note" maxlength="120" placeholder="e.g. lunch only, care team said try it"></label>
+            <button class="btn primary" type="submit">Add to history</button>
+            <div class="notice" id="chg-msg" hidden></div>
+          </form>
+        </details>
       </div>
       <div class="card">
         <h2>📥 Import Libre history</h2>
@@ -768,6 +793,8 @@
   <script src="nutreport.js"></script>
   <script src="foodtab.js"></script>
   <script src="minichart.js"></script>
+  <script src="changes.js"></script>
+  <script src="explore.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
   <script src="when.js"></script>
