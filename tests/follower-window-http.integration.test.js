@@ -170,9 +170,15 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       const nodes = walk(result.rows[0]['QUERY PLAN'][0].Plan).filter(node => relation.some(name => node['Relation Name'] === name ||
         (name === 'devicestatus_rows' && node['Relation Name']?.startsWith('devicestatus_rows_'))));
       assert(nodes.length, 'the plan reads ' + relation);
-      return { rows: nodes.reduce((sum, node) => sum + node['Actual Loops'] *
-        (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0),
-      indexes: [...new Set(nodes.map(node => node['Index Name']).filter(Boolean))] };
+      const sum = list => list.reduce((total, node) => total + node['Actual Loops'] *
+        (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0)), 0);
+      // Rows examined by one arm (CTE) of the page statement, when it has that arm.
+      const arm = name => {
+        const root = walk(result.rows[0]['QUERY PLAN'][0].Plan).find(node => node['Subplan Name'] === 'CTE ' + name);
+        return root ? sum(walk(root).filter(node => nodes.includes(node))) : undefined;
+      };
+      return { rows: sum(nodes), arms: { exception: arm('exception'), page: arm('page') },
+        indexes: [...new Set(nodes.map(node => node['Index Name']).filter(Boolean))] };
     }
 
     before(async () => {
@@ -473,13 +479,15 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           assert.equal(after.response.text, before.response.text);
           assert.deepEqual(after.response.body.map(doc => doc._id), Array.from({ length: count }, (_, i) => i.toString(16).padStart(24, '0')));
           assert(before.rows >= inWindow, 'the whole-window read examined ' + before.rows);
-          // Device status reads a page. The lean treatments window reads its exception arm (extras ? 'mills') over every
-          // in-window row, so its examined rows are reported, not bounded (R5-I finding; no decided bound).
+          // Device status reads a page. The lean treatments page arm reads count rows and its last tie (C3(9));
+          // its exception arm (extras ? 'mills') still examines every in-window row until an index on the rows
+          // with mills is admitted (catalogue request R5-S2), so the statement total is reported, not bounded.
           if (logical === 'devicestatus') assert(after.rows <= count + 1, 'the page examined ' + after.rows + ' for count=' + count);
+          else assert(after.arms.page <= count + 1, 'the treatments page arm examined ' + after.arms.page + ' for count=' + count);
           assert.equal(after.statements, before.statements, 'statements per request');
           assert.equal(after.clinicalReads, 1);
           report[logical].pages.push({ count, before: { rowsExamined: before.rows, statements: before.statements, indexes: before.indexes },
-            after: { rowsExamined: after.rows, statements: after.statements, indexes: after.indexes } });
+            after: { rowsExamined: after.rows, arms: after.arms, statements: after.statements, indexes: after.indexes } });
         }
       }
       console.log('FOLLOWER_WINDOW_BOUND ' + JSON.stringify(report));
