@@ -4,9 +4,10 @@
 // that fails because the datastore did (a transport loss, a server shutdown,
 // a local deadline, a withdrawn admission) is answered as the storage failure
 // it is: a typed 503 with Retry-After. A storage refusal keeps its own code, as
-// it does when the storage read fails after authority. An authority defect (an
-// unknown tenant, an invalid row, a revoked grant, a missing relation) stays
-// 503 AUTHORITY_UNAVAILABLE without Retry-After. Recording clients only: no
+// it does when the storage read fails after authority. Every 503 an authority
+// lookup answers carries Retry-After, whatever the cause (a revoked grant, a
+// missing relation, an uncoded driver error, an unknown tenant, invalid rows
+// included): the dependency is unavailable. Recording clients only: no
 // PostgreSQL. The response never carries the cause.
 const assert = require('node:assert/strict');
 const express = require('express');
@@ -35,8 +36,11 @@ const OUTAGES = {
   'no pooled client in time (paused)': () => coded('STORAGE_BUSY', { retryAfter: 1, phase: 'checkout' }),
   'statement deadline (paused)': () => coded('STORAGE_TIMEOUT', { retryAfter: 1, phase: 'statement' })
 };
-// What an authority read rejects with when the datastore answered.
+// What an authority read rejects with when the datastore answered, or with no
+// code the outage classifier knows. pg reports a connect timeout as an uncoded
+// `timeout expired` (Compose, PostgreSQL stopped: the DNS lookup outlasts it).
 const DEFECTS = {
+  'connect timeout, uncoded (pg timeout expired)': () => new Error('timeout expired'),
   'revoked grant': () => coded('42501', { severity: 'ERROR' }),
   'missing relation': () => coded('42P01', { severity: 'ERROR' }),
   'uncoded failure': () => new Error(PRIVATE)
@@ -136,7 +140,7 @@ describe('an authority lookup failed by the datastore is a typed retryable 503',
   }
 
   for (const [defect, make] of Object.entries(DEFECTS)) {
-    it('control, ' + defect + ': stays an untyped 503 without Retry-After', async function () {
+    it(defect + ': 503 AUTHORITY_UNAVAILABLE with Retry-After, whatever the cause', async function () {
       const failures = await adapterFailures(make());
       for (const [lookup, failure] of Object.entries(failures)) {
         for (const [route, send] of Object.entries(ROUTES)) {
@@ -144,7 +148,7 @@ describe('an authority lookup failed by the datastore is a typed retryable 503',
           const label = defect + ' / ' + lookup + ' / ' + route;
           assert.equal(res.status, 503, label);
           assert.deepEqual(res.body, { error: body(route, failure, make()) }, label);
-          assert.equal(res.headers['retry-after'], undefined, label);
+          assert.ok(retryAfter(res) >= 1 && retryAfter(res) <= 2, label + ' Retry-After ' + res.headers['retry-after']);
         }
       }
     });
@@ -169,12 +173,12 @@ describe('an authority lookup failed by the datastore is a typed retryable 503',
     }
   });
 
-  it('control: authority defects that are not reads (unknown tenant, invalid rows) carry no Retry-After', async function () {
+  it('authority defects that are not reads (unknown tenant, invalid rows, unsafe) also carry Retry-After', async function () {
     for (const code of ['TENANT_AUTHORITY_UNKNOWN', 'TENANT_AUTHORITY_INVALID', 'TENANT_AUTHORITY_UNSAFE', 'SECRETS_LEGACY_AUTHORITY_UNKNOWN', 'ACCESS_AUTHORITY_INVALID']) {
       for (const [route, send] of Object.entries(ROUTES)) {
         const res = await send(coded(code));
         assert.equal(res.status, 503, code + ' / ' + route);
-        assert.equal(res.headers['retry-after'], undefined, code + ' / ' + route);
+        assert.ok(retryAfter(res) >= 1 && retryAfter(res) <= 2, code + ' / ' + route + ' Retry-After ' + res.headers['retry-after']);
       }
     }
   });
