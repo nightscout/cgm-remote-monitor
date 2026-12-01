@@ -14,14 +14,29 @@
   const signed = (mg) => (mg == null ? '–' : (mg >= 0 ? '+' : '−') + amt(Math.abs(mg)));
   const HOURS = [1, 2, 3, 4];
 
+  // every filter group is multi-select; an empty group means "any"
+  const KIND = [['corr', '💧 Correction only'], ['mealcorr', '🍽️💧 Meal + correction'], ['meal', '🍽️ Meal (no correction)'], ['food', '🍪 Food, no insulin'], ['treat', '🍬 Low treatment']];
+  const SLOT = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack']];
+  const TOD = [['night', '🌙 Overnight 0–6'], ['morning', '🌅 Morning 6–11'], ['afternoon', '☀️ Afternoon 11–17'], ['evening', '🌆 Evening 17–22'], ['late', '🌃 Late 22–24']];
+  const START = [['low', '⬇️ Low'], ['in', '✅ In range'], ['high', '⬆️ High']];
+  const AFTER = [['low', 'Went low'], ['high', 'Went high'], ['in', 'Stayed in range']];
+  const F0 = () => ({ kind: [], slot: [], tod: [], start: [], after: [] });
   const PRESETS = [
-    { key: 'corr', label: '💧 Corrections only', f: { type: 'corr', slot: 'any', start: 'any' }, tip: 'Insulin with no food. Shows how far 1 unit really drops you: the best check of your ISF.' },
-    { key: 'mealcorr', label: '🍽️💧 Meal + correction', f: { type: 'meal', slot: 'any', start: 'high' }, tip: 'Meals where you started high, so the dose had a correction in it.' },
-    { key: 'lunchin', label: '🥪 Lunch, starting in range', f: { type: 'meal', slot: 'lunch', start: 'in' }, tip: 'Starting in range takes the correction out of it: what’s left is how well your carb ratio fits lunch.' },
-    { key: 'mealin', label: '🍽️ Any meal, starting in range', f: { type: 'meal', slot: 'any', start: 'in' }, tip: 'Carb-ratio check for all meals.' },
-    { key: 'treat', label: '🍬 Low treatments', f: { type: 'treat', slot: 'any', start: 'any' }, tip: 'How fast and how far your low treatments bring you up.' },
+    { key: 'corr', label: '💧 Corrections only', f: { kind: ['corr'] }, tip: 'Insulin with no food. Shows how far 1 unit really drops you: the best check of your ISF.' },
+    { key: 'mealcorr', label: '🍽️💧 Meal + correction', f: { kind: ['mealcorr'] }, tip: 'Meals where you started high, so the dose had a correction in it.' },
+    { key: 'lunchin', label: '🥪 Lunch, starting in range', f: { kind: ['meal'], slot: ['lunch'], start: ['in'] }, tip: 'Starting in range takes the correction out of it: what’s left is how well your carb ratio fits lunch.' },
+    { key: 'mealin', label: '🍽️ Any meal, starting in range', f: { kind: ['meal'], start: ['in'] }, tip: 'Carb-ratio check for all meals.' },
+    { key: 'lows', label: '⬇️ Anything that went low', f: { after: ['low'] }, tip: 'Every dose or meal that was followed by a low, so you can look for what they have in common.' },
+    { key: 'treat', label: '🍬 Low treatments', f: { kind: ['treat'] }, tip: 'How fast and how far your low treatments bring you up.' },
   ];
-  const st = { f: Object.assign({}, PRESETS[0].f), preset: 'corr', days: 30, split: '' };
+  const st = { f: Object.assign(F0(), PRESETS[0].f), preset: 'corr', days: 30, split: '' };
+  // what kind of question the current filters ask (for the plain-language read and the columns)
+  function mode () {
+    const k = st.f.kind;
+    const type = k.length === 1 && k[0] === 'corr' ? 'corr' : k.length && k.every((x) => x === 'meal' || x === 'mealcorr') ? 'meal' : k.length === 1 && k[0] === 'treat' ? 'treat' : 'mixed';
+    const start = st.f.start.length === 1 ? st.f.start[0] : k.length === 1 && k[0] === 'mealcorr' ? 'high' : 'any';
+    return { type, start };
+  }
 
   // ---------- helpers on the 5-minute series ----------
   function lb (s, t) { let a = 0, b = s.length; while (a < b) { const m = (a + b) >> 1; if (s[m].t < t) a = m + 1; else b = m; } return a; }
@@ -67,13 +82,19 @@
       if (w.length < 6) continue;
       const lowIn = w.some((p) => p.mg < L);
       const peak = Math.max(...w.map((p) => p.mg)), nadir = Math.min(...w.map((p) => p.mg));
-      out.push({ t: t.t, type, slot: slotOf(t), name: t.notes || (type === 'corr' ? 'Correction' : 'Food'), carbs: t.carbs || 0, units, pre, at, end, lowIn, peak, nadir,
-        startState: pre < L ? 'low' : pre > H ? 'high' : 'in', isf: isfAt(t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
+      const startState = pre < L ? 'low' : pre > H ? 'high' : 'in';
+      const kind = type === 'corr' ? 'corr' : type === 'treat' ? 'treat' : !units ? 'food' : startState === 'high' ? 'mealcorr' : 'meal';
+      const hr = new Date(t.t).getHours();
+      const tod = hr < 6 ? 'night' : hr < 11 ? 'morning' : hr < 17 ? 'afternoon' : hr < 22 ? 'evening' : 'late';
+      out.push({ kind, tod, highIn: peak > H, t: t.t, type, slot: slotOf(t), name: t.notes || (type === 'corr' ? 'Correction' : 'Food'), carbs: t.carbs || 0, units, pre, at, end, lowIn, peak, nadir,
+        startState, isf: isfAt(t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
     }
     return out;
   }
   function filter (list, f) {
-    return list.filter((e) => e.type === f.type && (f.slot === 'any' || e.slot === f.slot) && (f.start === 'any' || e.startState === f.start) && (f.type !== 'corr' || e.units > 0));
+    const any = (arr, test) => !arr.length || arr.some(test);
+    return list.filter((e) => any(f.kind, (k) => e.kind === k) && any(f.slot, (x) => e.slot === x) && any(f.tod, (x) => e.tod === x) &&
+      any(f.start, (x) => e.startState === x) && any(f.after, (x) => (x === 'low' ? e.lowIn : x === 'high' ? e.highIn : !e.lowIn && !e.highIn)));
   }
   function summarize (list) {
     const out = { n: list.length, d: {}, nAt: {} };
@@ -92,7 +113,7 @@
 
   // ---------- what it means ----------
   function verdict (s) {
-    const f = st.f;
+    const f = mode();
     const self = !!C.S.selfAdjust;
     const ask = self ? '' : ' Talk it over with your care team before changing it.';
     if (s.n < 3) return { cls: '', text: `Only ${s.n} event${s.n === 1 ? '' : 's'} match. Try a longer time span or looser filters.` };
@@ -145,7 +166,7 @@
   }
 
   // ---------- UI ----------
-  let data = null, busy = false;
+  let data = null, busy = false, exOpen = false;
   async function load () {
     const b = Date.now(), a = b - st.days * DAY;
     const key = st.days;
@@ -168,23 +189,40 @@
     const box = $('ex-body');
     if (!box || busy) return;
     box.textContent = '';
-    // presets
+    // presets (shortcuts that set the filters below)
     const pre = el('div', 'chips ex-presets');
-    for (const p of PRESETS) { const c = el('button', 'chip' + (st.preset === p.key ? ' on' : ''), p.label); c.type = 'button'; c.addEventListener('click', () => { st.preset = p.key; st.f = Object.assign({}, p.f); render(); }); pre.appendChild(c); }
+    for (const p of PRESETS) { const c = el('button', 'chip' + (st.preset === p.key ? ' on' : ''), p.label); c.type = 'button'; c.addEventListener('click', () => { st.preset = p.key; st.f = Object.assign(F0(), JSON.parse(JSON.stringify(p.f))); render(); }); pre.appendChild(c); }
     box.appendChild(pre);
     const P = PRESETS.find((p) => p.key === st.preset);
     if (P) box.appendChild(el('p', 'muted small ex-tip', P.tip));
-    // filters
-    const fl = el('details', 'ex-filters'); fl.appendChild(el('summary', null, '⚙️ Filters: ' + [{ corr: 'corrections', meal: 'meals', treat: 'low treatments' }[st.f.type], st.f.slot !== 'any' ? st.f.slot : '', st.f.start !== 'any' ? 'starting ' + { in: 'in range', high: 'high', low: 'low' }[st.f.start] : '', 'last ' + st.days + ' days'].filter(Boolean).join(' · ')));
-    const set = (k, v) => { st.f[k] = v; st.preset = ''; render(); };
-    fl.appendChild(el('div', 'small b', 'What'));
-    chips(fl, [['corr', '💧 Correction only'], ['meal', '🍽️ Meal'], ['treat', '🍬 Low treatment']], st.f.type, (v) => set('type', v));
-    if (st.f.type === 'meal') { fl.appendChild(el('div', 'small b', 'Which meal')); chips(fl, [['any', 'Any'], ['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snack']], st.f.slot, (v) => set('slot', v)); }
-    fl.appendChild(el('div', 'small b', 'Glucose before'));
-    chips(fl, [['any', 'Any'], ['in', 'In range'], ['high', 'High'], ['low', 'Low']], st.f.start, (v) => set('start', v));
+    // filters: tap any number of chips in each group
+    const names = (group, key) => st.f[key].map((v) => (group.find((g) => g[0] === v) || ['', v])[1].replace(/^[^A-Za-z]+/, '').replace(/ \d.*$/, '')).join(' / ');
+    const sumTxt = [st.f.kind.length ? names(KIND, 'kind') : 'everything', st.f.slot.length ? names(SLOT, 'slot') : '', st.f.tod.length ? names(TOD, 'tod') : '', st.f.start.length ? 'starting ' + names(START, 'start').toLowerCase() : '', st.f.after.length ? names(AFTER, 'after').toLowerCase() : '', st.days + ' days'].filter(Boolean).join(' · ');
+    const fl = el('details', 'ex-filters'); fl.appendChild(el('summary', null, '⚙️ Filters: ' + sumTxt));
+    const group = (title, key, items) => {
+      fl.appendChild(el('div', 'small b', title));
+      const row = el('div', 'chips ex-chips');
+      for (const [v, label] of items) {
+        const on = st.f[key].includes(v);
+        const c = el('button', 'chip' + (on ? ' on' : ''), label); c.type = 'button'; c.setAttribute('aria-pressed', String(on));
+        c.addEventListener('click', () => { st.f[key] = on ? st.f[key].filter((x) => x !== v) : st.f[key].concat([v]); st.preset = ''; render(); });
+        row.appendChild(c);
+      }
+      fl.appendChild(row);
+    };
+    fl.appendChild(el('p', 'muted small', 'Tap as many as you like. Nothing picked in a group = any.'));
+    group('Type', 'kind', KIND);
+    group('Meal', 'slot', SLOT);
+    group('Time of day', 'tod', TOD);
+    group('Glucose before', 'start', START);
+    group('What happened after', 'after', AFTER);
     fl.appendChild(el('div', 'small b', 'Time span'));
     chips(fl, [[14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
-    fl.open = !st.preset;
+    const clr = el('button', 'link small', 'Clear all filters'); clr.type = 'button';
+    clr.addEventListener('click', () => { st.f = F0(); st.preset = ''; render(); });
+    fl.appendChild(clr);
+    fl.open = !st.preset || exOpen;
+    fl.addEventListener('toggle', () => { exOpen = fl.open; });
     box.appendChild(fl);
     const res = el('div', 'ex-res'); box.appendChild(res);
     res.appendChild(el('p', 'muted small', 'Looking…'));
@@ -215,8 +253,9 @@
     row('Starting at', sums.map(([, , s]) => (s.pre != null ? C.fmtBG(s.pre) : '–')));
     for (const h of HOURS) row(h + ' h later', sums.map(([, , s]) => (s.nAt[h] ? signed(s.d[h]) + (s.nAt[h] < s.n ? ' (' + s.nAt[h] + ')' : '') : '–')));
     row('Went low', sums.map(([, , s]) => Math.round(s.low * 100) + '%'));
-    if (st.f.type !== 'corr') row(st.f.type === 'treat' ? 'Carbs' : 'Carbs · insulin', sums.map(([, , s]) => (s.carbs != null ? Math.round(s.carbs) + ' g' : '–') + (st.f.type === 'meal' ? ' · ' + (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–') : '')));
-    if (st.f.type === 'corr') {
+    const M = mode();
+    if (M.type !== 'corr') row(M.type === 'treat' ? 'Carbs' : 'Carbs · insulin', sums.map(([, , s]) => (s.carbs != null ? Math.round(s.carbs) + ' g' : '–') + (M.type !== 'treat' ? ' · ' + (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–') : '')));
+    if (M.type === 'corr') {
       row('Insulin', sums.map(([, , s]) => (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–')));
       row('1 unit dropped you', sums.map(([, , s]) => (s.perUnit != null ? amt(s.perUnit) + ' ' + C.unitLabel() : '–')), 'key');
       row('Your ISF says', sums.map(([, , s]) => (s.isf != null ? amt(s.isf) + ' ' + C.unitLabel() : '–')));
@@ -238,12 +277,15 @@
   const mean = (a) => { a = a.filter((x) => x != null && isFinite(x)); return a.length ? a.reduce((s2, x) => s2 + x, 0) / a.length : null; };
   const dropPerUnit = (e) => { if (!(e.units > 0)) return null; const v = e.at[3] != null ? e.at[3] : e.end - e.t >= 2 * HOUR ? e.nadir : null; return v == null ? null : (e.pre - v) / e.units; };
   function eventTable (list) {
-    const f = st.f;
+    const f = mode();
+    const ICON = { corr: '💧', mealcorr: '🍽️💧', meal: '🍽️', food: '🍪', treat: '🍬' };
+    const kinds = new Set(list.map((e) => e.kind));
     const r1 = (v) => Math.round(v * 10) / 10;
     // [header, value(e) as number|null, format(number) → text, text for the copy]
     const cols = [
       ['Date', null],
-      f.type === 'meal' && f.slot === 'any' ? ['Meal', null] : null,
+      kinds.size > 1 ? ['Type', null] : null,
+      f.type !== 'corr' && st.f.slot.length !== 1 ? ['Meal', null] : null,
       ['Start', (e) => e.pre, (v) => C.fmtBG(v)],
       f.type !== 'corr' ? ['Carbs', (e) => e.carbs || null, (v) => Math.round(v) + 'g'] : null,
       f.type !== 'treat' ? ['Insulin', (e) => e.units || null, (v) => r1(v) + 'u'] : null,
@@ -251,7 +293,8 @@
       ['2 h', (e) => (e.at[2] != null ? e.at[2] - e.pre : null), signed],
       ['3 h', (e) => (e.at[3] != null ? e.at[3] - e.pre : null), signed],
       ['4 h', (e) => (e.at[4] != null ? e.at[4] - e.pre : null), signed],
-      f.type === 'corr' ? ['Drop / u', dropPerUnit, (v) => amt(v)] : ['Peak', (e) => e.peak - e.pre, signed],
+      f.type !== 'corr' ? ['Peak', (e) => e.peak - e.pre, signed] : null,
+      kinds.has('corr') ? ['Drop / u', (e) => (e.kind === 'corr' ? dropPerUnit(e) : null), (v) => amt(v)] : null,
       ['Low', (e) => (e.lowIn ? 1 : 0), (v) => (v ? '⬇️' : '–')],
     ].filter(Boolean);
     const rows = list.slice().sort((a, b) => b.t - a.t).slice(0, 120);
@@ -274,7 +317,8 @@
       for (const c of cols) {
         let v;
         if (c[0] === 'Date') v = new Date(e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + new Date(e.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([ap])\.?m\.?/i, (m, x) => x.toLowerCase());
-        else if (c[0] === 'Meal') v = e.slot.charAt(0).toUpperCase() + e.slot.slice(1, 3);
+        else if (c[0] === 'Meal') v = e.kind === 'corr' ? '' : e.slot.charAt(0).toUpperCase() + e.slot.slice(1, 3);
+        else if (c[0] === 'Type') v = ICON[e.kind] || '';
         else { const n = c[1](e); v = n == null ? '–' : c[2](n); }
         const td = el('td', /^[+−-]/.test(v) ? (v[0] === '+' ? 'up' : 'down') : null, v);
         tr.appendChild(td); cells.push(v);
@@ -291,7 +335,7 @@
       for (const c of cols) {
         let v;
         if (c[0] === 'Date') v = label;
-        else if (c[0] === 'Meal') v = '';
+        else if (c[0] === 'Meal' || c[0] === 'Type') v = '';
         else if (c[0] === 'Low') { const n = list.filter((e) => e.lowIn).length; v = label === 'Average' ? Math.round((n / list.length) * 100) + '%' : n + '/' + list.length; }
         else { const n = fn(list.map(c[1])); v = n == null ? '–' : c[2](n); }
         tr.appendChild(el('td', null, v)); cells.push(v);
