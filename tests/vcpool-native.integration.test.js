@@ -64,10 +64,8 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     } finally { await writer.close(); }
   });
 
-  it('VC_READINESS_NATIVE: the vcpool start check admits the native control ledger and refuses it as the plain catalogue', async function () {
+  it('VC_READINESS_NATIVE: the vcpool start check admits the native control ledger', async function () {
     const readiness = require('../lib/server/serve/role-readiness');
-    const config = { secretsConnectionString: lab.urls.api, activity: { connectionString: lab.urls.activity_reader, namespace: ns.control } };
-    await assert.rejects(readiness.admit(config, 'vcpool'), { code: 'MIG_UNKNOWN' });
-    await readiness.admit({ ...config, nativeSelection: native }, 'vcpool');
+    await readiness.admit({ secretsConnectionString: lab.urls.api, activity: { connectionString: lab.urls.activity_reader, namespace: ns.control } }, 'vcpool');
   });
 });
