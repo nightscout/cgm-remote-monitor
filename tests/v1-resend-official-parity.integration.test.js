@@ -1,6 +1,6 @@
 'use strict';
 
-// INC-P2: v1 entries, device status and profile re-sends are outcome-identical
+// INC-P2: v1 device status and profile re-sends are outcome-identical
 // to single-tenant official/dev. One request corpus runs against
 //   official  shipping single-tenant official/dev: `node lib/server/server.js`
 //             from a scratch tree of that commit (NS_OFFICIAL_DEV_TREE), on a
@@ -27,22 +27,15 @@
 //   N5 a stored MongoDB ObjectId _id is compared as its 24-hex string;
 //   N6 object keys are compared in sorted order.
 //
-// Shapes asserted (each was found by lane INC-P, read-derived):
-//   PG-MERGE-AMBIGUOUS  a v1 entries re-send whose sysTime + type reaches two
-//     live entries: official/dev's bulk updateOne ($set, upsert) updates the
-//     first record MongoDB finds, which for records equal in the indexed
-//     fields is insertion order (the earliest stored); the reply's _id is the
-//     last of an unsorted read of the key (assignStoredEntryIds), the latest
-//     stored. The candidate merged into every matched row and refused the
-//     write (500 'ambiguous merge upsert filter'). Its control: a pick by
-//     lowest _id differs in the scenario whose earlier entry carries the
-//     higher _id; a pick of the latest stored differs in three scenarios.
-//   PG-MERGE-SEED-NE  (found here) a v1 entries re-send whose sysTime + type
-//     reaches only soft-deleted entries: on-deleted restricts the filter to
-//     live records (softDeleted.visible, `isValid: {$ne: false}`), and the
-//     upsert inserts. MongoDB seeds the new document from the equality
-//     clauses only; the candidate refused the `$ne` (500 'upsert insertion
-//     requires conjunctive equality filter').
+// Entries are not compared: C4(3) (contracts.md, consolidating
+// resend-match-declared-typed-key and entries-key-collision-replies) keeps one
+// entry per (tenant, date, type), so a re-send onto a held key merges into its
+// holder, a known difference from official/dev, which stores a second record.
+// The entries scenarios that asserted two records per key (PG-MERGE-AMBIGUOUS,
+// PG-MERGE-SEED-NE) were deleted with that ruling; the merge is covered by
+// round3-entries-key.integration.test.js.
+//
+// Shapes asserted (found by lane INC-P, read-derived):
 //   device status and profile v1 (ports without insertion order): re-send by
 //     identifier and by _id, a soft-deleted target, profile save. Neither
 //     write reaches several rows by an unsorted filter (their targets are an
@@ -61,7 +54,7 @@ const TREE = process.env.NS_OFFICIAL_DEV_TREE;
 const MONGO = process.env.NS_PARITY_MONGO_URI || process.env.CUSTOMCONNSTR_mongo;
 const REPORT = process.env.NS_PARITY_REPORT;
 const SUBJECT_NAME = 'Synthetic Viewer 0';
-const LOGICALS = ['entries', 'devicestatus', 'profile'];
+const LOGICALS = ['devicestatus', 'profile'];
 const sha1 = value => crypto.createHash('sha1').update(value).digest('hex');
 
 const T0 = Date.UTC(2026, 10, 20);
@@ -72,64 +65,19 @@ const CLIENT_HEX = new Set();
 const sent = value => { CLIENT_HEX.add(value); return value; };
 
 // Synthetic records.
-const sgv = (k, value, extra = {}) => ({ type: 'sgv', sgv: value, date: ms(k), dateString: at(k), device: 'synthetic-cgm', direction: 'Flat', ...extra });
-const v3sgv = (k, value, identifier) => ({ ...sgv(k, value), sysTime: at(k), utcOffset: 0, identifier, app: 'synthetic-uploader' });
 const status = (k, extra = {}) => ({ device: 'synthetic-pump', created_at: at(k), pump: { reservoir: 100 - k }, uploaderBattery: 90 - k, ...extra });
 const profile = (start, extra = {}) => ({ defaultProfile: 'Default', startDate: start, created_at: start, units: 'mg/dl',
   store: { Default: { dia: 4, carbratio: [{ time: '00:00', value: 10 }], sens: [{ time: '00:00', value: 50 }], timezone: 'UTC' } }, ...extra });
 
 const v1 = (logical, method, body) => ({ v: 1, logical, method, path: '/api/v1/' + logical, body });
-const v3post = (logical, body) => ({ v: 3, logical, method: 'POST', path: '/api/v3/' + logical, body });
 const del = (logical, refStored) => ({ v: 3, logical, method: 'DELETE', refStored });
 const reads = {
-  entries: { v: 1, logical: 'entries', method: 'GET', path: '/api/v1/entries.json?count=100&find[date][$gte]=0', read: true },
   devicestatus: { v: 1, logical: 'devicestatus', method: 'GET', path: '/api/v1/devicestatus.json?count=100', read: true },
   profile: { v: 1, logical: 'profile', method: 'GET', path: '/api/v1/profile.json', read: true }
 };
 
 // Each scenario starts from empty collections.
 const SCENARIOS = {
-  'entries: a v1 re-send whose sysTime + type reaches two live entries': [
-    // Two live entries on one sysTime + type: API v3 records carrying
-    // different identifiers (v3 matches a fallback only on a record without
-    // an identifier, so the second is a record of its own).
-    v3post('entries', v3sgv(0, 100, 'v3-entry-a')),
-    v3post('entries', v3sgv(0, 101, 'v3-entry-b')),
-    v1('entries', 'POST', [sgv(0, 105)]),
-    v1('entries', 'POST', [sgv(0, 106), sgv(1, 120)]),
-    v1('entries', 'POST', [sgv(0, 106, { direction: 'FortyFiveUp' }), sgv(1, 121)]),
-    reads.entries
-  ],
-  'entries: three live entries on one key, then the identifier of the latest': [
-    v1('entries', 'POST', [sgv(2, 110, { identifier: 'entry-id-2' })]),
-    v3post('entries', v3sgv(2, 111, 'v3-entry-c')),
-    v3post('entries', v3sgv(2, 112, 'v3-entry-d')),
-    v1('entries', 'POST', [sgv(2, 113)]),
-    v1('entries', 'POST', [sgv(2, 114, { identifier: 'v3-entry-d' })]),
-    v1('entries', 'POST', [sgv(2, 115)]),
-    reads.entries
-  ],
-  // The earlier stored entry carries the higher _id (a client 24-hex _id), so
-  // the earliest stored and the lowest _id are different records.
-  'entries: the earlier of two entries on one key carries the higher _id': [
-    v1('entries', 'POST', [sgv(6, 140, { _id: sent('f'.repeat(24)), identifier: 'entry-id-6' })]),
-    v3post('entries', v3sgv(6, 141, 'v3-entry-e')),
-    v1('entries', 'POST', [sgv(6, 142)]),
-    v1('entries', 'POST', [sgv(6, 143), sgv(7, 150)]),
-    reads.entries
-  ],
-  'entries: re-send after soft delete': [
-    v1('entries', 'POST', [sgv(3, 130), sgv(4, 131), sgv(5, 132, { identifier: 'entry-id-5' })]),
-    del('entries', 0),
-    del('entries', 2),
-    // sysTime + type of a deleted entry: stored beside it (live only); the
-    // identifier of a deleted entry: acknowledged, stays deleted.
-    v1('entries', 'POST', [sgv(3, 133), sgv(4, 134), sgv(5, 135, { identifier: 'entry-id-5' })]),
-    del('entries', 3),
-    v1('entries', 'POST', [sgv(3, 136)]),
-    v1('entries', 'POST', [sgv(3, 137)]),
-    reads.entries
-  ],
   'device status: identifier, _id and soft-deleted re-sends': [
     v1('devicestatus', 'POST', [status(0, { identifier: 'ds-id-0' }), status(1), status(2, { _id: sent(hex(0xd5d2)) })]),
     v1('devicestatus', 'POST', [status(0, { identifier: 'ds-id-0', uploaderBattery: 50 }), status(1), status(2, { _id: sent(hex(0xd5d2)) })]),
@@ -228,10 +176,20 @@ function official () {
 function candidate (lab) {
   const side = { name: 'candidate' };
   let worker, token;
-  const tables = {}, ordered = {};
+  const tables = {}, ordered = {}, physical = {};
+  // Device status is a view over physical rows keyed by the tenant's storage
+  // key (device-status sealing) whose tenant_id is the bound tenant, so the
+  // reset and the reads run bound to the tenant, as the api runs them, and the
+  // reset deletes the tenant's hot and sealed rows. The admin login bypasses
+  // row security, so every reset names the tenant itself.
   side.open = async function () {
     const { layout } = require('../lib/server/serve/deployment-settings');
-    const ns = layout({ NS_PG_PREFIX: lab.platform.prefix }).namespaces;
+    const ns = layout({ NS_PG_PREFIX: lab.platform.prefix,
+      NS_STORAGE_KEYS_NAMESPACE: lab.environment().NS_STORAGE_KEYS_NAMESPACE }).namespaces;
+    const key = require('../lib/storage/lean-storage-keys').functions(ns.storageKeys).tenantKey + '()';
+    physical.devicestatus = [`DELETE FROM ${ns.devicestatus}.devicestatus_rows WHERE tenant = ${key}`,
+      `DELETE FROM ${ns.devicestatus}.devicestatus_days WHERE tenant = ${key}`];
+    physical.profile = [`DELETE FROM ${ns.profile}.profile WHERE tenant_id = $1`];
     for (const logical of LOGICALS) {
       tables[logical] = ns[logical] + '.' + logical;
       ordered[logical] = (await lab.admin.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2
@@ -247,8 +205,26 @@ function candidate (lab) {
     token = (await lab.exchange(worker, lab.tenants[0])).body.token;
     assert.ok(token, 'candidate v3 token');
   }
+  async function bound (work) {
+    await lab.admin.query('BEGIN');
+    try {
+      await lab.admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [lab.tenants[0]]);
+      const result = await work();
+      await lab.admin.query('COMMIT');
+      return result;
+    } catch (error) {
+      await lab.admin.query('ROLLBACK').catch(() => {});
+      throw error;
+    }
+  }
   side.prepare = async function () {
-    for (const logical of LOGICALS) await lab.admin.query(`DELETE FROM ${tables[logical]} WHERE tenant_id = $1`, [lab.tenants[0]]);
+    await bound(async () => {
+      for (const logical of LOGICALS) {
+        for (const statement of physical[logical]) {
+          await lab.admin.query(statement, statement.includes('$1') ? [lab.tenants[0]] : []);
+        }
+      }
+    });
     await start();
   };
   side.call = async (step, body) => {
@@ -258,8 +234,8 @@ function candidate (lab) {
     if (reply.status >= 500 && process.env.NS_PARITY_VERBOSE === '1') console.log('CANDIDATE_500 ' + side.name + ' ' + (worker.stdout + worker.stderr).slice(mark - 200).slice(-3000));
     return reply;
   };
-  side.rows = async logical => (await lab.admin.query(`SELECT id_kind, doc FROM ${tables[logical]} WHERE tenant_id = $1 ORDER BY ${ordered[logical] ? 'resend_order' : 'id_kind, "_id"'}`,
-    [lab.tenants[0]])).rows.map(row => ({ kind: row.id_kind, doc: row.doc }));
+  side.rows = logical => bound(async () => (await lab.admin.query(`SELECT id_kind, doc FROM ${tables[logical]} WHERE tenant_id = $1 ORDER BY ${ordered[logical] ? 'resend_order' : 'id_kind, "_id"'}`,
+    [lab.tenants[0]])).rows.map(row => ({ kind: row.id_kind, doc: row.doc })));
   side.close = async () => { if (worker) await lab.stop(worker); worker = null; };
   return side;
 }
@@ -345,7 +321,7 @@ function divergence (diffs, observedOfficial, observedCandidate) {
 
 optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
   'NS_V1_RESEND_PARITY_TEST=1, NS_OFFICIAL_DEV_TREE (a scratch tree of official/dev) and NS_PARITY_MONGO_URI or CUSTOMCONNSTR_mongo (disposable MongoDB), Docker')(
-  'v1 entries, device status and profile re-sends: outcome parity with official/dev (INC-P2)', function () {
+  'v1 device status and profile re-sends: outcome parity with official/dev (INC-P2)', function () {
     this.timeout(900000);
     const lab = require('./fixtures/multitenant-preview-replicas')();
     const report = { official: TREE && fs.existsSync(path.join(TREE, 'SOURCE_COMMIT')) ? fs.readFileSync(path.join(TREE, 'SOURCE_COMMIT'), 'utf8').trim() : null,
