@@ -355,6 +355,7 @@
         "tests/realtime-socket-readiness.test.js",
         "tests/realtime-readiness.test.js",
         "tests/realtime-level.test.js",
+        "tests/realtime-restart-priming.test.js",
         "tests/realtime-window-read.test.js",
         "tests/realtime-publication-cache.test.js",
         "tests/realtime-placement-map.test.js",
