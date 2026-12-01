@@ -36,19 +36,20 @@
         "ALTER TABLE tenant_consumer_checkpoint ADD CONSTRAINT evaluator_v2_arrays_required CHECK (work_version <> 2 OR (work_observed IS NOT NULL AND work_completed IS NOT NULL AND work_observed_at IS NOT NULL))",
         "ALTER TABLE tenant_consumer_checkpoint ADD CONSTRAINT evaluator_observed_at_range CHECK (work_observed_at IS NULL OR 8640000000000000 > ALL(work_observed_at))",
         "ALTER TABLE tenant_consumer_checkpoint ADD CONSTRAINT evaluator_completed_order CHECK ((work_completed[1] IS NULL OR (work_observed[1] IS NOT NULL AND work_completed[1] <= work_observed[1])) AND (work_completed[2] IS NULL OR (work_observed[2] IS NOT NULL AND work_completed[2] <= work_observed[2])) AND (work_completed[3] IS NULL OR (work_observed[3] IS NOT NULL AND work_completed[3] <= work_observed[3])) AND (work_completed[4] IS NULL OR (work_observed[4] IS NOT NULL AND work_completed[4] <= work_observed[4])) AND (work_completed[5] IS NULL OR (work_observed[5] IS NOT NULL AND work_completed[5] <= work_observed[5])) AND (work_completed[6] IS NULL OR (work_observed[6] IS NOT NULL AND work_completed[6] <= work_observed[6])))",
-        "CREATE INDEX pgstream_evaluator_pending ON tenant_consumer_checkpoint (consumer, work_pending_at, tenant_id) WHERE work_version=2 AND work_enabled AND work_pending_at IS NOT NULL",
-        "CREATE INDEX pgstream_evaluator_due ON tenant_consumer_checkpoint (consumer, work_due_at, tenant_id) WHERE work_version=2 AND work_enabled AND work_due_at IS NOT NULL",
-        "CREATE INDEX pgstream_evaluator_delivery ON tenant_consumer_checkpoint (consumer, tenant_id) WHERE work_version=2 AND delivery_revision > delivery_ack_revision"
+        "CREATE INDEX pgstream_evaluator_pending ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND work_pending_at IS NOT NULL",
+        "CREATE INDEX pgstream_evaluator_slice ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled",
+        "CREATE INDEX pgstream_evaluator_delivery ON tenant_consumer_checkpoint (consumer, tenant_id) WHERE work_version=2 AND delivery_revision > delivery_ack_revision",
+        "ALTER TABLE tenant_consumer_checkpoint SET (fillfactor=60)"
       ],
-      "checksum": "b9b731bfb3b128738e7ba60ef3f9a6e87b2cc500bbaa9d5a211c3307f525b18b"
+      "checksum": "fb62841e129770a9d3e77fa90da83352b7118e84a442860aed40271f4e9565aa"
     },
     {
       "name": "0008_evaluator_notification_pending",
-      "checksum": "4917219dedfb7a8349278c4e465802d4f811e7d1fa5022abccdc93ce2920dace",
+      "checksum": "aaaea143f0d2833ef123db05057b9ed51786f50ec1dddbde696c5fc516b0acd9",
       "up": [
         "ALTER TABLE tenant_consumer_checkpoint ADD COLUMN notification_work_pending boolean NOT NULL DEFAULT false",
         "UPDATE tenant_consumer_checkpoint SET notification_work_pending=true WHERE work_version=2 AND jsonb_path_exists(projection,'$[0].output.result.requested[*]')",
-        "CREATE INDEX pgstream_evaluator_notification_pending ON tenant_consumer_checkpoint (consumer,tenant_id) WHERE work_version=2 AND work_enabled AND notification_work_pending"
+        "CREATE INDEX pgstream_evaluator_notification_pending ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND notification_work_pending"
       ]
     },
     {

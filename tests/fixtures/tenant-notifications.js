@@ -11,7 +11,7 @@ module.exports = function fixture () {
   let requests = [], heads = [], states = [], inTransaction = false, failCommit = false, at = 10000000;
   let current = { tenant: A, identity: 'config-one', runtimeId: 'runtime-one', outputRevision: 1, inputCheckpoint: 0, eligible: true,
     result: { now: at, emitted: [] } };
-  let suppressed = false, configCurrent = true, gateError, holdGate, unsafe = {};
+  let suppressed = false, configCurrent = true, gateError, holdGate, unsafe = {}, readOnlyLogin = false;
   const calls = [], effects = [], completions = [], observedAttempts = [];
   const headKey = v => row => row.tenant_id === v[0] && row.consumer === v[1] && row.dedup_key === v[2];
   const request = v => requests.find(row => row.tenant_id === v[0] && row.request_id === v[1]);
@@ -23,14 +23,15 @@ module.exports = function fixture () {
   };
   function metadata (table) {
     const ledger = table === 'schema_migrations';
-    const schedule = /_(requests|state)$/.test(table) && !unsafe.partition ? [{ command:'r', roles:[7], permissive:true, using:'true', check:null }] : [];
-    return { kind: 'r', persistence: 'p', owner:'7', secured: !ledger, owns: false, schema_writes: false, reads: true, inserts: !ledger,
+    // Discovery read policy for the outbox login (role 9); the alarm login is role 8.
+    const discovery = /_(requests|state)$/.test(table) ? [{ command:'r', roles:[9], permissive:true, using:'true', check:null }] : [];
+    return { kind: 'r', persistence: 'p', owner:'7', login_role: readOnlyLogin ? '8' : '9', secured: !ledger, owns: false, schema_writes: false, reads: true, inserts: !ledger,
       broad_writes: false, any_writes: !ledger,
       columns: layouts[table].map(([name,type,notNull,updates]) => ({ name, type, not_null: notNull, updates: !!updates, inserts: !ledger })),
       primary_key: ledger ? ['name'] : table.endsWith('state') ? ['tenant_id','consumer'] : table.endsWith('heads') ? ['tenant_id','consumer','dedup_key'] : ['tenant_id','request_id'],
       policies: ledger ? [] : [{ command: '*', roles: [0], permissive: true,
         using: "tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid",
-        check: "tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid" }, ...schedule], ...unsafe.tables?.[table] };
+        check: "tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid" }, ...discovery], ...unsafe.tables?.[table] };
   }
   const connection = {
     async transaction (fn) {
@@ -46,17 +47,15 @@ module.exports = function fixture () {
     async query (sql, values) {
       assert.equal(inTransaction, true);
       calls.push({ sql, values: copy(values) }); const v = values;
+      if (sql.includes('notification-readiness-role')) readOnlyLogin = values.length === 2;
       if (sql.includes('notification-readiness-role')) return { rows: [{ uses_schema: true, rolsuper: false, rolbypassrls: false,
         rolcreaterole: false, rolcreatedb: false, rolreplication: false, owns_schema: false, schema_writes: false,
         any_schema_writes: false, database_create: false, elevated_membership: false, foreign_writes: false, ...unsafe.role }] };
       if (sql.includes('notification-readiness-table')) return { rows: [metadata(values[0].split('.').at(-1))] };
-      if (sql.includes('notification-readiness-schedule')) {
+      if (sql.includes('notification-readiness-mark')) {
         const migration = require('../../lib/tenant-notifications/postgres-candidate.json').migrations.at(-1);
-        return {rows:[true,false].map(schedule=>{
-          const tag=schedule?'$schedule$':'$mark$';
-          return {schedule,prosecdef:true,owner_matches:true,executable:schedule,private:true,
-            proconfig:['search_path=notification_test, pg_catalog'],prosrc:migration.up.find(s=>s.startsWith('CREATE FUNCTION')&&s.includes(tag)).split(tag)[1]};
-        })};
+        return {rows:[{prosecdef:true,owner_matches:true,executable:readOnlyLogin,private:true,
+          proconfig:['search_path=notification_test, pg_catalog'],prosrc:migration.up.find(s=>s.startsWith('CREATE FUNCTION tenant_notification_mark_ack')).split('$mark$')[1]}]};
       }
       if (sql.includes('notification-ack-discovery')) {
         const producer=states.find(row=>row.tenant_id===values[0]&&row.consumer===values[1])?.producer;

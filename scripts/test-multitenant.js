@@ -66,6 +66,8 @@ const INVENTORY = [
   { file: 'tests/api-tenant-lru.integration.test.js', flags: { NS_API_TENANT_LRU_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING },
   { file: 'tests/connection-pool-bound.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'configured pool size bounds serving backends after connection admission retired (census C-06)' },
+  { file: 'tests/trusted-policy-check.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'round 6 C6(3)-(4): trusted evaluator and outbox USING (true) policies; writes stay bound; privilege test red for TO PUBLIC, a serving role and a trusted clinical write' },
   { file: 'tests/pgstream-assigned-worker.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'independent fixed-roster worker processes, native held-backend replacement and stale completion refusal' },
   { file: 'tests/evaluator-recovery.integration.test.js', flags: { NS_EVALUATOR_RECOVERY_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,

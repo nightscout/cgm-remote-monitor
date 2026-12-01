@@ -41,7 +41,7 @@ optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFEC
   }
   // The outbox writer receives the production scheduling privilege. The fixture
   // has no ACK service, so its marking function stays with the catalogue owner.
-  for (const sql of require('../lib/server/ordinary-deployment-grants').notificationScheduleGrants({
+  for (const sql of require('../lib/server/ordinary-deployment-grants').notificationDiscoveryGrants({
    namespace:outbox, owner:'effect_owner', outboxRole:'effect_worker', ackRole:'effect_owner'
   })) await admin.query(sql);
   for(const role of ['effect_lifetime','effect_worker']){

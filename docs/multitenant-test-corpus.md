@@ -108,6 +108,7 @@ inventory before starting a resource.
 | `tests/evaluator-consumer-load.integration.test.js` | `NS_EVALUATOR_CONSUMERS_TEST=1` | PostgreSQL | | consumer wakes and producer selections per window with content-change revisions; `NS_CONSUMER_LOAD_*` knobs are for measurement |
 | `tests/change-stamps.integration.test.js` | admin URI only | PostgreSQL |  | decision change-stamp-definer-function: catalogue, deployment grants, attribute check and refusals |
 | `tests/postgres-tenant-scan.integration.test.js` | admin URI only | PostgreSQL |  | scanTenants: one READ ONLY round trip under each tenant's forced-RLS binding |
+| `tests/trusted-policy-check.integration.test.js` | admin URI only | PostgreSQL |  | round 6 C6(3)-(4): trusted evaluator and outbox read policies `USING (true)`; writes and serving roles stay bound; privilege test red for `TO PUBLIC`, a serving role and a trusted clinical write |
 | `tests/pool-membership.integration.test.js` | admin URI only | PostgreSQL |  | pool membership: two kinds, member/inspector/operator identities, operator-set count, agreement, lease expiry |
 | `tests/incremental-view.integration.test.js` | `NS_TENANT_DURABLE_REPLAY_TEST=1` | PostgreSQL |  | decision incremental-refresh: edit, soft and hard delete, gap, mismatch |
 | `tests/tenant-write-clock-complete.integration.test.js` | `NS_TENANT_COMMIT_CLOCK_TEST=1` | PostgreSQL |  | decision write-clock-complete: every supported write advances the clock, hard deletes also last_delete_stamp |

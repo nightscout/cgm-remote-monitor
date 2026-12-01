@@ -63,11 +63,11 @@
       },
       {
         "name": "0002_evaluator_typed_work",
-        "checksum": "b9b731bfb3b128738e7ba60ef3f9a6e87b2cc500bbaa9d5a211c3307f525b18b"
+        "checksum": "fb62841e129770a9d3e77fa90da83352b7118e84a442860aed40271f4e9565aa"
       },
       {
         "name": "0008_evaluator_notification_pending",
-        "checksum": "4917219dedfb7a8349278c4e465802d4f811e7d1fa5022abccdc93ce2920dace"
+        "checksum": "aaaea143f0d2833ef123db05057b9ed51786f50ec1dddbde696c5fc516b0acd9"
       },
       {
         "name": "0009_evaluator_window_mark",
