@@ -154,6 +154,8 @@ const INVENTORY = [
     note: 'LMOVE-CONTROLLER gate (LM-K2 steps): a synthetic cohort through every independent step over HTTP and the CLI on the PostgreSQL record; signals instead of ordering guards' },
   { file: 'tests/legacy-move-generation.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'LM-K2 gate: the load step advances the tenant generation through the restore maintenance window; red control: without it a reader stays on the old generation' },
+  { file: 'tests/legacy-move-generation-native.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'the load step advances the generation on the native lifecycle catalogue with the O7 migration grants (selection carried through); controls: no selection refuses, the migration role holds the readiness grants and no deletion-state UPDATE' },
   { file: 'tests/legacy-move-load-join.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
     note: 'candidate 2 join: the load step runs the real nightscout load (MongoDB source, lean target), keeps refused values in status, then advances the generation over committed rows; control: no target, no advance' },
   { file: 'tests/legacy-move-runbook-load.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,

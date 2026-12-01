@@ -64,7 +64,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('migration role grants pass the 
   it('recommission: false leaves out only the recommission control', function () {
     const role = 'o7_shape';
     const narrow = operatorGrants({ namespace, role, nativeSelection: selection, recommission: false });
-    assert.deepEqual(narrow, operatorGrants({ namespace, role }));
+    // C6(3) (2026-12-01, FIX-LMGEN option B): the window's grants plus the recommission readiness grants.
+    assert.deepEqual(narrow, [...operatorGrants({ namespace, role }), ...require('../lib/tenant-lifecycle/recommission-readiness').operatorGrants({ namespace, role })]);
     assert(!narrow.some(sql => /deletion_request_id|paused_before_deletion/.test(sql)));
     assert(operatorGrants({ namespace, role, nativeSelection: selection }).some(sql => /deletion_request_id/.test(sql)));
     assert.throws(() => operatorGrants({ namespace, role, recommission: 'no' }), /LIFECYCLE_RECOMMISSION_GRANTS_INVALID/);
