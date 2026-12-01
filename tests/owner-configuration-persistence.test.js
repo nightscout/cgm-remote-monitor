@@ -105,13 +105,6 @@ describe('owner configuration persistence source boundaries', function () {
     assert.deepEqual(await store.currentConfigurationAuthority(actor), { active: true, canConfigure: false });
     f.state.authority = undefined; assert.equal(await store.currentConfigurationAuthority(actor), undefined);
   });
-  it('requires sentinel-only UPDATE and refuses logical capability mutation grants', async function () {
-    for (const change of [row => { row.update_columns.push('can_configure'); }, row => { row.mutates = true; },
-      row => { row.secured = false; }, row => { row.owns = true; }]) {
-      const f = fixture(); change(f.state.authorityPrivileges);
-      await assert.rejects(settingsStore(f), { code: 'SETTINGS_STORE_UNSAFE' }); assert.equal(f.state.closed, 1);
-    }
-  });
   it('fences committed configure revocation after initial authorization before state/history', async function () {
     const { f, write } = await race(null, state => { state.authority.can_configure = false; });
     await assert.rejects(write(), { code: 'SETTINGS_FORBIDDEN' });

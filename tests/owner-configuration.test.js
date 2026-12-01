@@ -325,14 +325,14 @@ describe('owner configuration serving source composition', function () {
           await reader.close();
         });
         assert.deepEqual(f.observed.snapshots, [tenant, tenant]);
-        // Opening screened once; neither read screens.
-        assert.equal(f.observed.metadata, 1); assert.equal(f.observed.values, 2); assert.equal(f.observed.ended, 1);
+        // No store screen at open or on read (C6(1): the start screen was removed).
+        assert.equal(f.observed.metadata, 0); assert.equal(f.observed.values, 2); assert.equal(f.observed.ended, 1);
         assert.deepEqual(f.observed.catalogues, ['settings', 'policy']);
       }
       const unbound = factory(), resource = await unbound.open(options);
       assert.deepEqual(unbound.observed.snapshots, [], 'opening the lazy resource invents no metadata tenant');
       await assert.rejects(resource.read('not-canonical'), /Canonical settings tenant/);
-      assert.equal(unbound.observed.metadata, 1, 'the open screen only'); await resource.close();
+      assert.equal(unbound.observed.metadata, 0, 'no store screen at open (C6(1))'); await resource.close();
       assert.throws(() => scope.withTenant(A, () => scope.withTenant(B, () => {})), /cannot rebind/);
       const broken = factory({ wrongBinding: true }), rebound = await broken.open(options);
       await assert.rejects(scope.withTenant(A, () => rebound.read(A)), /cannot rebind/);
