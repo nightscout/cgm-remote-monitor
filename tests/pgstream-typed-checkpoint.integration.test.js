@@ -182,8 +182,9 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
   const only=(index,n=1)=>Array.from({length:10},(_,i)=>i===index-1?n:0);
   it('migration 0010 brings a schema built by the previous catalogue forward; existing rows read zero observations',async()=>{
    const current=require('../migrations/candidates/postgres-evaluator-work-v2.json');
-   const previous={...current,migrations:current.migrations.filter(m=>m.name!=='0010_evaluator_completion_lag')};
-   assert.equal(previous.migrations.length,current.migrations.length-1);assert.equal(current.migrations.at(-1).name,'0010_evaluator_completion_lag');
+   // The catalogue before 0010 (round 6 appends 0011_evaluator_slice_scans after it).
+   const previous={...current,migrations:current.migrations.filter(m=>m.name<'0010')};
+   assert.equal(previous.migrations.length,current.migrations.length-2);assert.deepEqual(current.migrations.slice(-2).map(m=>m.name),['0010_evaluator_completion_lag','0011_evaluator_slice_scans']);
    const namespace=lab.replayNamespace+'_m1seed',seed='"'+namespace+'".tenant_consumer_checkpoint',uri=process.env.NS_TEST_POSTGRES_ADMIN_URI;
    await lab.admin.query('CREATE SCHEMA "'+namespace+'"');
    try{
@@ -197,7 +198,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
     const row=(await lab.admin.query('SELECT work_pending_at::text AS pending,lag_count::text AS count,lag_sum_ms::text AS sum,lag_max_ms::text AS max,lag_buckets::text AS buckets,lag_over_120s::text AS over,lag_negative::text AS negative FROM '+seed)).rows[0];
     assert.deepEqual(row,{pending:'7',count:'0',sum:'0',max:'0',buckets:'{0,0,0,0,0,0,0,0,0,0}',over:'0',negative:'0'},'EXISTING_ROW_DEFAULTS');
     const ledger=async()=>(await lab.admin.query('SELECT name FROM "'+namespace+'".schema_migrations ORDER BY name')).rows.map(r=>r.name);
-    assert.equal((await ledger()).at(-1),'0010_evaluator_completion_lag');const applied=(await ledger()).length;
+    assert.equal((await ledger()).at(-1),'0011_evaluator_slice_scans');const applied=(await ledger()).length;
     await run('up',{direct:true,connectionString:uri,namespace,catalogue:current});assert.equal((await ledger()).length,applied,'REPEAT_UP_IS_A_NO_OP');
    }finally{await lab.admin.query('DROP SCHEMA IF EXISTS "'+namespace+'" CASCADE');}
   });

@@ -90,7 +90,8 @@ const RETIRED = [
   // policy (C6(4) amended 2026-11-30); the definer, its owner policies and the notification partition fence are deleted.
   { path: 'lib/tenant-notifications/partition-candidate.js', cite: 'C6(4) round 6, C7(5): the membership-era notification partition fence' },
   ...['tenant_notification_schedule', 'notification_schedule_owner'].map(word => ({ word, scope: 'lib',
-    cite: 'C6(4) round 6: tenant_notification_schedule is retired; discovery is a plain statement', allowIn: [] })),
+    cite: 'C6(4) round 6: tenant_notification_schedule is retired; discovery is a plain statement (the released 0006 creates it, 0007 drops it)',
+    allowIn: ['lib/tenant-notifications/postgres-candidate.json'] })),
   // Lane R6-D1 (round 6): the leased pool-membership service (its table, operator, agreement rule and transaction
   // lock) is deleted, not ported (D1, C7(5)); vcpool keeps the standalone member, evaluator and realtime the static slice.
   // Common basenames (postgres, operator) are ruled by their directory-qualified name.
@@ -98,7 +99,9 @@ const RETIRED = [
   ...['pool-membership/postgres', 'pool-membership/operator', 'pool_membership', 'pool_desired'].map(word => ({ word, scope: 'lib',
     cite: 'D1 round 6, C7(5): the retired membership service', allowIn: [] })),
   // Lane R6-D1 (round 6): rule sha256-range-v1 replaces modulo; the due-time index is dropped (C2(2), C3 Open).
-  ...['lib', 'migrations'].map(scope => ({ word: 'pgstream_evaluator_due', scope, cite: 'C2(2) round 6 (D3): the due time has no index', allowIn: [] })),
+  { word: 'pgstream_evaluator_due', scope: 'lib', cite: 'C2(2) round 6 (D3): the due time has no index', allowIn: [] },
+  { word: 'pgstream_evaluator_due', scope: 'migrations', cite: 'C2(2) round 6 (D3): the released 0002 creates the due index, 0011 drops it',
+    allowIn: ['migrations/candidates/postgres-evaluator-work-v2.json'] },
   { word: "'sha256-modulo-v1'", scope: 'lib', cite: 'C3 Open round 6: the slice rule is sha256-range-v1; the modulo rule keeps only its marker id',
     allowIn: ['lib/pool-membership/slice.js'] },
 ];

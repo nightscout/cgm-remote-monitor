@@ -19,6 +19,13 @@
         "REVOKE ALL ON FUNCTION storage_tenant_key(), ensure_storage_tenant_key(), storage_label(text,integer), intern_storage_label(text,text) FROM PUBLIC"
       ],
       "checksum": "9071cbfa7d29e7dac9a13beabc908b84d583ab82059ef34815fbccfd1c10306e"
+    },
+    {
+      "name": "0002_storage_tenant_key_lookup_first",
+      "up": [
+        "CREATE OR REPLACE FUNCTION ensure_storage_tenant_key() RETURNS integer LANGUAGE plpgsql VOLATILE SECURITY INVOKER AS $ensure$\nDECLARE k integer;\nBEGIN\n  -- Look the key up first: a tenant that has one takes no write lock on the key table (R6-LOCK).\n  k := \"nightscout_migration_namespace\".storage_tenant_key();\n  IF k IS NULL THEN\n    INSERT INTO \"nightscout_migration_namespace\".storage_tenant_keys(tenant_id) SELECT NULLIF(current_setting('app.current_tenant_id',true),'')::uuid ON CONFLICT (tenant_id) DO NOTHING;\n    k := \"nightscout_migration_namespace\".storage_tenant_key();\n  END IF;\n  RETURN k;\nEND\n$ensure$"
+      ],
+      "checksum": "15a112fe2374de856b9de9e93b15ab7c6ea057f207a6383484684ce780782647"
     }
   ]
 }

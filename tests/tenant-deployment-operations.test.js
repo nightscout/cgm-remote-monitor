@@ -370,7 +370,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert(chosen.every(entry => entry.tables.includes('tenant_consumer_checkpoint')));
     assert.equal(admission.census.candidates.find(entry => entry.file === rt).disposition, 'selected');
     assert.equal(admission.census.candidates.find(entry => entry.file === ev).disposition, 'selected');
-    assert(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint' && entry.candidate.migrations.length === 5));
+    assert(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint' && entry.candidate.migrations.length === 6)); // round 6 appends 0011_evaluator_slice_scans
     const legacy = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
     assert(legacy.catalogues.filter(entry => entry.kind.includes('checkpoint')).every(entry => entry.candidatePath === 'migrations/candidates/postgres-consumer-checkpoint-v1.json'));
     const partial = admit({ namespaces: input.namespaces, instances: checkpoints.instances, selection: { checkpoint: rt } });

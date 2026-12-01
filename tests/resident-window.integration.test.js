@@ -518,8 +518,8 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       const { check } = require('../lib/writer-driven/schema');
       const writerDriven = require('../lib/writer-driven');
       const current = require('../migrations/candidates/postgres-evaluator-work-v2.json');
-      const previous = { ...current, migrations: current.migrations.filter(m => !['0009_evaluator_window_mark', '0010_evaluator_completion_lag'].includes(m.name)) };
-      assert.equal(previous.migrations.length, current.migrations.length - 2);
+      const previous = { ...current, migrations: current.migrations.filter(m => m.name < '0009') };
+      assert.equal(previous.migrations.length, current.migrations.length - 3);
       const namespace = lab.base.name + '_seed', table = '"' + namespace + '".tenant_consumer_checkpoint', admin = lab.admin, writer = lab.base.role;
       const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI, tenant = lab.tenants[0], selected = { table, consumer: lab.COMPLETED };
       const exact = { touched: true, full: false, profile: false, entries: '1700000000000', devicestatus: null, treatments: null };

@@ -192,6 +192,28 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
     }
   });
 
+  // Kept gate (round 6, R6-LOCK, migration 0002): ensure_storage_tenant_key() looks the key up first, so a
+  // tenant that has one takes no ROW EXCLUSIVE on storage_tenant_keys (a partition attach's SHARE ROW
+  // EXCLUSIVE no longer queues its writes). Red control: the round-5 0001 SQL body, installed in place
+  // (released prefix only), takes the lock; the full catalogue then upgrades it in place and admits.
+  it('an existing tenant ensures its key without a write lock on the key table; the released 0001 body takes one (red) and upgrades in place', async function () {
+    const keyLock = async (client, ns) => one(client, "EXISTS(SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation' AND relation=to_regclass($1) AND mode='RowExclusiveLock')", [ns + '.storage_tenant_keys']);
+    await bound(writer, tenantB, ensure);
+    assert.equal(await bound(writer, tenantB, async c => { await ensure(c); return keyLock(c, namespace); }), false, 'NO_KEY_TABLE_WRITE_LOCK');
+    assert.equal(await bound(independent, '33333333-3333-4333-8333-333333333333', async c => { await ensure(c); return keyLock(c, namespace); }), true, 'a first use still inserts');
+    const released = namespace + '_r5', role = namespace + '_writer', previous = { ...keys.catalogue, migrations: keys.catalogue.migrations.filter(m => m.name === '0001_storage_keys') };
+    try {
+      await run('up', { namespace: released, catalogue: previous, direct: true, connectionString: uri });
+      for (const statement of keys.grants({ namespace: released, role, mode: 'writer' })) await admin.query(statement);
+      const fr = keys.functions(released);
+      await bound(writer, tenantB, c => one(c, fr.ensureTenantKey + '()'));
+      assert.equal(await bound(writer, tenantB, async c => { await one(c, fr.ensureTenantKey + '()'); return keyLock(c, released); }), true, 'RED_CONTROL: the 0001 body locks');
+      await run('up', { namespace: released, catalogue: keys.catalogue, direct: true, connectionString: uri });
+      assert.equal(await bound(writer, tenantB, async c => { await one(c, fr.ensureTenantKey + '()'); return keyLock(c, released); }), false, 'UPGRADED_IN_PLACE');
+      await keys.admit(writer, released, 'writer');
+    } finally { await admin.query('DROP SCHEMA IF EXISTS ' + released + ' CASCADE'); }
+  });
+
   it('erases one tenant’s private dictionary only through the dedicated maintenance role', async function () {
     const role = namespace + '_erasure', password = crypto.randomBytes(24).toString('hex');
     await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");

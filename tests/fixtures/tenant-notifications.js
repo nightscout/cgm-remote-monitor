@@ -53,9 +53,9 @@ module.exports = function fixture () {
         any_schema_writes: false, database_create: false, elevated_membership: false, foreign_writes: false, ...unsafe.role }] };
       if (sql.includes('notification-readiness-table')) return { rows: [metadata(values[0].split('.').at(-1))] };
       if (sql.includes('notification-readiness-mark')) {
-        const migration = require('../../lib/tenant-notifications/postgres-candidate.json').migrations.at(-1);
+        const statements = require('../../lib/tenant-notifications/postgres-candidate.json').migrations.flatMap(migration => migration.up);
         return {rows:[{prosecdef:true,owner_matches:true,executable:readOnlyLogin,private:true,
-          proconfig:['search_path=notification_test, pg_catalog'],prosrc:migration.up.find(s=>s.startsWith('CREATE FUNCTION tenant_notification_mark_ack')).split('$mark$')[1]}]};
+          proconfig:['search_path=notification_test, pg_catalog'],prosrc:statements.find(s=>s.startsWith('CREATE FUNCTION tenant_notification_mark_ack')).split('$mark$')[1]}]};
       }
       if (sql.includes('notification-ack-discovery')) {
         const producer=states.find(row=>row.tenant_id===values[0]&&row.consumer===values[1])?.producer;
