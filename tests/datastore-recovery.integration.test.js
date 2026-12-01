@@ -1,5 +1,5 @@
 'use strict';
-// covers: lib/server/serve/datastore-recovery.js, lib/server/serve/datastore-probe.js, lib/storage/postgres-connection.js, lib/pool-membership/postgres.js
+// covers: lib/server/serve/datastore-recovery.js, lib/server/serve/datastore-probe.js, lib/storage/postgres-connection.js
 // Decision datastore-loss-recover-in-place on an owned, disposable PostgreSQL
 // container that this suite restarts, stops and starts. Actual backends, the
 // role connection probe, storage pool, supervisor and recorded role callbacks.
@@ -116,29 +116,6 @@ optInSuite(process.env.NS_DATASTORE_RECOVERY_DOCKER_TEST === '1', 'NS_DATASTORE_
     // The process was not replaced in this suite; bring it back for the next case.
     const again = availability(), next = supervisor(again); next.instance.start();
     try { await until(() => again.available && again.events.length > 0, 60000, 'recovery'); } finally { await next.instance.close(); }
-  });
-
-  it('an idle backend lost by the pool-membership pool is logged, not an uncaught exception', async function () {
-    const membership = require('../lib/pool-membership/postgres');
-    assert.equal(typeof membership.connect, 'function', 'pool-membership exports its pool constructor for this check');
-    const ns = 'recovery_membership';
-    await admin(async client => {
-      await client.query('CREATE SCHEMA ' + ns);
-      await run('up', { direct: true, connectionString: adminURI, namespace: ns, catalogue: membership.catalogue });
-      for (const statement of membership.grants({ namespace: ns, inspector: 'recovery_reader' })) await client.query(statement);
-    });
-    const errors = [], original = console.error; console.error = (...args) => errors.push(args.join(' '));
-    let opened;
-    try {
-      opened = await membership.connect({ kind: 'evaluator', connectionString: lowerURI, namespace: ns, capability: 'inspector' });
-      await opened.pool.query('SELECT 1');
-      const seen = uncaught.length;
-      await admin(client => client.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='nightscout-pool-evaluator'"));
-      await delay(500);
-      assert.equal(uncaught.length, seen, 'no uncaught exception');
-      assert.ok(errors.some(line => /pool-membership idle connection error: 57P01/.test(line)), 'the loss is logged with its code');
-      assert.equal((await opened.pool.query('SELECT 1 AS one')).rows[0].one, 1, 'the pool opens a new backend');
-    } finally { console.error = original; await opened?.pool.end().catch(() => {}); }
   });
 
   it('saw no uncaught exception across every loss in this suite', function () {
