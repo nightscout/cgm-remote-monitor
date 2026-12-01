@@ -207,6 +207,7 @@
         "tests/pgstream-held-owner.test.js",
         "tests/pgstream-static-slice.test.js",
         "tests/tenant-slice-ownership.test.js",
+        "tests/slice-rule-refusal.test.js",
         "tests/pgstream-membership-writers.test.js",
         "tests/postgres-relation-inventory.test.js",
         "tests/pgstream-intake-profile.test.js",
