@@ -33,7 +33,7 @@ function fixture (options = {}) {
       return { command: 'COMMIT', rows: [] };
     }
     if (text.includes("set_config('app.current_tenant_id'")) { assert.equal(values[0], A); return { rows: [] }; }
-    if (text.includes('restore-current-authority')) return { rows: [{ active: m.authority }] };
+    if (text.includes('restore-current-authority')) return { rows: m.authority === null ? [] : [{ active: m.authority }] };
     if (text.includes('restore-backend')) return { rows: [{ ...packet, ...(m.backendChanged ? { birth: 'replacement-birth' } : {}) }] };
     if (text.includes('restore-window-claim')) {
       // Model the compatibility measured by the bounded A1 PostgreSQL FK/claim probe;
@@ -259,4 +259,15 @@ describe('selected lifecycle generation controller preflight',function(){
  it('refuses exhausted selected headroom before UPDATE/audit/commit without changing the durable row',async()=>{const initial=state(maximum),{m,api}=fixture({nativeSelection:selected.profile(),durable:clone(initial)});await assert.rejects(api.withRestore(A,{artifactDigest:DIGEST},async()=>assert.fail('NO_BODY')),{code:'LIFECYCLE_GENERATION_DOMAIN_UNSUPPORTED'});assert.deepEqual(m.durable,initial);assert(!m.trace.some(sql=>/^(UPDATE|INSERT|COMMIT)/.test(sql)));await api.close();});
  it('suspends at maximum then activates at the SAME maximum',async()=>{const {m,api}=fixture({nativeSelection:selected.profile(),durable:state((BigInt(maximum)-1n).toString())});await api.withRestore(A,{artifactDigest:DIGEST},async()=>{assert.equal(m.durable.window.generation,maximum);assert.equal(m.durable.window.phase,'suspended');});assert.equal(m.durable.window.generation,maximum);assert.equal(m.durable.window.phase,'active');await api.close();});
  it('ablation: removing only the locked-row range check permits unsupported mutation; restored check refuses',async()=>{const fs=require('fs'),path=require('path'),file=require.resolve('../lib/tenant-lifecycle/maintenance-window'),source=fs.readFileSync(file,'utf8'),needle="if(nativeSelection)require('./generation-domain').assertGeneration(w[0].generation,{next:true});";assert(source.includes(needle));const loaded=new Module(file,module);loaded.filename=file;loaded.paths=Module._nodeModulePaths(path.dirname(file));loaded._compile(source.replace(needle,''),file);const broken=fixture({nativeSelection:selected.profile(),durable:state(maximum),controller:loaded.exports});await assert.rejects(broken.api.withRestore(A,{artifactDigest:DIGEST},async()=>{}),{code:'LIFECYCLE_GENERATION_DOMAIN_UNSUPPORTED'},'the native recommission link refuses only at activation, after the suspension committed');assert.equal(broken.m.durable.window.generation,(BigInt(maximum)+1n).toString());assert(broken.m.trace.some(sql=>sql.startsWith('UPDATE ')));await broken.api.close();const restored=fixture({nativeSelection:selected.profile(),durable:state(maximum)});await assert.rejects(restored.api.withRestore(A,{artifactDigest:DIGEST},async()=>{}),{code:'LIFECYCLE_GENERATION_DOMAIN_UNSUPPORTED'});assert(!restored.m.trace.some(sql=>sql.startsWith('UPDATE ')));await restored.api.close();});
+ // C6(5), ruled 2026-12-01 (D7 item 1): on the native catalogue authority is per deployment and
+ // operator role; an inactive row revokes, no row admits. The retired candidate catalogue keeps its rule.
+ for(const [label,authority,native,expected] of [
+  ['admits an operator with no authority row on the native catalogue',null,true,null],
+  ['admits an operator with an active row on the native catalogue',true,true,null],
+  ['refuses a revoked (inactive) row on the native catalogue',false,true,'LIFECYCLE_RESTORE_AUTHORITY_REFUSED'],
+  ['keeps the retired candidate catalogue rule: no row is refused',null,false,'LIFECYCLE_RESTORE_AUTHORITY_REFUSED']
+ ])it(label,async()=>{const {m,api}=fixture({authority,...(native?{nativeSelection:selected.profile()}:{})});const run=api.withRestore(A,{artifactDigest:DIGEST},async()=>{});
+  if(expected){await assert.rejects(run,{code:expected});assert.equal(m.durable.window.phase,'active');assert.equal(m.durable.audit,null);}
+  else{assert.equal((await run).state,'activated');assert.equal(m.durable.window.phase,'active');}
+  await api.close();});
 });
