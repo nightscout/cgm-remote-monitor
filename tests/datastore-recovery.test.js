@@ -118,7 +118,7 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
   });
 
   describe('supervisor', function () {
-    function harness ({ mutate, bound = 60000, timeout = 1000 } = {}) {
+    function harness ({ mutate, bound = 60000, timeout = 1000, interval = 5000 } = {}) {
       const timers = [], events = [];
       const state = { clock: 0, probe: null, recover: null, restarted: true, available: true, exhausted: [] };
       const contexts = [{ invalidateAll: async () => { events.push('invalidate-a'); }, resume: () => events.push('resume-a') },
@@ -134,7 +134,7 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
         adopt: () => events.push('adopt')
       };
       const module = load(SUPERVISOR, {}, mutate);
-      const supervisor = module.create({ target, probe, intervalMs: 5000, boundMs: bound, baseDelayMs: 250, maxDelayMs: 5000, attemptTimeoutMs: timeout,
+      const supervisor = module.create({ target, probe, intervalMs: interval, boundMs: bound, baseDelayMs: 250, maxDelayMs: 5000, attemptTimeoutMs: timeout,
         exhausted: code => state.exhausted.push(code),
         now: () => state.clock, random: () => 1, log: () => {},
         setTimer: (fn, delay) => { const timer = { fn, delay, unref () {} }; timers.push(timer); return timer; },
@@ -144,6 +144,121 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
     }
     const lost = () => Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' });
     async function settle (h) { const delay = h.timers[0].delay; const timer = h.timers.shift(); h.state.clock += delay; await timer.fn(); await new Promise(resolve => setImmediate(resolve)); return delay; }
+    // Transport failures withdraw on the third consecutive failed probe.
+    async function withdraw (h) { for (let probes = 0; probes < 3 && h.state.available; probes++) await h.supervisor.tick(); }
+    const changed = code => Object.assign(new Error(code), { code });
+
+    describe('one slow observation does not withdraw the process (maintainer ruling 2026-12-01)', function () {
+      it('absorbs one failed probe and keeps serving when the next probe answers', async function () {
+        const h = harness(); h.supervisor.start();
+        h.state.probe = lost();
+        assert.equal(await settle(h), 5000);
+        // A withdrawal followed by an in-tick recovery also drops every tenant's requests and sockets.
+        assert.deepEqual(h.events, ['probe'], 'ONE_FAILED_PROBE_WITHDREW_THE_PROCESS');
+        assert.equal(h.state.available, true);
+        assert.equal(h.supervisor.state().consecutiveFailures, 1);
+        assert.equal(h.supervisor.state().state, 'serving');
+        h.state.probe = null;
+        assert.equal(await settle(h), 5000);
+        assert.equal(await settle(h), 5000);
+        assert.deepEqual(h.events, ['probe', 'probe', 'probe']);
+        assert.equal(h.state.available, true);
+        const seen = h.supervisor.state();
+        assert.equal(seen.consecutiveFailures, 0); assert.equal(seen.absorbed, 1); assert.equal(seen.losses, 0); assert.equal(seen.failingMs, 0);
+        await h.supervisor.close();
+      });
+      it('a success resets the count: failures that are not consecutive never withdraw', async function () {
+        const h = harness(); h.supervisor.start();
+        for (let round = 0; round < 4; round++) {
+          h.state.probe = lost(); await settle(h); await settle(h);
+          h.state.probe = null; await settle(h);
+        }
+        assert.equal(h.state.available, true); assert(!h.events.includes('unavailable'));
+        assert.equal(h.supervisor.state().absorbed, 8);
+        await h.supervisor.close();
+      });
+      it('withdraws on the third consecutive failed probe, two re-probe delays after the first', async function () {
+        const h = harness(); h.supervisor.start();
+        h.state.probe = lost(); h.state.recover = lost();
+        await settle(h);
+        const first = h.state.clock;
+        assert.equal(await settle(h), 5000); assert.equal(h.state.available, true);
+        assert.equal(h.supervisor.state().consecutiveFailures, 2);
+        assert.equal(await settle(h), 5000);
+        assert.equal(h.state.available, false);
+        assert.equal(h.state.clock - first, 10000);
+        assert.deepEqual(h.events, ['probe', 'probe', 'probe', 'unavailable', 'recover']);
+        const seen = h.supervisor.state();
+        assert.equal(seen.state, 'recovering'); assert.equal(seen.absorbed, 2); assert.equal(seen.losses, 1);
+        assert.equal(seen.unavailableMs, 10000, 'measured from the first failed probe');
+        await h.supervisor.close();
+      });
+      it('re-probes after the backoff ceiling, not after a long serving interval', async function () {
+        const h = harness({ interval: 60000 }); h.supervisor.start();
+        h.state.probe = lost(); h.state.recover = lost();
+        assert.equal(await settle(h), 60000);
+        assert.equal(await settle(h), 5000);
+        assert.equal(await settle(h), 5000);
+        assert.equal(h.state.available, false);
+        await h.supervisor.close();
+      });
+      for (const code of ['DATASTORE_PROBE_RESTARTED', 'DATASTORE_PROBE_REPLACED']) {
+        it('withdraws at once and drops cached state when the probe observes ' + code, async function () {
+          const h = harness();
+          h.state.probe = changed(code);
+          await h.supervisor.tick();
+          assert.deepEqual(h.events, ['probe', 'unavailable', 'recover', 'invalidate-a', 'invalidate-b', 'adopt', 'recovered:true', 'resume-a']);
+          assert.equal(h.supervisor.state().absorbed, 0);
+          await h.supervisor.close();
+        });
+      }
+      it('withdraws at once on a changed postmaster seen after an absorbed transport failure', async function () {
+        const h = harness(); h.supervisor.start();
+        h.state.probe = lost(); h.state.recover = lost();
+        await settle(h);
+        const first = h.state.clock;
+        h.state.probe = changed('DATASTORE_PROBE_RESTARTED');
+        await settle(h);
+        assert.equal(h.state.available, false);
+        assert.deepEqual(h.events, ['probe', 'probe', 'unavailable', 'recover']);
+        assert.equal(h.supervisor.state().unavailableMs, h.state.clock - first, 'the bound counts from the first failure');
+        await h.supervisor.close();
+      });
+      it('a failed probe woken by a pool loss signal withdraws at once', async function () {
+        const h = harness(); h.supervisor.start();
+        h.state.probe = lost(); h.state.recover = lost();
+        h.supervisor.signal();
+        assert.equal(await settle(h), 0);
+        assert.equal(h.state.available, false);
+        assert.deepEqual(h.events, ['probe', 'unavailable', 'recover']);
+        await h.supervisor.close();
+      });
+      it('a pool loss signal during the grace re-probes at once and withdraws if that probe fails', async function () {
+        const h = harness(); h.supervisor.start();
+        h.state.probe = lost(); h.state.recover = lost();
+        await settle(h);
+        assert.equal(h.state.available, true);
+        h.supervisor.signal();
+        assert.equal(await settle(h), 0);
+        assert.equal(h.state.available, false);
+        await h.supervisor.close();
+      });
+      it('a pool loss signal whose probe answers keeps serving', async function () {
+        const h = harness(); h.supervisor.start();
+        h.supervisor.signal();
+        assert.equal(await settle(h), 0);
+        assert.equal(h.state.available, true); assert.equal(h.supervisor.state().consecutiveFailures, 0);
+        await h.supervisor.close();
+      });
+      it('control: without the identity check a changed postmaster is absorbed like a transport failure (red)', async function () {
+        const h = harness({ mutate: source => source.replace('!IDENTITY_CHANGED.has(last) && ', '') });
+        h.state.probe = changed('DATASTORE_PROBE_RESTARTED');
+        await h.supervisor.tick();
+        assert.equal(h.state.available, true);
+        assert(!h.events.includes('invalidate-a'));
+        await h.supervisor.close();
+      });
+    });
 
     it('probes on its interval and changes nothing while the probe passes', async function () {
       const h = harness(); h.supervisor.start();
@@ -156,9 +271,9 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
       const h = harness();
       h.supervisor.start();
       h.state.probe = lost(); h.state.recover = lost();
-      await settle(h);
+      await settle(h); await settle(h); await settle(h);
       assert.equal(h.state.available, false);
-      assert.deepEqual(h.events, ['probe', 'unavailable', 'recover']);
+      assert.deepEqual(h.events, ['probe', 'probe', 'probe', 'unavailable', 'recover']);
       assert.equal(await settle(h), 500);
       h.state.recover = null; h.events.length = 0; await settle(h);
       assert.deepEqual(h.events, ['recover', 'invalidate-a', 'invalidate-b', 'adopt', 'recovered:true', 'resume-a']);
@@ -168,18 +283,19 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
     it('keeps the same postmaster’s cached tenant state on a transient connection failure', async function () {
       const h = harness();
       h.state.restarted = false; h.state.probe = lost();
-      await h.supervisor.tick();
-      assert.deepEqual(h.events, ['probe', 'unavailable', 'recover', 'adopt', 'recovered:false', 'resume-a']);
+      await withdraw(h);
+      assert.deepEqual(h.events, ['probe', 'probe', 'probe', 'unavailable', 'recover', 'adopt', 'recovered:false', 'resume-a']);
       await h.supervisor.close();
     });
-    it('calls the exhaustion handler once, after the bound and not before', async function () {
-      const h = harness({ bound: 10000 }); h.supervisor.start();
+    it('calls the exhaustion handler once, after the bound from the first failed probe and not before', async function () {
+      const h = harness({ bound: 15000 }); h.supervisor.start();
       h.state.probe = lost(); h.state.recover = Object.assign(new Error('replaced'), { code: 'DATASTORE_PROBE_REPLACED' });
       await settle(h);
       const started = h.state.clock;
-      while (h.timers.length) { assert.deepEqual(h.state.exhausted, [], 'not before the bound'); assert.ok(h.state.clock - started < 10000); await settle(h); }
+      while (h.timers.length) { assert.deepEqual(h.state.exhausted, [], 'not before the bound'); assert.ok(h.state.clock - started < 15000); await settle(h); }
       assert.deepEqual(h.state.exhausted, ['DATASTORE_PROBE_REPLACED']);
-      assert.ok(h.state.clock - started >= 10000);
+      // The grace (two 5 s re-probes) is inside the bound, not added to it.
+      assert.ok(h.state.clock - started >= 15000 && h.state.clock - started < 15000 + 5000, 'exhausted at ' + (h.state.clock - started));
       assert.equal(h.supervisor.state().state, 'exhausted'); assert.equal(h.state.available, false);
       await h.supervisor.tick(); assert.equal(h.state.exhausted.length, 1);
       await h.supervisor.close();
@@ -194,7 +310,7 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
     it('refuses a role context that cannot drop its cached tenant state', async function () {
       const h = harness();
       h.contexts.push({}); h.state.probe = lost();
-      await h.supervisor.tick();
+      await withdraw(h);
       assert.equal(h.state.available, false);
       assert.equal(h.supervisor.state().lastRefusal, 'DATASTORE_RECOVERY_CONTEXT_UNSUPPORTED');
       assert(!h.events.includes('adopt'));
@@ -205,7 +321,7 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
         const h = harness({ mutate: source => source.replace(needle, '') });
         h.state.probe = lost();
         if (symptom === 'available') h.state.recover = lost();
-        await h.supervisor.tick();
+        await withdraw(h);
         if (symptom === 'available') assert.equal(h.state.available, true);
         else { assert(h.events.includes('adopt')); assert(!h.events.includes('invalidate-a')); }
         await h.supervisor.close();
@@ -219,7 +335,7 @@ describe('Datastore recovery in place: source protocol and controls (not Postgre
         h.state.probe = lost();
         h.probe[operation] = async () => { attempts++; await held; return { restarted: true, current: {} }; };
         try {
-          await h.supervisor.tick();
+          await withdraw(h);
           assert.equal(h.supervisor.state().pendingSteps, 1);
           h.state.clock = 20; await h.supervisor.tick();
           assert.equal(attempts, 1);

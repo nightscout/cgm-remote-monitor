@@ -8,6 +8,8 @@ Selected connection-admission profiles retain their exact resource binding. A ch
 
 The fixed `pg_catalog.pg_control_system()` read runs on the already held lifetime client at initial admission and recovery, without changing public datastore snapshot fields or normal tenant query paths. A denied or malformed response refuses admission; there is no endpoint-only fallback. This implementation adds no database grants. An isolated PostgreSQL 16.15 qualification confirmed that a fresh non-superuser role without monitoring membership or added grants can invoke this function. Operators who revoke that existing privilege must account for the resulting admission refusal.
 
+One slow observation does not withdraw a role process. While serving, a probe that fails with a connection error or a timeout is absorbed until three consecutive probes have failed; the next probe runs after the shorter of the probe interval and 5 s, so the defaults withdraw about 10 s, plus the probe durations, after the first failure. A successful probe resets the count. Two observations withdraw at once: a probe that reaches a different database or cluster or a new postmaster, because cached tenant state must be dropped before serving, and a failed probe woken by a pool's lost-backend signal. The recovery bound counts from the first failed probe, so the grace does not lengthen the time to exit during an outage. The supervisor state reports `consecutiveFailures`, `failingMs` and the `absorbed` counter.
+
 The existing process settings remain:
 
 | Setting | Default | Allowed range |
