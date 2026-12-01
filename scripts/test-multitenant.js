@@ -59,6 +59,8 @@ const CRUD = { NS_ENTRIES_CRUD_HTTP_TEST: '1' };
 const INVENTORY = [
   { file: 'tests/tenant-archive.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING },
   { file: 'tests/tenant-connector-subject.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING },
+  { file: 'tests/tenant-connector-first-poll.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING,
+    note: 'connector first poll into an empty tenant: writes one at a time, no 503 on the first frame' },
   { file: 'tests/legacy-move-credential-import.integration.test.js', flags: { NS_VAULT_DOCKER_TEST: '1' }, shared: ['postgres'], own: ['vault'], gate: PENDING },
   { file: 'tests/role-readiness.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING },
   { file: 'tests/storage-hint.test.js', flags: { NS_S2_STORAGE_HINT_PG_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,
