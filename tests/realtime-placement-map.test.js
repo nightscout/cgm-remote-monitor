@@ -4,7 +4,7 @@ const {createHash}=require('node:crypto');
 const ownership=require('../lib/realtime-ownership'),slice=require('../lib/pool-membership/slice');
 describe('immutable static realtime ownership',function(){
   it('STATIC_VECTOR: matches independent full-width SHA256 at K3/K7 and refuses noncanonical UUIDs',function(){
-    for(let i=0;i<1000;i++){const tenant='00000000-0000-4000-8000-'+i.toString(16).padStart(12,'0');for(const count of [1,2,3,7,8]){const expected=Number(createHash('sha256').update(tenant,'utf8').digest().readBigUInt64BE(0)%BigInt(count));assert.equal(slice.bucket(tenant,count),expected,'STATIC_VECTOR');for(let ordinal=0;ordinal<count;ordinal++)assert.equal(ownership.create({count,ordinal}).owns(tenant),ordinal===expected);}}
+    for(let i=0;i<1000;i++){const tenant='00000000-0000-4000-8000-'+i.toString(16).padStart(12,'0');for(const count of [1,2,3,7,8]){const expected=Number(createHash('sha256').update(tenant,'utf8').digest().readBigUInt64BE(0)*BigInt(count)>>64n);assert.equal(slice.bucket(tenant,count),expected,'STATIC_VECTOR');for(let ordinal=0;ordinal<count;ordinal++)assert.equal(ownership.create({count,ordinal}).owns(tenant),ordinal===expected);}}
     assert.throws(()=>slice.bucket('00000000-0000-4000-8000-00000000000A',3));
   });
   it('STATIC_CONFIG: exact boot identity is immutable and legacy publication selectors refuse',async function(){

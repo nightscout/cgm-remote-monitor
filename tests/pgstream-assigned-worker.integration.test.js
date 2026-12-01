@@ -42,43 +42,37 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES
    assert.deepEqual(rows.map(row=>row.tenant_id),ids.filter(owner).sort(),'COLD_SLICE_MUST_FIND_OWNED_WORK');
   }
  });
- it('SQL slice rule: every tenant is selected by exactly one ordinal at K=1/2/4/8/9/16/20/32; an overlapping rule is red',async()=>{
-  const ids=Array.from({length:600},(_,i)=>crypto.createHash('sha256').update('sql-k-'+i).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
-  const select=async(sliceModule,count,ordinal)=>(await admin.query('SELECT tenant_id::text AS id FROM unnest($1::uuid[]) AS r(tenant_id) WHERE '+sliceModule.sqlPredicate(count,ordinal),[ids])).rows.map(row=>row.id);
-  async function exactlyOnce(sliceModule){
-    for(const count of [1,2,4,8,9,16,20,32]){
-      const seen=new Map();
-      for(let ordinal=0;ordinal<count;ordinal++)for(const id of await select(sliceModule,count,ordinal))seen.set(id,(seen.get(id)||0)+1);
-      assert.equal(seen.size,ids.length,'K='+count+' every tenant is selected');
-      assert([...seen.values()].every(n=>n===1),'K='+count+' every tenant is selected by exactly one ordinal');
-    }
-  }
-  const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
-  const file=require.resolve('../lib/pool-membership/slice'),source=fs.readFileSync(file,'utf8'),needle="') = ' + ordinal;";
-  assert.equal(source.split(needle).length,2);
-  const broken={exports:{}};vm.runInThisContext('(function(require,module,exports){'+source.replace(needle,"') >= ' + ordinal;")+'\n})',{filename:file})(createRequire(file),broken,broken.exports);
-  await assert.rejects(exactlyOnce(broken.exports),/exactly one ordinal/);
-  await exactlyOnce(require('../lib/pool-membership/slice'));
- });
- it('SQL slice rule equals the process rule per ordinal at K=9/16/20/32, and an ordinal at or above K selects nothing; a SQL rule folded onto 8 ordinals is red',async()=>{
+ // Kept gate (C3 Open, round 6): Node and SQL compute the same slice. Random
+ // tenants at every K = 1..32, plus the exact prefix endpoints of every range,
+ // where a floor() lower bound disagrees with the multiply-shift ordinal (red).
+ it('Node and SQL agree at K=1..32 on tenants and on exact range endpoints; an ordinal at or above K selects nothing; a floor lower bound is red',async()=>{
   const shipping=require('../lib/pool-membership/slice');
-  const ids=Array.from({length:800},(_,i)=>crypto.createHash('sha256').update('sql-large-k-'+i).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
-  const select=async(sliceModule,count,ordinal)=>(await admin.query('SELECT tenant_id::text AS id FROM unnest($1::uuid[]) AS r(tenant_id) WHERE '+sliceModule.sqlPredicate(count,ordinal)+' ORDER BY 1',[ids])).rows.map(row=>row.id);
-  async function agrees(sliceModule,counts){
-    for(const count of counts){
-      let total=0;
-      for(let ordinal=0;ordinal<count;ordinal++){const rows=await select(sliceModule,count,ordinal);total+=rows.length;assert.deepEqual(rows,ids.filter(shipping.predicate(count,ordinal)).sort(),'SQL_SLICE_EQUALS_PROCESS_SLICE K='+count+' ordinal='+ordinal);}
-      assert.equal(total,ids.length,'K='+count+' every tenant is selected once');
-      for(const extra of [count,count+3,shipping.MAX_MEMBERS-1])assert.deepEqual(await select(sliceModule,count,extra),[],'K='+count+' ordinal '+extra+' selects nothing');
+  const ids=Array.from({length:600},(_,i)=>crypto.createHash('sha256').update('sql-k-'+i).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
+  const COUNTS=Array.from({length:32},(_,i)=>i+1),TOP=(1n<<64n)-1n;
+  const hex=value=>Buffer.from(value.toString(16).padStart(16,'0'),'hex');
+  // The endpoints p-1, p, p+1 around every exact ceil and floor cut i*2^64/K.
+  const endpoints=count=>{const set=new Set();for(let i=0;i<=count;i++){const n=BigInt(i)*(1n<<64n),k=BigInt(count);for(const cut of [n/k,(n+k-1n)/k])for(const d of [-1n,0n,1n]){const p=cut+d;if(p>=0n&&p<=TOP)set.add(p);}}return [...set];};
+  async function agrees(sliceModule){
+   for(const count of COUNTS){
+    const prefixes=endpoints(count),owners=new Map(),seen=new Map();
+    for(let ordinal=0;ordinal<count+2;ordinal++){
+     const tenants=sliceModule.sqlRange(count,ordinal,'tenant_id',2);
+     const rows=(await admin.query('SELECT tenant_id::text AS id FROM unnest($1::uuid[]) AS r(tenant_id) WHERE '+tenants.sql+' ORDER BY 1',[ids,...tenants.values])).rows.map(row=>row.id);
+     assert.deepEqual(rows,ordinal<count?ids.filter(id=>shipping.bucket(id,count)===ordinal).sort():[],'SQL_EQUALS_NODE K='+count+' ordinal='+ordinal);
+     for(const id of rows)seen.set(id,(seen.get(id)||0)+1);
+     const range=sliceModule.sqlRange(count,ordinal,'tenant_id',2),text=range.sql.split(shipping.expression('tenant_id')).join('p');
+     for(const row of (await admin.query("SELECT encode(p,'hex') AS p FROM unnest($1::bytea[]) AS r(p) WHERE "+text,[prefixes.map(hex),...range.values])).rows){const p=BigInt('0x'+row.p);assert.equal(owners.has(p),false,'ENDPOINT_OWNED_ONCE K='+count);owners.set(p,ordinal);}
     }
+    assert.equal(seen.size,ids.length,'K='+count+' every tenant is selected');assert([...seen.values()].every(n=>n===1),'K='+count+' exactly one ordinal');
+    for(const p of prefixes)assert.equal(owners.get(p),shipping.ordinalOf(p,count),'ENDPOINT_SQL_EQUALS_NODE K='+count+' p='+p);
+   }
   }
   const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
-  const file=require.resolve('../lib/pool-membership/slice'),source=fs.readFileSync(file,'utf8'),needle="::numeric + 9223372036854775808, ' + members + ') = '";
+  const file=require.resolve('../lib/pool-membership/slice'),source=fs.readFileSync(file,'utf8'),needle='return (BigInt(ordinal) * (1n << 64n) + k - 1n) / k;';
   assert.equal(source.split(needle).length,2);
-  const folded={exports:{}};vm.runInThisContext('(function(require,module,exports){'+source.replace(needle,"::numeric + 9223372036854775808, ' + Math.min(members, 8) + ') = '")+'\n})',{filename:file})(createRequire(file),folded,folded.exports);
-  await agrees(folded.exports,[2,4,8]);
-  for(const count of [9,16,20,32])await assert.rejects(agrees(folded.exports,[count]),/SQL_SLICE_EQUALS_PROCESS_SLICE/,'K='+count);
-  await agrees(shipping,[9,16,20,32]);
+  const floor={exports:{}};vm.runInThisContext('(function(require,module,exports){'+source.replace(needle,'return (BigInt(ordinal) * (1n << 64n)) / k;')+'\n})',{filename:file})(createRequire(file),floor,floor.exports);
+  await assert.rejects(agrees(floor.exports),/ENDPOINT_SQL_EQUALS_NODE/);
+  await agrees(shipping);
  });
  it('static slices: one held owner excludes duplicate and mixed K, and a lost backend cannot overwrite its same-ordinal replacement',async()=>{
   const left=actor(),right=actor(),mixed=actor(),duplicate=actor();

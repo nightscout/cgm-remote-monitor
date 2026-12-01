@@ -19,7 +19,7 @@ describe('static evaluator process assignment',()=>{
  it('uses full-width canonical hash at K3/K7 and updates its bounded active roster without changing owner identity',()=>{
   const ids=Array.from({length:100},(_,i)=>crypto.createHash('sha256').update(String(i)).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
   for(const k of [3,7])for(let ordinal=0;ordinal<k;ordinal++){
-   let active=ids.filter(t=>Number(crypto.createHash('sha256').update(t).digest().readBigUInt64BE(0)%BigInt(k))===ordinal);
+   let active=ids.filter(t=>Number((crypto.createHash('sha256').update(t).digest().readBigUInt64BE(0)*BigInt(k))>>64n)===ordinal);
    const worker=assigned.configure({slice:{count:k,ordinal},roster:()=>active,currentGeneration:()=>1},{namespace:'synthetic_checkpoint',consumer:'evaluator-static'}),identity=worker.identity,key=worker.key;
    assert.deepEqual(worker.tenants,[...active].sort());active=active.slice(1);assert.deepEqual(worker.tenants,[...active].sort());assert.equal(worker.identity,identity);assert.equal(worker.key,key);
    const foreign=ids.find(t=>slice.bucket(t,k)!==ordinal);assert.throws(()=>worker.tenant(foreign),/FOREIGN_TENANT/);assert.throws(()=>worker.tenant(ids[0].toUpperCase()),/FOREIGN_TENANT/);
@@ -39,15 +39,17 @@ describe('static evaluator process assignment',()=>{
  it('filters durable work by process slice even before the first tenant is in memory',()=>{
   const params=['evaluator-synthetic-completed',1234];
   const worker=assigned.configure({slice:{count:7,ordinal:3},roster:()=>{throw new Error('ROSTER_ENUMERATED');},currentGeneration:()=>1},{namespace:'synthetic_checkpoint',consumer:'evaluator-static'});
-  const filter=worker.filter(params);
-  assert.equal(filter.values,params);
-  assert.equal(filter.sql,' AND '+slice.sqlPredicate(7,3));
-  assert.equal(slice.sqlPredicate(2,2),'FALSE','an ordinal at or above K owns nothing');assert.throws(()=>slice.sqlPredicate(2,-1),/Pool slice/);
+  const filter=worker.filter(params),range=slice.sqlRange(7,3,'tenant_id',3);
+  // The range bounds follow the statement's own parameters.
+  assert.deepEqual(filter.values,[...params,...range.values]);assert.equal(range.values.length,2);
+  assert.equal(filter.sql,' AND '+range.sql);assert.match(filter.sql,/substr\(sha256\(tenant_id::text::bytea\),1,8\)>=\$3::bytea AND .*<\$4::bytea$/);
+  assert.equal(slice.sqlRange(2,2).sql,'FALSE','an ordinal at or above K owns nothing');assert.throws(()=>slice.sqlRange(2,-1),/Pool slice/);
+  assert.equal(slice.sqlRange(1,0).sql,'TRUE');assert.equal(slice.sqlRange(2,0).values.length,1,'the first ordinal has no lower bound');
  });
  it('holds one slice resource and uses the original completion transaction without repeated owner probes',async()=>{
   const worker=assigned.configure({slice:{count:2,ordinal:0},roster:()=>[A],currentGeneration:()=>1},{namespace:'synthetic_checkpoint',consumer:'evaluator-static'});
   const owner={available:true,withTenantTransaction:async()=>{},check(){throw Error('REPEATED_OWNER_PROBE');}};
-  const guard=await worker.open({readOnly:async()=>({rows:[{marker:String(2*slice.MAX_MEMBERS)}]})},owner);
+  const guard=await worker.open({readOnly:async()=>({rows:[{marker:String(slice.layout(2)*slice.MAX_MEMBERS)}]})},owner);
   const context=await guard.start(A,'1');await guard.finish(context);owner.available=false;await assert.rejects(guard.finish(context),/OWNER_UNAVAILABLE/);
  });
 });

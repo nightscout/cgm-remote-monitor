@@ -29,11 +29,11 @@ describe('pool membership primitive', function () {
         assert.ok(sizes.every(size => size > 0), 'N=' + members + ' sizes ' + sizes);
       }
     });
-    it('pins the rule to sha256-modulo-v1 on a known synthetic id', function () {
+    it('pins the rule to sha256-range-v1 on a known synthetic id', function () {
       const id = '11111111-1111-4111-8111-111111111111';
       // sha256 prefix of the id as an unsigned 64-bit integer, independently computed.
       const prefix = require('node:crypto').createHash('sha256').update(id).digest('hex').slice(0, 16);
-      for (let members = 1; members <= 5; members++) assert.equal(bucket(id, members), Number(BigInt('0x' + prefix) % BigInt(members)));
+      for (let members = 1; members <= 5; members++) assert.equal(bucket(id, members), Number((BigInt('0x' + prefix) * BigInt(members)) >> 64n));
     });
     it('refuses non-canonical ids and impossible shapes', function () {
       assert.throws(() => bucket('11111111-1111-4111-8111-11111111111A', 2), /Canonical tenant/);

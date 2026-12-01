@@ -246,7 +246,7 @@
                     "maximum": 1023
                   },
                   "rule": {
-                    "const": "sha256-modulo-v1"
+                    "const": "sha256-range-v1"
                   }
                 },
                 "required": [
@@ -610,7 +610,7 @@
                     "maximum": 1023
                   },
                   "rule": {
-                    "const": "sha256-modulo-v1"
+                    "const": "sha256-range-v1"
                   }
                 },
                 "required": [
