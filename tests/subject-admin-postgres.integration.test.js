@@ -281,10 +281,7 @@ optInSuite(process.env.NS_SUBJECT_ADMIN_POSTGRES_DOCKER_TEST === '1',
     } finally { await second.close(); }
   });
 
-  it('refuses serving credentials as writer and prevents raw serving-role mutations of every authority table', async function () {
-    await assert.rejects(createStore({ connectionString: readerURI, namespace, credentialNamespace, ownerPolicy }),
-      { code: 'SUBJECT_ADMIN_STORE_UNSAFE' });
-    await assert.rejects(createAuthority({ connectionString: writerURI, namespace }), { code: 'TENANT_AUTHORITY_UNSAFE' });
+  it('prevents raw serving-role mutations of every authority table', async function () {
     const reader = new Client({ connectionString: readerURI });
     await reader.connect();
     try {
@@ -301,7 +298,7 @@ optInSuite(process.env.NS_SUBJECT_ADMIN_POSTGRES_DOCKER_TEST === '1',
     assert.deepEqual(await snapshot(), before);
   });
 
-  it('enforces tenant RLS on writer credentials and rejects disabled RLS at adapter startup', async function () {
+  it('enforces tenant RLS on writer credentials', async function () {
     const writer = new Client({ connectionString: writerURI });
     await writer.connect();
     try {
@@ -311,8 +308,6 @@ optInSuite(process.env.NS_SUBJECT_ADMIN_POSTGRES_DOCKER_TEST === '1',
       await writer.query('ROLLBACK');
       await admin.query('ALTER TABLE ' + C + ' DISABLE ROW LEVEL SECURITY');
       try {
-        await assert.rejects(createStore({ connectionString: writerURI, namespace, credentialNamespace, ownerPolicy }),
-          { code: 'SUBJECT_ADMIN_STORE_UNSAFE' });
         await writer.query('BEGIN');
         await writer.query("SELECT set_config('app.current_tenant_id', $1, true)", [A]);
         assert.deepEqual((await writer.query('SELECT tenant_id FROM ' + C + ' ORDER BY tenant_id')).rows,

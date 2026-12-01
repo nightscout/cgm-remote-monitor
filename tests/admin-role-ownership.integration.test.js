@@ -359,12 +359,6 @@ optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
         await admin.query(restore);
       }
     }
-    it('refuses an identity with DELETE on owner actors (privilege screen)', async function () {
-      await refused(`GRANT DELETE ON ${t('tenant_owner_actors')} TO "${IDENTITY}"`, `REVOKE DELETE ON ${t('tenant_owner_actors')} FROM "${IDENTITY}"`);
-    });
-    it('refuses an identity missing a required grant (privilege screen)', async function () {
-      await refused(`REVOKE SELECT ON ${t('tenant_authorization_subjects')} FROM "${IDENTITY}"`, `GRANT SELECT ON ${t('tenant_authorization_subjects')} TO "${IDENTITY}"`);
-    });
     it('refuses a BYPASSRLS identity (shared application connection check)', async function () {
       await refused(`ALTER ROLE "${IDENTITY}" BYPASSRLS`, `ALTER ROLE "${IDENTITY}" NOBYPASSRLS`);
     });

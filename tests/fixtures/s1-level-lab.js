@@ -48,7 +48,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
     // The real lifecycle catalogue (tenant_lifecycle_windows with FORCE RLS and
     // its tenant read policy; tenant_activity for the class (b) owner writer).
     await migrate('up', { direct: true, connectionString: uri, namespace: controlNs,
-      catalogue: require('../../lib/tenant-lifecycle/postgres-candidate.json') });
+      catalogue: require('../../lib/tenant-lifecycle/native-selection').catalogue() });
     const reader = base.readerRole, writer = base.role;
     for (const ns of [workNs, controlNs]) await admin.query(`GRANT USAGE ON SCHEMA "${ns}" TO "${reader}"`);
     await admin.query(`GRANT SELECT, UPDATE ON ${lab.workTable} TO "${reader}"`);

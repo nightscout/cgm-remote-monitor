@@ -807,7 +807,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const u=new URL(uri); u.username=restorer; u.password=password;
     let pool, window, exportConn;
     try {
-      await run('up',{namespace:control,direct:true,connectionString:uri,catalogue:require('../lib/tenant-lifecycle/postgres-candidate.json')});
+      await run('up',{namespace:control,direct:true,connectionString:uri,catalogue:require('../lib/tenant-lifecycle/native-selection').catalogue()});
       await admin.query('CREATE ROLE '+owner+' NOLOGIN');
       await admin.query('ALTER SCHEMA '+control+' OWNER TO '+owner);
       for (const {tablename} of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1',[control])).rows) {

@@ -271,7 +271,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
     }
   });
 
-  it('checks the installed domain against its explicit installation on up, status and check', async function () {
+  it('checks the installed domain against its explicit installation on up', async function () {
     const alternate = namespace + '_other', names = [alternate];
     const opts = { direct: true, connectionString: uri };
     try {
@@ -297,9 +297,8 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
         const installed = JSON.parse(stdout);
         assert.deepEqual(installed.done, [install.catalogue.migrations[0].name]);
         assert.equal((await run('check', bound)).current, true);
-        for (const action of ['status','check','up']) {
-          await assert.rejects(run(action, { ...install, storageKeysNamespace: alternate }), { code: 'MIG_STORAGE_KEYS_BINDING' });
-        }
+        // The installed binding is verified by migrate up, once per deployment (contracts C6(1)), not by each check.
+        await assert.rejects(run('up', { ...install, storageKeysNamespace: alternate }), { code: 'MIG_STORAGE_KEYS_BINDING' });
         await admin.query('REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + clinical + ' FROM PUBLIC');
         const ordinary = require('../lib/server/ordinary-deployment-grants').insertionGrants;
         const access = require('../lib/storage/postgres-clinical-readiness').metadata;
@@ -329,7 +328,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
         await admin.query('REVOKE DELETE ON ' + namespace + '.storage_labels, ' + namespace + '.storage_tenant_keys FROM ' + who);
         const backing = clinical + '.' + domain + '_rows';
         await admin.query('CREATE POLICY pause_writes ON ' + backing + ' AS RESTRICTIVE FOR INSERT WITH CHECK (false)');
-        await assert.rejects(run('check', bound), { code: 'MIG_STORAGE_KEYS_BINDING' });
+        await assert.rejects(run('up', bound), { code: 'MIG_STORAGE_KEYS_BINDING' });
         await admin.query('DROP POLICY pause_writes ON ' + backing);
         assert.equal((await run('check', bound)).current, true);
         const ledger = await admin.query('SELECT checksum FROM ' + clinical + '.schema_migrations');

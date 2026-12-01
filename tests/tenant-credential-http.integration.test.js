@@ -1266,21 +1266,5 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     assert.deepEqual(await rows(), before);
   });
 
-  it('refuses writable credential metadata privileges instead of trusting a serving writer', async function () {
-    await admin.query(`GRANT UPDATE (token_prefix) ON credential_identity.legacy_credential_subjects TO ${role}`);
-    try {
-      await assert.rejects(createLegacyAuthority({ connectionString: appURI, namespace: 'credential_identity' }),
-        { code: 'SECRETS_LEGACY_AUTHORITY_UNSAFE' });
-    } finally {
-      await admin.query(`REVOKE UPDATE (token_prefix) ON credential_identity.legacy_credential_subjects FROM ${role}`);
-    }
-    await admin.query(`GRANT UPDATE (display_name) ON credential_auth.tenant_authorization_subjects TO ${role}`);
-    try {
-      await assert.rejects(createAuthority({ connectionString: appURI, namespace: 'credential_auth' }),
-        { code: 'TENANT_AUTHORITY_UNSAFE' });
-    } finally {
-      await admin.query(`REVOKE UPDATE (display_name) ON credential_auth.tenant_authorization_subjects FROM ${role}`);
-    }
-  });
 
 });

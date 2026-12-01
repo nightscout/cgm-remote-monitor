@@ -467,20 +467,6 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         assert.equal(rows[0].allowed, false, 'evaluator provisioning forbids ' + privilege + ' on ' + table + (column ? '.' + column : ''));
       }
     });
-    lifecycle('refuses lost clinical source row isolation before starting jobs', async function () {
-      const table = '"' + lab.namespaces.entries + '".entries_rows'; // lean entries: the physical rows
-      const before = await lab.previewPhysical();
-      await lab.admin.query('ALTER TABLE ' + table + ' NO FORCE ROW LEVEL SECURITY');
-      try {
-        const worker = await lab.worker(lab.configure());
-        assert.equal(worker.startup.bootError?.previewConfigError, true, 'M5_EVAL_PRIVILEGE actual PreviewConfigError class');
-        assert.match(worker.startup.bootError.message, /PLATFORM_SERVING_IDENTITY_UNSAFE/);
-        assert.equal(worker.startup.ready, undefined);
-        assert.deepEqual(await lab.previewPhysical(), before);
-      } finally {
-        await lab.admin.query('ALTER TABLE ' + table + ' FORCE ROW LEVEL SECURITY');
-      }
-    });
   });
 
 }

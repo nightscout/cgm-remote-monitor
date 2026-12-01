@@ -55,7 +55,7 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
     await admin.query('CREATE ROLE ' + owner + ' NOLOGIN');
     await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
     await run('up', { namespace: recordNamespace, catalogue: require('../lib/legacy-move/postgres-candidate.json'), connectionString: pg, direct: true });
-    await run('up', { namespace: control, catalogue: require('../lib/tenant-lifecycle/postgres-candidate.json'), connectionString: pg, direct: true });
+    await run('up', { namespace: control, catalogue: require('../lib/tenant-lifecycle/native-selection').catalogue(), connectionString: pg, direct: true });
     await admin.query('ALTER SCHEMA ' + control + ' OWNER TO ' + owner);
     for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [control])).rows) await admin.query('ALTER TABLE ' + control + '.' + tablename + ' OWNER TO ' + owner);
     await admin.query('ALTER FUNCTION ' + control + '.tenant_lifecycle_backend_birth() OWNER TO ' + owner);

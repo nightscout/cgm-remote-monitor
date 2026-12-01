@@ -33,7 +33,7 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
     const password = randomBytes(20).toString('hex');
     await admin.query('CREATE ROLE ' + owner + ' NOLOGIN');
     await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
-    await run('up', { namespace: control, catalogue: require('../lib/tenant-lifecycle/postgres-candidate.json'), connectionString: uri, direct: true });
+    await run('up', { namespace: control, catalogue: require('../lib/tenant-lifecycle/native-selection').catalogue(), connectionString: uri, direct: true });
     await admin.query('ALTER SCHEMA ' + control + ' OWNER TO ' + owner);
     for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [control])).rows) await admin.query('ALTER TABLE ' + control + '.' + tablename + ' OWNER TO ' + owner);
     await admin.query('ALTER FUNCTION ' + control + '.tenant_lifecycle_backend_birth() OWNER TO ' + owner);

@@ -22,7 +22,7 @@ const oid = name => new ObjectId(require('node:crypto').createHash('sha1').updat
 optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant export and restore', function () {
   this.timeout(45000);
   const prefix = 'remap_' + randomBytes(6).toString('hex');
-  const control = prefix + '_control', owner = prefix + '_owner', role = prefix + '_restore';
+  const control = prefix + '_control', ledger = prefix + '_ledger', owner = prefix + '_owner', role = prefix + '_restore';
   const namespaces = ['source', 'target'].map(side => Object.fromEntries(
     [...domains, 'storageKeys', 'clock'].map(kind => [kind, prefix + '_' + side + '_' + kind.toLowerCase()])));
   const catalogues = domains.map(kind => ({ kind, candidate: keys.domainCatalogue(kind), tables: [kind] }));
@@ -40,7 +40,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
     const password = randomBytes(20).toString('hex');
     await admin.query('CREATE ROLE ' + owner + ' NOLOGIN');
     await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
-    await migrate(control, require('../lib/tenant-lifecycle/postgres-candidate.json'));
+    await migrate(control, require('../lib/tenant-lifecycle/native-selection').catalogue());
     await admin.query('ALTER SCHEMA ' + control + ' OWNER TO ' + owner);
     for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [control])).rows) {
       await admin.query('ALTER TABLE ' + control + '.' + tablename + ' OWNER TO ' + owner);
@@ -81,7 +81,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
         for (const ns of namespaces) {
           for (const schema of [ns.entries, ns.treatments, ns.storageKeys, ns.clock]) await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
         }
-        await admin.query('DROP SCHEMA IF EXISTS ' + control + ' CASCADE');
+        for (const schema of [control, ledger]) await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
         await admin.query('DROP ROLE IF EXISTS ' + role + ',' + owner);
       }
     } finally { if (admin) await admin.end(); scope.setTenancyMode(mode); }
@@ -260,19 +260,28 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical tenant
           }
         }));
       }
+      // The deletion ceremony's ledger: the lifecycle ceremony still runs without the native selection,
+      // so it keeps its own namespace on the candidate catalogue, apart from the native control namespace.
+      await migrate(ledger, require('../lib/tenant-lifecycle/postgres-candidate.json'));
+      await admin.query('ALTER SCHEMA ' + ledger + ' OWNER TO ' + owner);
+      for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [ledger])).rows) {
+        await admin.query('ALTER TABLE ' + ledger + '.' + tablename + ' OWNER TO ' + owner);
+      }
+      await admin.query('INSERT INTO ' + ledger + ".tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)",
+        [A, require('../lib/tenant-registry/rules').lockKey(A)]);
       for (const sql of keys.erasureGrants({ namespace: ns.storageKeys, role })) await admin.query(sql);
       const activity = require('../lib/tenant-activity/postgres');
-      for (const sql of activity.grants({ namespace: control, ceremony: role })) await admin.query(sql);
+      for (const sql of activity.grants({ namespace: ledger, ceremony: role })) await admin.query(sql);
       await require('../lib/tenant-activity/provisioning').provisionInTransaction(admin.query.bind(admin),
-        { namespace: control, tenant: A, principal: operator.principal, consumer: operator.consumer });
-      await admin.query('GRANT SELECT,INSERT,UPDATE ON ' + control + '.tenant_lifecycle_requests,' + control + '.tenant_lifecycle_ceremony TO ' + role);
+        { namespace: ledger, tenant: A, principal: operator.principal, consumer: operator.consumer });
+      await admin.query('GRANT SELECT,INSERT,UPDATE ON ' + ledger + '.tenant_lifecycle_requests,' + ledger + '.tenant_lifecycle_ceremony TO ' + role);
       await admin.query('GRANT INSERT(request_id,tenant_id,artifact_digest,key_names,key_references,phase,retained_at,retain_until) ON ' +
-        control + '.tenant_lifecycle_key_retention TO ' + role);
+        ledger + '.tenant_lifecycle_key_retention TO ' + role);
       const snapshot = tenant => life.exportTenant(db, { namespaces: ns, tenant, sourceCommit: '1234567890123456789012345678901234567890' });
       artifact = await snapshot(A);
       const foreign = await snapshot(B);
       await module.saveTenantArtifact(artifact, { directory });
-      const options = { artifact, tenant: A, namespaces: ns, ledgerNamespace: control };
+      const options = { artifact, tenant: A, namespaces: ns, ledgerNamespace: ledger };
       const { requestId } = await life.requestDeletion(db, options);
       await life.confirmDeletion(db, { ...options, requestId });
       const result = await life.executeDeletion(db, { ...options, requestId });

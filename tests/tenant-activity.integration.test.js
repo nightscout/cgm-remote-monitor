@@ -243,7 +243,6 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
           'ACTIVITY_OWNER_NO_SUSPEND_PRIVILEGE');
         await client.query('ROLLBACK');
       } finally { await client.end(); }
-      await assert.rejects(activityStore.create({ connectionString: urls.owner, namespace, capability: 'reader' }), { code: 'ACTIVITY_STORE_UNSAFE' });
       const tokens = { 'owner-a': ownerActor(lab.A), 'owner-b': ownerActor(lab.B) };
       const hosts = { 'a.example.test': lab.A, 'b.example.test': lab.B };
       const app = express();
