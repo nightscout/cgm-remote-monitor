@@ -106,10 +106,10 @@ describe('registry-mode role configuration', function () {
     assert.equal(parsed.locks, null); assert.equal(parsed.lockRule, 'tenant-id-sha256-v1');
     assert.deepEqual([...parsed.tenantIds], ['registry:ns_registry']);
     assert.equal(operationConfig.load({ NS_PG_PREFIX: 'ns' }), null, 'no lifetime identity, no lease');
-    const window = operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, pool: { options: { max: 1 }, connect () { throw new Error('unused'); } } });
+    const window = operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, pool: { options: { max: 1 }, connect () { throw new Error('unused'); } } });
     assert.ok(window);
-    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: 'other', pool: { connect () {} } }));
-    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, locks: [{ tenant: randomUUID(), key: '1' }], pool: { connect () {} } }));
+    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: 'other', nativeSelection: parsed.nativeSelection, pool: { connect () {} } }));
+    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, locks: [{ tenant: randomUUID(), key: '1' }], pool: { connect () {} } }));
     const tenant = randomUUID();
     assert.equal(rules.lockKey(tenant), rules.lockKey(tenant));
   });

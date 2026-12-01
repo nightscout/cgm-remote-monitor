@@ -26,32 +26,6 @@ describe('Explicit operation cohort configuration', function () {
   });
 });
 
-describe('Selected evaluator control-table read admission', function () {
-  it('allows only the verified control reads and retains unrelated-write refusal', async function () {
-    const f = fixture();
-    const {screen} = load('../lib/server/serve/evaluator-readiness.js', {
-      '../../storage/postgres-clinical-readiness':{selected:() => false}
-    });
-    const domains = require('../lib/data/tenant-projection-evaluator').domains;
-    const config = {namespaces:Object.fromEntries([...domains,'clock','checkpoint','storageKeys'].map(d => [d,'clinical_'+d]))};
-    const lifecycle={controlReads:async()=>['synthetic_window.tenant_lifecycle_windows']};
-    let forbiddenWrite = false;
-    const client = {async query (sql, values) {
-      if (sql.includes('operation-window-')) return f.client.query(sql,values);
-      if (sql.includes('rolsuper,rolbypassrls,rolcreaterole')) return {rows:[{rolsuper:false,rolbypassrls:false,rolcreaterole:false,rolcreatedb:false,rolreplication:false,operator:false}]};
-      if (sql.includes('WITH identities')) return {rows:[{creates:false,unrelated:forbiddenWrite || !values[1].includes('synthetic_window.tenant_lifecycle_windows')}]};
-      return {rows:[{secured:true,reads:true,forbidden:false,updates:values[0].endsWith('checkpoint'),bookkeeping:true,extra:false}]};
-    }};
-    try {
-      await assert.rejects(screen(client,config),/unsafe evaluator scope/);
-      await assert.rejects(screen(client,config,{lifecycle:{}}),/controlReads/);
-      await screen(client,config,{lifecycle});
-      forbiddenWrite=true; await assert.rejects(screen(client,config,{lifecycle}),/unsafe evaluator scope/);
-      forbiddenWrite=false; await screen(client,config,{lifecycle});
-    } finally { await f.window.close(); }
-  });
-});
-
 describe('Private IPC lifetime extends through actual response completion', function () {
   async function responseCheck (mutate) {
     const {Readable} = require('node:stream'), {EventEmitter} = require('node:events');

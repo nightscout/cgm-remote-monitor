@@ -207,7 +207,7 @@ describe('preview API boot composes root subject administration only when select
     // Local DATA authentication always prepares verifiers for new credentials.
     assert.equal(typeof selected.stores[0].prepareCredential, 'function');
     assert.deepEqual(selected.stores.map(store => { const copy = { ...store }; delete copy.prepareCredential; return copy; }), [{ connectionString: 'postgres://synthetic-root:synthetic@127.0.0.1/ra', namespace: 'ra_authorization',
-      credentialNamespace: 'ra_legacy', ownerPolicy: { catalogue: ['*'] }, plane: 'root', roleAdmitted: true }]);
+      credentialNamespace: 'ra_legacy', ownerPolicy: { catalogue: ['*'] }, plane: 'root' }]);
     for (const method of ['authenticate', 'list', 'listRoles', 'create', 'createRole', 'updateRole', 'removeRole', 'update', 'remove']) {
       assert.equal(typeof selected.rootAdmin[method], 'function', method);
     }

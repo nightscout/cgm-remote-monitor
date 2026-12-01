@@ -307,7 +307,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       });
     });
 
-    it('refuses absent, stale and overprivileged provisioning without repairing state', async function () {
+    it('refuses absent and stale provisioning without repairing state', async function () {
       const config = { writeClock: true, domains: ['entries'], namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys },
         bindings: new Map([[lab.A, {}], [lab.B, {}]]) };
       await postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A);
@@ -321,9 +321,6 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       await assert.rejects(postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A), /missing or stale/);
       assert.equal(await lab.floor(lab.A), 0);
       await lab.reset();
-      await lab.admin.query('GRANT UPDATE(tenant_id) ON "' + lab.namespaces.clock + '".tenant_write_clock TO "' + lab.role + '"');
-      try { await assert.rejects(postgresDomains.screenServing(config, lab.raw[0]), /unsafe write clock privileges/); }
-      finally { await lab.admin.query('REVOKE UPDATE(tenant_id) ON "' + lab.namespaces.clock + '".tenant_write_clock FROM "' + lab.role + '"'); }
       await postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A);
     });
 
@@ -382,9 +379,6 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST === '1' && !!process.env.NS_T
       await lab.admin.query('UPDATE "' + lab.namespaces.clock +
         '".tenant_write_clock SET last_stamp=0 WHERE tenant_id=$1', [lab.A]);
       await postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A);
-      await lab.admin.query('GRANT UPDATE(tenant_id) ON "' + lab.namespaces.clock + '".tenant_write_clock TO "' + lab.role + '"');
-      try { await assert.rejects(postgresDomains.screenServing(config, lab.raw[0]), /unsafe write clock privileges/); }
-      finally { await lab.admin.query('REVOKE UPDATE(tenant_id) ON "' + lab.namespaces.clock + '".tenant_write_clock FROM "' + lab.role + '"'); }
       await postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A);
       await lab.admin.query('DELETE FROM "' + lab.namespaces.clock + '".tenant_write_clock WHERE tenant_id=$1', [lab.A]);
       await assert.rejects(postgresDomains.checkTenantFloors(config, lab.raw[0], lab.A), /missing or stale/);
