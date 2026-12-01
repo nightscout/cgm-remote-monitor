@@ -13,7 +13,7 @@ process.on('message',async message=>{
    store=require('../../lib/pgstream/typed-checkpoint').create({connection,namespace:args.namespace,consumer:'evaluator-assigned',maxBytes:1048576,timeIntervalMs:60000,...(args.global?{}:{assignment:{slice:args.slice,roster:()=>args.tenants,currentGeneration:()=>generation}})});
    await store.own(()=>{});await store.admit(args.tenants);value={pid:process.pid,assignment:store.assignment};
   }else if(op==='begin')value=await store.begin(args.tenant);
-  else if(op==='complete'){held=args.hold===true;value=await store.complete(args.tenant,{observed:{bootstrap:'1'},identity:'a'.repeat(64),restoreGeneration:args.restore||'1',result:{checkpoint:1,trigger:'acquisition',properties:{synthetic:args.marker},emitted:[],requested:[],frame:{sgvs:[{mgdl:123}],lastUpdated:10},due:{dueAt:120000,slow:[]}}});}
+  else if(op==='complete'){held=args.hold===true;value=await store.complete(args.tenant,{readTenant:args.tenant,observed:{bootstrap:'1'},identity:'a'.repeat(64),restoreGeneration:args.restore||'1',result:{checkpoint:1,trigger:'acquisition',properties:{synthetic:args.marker},emitted:[],requested:[],frame:{sgvs:[{mgdl:123}],lastUpdated:10},due:{dueAt:120000,slow:[]}}});}
   else if(op==='release'){releaseHold?.();value=true;}
   else if(op==='generation'){generation=args.generation;value=true;}
   else if(op==='work')value=await store.work();

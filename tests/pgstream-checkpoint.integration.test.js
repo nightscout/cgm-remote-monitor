@@ -23,27 +23,27 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
  });
  it('keeps a newer observed version pending when an older cycle completes; refuses rollback',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await scope.withTenant(lab.A,()=>store.begin(lab.A));
-   await store.observe(lab.A,'clock','2');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));
+   await store.observe(lab.A,'clock','2');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));
    assert.equal(first.output.outputRevision,1);assert.deepEqual((await output(lab.A)).completed,{clock:'1'});assert.equal((await store.work()).length,1);
-   const next=await scope.withTenant(lab.A,()=>store.begin(lab.A));await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:next,identity:'a'.repeat(64),result:result()}));
+   const next=await scope.withTenant(lab.A,()=>store.begin(lab.A));await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:next,identity:'a'.repeat(64),result:result()}));
    assert.equal((await output(lab.A)).pendingAt,null);
-   await assert.rejects(scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()})),/COMPLETION_VERSION_REFUSED/);
+   await assert.rejects(scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()})),/COMPLETION_VERSION_REFUSED/);
  });
- it('moves pending age to newer remaining work only after a real completion',async()=>{await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),first=(await output(lab.A)).pendingAt;await new Promise(resolve=>setTimeout(resolve,20));const arrival=Date.now();await store.observe(lab.A,'clock','2');assert.equal((await output(lab.A)).pendingAt,first,'new writes cannot hide stalled completion');await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));assert((await output(lab.A)).pendingAt>=arrival,'completed old work must not age newer pending work');});
+ it('moves pending age to newer remaining work only after a real completion',async()=>{await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),first=(await output(lab.A)).pendingAt;await new Promise(resolve=>setTimeout(resolve,20));const arrival=Date.now();await store.observe(lab.A,'clock','2');assert.equal((await output(lab.A)).pendingAt,first,'new writes cannot hide stalled completion');await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));assert((await output(lab.A)).pendingAt>=arrival,'completed old work must not age newer pending work');});
  it('persists output, completed versions and next due together; unchanged content retains revision',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await scope.withTenant(lab.A,()=>store.begin(lab.A)),cycle=result();
-   await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle}));
+   await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:cycle}));
    const changed={...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000}};
-   const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:changed}));assert.equal(second.changed,false);assert.equal(second.output.outputRevision,1);
+   const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:changed}));assert.equal(second.changed,false);assert.equal(second.output.outputRevision,1);
    assert.equal((await output(lab.A)).nextDueAt,Math.ceil(cycle.due.dueAt));assert.deepEqual((await output(lab.A)).completed,{clock:'1'});
    await store.close();const restored=create({typed:true,connection:lab.reader,namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000,now:()=>cycle.due.dueAt+1});
    assert.equal((await restored.work()).length,1);assert.equal((await restored.work())[0].tenant,lab.A);
  });
- it('refuses persisted output across pause and unpause until current control versions complete',async()=>{await store.observe(lab.A,'clock','1');await store.observe(lab.A,'activity','1',true);let observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));await store.observe(lab.A,'activity','2',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);await store.observe(lab.A,'activity','3',true);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));});
+ it('refuses persisted output across pause and unpause until current control versions complete',async()=>{await store.observe(lab.A,'clock','1');await store.observe(lab.A,'activity','1',true);let observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));await store.observe(lab.A,'activity','2',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);await store.observe(lab.A,'activity','3',true);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));});
  it('reads pending and begin metadata without transferring the persisted clinical output',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();
    cycle.properties={synthetic:'x'.repeat(32768)};
-   await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle}));
+   await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:cycle}));
    await store.observe(lab.A,'clock','2');
    const received=[];const bounded=create({typed:true,connection:{...lab.reader,
      query:async(...args)=>{const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));return value;},
@@ -58,12 +58,12 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
  // Contract C2(2): no frame or window rows are stored, so none is transferred or sent again.
  it('carries matched completed output without resending it and atomically patches TIME due metadata',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();cycle.frame.sgvs=[{synthetic:'x'.repeat(32768)}];
-   const first=await store.complete(lab.A,{observed,identity:'a'.repeat(64),result:cycle});
+   const first=await store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:cycle});
    const received=[],sent=[];
    const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[0].includes('projection=$13')?args[1][12]:undefined);return value;}},namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
    await store.close();await bounded.own(()=>{});
    try{
-     const next=await bounded.complete(lab.A,{observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}}});
+     const next=await bounded.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}}});
      assert.equal(next.changed,false);assert.equal(next.output.outputRevision,1);
      assert(received.every(bytes=>bytes<4096),'MATCHED_COMPLETION_MUST_NOT_TRANSFER_CLINICAL_FRAME');
      assert.equal(sent.length,1);assert.equal(sent[0],undefined,'UNCHANGED_OUTPUT_MUST_NOT_BE_SENT');
@@ -74,7 +74,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    await store.observe(lab.A,'clock','1');const observed=await scope.withTenant(lab.A,()=>store.begin(lab.A));
    const control=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await control.connect();
    await lab.admin.query('BEGIN');await lab.admin.query(`SELECT 1 FROM "${lab.replayNamespace}".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2 FOR UPDATE`,[lab.A,store.consumer]);
-   const completion=scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));completion.catch(()=>{});
+   const completion=scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));completion.catch(()=>{});
    try{let pid;const end=Date.now()+5000;while(!pid&&Date.now()<end){pid=(await control.query("SELECT pid FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",[lab.readerRole])).rows[0]?.pid;if(!pid)await new Promise(r=>setTimeout(r,10));}
      assert(pid,'completion must reach an actual row-lock wait on the owner backend');await control.query('SELECT pg_terminate_backend($1)',[pid]);await assert.rejects(completion);
    }finally{await lab.admin.query('ROLLBACK');await control.end();}
@@ -86,7 +86,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    await store.observe(lab.A,'clock','1');await store.observe(lab.B,'clock',String((await lab.clock(lab.B)).stamp));
    const seed=lab.evaluator(lab.B,{env,includeFrame:true});
    const seeded=await scope.withTenant(lab.B,()=>seed.evaluate({at}));seed.close();
-   await store.complete(lab.B,{observed:await store.begin(lab.B),identity:'a'.repeat(64),result:seeded});
+   await store.complete(lab.B,{readTenant:lab.B,observed:await store.begin(lab.B),identity:'a'.repeat(64),result:seeded});
    await lab.admin.query(`UPDATE "${lab.replayNamespace}".tenant_consumer_checkpoint SET work_due_at=$3::bigint WHERE tenant_id=$1 AND consumer=$2`,[lab.B,store.consumer,String(at-1)]);
    const before=await output(lab.B),clock=await lab.clock(lab.B),work=await store.work();
    const due=work.find(row=>row.tenant===lab.B);assert(due);assert.equal(due.pendingAt,null);

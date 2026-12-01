@@ -152,7 +152,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       if (between) await between();
       let completed = null, refused = null;
       if (complete) {
-        try { completed = await store.complete(p.tenant, { observed, identity: IDENTITY, result: mine, restoreGeneration: mine.generation }); }
+        try { completed = await store.complete(p.tenant, { readTenant:p.tenant,observed, identity: IDENTITY, result: mine, restoreGeneration: mine.generation }); }
         catch (error) { refused = error; }
       }
       const after = p.replays.resident.residentStats();
