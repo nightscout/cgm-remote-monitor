@@ -180,6 +180,11 @@ describe('legacy move adapters and configuration', function () {
     assert.equal(settings.configuration('admin', { ...source, NS_MIGRATION_SETTINGS_DIR: '/srv/legacy-env' }).migration.settingsDir, '/srv/legacy-env');
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, settingsDir: 'relative' } }, source));
     assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
+    // The load step's restore window binds the deployment's native selection on the control namespace.
+    assert.equal(parsed.migration.nativeSelection, value.migration.nativeSelection);
+    assert.equal(parsed.migration.nativeSelection.binding.lifecycleNamespace, 'nsdemo_control');
+    const other = require('../lib/tenant-lifecycle/native-selection').create({ namespace: 'nsdemo_eval_checkpoint', lifecycleNamespace: 'nsdemo_other', consumer: 'evaluator-x' });
+    assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, nativeSelection: other } }, source));
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, cleanPeriodSeconds: 0 } }, source));
     assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_MULTITENANT_URL: '' }), /NS_MIGRATION_MULTITENANT_URL/);
   });
