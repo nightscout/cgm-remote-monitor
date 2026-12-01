@@ -177,6 +177,28 @@ describe('vcpool tenant-side connector', function () {
       assert.equal(seen.proxy.length, seen.source.length);
       assert.ok(seen.api.length > 0 && seen.proxy.every(url => !url.includes(':' + api.address().port + '/')));
     });
+    it('sends one tenant API write at a time, so its own writes never wait on each other for the write clock', async function () {
+      // Every history write holds the tenant's write-clock row (C4); a profile
+      // write sent beside its own batch waited past the 1 s interactive deadline
+      // (tenant-connector-first-poll.integration.test.js).
+      api.removeAllListeners('request');
+      let open = 0, overlap = 0;
+      api.on('request', (req, res) => {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', () => {
+          seen.api.push({ method: req.method, url: req.url });
+          if (req.method === 'GET') return json(res, 200, []);
+          open += 1; if (open > 1) overlap += 1;
+          setTimeout(() => { open -= 1; json(res, 200, JSON.parse(body)); }, 30);
+        });
+      });
+      const { c } = connector();
+      const result = await c.run();
+      assert.deepEqual(result.counts, { entries: 1, treatments: 1, devicestatus: 0, profiles: 0 });
+      assert.equal(seen.api.filter(row => row.method === 'POST').length, 2);
+      assert.equal(overlap, 0, 'a write was sent while another was open');
+    });
     it('reports an upstream refusal with its phase and status, and writes nothing', async function () {
       seen.refuse = 10;
       const { c, refusals } = connector();

@@ -183,6 +183,9 @@ describe('vcpool vendor sources', function () {
     actor.start(); actor.send({ type: 'START' });
     const until = Date.now() + 10000;
     while (!writes.some(w => w.url === '/api/v1/entries.json') && Date.now() < until) await new Promise(r => setTimeout(r, 25));
+    // The single site sends a frame's collections at once; stop only after its writes settle, or the
+    // Glooko sync checkpoint (device status) can still be in flight when the baseline is read.
+    for (let quiet = 0, last = -1; quiet < 8 && Date.now() < until + 5000; await new Promise(r => setTimeout(r, 25))) { quiet = writes.length === last ? quiet + 1 : 0; last = writes.length; }
     actor.send({ type: 'STOP' }); actor.stop();
     assert.ok(writes.some(w => w.url === '/api/v1/entries.json'), 'the single site stored entries');
   }

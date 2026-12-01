@@ -651,6 +651,7 @@
         "tests/tenant-registry.integration.test.js",
         "tests/tenant-registry-provision.integration.test.js",
         "tests/tenant-connector-subject.integration.test.js",
+        "tests/tenant-connector-first-poll.integration.test.js",
         "tests/legacy-move-settings.integration.test.js",
         "tests/legacy-move-credential-import.integration.test.js",
         "tests/admin-provisioning.integration.test.js",
