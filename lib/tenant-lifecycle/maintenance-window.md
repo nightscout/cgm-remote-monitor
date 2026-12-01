@@ -8,9 +8,15 @@ Restore suspends one tenant, drains its open database transactions, replaces its
 
 `withRestore(tenant,{artifactDigest},fn)` gives the callback a tenant-bound connection and an opaque maintenance claim. The connection joins the open transaction. The controller rejects independent transaction control and closes callback access when the transaction ends. `assertHeld` verifies the backend PID, birth and role, current operator authority, phase, generation, claim, artifact digest, audit state and exclusive lock. Selected native controllers require a verifier for the deployed selection. The paired deployment checks the evaluator contract published by admin on this database and current verification epoch.
 
-The private DDL operator provisions `tenant_lifecycle_restore_authority` rows for
-current database role OIDs and selected tenants. The controller reads only its own
-active authority and has no grant to modify it. `operatorGrants({namespace,role})`
+Restore authority is per deployment and per operator role (C6(5), ruled 2026-12-01). On the
+native catalogue (migration `0013_restore_authority_revocation`, `restore-authority.js`) a role
+that holds the operator grants below is admitted to a tenant's window unless the tenant has an
+inactive `tenant_lifecycle_restore_authority` row for that role: an inactive row is a revocation,
+and an active row is harmless. Nothing grants authority per tenant or per cohort. The window,
+resume, clearance and recommission policies apply the same rule, so a direct write is refused for a
+revoked tenant too. The retired candidate catalogue (no native selection) keeps the earlier rule:
+an active row is required. Only the private DDL operator writes the table; the controller reads
+only its own row and has no grant to modify it. `operatorGrants({namespace,role})`
 returns bounded control-table column grants; it does not provision authority,
 clinical restore rights, schema ownership or backend-statistics visibility. Role
 readiness rejects superuser/bypass, owner/elevated membership and unsafe control
@@ -99,7 +105,8 @@ append/update of the private audit's bounded state fields.
 
 Lifecycle migration0009 appends the resume and clearance tables. Both are
 insert-only for the operator role through column grants and row policies that
-require current restore authority and the inserting backend's own identity.
+require current restore authority (on the native catalogue: no inactive row, migration 0013)
+and the inserting backend's own identity.
 
 These live authority/window/operation/audit relations are excluded from ordinary
 tenant clinical restore. Restoring old subjects cannot replace current private

@@ -36,7 +36,7 @@ function fixture (options = {}, mutate) {
     }
     if (text.includes("set_config('app.current_tenant_id'")) { assert.equal(values[0], A); return { rows: [] }; }
     if (text.includes('resume-refresh')) return { rows: [] };
-    if (text.includes('resume-current-authority')) return { rows: [{ active: m.authority }] };
+    if (text.includes('resume-current-authority')) return { rows: m.authority === null ? [] : [{ active: m.authority }] };
     if (text.includes('resume-pending')) return { rows: clone(m.pending.filter(row => !target().clearance.some(done => done.operation_id === row.operation_id))) };
     if (text.includes('resume-window')) {
       if (/FOR NO KEY UPDATE NOWAIT$/.test(text) && m.rowLocked) throw Object.assign(new Error('could not obtain lock on row'), { code: '55P03' });
@@ -192,4 +192,7 @@ describe('selected lifecycle generation resume protocol',function(){
  const selected=require('./fixtures/lifecycle-domain-profile'),maximum=require('../lib/pgstream/intake-profile').DOMAIN.completeMaximum;
  const state=g=>{const value=suspended('suspended');value.window.generation=g;value.audit.generation=g;return value;};
  it('resumes existing maximum at the SAME generation',async()=>{const {m,api}=fixture({nativeSelection:selected.profile(),durable:state(maximum)});const result=await api.resume(A,{claimId:CLAIM});assert.equal(result.generation,maximum);assert.equal(m.durable.window.generation,maximum);assert.equal(m.durable.window.phase,'active');await api.close();});
+ // C6(5) (2026-12-01): an inactive row revokes, no row admits on the native catalogue.
+ it('resumes with no authority row on the native catalogue',async()=>{const {m,api}=fixture({authority:null,nativeSelection:selected.profile(),durable:suspended('suspended')});await api.resume(A,{claimId:CLAIM});assert.equal(m.durable.window.phase,'active');await api.close();});
+ it('refuses a revoked (inactive) row on the native catalogue',async()=>{const {m,api}=fixture({authority:false,nativeSelection:selected.profile(),durable:suspended('suspended')});await assert.rejects(api.resume(A,{claimId:CLAIM}),{code:'LIFECYCLE_RESUME_AUTHORITY_REFUSED'});assert.equal(m.durable.window.phase,'suspended');await api.close();});
 });
