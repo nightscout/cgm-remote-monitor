@@ -74,6 +74,12 @@ describe('glucosedistribution report', function distributionReportTests () {
     return parseInt($('#glucosedistribution-report table tr:last td').eq(2).text(), 10);
   }
 
+  // Stability tiles: value and unit are separate elements
+  function statValue (index) {
+    var tile = $('#glucosedistribution-stability .agp-stat').eq(index);
+    return tile.find('.agp-stat-value').contents().first().text() + ' ' + tile.find('.agp-stat-unit').text();
+  }
+
   function inRangeReadings () {
     return parseInt(rangeCells('In Range').eq(2).text(), 10);
   }
@@ -149,8 +155,8 @@ describe('glucosedistribution report', function distributionReportTests () {
     overallReadings().should.equal(5);
     inRangeReadings().should.equal(5);
     $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('102.0');
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   it('includes the first selected interval when earlier hours are excluded', function () {
@@ -164,8 +170,8 @@ describe('glucosedistribution report', function distributionReportTests () {
     // 01:00 through 01:55 contains 12 readings and eleven five-minute intervals.
     overallReadings().should.equal(12);
     $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('117.5');
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   // The real profile functions, with a named zone on each side of UTC: the
@@ -209,8 +215,8 @@ describe('glucosedistribution report', function distributionReportTests () {
 
     inRangeReadings().should.equal(records.length);
     overallReadings().should.equal(records.length);
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   it('counts a single statsrecord once', function countSingleReading () {
