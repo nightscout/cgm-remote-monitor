@@ -5,7 +5,8 @@
 // stays bound. Kept gate: the privilege test (lib/trusted-worker/policy-check.js)
 // fails when a constant-true policy names any role other than the trusted logins
 // (red: TO PUBLIC; TO the api) or a trusted login holds a clinical write (red).
-// covers: lib/trusted-worker/policy-check.js, lib/server/ordinary-deployment-grants.js (notificationDiscoveryGrants)
+// covers: lib/trusted-worker/policy-check.js, lib/server/ordinary-deployment-grants.js
+// (ordinary-deployment-grants: notificationDiscoveryGrants)
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { optInSuite } = require('./support/opt-in');

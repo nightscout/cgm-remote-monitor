@@ -228,6 +228,7 @@
         "tests/settings-read-snapshot.test.js",
         "tests/postgres-cohort-snapshot.test.js",
         "tests/datastore-recovery.test.js",
+        "tests/withdrawn-admission-refusal.test.js",
         "tests/timeago.test.js",
         "tests/times.test.js",
         "tests/timezone-modernization.test.js",
