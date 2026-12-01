@@ -46,6 +46,46 @@ describe('Operation-window admission (catalog protocol double, not native Postgr
       assert.deepEqual(await admit(client(),'synthetic_window',mode),identity);
     });
   }
+  // C6(3) admin bullet (2026-12-01): the admin login's three policies on the
+  // authority table, exactly as restore-authority.js declares them, or none.
+  it('admits the admin login\'s exact restore-authority policies beside the catalogue read policy, and refuses any drift', async function () {
+    const { ADMIN_POLICIES } = require('../lib/tenant-lifecycle/restore-authority');
+    const admin = (role = 77) => ADMIN_POLICIES.map(({ command, using, check }) => ({ command, using, check, roles: [role], permissive: true, applies: false }));
+    const withAdmin = change => client((kind, rows) => { if (kind === 'tenant_lifecycle_restore_authority') { rows[0].policies.push(...admin()); change(rows[0].policies); } });
+    for (const mode of [{}, { lifetime: true }, { maintenance: true }]) await admit(withAdmin(() => {}), 'synthetic_window', mode);
+    const changes = [
+      policies => { policies.pop(); },
+      policies => { policies.push({ ...policies.at(-1) }); },
+      policies => { policies.at(-1).applies = true; },
+      policies => { policies.at(-1).roles = [78]; },
+      policies => { policies.at(-1).roles = [77, 78]; },
+      policies => { policies.at(-1).roles = [0]; },
+      policies => { policies.at(-1).permissive = false; },
+      policies => { policies.at(-1).check = 'true'; },
+      policies => { policies.find(p => p.command === 'r' && p.applies === false).using = 'true'; },
+      policies => { policies.find(p => p.command === 'a' && p.applies === false).command = 'd'; }
+    ];
+    for (const change of changes) await assert.rejects(admit(withAdmin(change), 'synthetic_window', { maintenance: true }), { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' });
+    // Only the authority table admits them.
+    await assert.rejects(admit(client((kind, rows) => { if (kind === 'tenant_lifecycle_restore_audit') rows[0].policies.push(...admin()); }), 'synthetic_window', { maintenance: true }), { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' });
+  });
+  it('admin grants: SELECT, INSERT and UPDATE(active) on the authority table and three policies naming the admin login only', function () {
+    const { adminGrants } = require('../lib/tenant-lifecycle/restore-authority');
+    const grants = adminGrants({ namespace: 'synthetic_window', role: 'synthetic_admin' });
+    const table = '"synthetic_window".tenant_lifecycle_restore_authority';
+    assert.deepEqual(grants.filter(sql => sql.startsWith('GRANT')), ['GRANT SELECT, INSERT, UPDATE (active) ON ' + table + ' TO "synthetic_admin"']);
+    const created = grants.filter(sql => sql.startsWith('CREATE POLICY'));
+    assert.equal(created.length, 3);
+    for (const sql of created) assert(sql.includes(' ON ' + table + ' FOR ') && sql.includes(' TO "synthetic_admin" '), sql);
+    assert(grants.every(sql => sql.includes(table)));
+    assert.throws(() => adminGrants({ namespace: 'synthetic_window', role: 'Bad"role' }), TypeError);
+    // provisionerGrants carries exactly these for the control namespace, nothing else on that table.
+    const ns = { registry: 'p_registry', legacy: 'p_legacy', secrets: 'p_secrets', authorization: 'p_authorization', access: 'p_access', clock: 'p_clock', control: 'p_control', settings: 'p_settings', operatorPolicy: 'p_operator_policy' };
+    const provisioner = require('../lib/tenant-registry/provision').provisionerGrants({ namespaces: ns, role: 'p_provisioner' });
+    // (The residue read of tenant_id, provision-residue.js, predates this grant.)
+    assert.deepEqual(provisioner.filter(sql => sql.includes('tenant_lifecycle_restore_authority')),
+      ['GRANT SELECT (tenant_id) ON "p_control"."tenant_lifecycle_restore_authority" TO "p_provisioner"', ...adminGrants({ namespace: 'p_control', role: 'p_provisioner' })]);
+  });
   // Retired catalogue digest implementation coverage. Both audit relations'
   // full admission/identity/privilege/structure controls remain above.
   it('operator grants insert only approved record columns and never audit mutation or owner selection',function () {
