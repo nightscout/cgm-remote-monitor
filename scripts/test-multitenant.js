@@ -160,6 +160,8 @@ const INVENTORY = [
     note: 'the load step advances the generation on the native lifecycle catalogue with the O7 migration grants (selection carried through); controls: no selection refuses, the migration role holds the readiness grants and no deletion-state UPDATE' },
   { file: 'tests/restore-authority-revocation.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
     note: 'C6(5) restore authority per deployment and operator role (2026-12-01): native catalogue brought forward to 0013; no row admits, an inactive row revokes (controller and policy), an active row is harmless, a serving identity stays refused' },
+  { file: 'tests/admin-restore-authority.integration.test.js', flags: {}, shared: ['postgres'], own: [], gate: PENDING,
+    note: 'C6(3) admin / C6(5) (2026-12-01): PUT /v1/tenants/{id}/restore-authority/{role} revokes (window refused) and restores (re-admitted); unknown, serving, admin and owner roles refused; the admin login gains exactly SELECT, INSERT, UPDATE(active) and its own policies; operator and serving logins cannot write the table' },
   { file: 'tests/legacy-move-load-join.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,
     note: 'candidate 2 join: the load step runs the real nightscout load (MongoDB source, lean target), keeps refused values in status, then advances the generation over committed rows; control: no target, no advance' },
   { file: 'tests/legacy-move-runbook-load.integration.test.js', flags: {}, shared: ['postgres', 'mongo'], own: [], gate: PENDING,

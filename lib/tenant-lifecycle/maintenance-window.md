@@ -15,8 +15,14 @@ inactive `tenant_lifecycle_restore_authority` row for that role: an inactive row
 and an active row is harmless. Nothing grants authority per tenant or per cohort. The window,
 resume, clearance and recommission policies apply the same rule, so a direct write is refused for a
 revoked tenant too. The retired candidate catalogue (no native selection) keeps the earlier rule:
-an active row is required. Only the private DDL operator writes the table; the controller reads
-only its own row and has no grant to modify it. `operatorGrants({namespace,role})`
+an active row is required. The deployment admin API revokes and restores authority
+(`PUT /v1/tenants/{id}/restore-authority/{role}`, body `{"active": false|true}`; C6(3) admin
+bullet, ruled 2026-12-01): its provisioning login holds SELECT, INSERT and UPDATE(`active`) on the
+table under three tenant-bound policies that name that login only (`restore-authority.js`
+`adminGrants`, applied with `provisionerGrants`), and `{role}` must be an operator role (it holds
+the window UPDATE grants below, is not elevated and is not a member of the catalogue owner).
+Readiness admits exactly those three policies beside the catalogue's read policy. The controller
+reads only its own row and has no grant to modify it. `operatorGrants({namespace,role})`
 returns bounded control-table column grants; it does not provision authority,
 clinical restore rights, schema ownership or backend-statistics visibility. Role
 readiness rejects superuser/bypass, owner/elevated membership and unsafe control

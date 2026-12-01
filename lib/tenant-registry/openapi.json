@@ -94,6 +94,24 @@
         }
       }
     },
+    "/v1/tenants/{id}/restore-authority/{role}": {
+      "put": {
+        "operationId": "setTenantRestoreAuthority",
+        "description": "Revokes (active false) or restores (active true) one tenant's restore authority for one operator role (contracts C6(3) admin bullet and C6(5)). An operator role is admitted to every tenant's restore window unless that tenant has an inactive authority row for the role; this writes that row. {role} is the operator role's PostgreSQL role name: a role that holds the operator grants on the lifecycle window and is neither elevated nor a member of the catalogue owner. A serving role, the owner and an unknown role are refused. Idempotent. Deactivating a tenant's site is a separate operation.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } },
+          { "name": "role", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,62}$" } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "required": ["active"], "additionalProperties": false, "properties": { "active": { "type": "boolean" } } } } } },
+        "responses": {
+          "200": { "description": "Applied", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/RestoreAuthority" } } } },
+          "404": { "$ref": "#/components/responses/Problem" },
+          "409": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tenants/{id}/environment": {
       "get": {
         "operationId": "readTenantEnvironment",
@@ -453,6 +471,10 @@
         "type": "object", "required": ["id", "outcome", "signingVersion"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "outcome": { "const": "rotated" }, "signingVersion": { "type": "integer", "minimum": 2 } }
       },
+      "RestoreAuthority": {
+        "type": "object", "required": ["id", "role", "active"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "role": { "type": "string" }, "active": { "type": "boolean" } }
+      },
       "Removal": {
         "type": "object", "required": ["id", "outcome", "state"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "outcome": { "enum": ["removed", "existing"] }, "state": { "const": "removed" } }
@@ -461,6 +483,7 @@
         "enum": ["TENANT_PROVISION_INVALID", "TENANT_PROVISION_HOST_INVALID", "TENANT_PROVISION_IDEMPOTENCY_KEY_MISMATCH", "TENANT_PROVISION_BATCH_INVALID",
           "TENANT_PROVISION_BATCH_DUPLICATE", "TENANT_PROVISION_BOOTSTRAP_INVALID", "TENANT_PROVISION_BOOTSTRAP_FORBIDDEN", "TENANT_PROVISION_BOOTSTRAP_CONFLICT", "TENANT_PROVISION_CONFLICT", "TENANT_PROVISION_INCOMPLETE", "TENANT_PROVISION_REMOVED", "TENANT_PROVISION_LOCK_COLLISION",
           "TENANT_PROVISION_VAULT_KEY_MISMATCH", "TENANT_REMOVAL_REQUIRES_DELETION", "TENANT_PROVISION_STORE_UNPREPARED", "TENANT_PROVISION_VAULT_REFUSED", "TENANT_PROVISION_VAULT_UNAVAILABLE", "TENANT_PROVISION_FAILED",
+          "TENANT_RESTORE_AUTHORITY_INVALID", "TENANT_RESTORE_AUTHORITY_ROLE_REFUSED",
           "TENANT_NOT_FOUND", "ROUTE_NOT_FOUND", "METHOD_NOT_ALLOWED", "UNSUPPORTED_MEDIA_TYPE", "PAYLOAD_TOO_LARGE", "BODY_INVALID", "SERVICE_CLOSED",
           "CONNECTOR_DEFINITION_INVALID", "CONNECTOR_GENERATION_CONFLICT", "CONNECTOR_SECRET_REFERENCE_REFUSED", "CONNECTOR_TENANT_REFUSED", "CONNECTOR_SOURCE_NOT_FOUND", "LIFECYCLE_WINDOW_SUSPENDED", "CONNECTOR_DEFINITION_UNAVAILABLE", "CONNECTOR_DEFINITION_UNSAFE"]
       },
