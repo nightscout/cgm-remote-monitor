@@ -61,7 +61,11 @@ These are full-document service operations, not patches. Request bodies cannot
 override authenticated identity. Success returns the service result. Known
 validation/refusal/conflict errors map to 400/403/404/409; unexpected failures
 return only `AUTHORITY_UNAVAILABLE` (503), never exception messages, details,
-credentials or stack traces. Responses are not cacheable.
+credentials or stack traces. When the datastore caused the failure (a transport
+loss, a shutdown, a local deadline, a withdrawn admission:
+`lib/server/authority-unavailable.js`) the 503 carries `Retry-After`; an
+authority defect (unknown tenant, invalid rows, a revoked grant) does not.
+Responses are not cacheable.
 
 The operator constructor requires a separately injected
 `authenticateOperator(request)` returning authenticated `{principal, consumer}`
