@@ -26,6 +26,10 @@ const coded = (code, extra) => Object.assign(new Error(PRIVATE + ' ' + code), { 
 // What the driver and postgres-connection reject with during a datastore loss.
 const OUTAGES = {
   'connection refused (stopped)': () => coded('ECONNREFUSED'),
+  // Compose: a stopped container leaves the network's DNS; Docker's resolver
+  // answers getaddrinfo EAI_AGAIN for it (measured, PostgreSQL 16.15).
+  'host name does not resolve (stopped, Compose)': () => coded('EAI_AGAIN', { syscall: 'getaddrinfo' }),
+  'host name not found': () => coded('ENOTFOUND', { syscall: 'getaddrinfo' }),
   'admin shutdown': () => coded('57P01', { severity: 'FATAL' }),
   'connection failure SQLSTATE': () => coded('08006'),
   'no pooled client in time (paused)': () => coded('STORAGE_BUSY', { retryAfter: 1, phase: 'checkout' }),
