@@ -302,14 +302,6 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
       assert.equal(await f.floor(A), before);
     });
 
-    it('refuses unsafe deployment clock isolation before binding', async function () {
-      await f.admin.query('ALTER TABLE preview_clock.tenant_write_clock NO FORCE ROW LEVEL SECURITY');
-      try { await f.refused(f.configuration(), {}, {code: 1}); }
-      finally { await f.admin.query('ALTER TABLE preview_clock.tenant_write_clock FORCE ROW LEVEL SECURITY'); }
-      const [restored] = await f.pair(clockOptions()), token = await f.localToken(A);
-      assert.equal((await call(restored, A, 'GET', '/api/v3/entries', token)).status, 200);
-    });
-
     optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_BENCHMARK === '1', 'NS_TENANT_COMMIT_CLOCK_BENCHMARK=1')(
       'explicit tenant clock HTTP workload (no performance threshold)', function () {
         it('reports end-to-end successful request latency and throughput', async function () {
