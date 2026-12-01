@@ -45,7 +45,8 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
   const end = Date.now();
   const sourceA = lab.merge(lab.history({ seed: 11, span: 12, end }), lab.bsonVariety(end));
   const sourceB = lab.history({ seed: 12, span: 5, end });
-  const mongoHost = new URL(mongo).host;
+  // The body also runs when the suite is pending, without a Mongo URI.
+  const mongoHost = mongo ? new URL(mongo).host : undefined;
   const database = 'lml_' + process.pid;
   let env, creds, credsB, scratch;
   const dirs = [];
