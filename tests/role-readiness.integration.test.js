@@ -16,7 +16,7 @@ const healthcheck = require('../lib/cli/commands/healthcheck');
 const verification = require('../lib/migrations/deployment-verification');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
-const LIFECYCLE = require('../lib/tenant-lifecycle/postgres-candidate.json');
+const LIFECYCLE = require('../lib/tenant-lifecycle/native-selection').catalogue();
 
 describe('deployment verification: forced tables come from the migration catalogue', function () {
   it('replays FORCE / NO FORCE in order, qualified by the ledger namespace', function () {

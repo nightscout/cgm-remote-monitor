@@ -58,6 +58,8 @@ function fixture (options = {}, mutate) {
     if (text.startsWith('INSERT INTO ') && text.includes('tenant_lifecycle_operation_clearance')) {
       target().clearance.push({ operation_id: values[1], generation: values[2], marker_pid: values[3], marker_birth: values[4] }); return { rows: [], rowCount: 1 };
     }
+    // No recommission link for this claim: activation writes nothing.
+    if (text.includes('/* recommission-activate */')) return { rows: [], rowCount: 0 };
     throw new Error('Unexpected simulated query: ' + text);
   };
   client.release = error => { m.released = true; m.releaseError = error; };
@@ -69,7 +71,7 @@ function fixture (options = {}, mutate) {
     loaded._compile(changed, FILE); exported = loaded.exports;
   } else exported = require(FILE);
   const api = exported.create({ namespace: 'synthetic_window', locks: [{ tenant: A, key: '41' }, { tenant: B, key: '42' }],
-    pool: { connect: async () => { m.connected = true; return client; } }, lockWaitMs: 0, nativeSelection:options.nativeSelection, beforeActivation: options.beforeActivation });
+    pool: { connect: async () => { m.connected = true; return client; } }, lockWaitMs: 0, beforeActivation: options.beforeActivation });
   return { m, api };
 }
 const wrote = m => m.trace.some(sql => sql.startsWith('UPDATE ') || sql.startsWith('INSERT INTO '));
@@ -186,10 +188,10 @@ describe('restore resume and historical operation inspection (simulated backend 
 });
 
 describe('selected lifecycle generation resume protocol',function(){
- const selected=require('./fixtures/lifecycle-domain-profile'),maximum=require('../lib/pgstream/intake-profile').DOMAIN.completeMaximum;
+ const maximum=require('../lib/pgstream/intake-profile').DOMAIN.completeMaximum;
  const state=g=>{const value=suspended('suspended');value.window.generation=g;value.audit.generation=g;return value;};
- it('resumes existing maximum at the SAME generation',async()=>{const {m,api}=fixture({nativeSelection:selected.profile(),durable:state(maximum)});const result=await api.resume(A,{claimId:CLAIM});assert.equal(result.generation,maximum);assert.equal(m.durable.window.generation,maximum);assert.equal(m.durable.window.phase,'active');await api.close();});
- // C6(5) (2026-12-01): an inactive row revokes, no row admits on the native catalogue.
- it('resumes with no authority row on the native catalogue',async()=>{const {m,api}=fixture({authority:null,nativeSelection:selected.profile(),durable:suspended('suspended')});await api.resume(A,{claimId:CLAIM});assert.equal(m.durable.window.phase,'active');await api.close();});
- it('refuses a revoked (inactive) row on the native catalogue',async()=>{const {m,api}=fixture({authority:false,nativeSelection:selected.profile(),durable:suspended('suspended')});await assert.rejects(api.resume(A,{claimId:CLAIM}),{code:'LIFECYCLE_RESUME_AUTHORITY_REFUSED'});assert.equal(m.durable.window.phase,'suspended');await api.close();});
+ it('resumes existing maximum at the SAME generation',async()=>{const {m,api}=fixture({durable:state(maximum)});const result=await api.resume(A,{claimId:CLAIM});assert.equal(result.generation,maximum);assert.equal(m.durable.window.generation,maximum);assert.equal(m.durable.window.phase,'active');await api.close();});
+ // C6(5) (2026-12-01): an inactive row revokes, no row admits.
+ it('resumes with no authority row',async()=>{const {m,api}=fixture({authority:null,durable:suspended('suspended')});await api.resume(A,{claimId:CLAIM});assert.equal(m.durable.window.phase,'active');await api.close();});
+ it('refuses a revoked (inactive) row',async()=>{const {m,api}=fixture({authority:false,durable:suspended('suspended')});await assert.rejects(api.resume(A,{claimId:CLAIM}),{code:'LIFECYCLE_RESUME_AUTHORITY_REFUSED'});assert.equal(m.durable.window.phase,'suspended');await api.close();});
 });

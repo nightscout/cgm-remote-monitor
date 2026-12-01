@@ -17,8 +17,8 @@ function isolated (file, mocks, mutate = source => source) {
 // when the capability opens and when its owner calls check().
 function fixture ({ skipCheck = false, skipDrain = false, unbounded = false, overlap = false, unsafeReplacement = false, data = false } = {}) {
   const configuration = { ...baseConfiguration };
-  const calls = { factory: 0, readiness: 0, catalogue: 0, pool: 0, screen: 0, read: 0, close: 0 };
-  const state = { unsafe: false, readinessFails: false, catalogueFails: false, queryFails: false };
+  const calls = { factory: 0, readiness: 0, catalogue: 0, pool: 0, read: 0, close: 0 };
+  const state = { readinessFails: false, catalogueFails: false, queryFails: false };
   const rows = new Map([[A, { version: 1, values: { SHOW_SECONDS: true }, generation: 1, policy: { deployment: {}, overrides: {} } }],
     [B, { version: 1, values: { SHOW_SECONDS: false }, generation: 1, policy: { deployment: {}, overrides: {} } }]]);
   const factory = isolated('tenant-settings/effective-postgres.js', {
@@ -28,7 +28,6 @@ function fixture ({ skipCheck = false, skipDrain = false, unbounded = false, ove
       readOnly (sql, args) { assert.equal(scope.currentTenant(), undefined, 'the screen runs outside any tenant'); return this.query(sql, args); },
       readOnlySnapshot (tenant, fn) { return scope.withTenant(tenant, () => fn({ query: this.query.bind(this) })); },
       async query (sql, args) {
-        if (sql.includes('pg_class')) { calls.screen++; return { rows: [0, 1].map(() => ({ secured: !state.unsafe, owns: false, reads: true, writes: false })) }; }
         if (state.beforeRead) await state.beforeRead(args[0]);
         calls.read++; assert.equal(scope.currentTenant(), args[0]);
         if (state.queryFails) throw Error('synthetic query');
@@ -62,7 +61,7 @@ describe('evaluator retained settings capability', function () {
       f.rows.get(A).generation++; f.rows.get(A).policy.overrides.DISPLAY_UNITS = { mode: 'pinned', pin: 'mmol' };
       assert.equal((await f.read(A)).env.settings.units, 'mmol');
       assert.equal((await f.read(B)).env.settings.units, 'mg/dl');
-      assert.deepEqual(f.calls, { factory: 1, readiness: 1, catalogue: 2, pool: 1, screen: 1, read: 4, close: 0 });
+      assert.deepEqual(f.calls, { factory: 1, readiness: 1, catalogue: 2, pool: 1, read: 4, close: 0 });
     } finally { await f.reader.close(); }
     assert.equal(f.calls.close, 1); await f.reader.close(); await assert.rejects(f.read(A), { code: 'SETTINGS_POLICY_UNAVAILABLE' }); assert.equal(f.calls.pool, 1);
   });
@@ -70,15 +69,15 @@ describe('evaluator retained settings capability', function () {
     for (const finite of [true, false]) {
       const f = fixture(), screens = finite ? 3 : 1; try {
         for (const tenant of [A, B, A]) await (finite ? f.readFinite(tenant) : f.read(tenant));
-        assert.equal(f.calls.readiness, screens); assert.equal(f.calls.catalogue, 2 * screens); assert.equal(f.calls.screen, screens); assert.equal(f.calls.read, 3);
+        assert.equal(f.calls.readiness, screens); assert.equal(f.calls.catalogue, 2 * screens); assert.equal(f.calls.read, 3);
         if (finite) { assert.equal(f.calls.pool, 3); assert.throws(() => assert.equal(f.calls.pool, 1), { code: 'ERR_ASSERTION' }); }
         else assert.equal(f.calls.pool, 1);
       } finally { await f.reader.close(); }
       assert.equal(f.calls.close, finite ? 3 : 1);
     }
   });
-  it('refuses an unsafe-object, readiness or catalogue failure at check() and reopen, recovering with a new capability; a transport failure refuses only that read', async function () {
-    for (const [key, pattern] of [['unsafe', /SETTINGS_STORE_UNSAFE/], ['readinessFails', /synthetic readiness/], ['catalogueFails', /synthetic catalogue/], ['queryFails', /synthetic query/]]) {
+  it('refuses a readiness or catalogue failure at check() and reopen, recovering with a new capability; a transport failure refuses only that read', async function () {
+    for (const [key, pattern] of [['readinessFails', /synthetic readiness/], ['catalogueFails', /synthetic catalogue/], ['queryFails', /synthetic query/]]) {
       const f = fixture(); try {
         await f.read(A); assert.equal(f.reader.health().ready, true); f.state[key] = true;
         if (key === 'queryFails') await assert.rejects(f.read(A), pattern);
@@ -117,7 +116,7 @@ describe('evaluator retained settings capability', function () {
   });
   it('detects a removed health check against the changed authority guard and restores green', async function () {
     async function observe (skipCheck) {
-      const f = fixture({ skipCheck }); try { await f.read(A); f.state.unsafe = true; await assert.rejects(f.reader.check(), /SETTINGS_STORE_UNSAFE/); assert.equal(f.reader.health().ready, false); } finally { await f.reader.close(); }
+      const f = fixture({ skipCheck }); try { await f.read(A); f.state.readinessFails = true; await assert.rejects(f.reader.check(), /synthetic readiness/); assert.equal(f.reader.health().ready, false); } finally { await f.reader.close(); }
     }
     await assert.rejects(observe(true), { code: 'ERR_ASSERTION' }); await observe(false);
   });
@@ -240,7 +239,7 @@ describe('bounded evaluator settings admission', function () {
       f.state.beforeClose = () => closeGate.promise;
       const held = jobs.run('held', () => f.read(A)); await turn();
       // check() refuses and retires the held pool while a read still holds it.
-      f.state.unsafe = true; const failed = assert.rejects(f.reader.check(), /SETTINGS_STORE_UNSAFE/); await turn(); f.state.unsafe = false;
+      f.state.readinessFails = true; const failed = assert.rejects(f.reader.check(), /synthetic readiness/); await turn(); f.state.readinessFails = false;
       const replacement = jobs.run('replacement', () => f.read(B)); await turn(); const poolsBeforeDrain = f.calls.pool;
       readGate.resolve(); await held; closeGate.resolve(); await failed; await replacement; await f.reader.close();
       return poolsBeforeDrain;
@@ -251,10 +250,10 @@ describe('bounded evaluator settings admission', function () {
   it('a failed retirement permanently refuses evaluator replacement; removing the guard is red', async function () {
     async function observe (unsafeReplacement) {
       const f = fixture({ unsafeReplacement }); await f.read(A);
-      f.state.unsafe = true;
+      f.state.readinessFails = true;
       f.state.beforeClose = async () => { throw Error('synthetic unconfirmed close'); };
-      await assert.rejects(f.reader.check(), error => error.code === 'POSTGRES_CLEANUP_UNCONFIRMED' && /SETTINGS_STORE_UNSAFE/.test(error.cause.message) && /synthetic unconfirmed close/.test(error.cleanupError.message));
-      f.state.unsafe = false; f.state.beforeClose = undefined;
+      await assert.rejects(f.reader.check(), error => error.code === 'POSTGRES_CLEANUP_UNCONFIRMED' && /synthetic readiness/.test(error.cause.message) && /synthetic unconfirmed close/.test(error.cleanupError.message));
+      f.state.readinessFails = false; f.state.beforeClose = undefined;
       if (unsafeReplacement) await f.read(B);
       else await assert.rejects(f.read(B), { code: 'SETTINGS_POLICY_UNAVAILABLE' });
       const constructors = f.calls.pool; await assert.rejects(f.reader.close(), /shutdown failed/); return constructors;

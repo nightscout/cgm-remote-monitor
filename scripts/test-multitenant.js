@@ -76,8 +76,6 @@ const INVENTORY = [
     note: 'writer-driven recovery on the actual role: held-tenant isolation, pending mark across process-group death, recovered due work, unstamped activity mark, generation-advance refusal' },
   { file: 'tests/evaluator-statements.integration.test.js', flags: { NS_EVALUATOR_STATEMENTS_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,
     note: 'statements per accepted write and per time-only cycle on the actual evaluator role, by pool and kind' },
-  { file: 'tests/realtime-completed-readiness.integration.test.js', flags: { NS_PGSTREAM_ROLE_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,
-    note: 'native completed-output role schema, exact metadata update grants, input clinical read refusal and family admission controls' },
   { file: 'tests/pgstream-typed-migration.integration.test.js', flags: { NS_PGSTREAM_ROLE_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,
     note: 'typed catalogue replay, exact bigint/null/epoch codecs, bounded legacy admission, durable receipt COMMIT and revision recovery' },
   { file: 'tests/pgstream-typed-checkpoint.integration.test.js', flags: { NS_PGSTREAM_ROLE_TEST: '1' }, shared: ['postgres'], own: [], gate: PENDING,

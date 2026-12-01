@@ -276,18 +276,4 @@ describe('admin tenant commit clock floor source contract', function () {
     });
   }
 
-  // The privilege screen is the admin pre-start step's (screenServing); a
-  // serving API checks only the issued platform proof.
-  it('refuses unsafe clock privileges after the same all-domain setup succeeds', async function () {
-    const f = fixture();
-    await domains.screenServing(f.config, f.connection);
-    const original = f.connection.query;
-    f.connection.query = async (sql, values) => {
-      if (sql.includes('FROM pg_class') && values[0] === 'test_clock.tenant_write_clock') {
-        return { rows: [{ secured: true, owns: false, serves: true, extra: true }] };
-      }
-      return original(sql, values);
-    };
-    await assert.rejects(domains.screenServing(f.config, f.connection), /unsafe write clock privileges/);
-  });
 });

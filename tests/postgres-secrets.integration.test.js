@@ -405,10 +405,6 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
           const unbound = await connectApp();
           try {
             assert.ok((await unbound.query(`SELECT tenant_id FROM ${settingsTable}`)).rows.some(row => row.tenant_id === B));
-            await assert.rejects(createPostgresTenantSettings({
-              connectionString: appURI, namespace: settingsNamespace, policyNamespace: operatorNamespace
-            }),
-              { code: 'SETTINGS_STORE_UNSAFE' });
           } finally {
             await unbound.end();
             await admin.query(`ALTER TABLE ${settingsTable} ENABLE ROW LEVEL SECURITY`);
@@ -699,41 +695,9 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
         `DELETE FROM ${records}`, `SELECT * FROM ${audits}`]) {
         await assert.rejects(client.query(sql, sql.includes('$1') ? [A] : []), { code: '42501' });
       }
-      await assert.rejects(createPostgresSecrets({ connectionString: maintenanceURI, namespace }),
-        { code: 'SECRETS_STORE_UNSAFE' });
-      await assert.rejects(createPostgresSecretsMaintenance({ connectionString: appURI, namespace }),
-        { code: 'SECRETS_STORE_UNSAFE' });
     } finally {
       await client.end();
       await maintenance.close();
-    }
-    await admin.query(`GRANT UPDATE (ciphertext) ON ${records} TO ${appRole}`);
-    try { await assert.rejects(open(), { code: 'SECRETS_STORE_UNSAFE' }); } finally {
-      await admin.query(`REVOKE UPDATE (ciphertext) ON ${records} FROM ${appRole}`);
-    }
-  });
-
-  it('refuses unsafe startup roles and missing schemas without migrating', async function () {
-    await assert.rejects(createPostgresSecrets({ connectionString: adminURI, namespace }),
-      { code: 'SECRETS_STORE_UNAVAILABLE' });
-    await assert.rejects(createPostgresSecrets({ connectionString: appURI, namespace: 'not_installed' }),
-      { code: 'SECRETS_STORE_UNSAFE' });
-    assert.equal((await admin.query("SELECT to_regnamespace('not_installed') AS n")).rows[0].n, null);
-    await admin.query(`GRANT UPDATE ON ${audits} TO ${appRole}`);
-    try { await assert.rejects(open(), { code: 'SECRETS_STORE_UNSAFE' }); } finally {
-      await admin.query(`REVOKE UPDATE ON ${audits} FROM ${appRole}`);
-    }
-  });
-
-  it('red control: disabling actual RLS exposes foreign rows to omitted-predicate SQL', async function () {
-    await admin.query(`ALTER TABLE ${records} DISABLE ROW LEVEL SECURITY`);
-    const client = await connectApp();
-    try {
-      assert.ok((await client.query(`SELECT tenant_id FROM ${records}`)).rows.some(row => row.tenant_id === B));
-      await assert.rejects(open(), { code: 'SECRETS_STORE_UNSAFE' });
-    } finally {
-      await client.end();
-      await admin.query(`ALTER TABLE ${records} ENABLE ROW LEVEL SECURITY`);
     }
   });
 

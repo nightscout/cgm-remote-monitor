@@ -55,5 +55,5 @@ module.exports = function fixture (options = {}, createWindow = create) {
     return results;
   };
   const pool = { options: { max: 1 }, connect: async () => client };
-  return { client, pool, log, pending, window: createWindow({ namespace: 'synthetic_window', available: options.available, availabilityEpoch:options.availabilityEpoch, invalidate:options.invalidate, leaseSessionCount: options.leaseSessionCount, trustedWorker: options.trustedWorker, ...(options.lockRule ? {lockRule:options.lockRule} : {locks: [{ tenant: A, key: '17' }, { tenant: B, key: '19' }]}), nativeSelection:options.nativeSelection, pool }) };
+  return { client, pool, log, pending, window: createWindow({ namespace: 'synthetic_window', available: options.available, availabilityEpoch:options.availabilityEpoch, invalidate:options.invalidate, leaseSessionCount: options.leaseSessionCount, trustedWorker: options.trustedWorker, ...(options.lockRule ? {lockRule:options.lockRule} : {locks: [{ tenant: A, key: '17' }, { tenant: B, key: '19' }]}), nativeSelection:options.nativeSelection || require('./lifecycle-domain-profile').profile(), pool }) };
 };

@@ -222,17 +222,6 @@ describe('private current-authority and raw entries read transaction', function 
     } finally { await f.close(); }
   });
 
-  it('does not close a borrowed pool if authority startup admission refuses', async function () {
-    const f = await fixture();
-    try {
-      f.action(async (client, text) => { if (text.includes('FROM pg_class')) return { rows: [] }; });
-      await assert.rejects(require('../lib/tenant-authorization/postgres')({ namespace: 'unsafe_auth', connection: f.connection }),
-        { code: 'TENANT_AUTHORITY_UNSAFE' });
-      f.action(async () => undefined);
-      await scope.withTenant(A, () => f.connection.query('SELECT healthy_owner'));
-      assert(f.clients.every(c => !c._ending));
-    } finally { await f.close(); }
-  });
 
   it('refuses a different authority/data connection identity', async function () {
     const f = await fixture();

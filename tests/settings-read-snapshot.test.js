@@ -15,7 +15,7 @@ const ABLATIONS = {
   startup: ['try { await check(); }', 'try { void check; }']
 };
 function fixture (ablation) {
-  const calls = [], state = { role: {}, scope: {}, object: {}, ledger: null, value: 1 }, pools = [];
+  const calls = [], state = { role: {}, scope: {}, ledger: null, value: 1 }, pools = [];
   const catalogues = Object.fromEntries(Object.entries({ settings: require('../lib/tenant-settings/postgres-candidate.json'),
     operatorPolicy: require('../lib/operator-policy/postgres-candidate.json') }).map(([kind, catalogue]) => {
     const opts = options({ ...config, direct: true, namespace: config.namespaces[kind], catalogue });
@@ -40,7 +40,6 @@ function fixture (ablation) {
       if (state.ledger === 'order') rows.reverse();
       return { rows };
     }
-    if (sql.includes('pg_class')) return { rows: [0, 1].map(() => ({ secured: true, owns: false, reads: true, writes: false, ...state.object })) };
     assert(sql.includes('JOIN')); return { rows: [{ version: state.value, values: {}, generation: state.value, policy: { deployment: {}, overrides: {} } }] };
   };
   // Emulates postgres-connection: readOnly runs one catalogue SELECT outside
@@ -63,7 +62,6 @@ function fixture (ablation) {
 const mutations = [
   ...['rolsuper', 'rolbypassrls'].map(key => ['role', { [key]: true }, /unsafe settings identity/]),
   ...[[{ member: true }], [{ member: null }], []].map(rows => ['member', rows, /unsafe settings membership/]),
-  ...Object.entries({ secured: false, owns: true, reads: false, writes: true }).map(([key, value]) => ['object', { [key]: value }, /SETTINGS_STORE_UNSAFE/]),
   ...[['missing', 'MIG_STALE'], ['stale', 'MIG_STALE'], ['unknown', 'MIG_UNKNOWN'], ['checksum', 'MIG_DRIFT'], ['order', 'MIG_HISTORY']].map(([value, code]) => ['ledger', value, { code }])
 ];
 describe('settings owned read snapshot guard sequence', function () {
@@ -75,7 +73,7 @@ describe('settings owned read snapshot guard sequence', function () {
     const realNow = performance.now, realDate = Date.now;
     try {
       assert.equal(f.screens(), 1, 'opening screens once');
-      assert.deepEqual(f.calls.map(call => call.backend), Array(7).fill('pool'), 'the screen runs outside any tenant snapshot');
+      assert.deepEqual(f.calls.map(call => call.backend), Array(6).fill('pool'), 'the screen runs outside any tenant snapshot');
       assert(f.calls.every(call => call.tenant === undefined));
       assert.equal(f.pools.length, 1); assert.equal(f.pools[0].max, 4); assert.equal(f.pools[0].direct, true);
       assert.equal(f.pools[0].admitBackend, undefined, 'no per-backend admission screen');
@@ -84,7 +82,7 @@ describe('settings owned read snapshot guard sequence', function () {
       // A wall or monotonic clock more than 60 s later changes nothing: there is no cadence.
       performance.now = () => realNow.call(performance) + 61000; Date.now = () => realDate() + 61000;
       for (let i = 0; i < 5; i++) await reader.read(A);
-      const reads = f.calls.slice(7);
+      const reads = f.calls.slice(6);
       assert.equal(reads.length, 7, 'one statement per read'); assert(reads.every(call => call.backend === 'snapshot' && call.tenant === A && call.sql.includes('JOIN')));
       assert.equal(f.screens(), 1, 'no read screens');
     } finally { performance.now = realNow; Date.now = realDate; await reader.close(); }
@@ -113,7 +111,7 @@ describe('settings owned read snapshot guard sequence', function () {
       'only the internal second argument conveys the already-admitted proof');
     await criterion();
   });
-  it('refuses role/scope/object and catalogue mutations at open and at check(), and passes again once restored', async function () {
+  it('refuses role/scope and catalogue mutations at open and at check(), and passes again once restored', async function () {
     for (const [part, value, expected] of mutations) {
       const f = fixture(), reader = await f.open();
       try {

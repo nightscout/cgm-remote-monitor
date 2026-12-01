@@ -391,7 +391,7 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       const lifetimePool=new Pool({connectionString:uri(lifetime),max:1});
       const window=windows.create({namespace:ns.lifecycle,locks,pool:lifetimePool,...selectionOptions()});let lower;
       try{
-        await window.ready();assert.deepEqual(windows.catalogue(window),nativeSelection.catalogue(profile));
+        await window.ready();assert.equal(window.nativeLifecycle,profile);
         lower=await require('../../lib/storage/postgres-connection')({connectionString:uri(data),max:1,operationWindow:window});
         for(const tenant of [A,B])await window.run(tenant,()=>lower.withTenant(tenant,async()=>assert.deepEqual((await lower.query('SELECT tenant_id FROM '+table('lifecycle','tenant_lifecycle_windows'))).rows,[{tenant_id:tenant}])));
         let unlock,entered,physicalReady;const held=new Promise(resolve=>{physicalReady=resolve;}),gate=new Promise(resolve=>{unlock=resolve;});

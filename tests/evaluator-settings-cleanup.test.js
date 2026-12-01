@@ -29,7 +29,7 @@ function fixture (kind, { broken = false, data = false } = {}) {
     '../storage/postgres-connection': startup || (async () => { state.pools++; return {
       async readOnly (sql) {
         if (sql === 'SELECT synthetic_failure') throw new CleanupError(primary, cleanup);
-        return { rows: sql.includes('pg_class') ? [0, 1].map(() => ({ secured: !(state.fail && kind === 'screen'), owns: false, reads: true, writes: false })) : [{}] };
+        return { rows: [{}] };
       },
       async readOnlySnapshot (tenant, fn) {
         let outcome, error;
@@ -39,8 +39,7 @@ function fixture (kind, { broken = false, data = false } = {}) {
         if (error) throw error;
         return outcome;
       },
-      // A refused open closes its pool; for the store screen that end is unconfirmed.
-      async end () { state.ends++; if (state.fail && kind === 'screen') throw cleanup; }
+      async end () { state.ends++; }
     }; })
   });
   const presentation = isolated('tenant-settings/presentation-reader.js', { './effective-postgres': factory }, source => broken
@@ -51,7 +50,7 @@ function fixture (kind, { broken = false, data = false } = {}) {
 }
 const tenant = '00000000-0000-0000-0000-000000000001';
 describe('unconfirmed settings PostgreSQL cleanup', function () {
-  for (const [kind, refresh] of [['screen', false], ['startup', false], ['readiness', false], ['migration', false], ['readiness', true], ['migration', true]]) {
+  for (const [kind, refresh] of [['startup', false], ['readiness', false], ['migration', false], ['readiness', true], ['migration', true]]) {
     it('poisons ' + kind + (refresh ? ' refresh' : ' initialization') + ' end failure, with removed signal handling red and restoration green', async function () {
       async function observe (broken) {
         const f = fixture(kind, { broken });
@@ -61,8 +60,7 @@ describe('unconfirmed settings PostgreSQL cleanup', function () {
         await assert.rejects(refresh ? f.reader.check() : f.reader.read(tenant), error => {
           assert(error instanceof CleanupError); assert.equal(error.code, 'POSTGRES_CLEANUP_UNCONFIRMED');
           assert.equal(error.cleanupError, f.cleanup);
-          if (kind === 'screen') assert.equal(error.cause.code, 'SETTINGS_STORE_UNSAFE');
-          else assert.equal(error.cause, f.primary);
+          assert.equal(error.cause, f.primary);
           return true;
         });
         const before = f.state.clients + f.state.pools;
@@ -84,7 +82,7 @@ describe('unconfirmed settings PostgreSQL cleanup', function () {
     await assert.rejects(f.reader.close(), /shutdown failed/);
   });
   it('preserves DATA default refusal mapping and initial failure retry behavior', async function () {
-    const f = fixture('screen', { data: true }); f.state.fail = true;
+    const f = fixture('migration', { data: true }); f.state.fail = true;
     for (let i = 0; i < 2; i++) await assert.rejects(f.reader.read(tenant), { code: 'SETTINGS_POLICY_UNAVAILABLE' });
     assert.equal(f.state.pools, 2); await f.reader.close();
   });

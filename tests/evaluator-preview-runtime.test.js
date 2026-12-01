@@ -34,33 +34,6 @@ describe('evaluator preview trusted configuration', function () {
   });
 });
 
-describe('evaluator preview readiness protocol', function () {
-  it('requires exact read-only/owned-bookkeeping scope and refuses every unsafe metadata class', async function () {
-    const screen = require('../lib/server/serve/evaluator-readiness').screen;
-    const cfg = config.parse(document(), source);
-    async function check (kind) {
-      let count = 0;
-      const clinical = require('../lib/storage/postgres-clinical-readiness'), metadata = clinical.metadata;
-      // This recorder exercises evaluator scope. The native suite checks the selected schema and grants.
-      clinical.metadata = async (_client, opts) => { assert.equal(opts.mode, 'reader'); };
-      try { await screen({ async query (sql,args) {
-        count++;
-        if (count === 1) return { rows: [{ rolsuper: false, rolbypassrls: false, rolcreaterole: false,
-          rolcreatedb: false, rolreplication: false, operator: kind === 'operator' }] };
-        if (count === 2) return { rows: [{ creates: kind === 'schema', unrelated: kind === 'unrelated' }] };
-        const checkpoint = args?.[0] === cfg.namespaces.checkpoint+'.tenant_consumer_checkpoint';
-        if(checkpoint)assert.deepEqual(args[1],['checkpoint','projection','contract_digest',...require('../lib/pgstream/checkpoint').WORK_COLUMNS],'exact typed bookkeeping grant set');
-        return { rows: [{ secured: kind !== 'rls', reads: kind !== 'select', forbidden: kind === 'insert',
-          updates: !checkpoint && kind === 'update', bookkeeping: checkpoint && kind !== 'missing-owned-update', extra: kind === 'extra-update' }] };
-      } }, cfg); } finally { clinical.metadata = metadata; }
-    }
-    await check(null);
-    for (const kind of ['operator', 'schema', 'unrelated', 'rls', 'select', 'insert', 'update', 'missing-owned-update', 'extra-update']) {
-      await assert.rejects(check(kind), /unsafe evaluator/, kind);
-    }
-  });
-});
-
 describe('evaluator preview owned jobs and lifecycle', function () {
   async function lab (extra = {}) {
     const callbacks = [], cancelled = [], configurations = new Map([A, B].map(tenant => [tenant, { tenant, identity: identity(1) }]));

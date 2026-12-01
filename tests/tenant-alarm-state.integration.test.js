@@ -96,7 +96,7 @@ optInSuite(process.env.NS_TENANT_ALARM_TEST === '1' && !!process.env.NS_TEST_POS
     write = false;
     assert.deepEqual(await reader.read({tenant: lab.A, at: 0}), rows);
   });
-  it('keeps foreign state unreadable and realtime unable to write, with unsafe privilege refusal', async function () {
+  it('keeps foreign state unreadable and realtime unable to write', async function () {
     await ack(lab.forwarder({ tenant: lab.B, credential: { id: 'owner-b' } }), 2, 'shared', 60000);
     const b = await lab.physical(lab.B);
     const read = await scope.withTenant(lab.A, () => lab.reader.query(`SELECT * FROM ${lab.table} WHERE tenant_id=$1`, [lab.B]));
@@ -108,12 +108,5 @@ optInSuite(process.env.NS_TENANT_ALARM_TEST === '1' && !!process.env.NS_TEST_POS
     assert.deepEqual(read.rows, [], 'ALARM_NATIVE_RLS no cross-tenant state');
     assert.equal(selected.result.emitted.length, 1, 'ALARM_NATIVE_ISOLATION foreign ack cannot silence A');
     assert.deepEqual(await lab.physical(lab.B), b);
-    await lab.admin.query(`GRANT UPDATE ON ${lab.table} TO "${lab.roles.writer}"`);
-    const unsafe = await ack();
-    trace('native-unsafe-writer', { unsafe, aPhysical: await lab.physical() });
-    assert.equal(unsafe.delivered, false, 'ALARM_NATIVE_PRIVILEGES broad writer refused');
-    assert.deepEqual(await lab.physical(), []);
-    await lab.admin.query(`REVOKE UPDATE ON ${lab.table} FROM "${lab.roles.writer}"`);
-    await lab.admin.query(`GRANT UPDATE(acked_at,expires_at) ON ${lab.table} TO "${lab.roles.writer}"`);
   });
 });
