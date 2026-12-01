@@ -114,7 +114,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const newest = iso(today + 1200), old = iso(today - 8 * DAY), oldest = iso(today - 9 * DAY);
     const port = require('../lib/server/tenant-app/devicestatus')({ connection: conn, catalogue, table }).storage;
     const latest = field => scope.withTenant(A, () => port.getLastModified(field));
-    const write = doc => mutate(A, w => w.insertOne(doc));
+    // Round-6 D2 (C1(3) as amended 2026-11-30): a day past the horizon is sealed by
+    // the job, not by the write; each write here is followed by the job's tenant step.
+    const write = async doc => { await mutate(A, w => w.insertOne(doc)); await sealTenant(A); };
     const inflate = require('node:zlib').zstdDecompressSync;
     let decoded = 0;
     require('node:zlib').zstdDecompressSync = (...args) => { decoded++; return inflate(...args); };
@@ -127,9 +129,12 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
     try {
       await check(null, null, 0);
-      await assert.rejects(write({ _id: oid('bad-stamp'), created_at: old, srvModified: 1.5 }),
-        /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
+      // The seal refuses a stamp that is not integral epoch milliseconds (the API admits only those).
+      await mutate(A, w => w.insertOne({ _id: oid('bad-stamp'), created_at: old, srvModified: 1.5 }));
+      await assert.rejects(sealTenant(A), /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
+      await mutate(A, w => w.deleteMany(fromMongo({ _id: oid('bad-stamp') })));
       await mutate(B, w => w.insertOne({ _id: oid('foreign-sealed'), created_at: old, srvModified: today + DAY }));
+      await sealTenant(B);
       await mutate(B, w => w.insertOne({ _id: oid('foreign-hot'), created_at: iso(today + DAY), srvModified: today + DAY }));
       await check(null, null, 0);
       await write({ _id: oid('missing'), created_at: oldest });
@@ -189,7 +194,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const partitions = () => admin.query("SELECT relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=to_regclass($1) ORDER BY 1",
       [ns + '.devicestatus_rows']).then(r => r.rows.map(x => x.relname));
     // A week ago the job made partitions for those days; the rows moved out of the default partition.
-    const created = await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, now: today - 7 * DAY, aheadDays: 2 }));
+    const { created } = await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, now: today - 7 * DAY, aheadDays: 2 }));
     assert(created.includes(oldDay(6)));
     assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_rows_' + oldDay(6).replace(/-/g, '')), 12);
     // Stopped after tenant A: the partition with B's rows stays.
@@ -207,6 +212,104 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     assert((await partitions()).includes('devicestatus_rows_' + iso(today + DAY).slice(0, 10).replace(/-/g, '')));
     assert.deepEqual({ a: await all(A), b: await all(B) }, before);
     assert.equal(await count('SELECT count(*) n FROM ' + ns + '.devicestatus_days'), 6);
+  });
+
+  // C1(3) as amended 2026-11-30 (round-6 D2): partitions are premade about a
+  // week ahead by CREATE then ATTACH, and partition DDL waits at most its
+  // lock_timeout per attempt; a day that does not get its lock is retried by
+  // the next run.
+  it('premakes a week ahead by attach and leaves a locked day to the next run, never waiting longer than its lock timeout', async function () {
+    const job = require('../scripts/seal-devicestatus');
+    const name = ms => 'devicestatus_rows_' + iso(ms).slice(0, 10).replace(/-/g, '');
+    const attached = () => admin.query('SELECT relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=to_regclass($1)',
+      [ns + '.devicestatus_rows']).then(r => new Set(r.rows.map(x => x.relname)));
+    await withOwner(owner => job.ensurePartitions(owner, { namespace: ns }));
+    for (let d = 0; d <= job.AHEAD_DAYS; d++) assert((await attached()).has(name(today + d * DAY)), 'day +' + d);
+    // An open write on the DEFAULT partition blocks the attach of a new day.
+    const blocker = new Client({ connectionString: uri }); await blocker.connect();
+    const ahead = job.AHEAD_DAYS + 1;
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE ' + ns + '.devicestatus_rows_default IN ROW EXCLUSIVE MODE');
+      const started = Date.now();
+      const busy = await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, aheadDays: ahead }));
+      assert.deepEqual(busy.pending, [iso(today + ahead * DAY).slice(0, 10)]);
+      assert.equal(busy.timeouts, 3);
+      assert(Date.now() - started < 3 * job.LOCK_TIMEOUT_MS + 3000, 'bounded by the lock timeout per attempt');
+      assert(!(await attached()).has(name(today + ahead * DAY)));
+    } finally { await blocker.query('ROLLBACK'); }
+    // The next run attaches the child it built.
+    const next = await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, aheadDays: ahead }));
+    assert.deepEqual(next.created, [iso(today + ahead * DAY).slice(0, 10)]);
+    assert((await attached()).has(name(today + ahead * DAY)));
+    // A drop that cannot get its lock is busy, and dropped by the next run.
+    const old = today - 20 * DAY;
+    await withOwner(owner => job.ensurePartitions(owner, { namespace: ns, now: old, aheadDays: 0 }));
+    const stale = name(old - require('../lib/storage/devicestatus-sealing').HOT_MS);
+    assert((await attached()).has(stale));
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE ' + ns + '.devicestatus_rows IN ACCESS SHARE MODE');
+      const held = await withOwner(owner => job.dropSealedPartitions(owner, { namespace: ns }));
+      assert(held.busy.includes(stale));
+      assert(held.timeouts >= 3);
+    } finally { await blocker.query('ROLLBACK'); await blocker.end(); }
+    const freed = await withOwner(owner => job.dropSealedPartitions(owner, { namespace: ns }));
+    assert(freed.dropped.includes(stale));
+    assert(!(await attached()).has(stale));
+  });
+
+  // C7(9): daily work is split across hourly runs by tenant phase; a tenant
+  // whose day missed its run is overdue and sealed by the next run.
+  it('seals a tenant in its phase hour, or any hour once overdue', async function () {
+    const job = require('../scripts/seal-devicestatus');
+    const pA = job.phaseOf(A), pB = job.phaseOf(B);
+    assert.notEqual(pA, pB);
+    // Four days old: past the horizon, not overdue.
+    const recent = prefix => [0, 1, 2].map(i => ({ _id: oid(prefix + '-recent-' + i), created_at: oldDay(4) + 'T0' + i + ':00:00.000Z' }));
+    await insertHot(A, recent('a')); await insertHot(B, recent('b'));
+    const due = now => withOwner(owner => job.dueTenants(owner, { namespace: ns, now }));
+    assert.deepEqual((await due(today + pA * 3600000)).due, [A]);
+    assert.deepEqual((await due(today + pB * 3600000)).due, [B]);
+    const other = [...Array(24).keys()].find(h => h !== pA && h !== pB);
+    assert.deepEqual(await due(today + other * 3600000), { pending: 2, due: [] });
+    // Overdue: a day older than the horizon by more than a day.
+    await insertHot(B, [{ _id: oid('overdue'), created_at: iso(today - 9 * DAY) }]);
+    assert.deepEqual((await due(today + other * 3600000)).due, [B]);
+  });
+
+  // The kept gate of round-6 D2 (C1(3)): routine folds run in the seal job,
+  // not in the write path. Red control (once, at the lane): this test on the
+  // write path that folded every hot day before the horizon fails at the
+  // first write.
+  it('a write that changes no sealed day folds nothing; a late arrival rewrites only its day', async function () {
+    const docs = await load(A);
+    await sealTenant(A); // days 9, 8 and 6 sealed
+    // Rows of a day that crossed the horizon and waits for the job.
+    const waiting = oldDay(5);
+    await insertHot(A, [0, 1, 2].map(i => ({ _id: oid('wait' + i), created_at: waiting + 'T0' + i + ':00:00.000Z', device: 'loop://synthetic' })));
+    const versions = async () => (await admin.query('SELECT day::text AS day, xmin::text AS v FROM ' + ns + '.devicestatus_days ORDER BY day')).rows;
+    const sealed = await versions();
+    assert.equal(sealed.length, 3);
+    await mutate(A, w => w.insertOne({ _id: oid('now'), created_at: iso(Date.now()), device: 'loop://synthetic' }));
+    await mutate(A, w => w.insertMany([1, 2].map(i => ({ _id: oid('now' + i), created_at: iso(Date.now() - i * 60000) }))));
+    await mutate(A, w => w.updateMany(fromMongo({ _id: oid('wait1') }), { set: { note: 'edited while waiting' } }));
+    await mutate(A, w => w.updateMany(fromMongo({ _id: oid('now') }), { set: { note: 'edited' } }));
+    // A resend of a sealed member is refused and changes nothing.
+    const sealedMember = docs.find(d => d.created_at.startsWith(oldDay(8)));
+    await assert.rejects(mutate(A, w => w.insertOne({ ...sealedMember })), { code: 11000 });
+    assert.deepEqual(await versions(), sealed);
+    assert.equal(await hotCount(A, waiting), 3);
+    // A late arrival rewrites its own sealed day and nothing else.
+    await mutate(A, w => w.insertOne({ _id: oid('late8'), created_at: oldDay(8) + 'T12:34:56.789Z' }));
+    const after = await versions();
+    assert.equal(await hotCount(A, oldDay(8)), 0);
+    assert.deepEqual(after.filter(r => r.day !== oldDay(8)), sealed.filter(r => r.day !== oldDay(8)));
+    assert.notEqual(after.find(r => r.day === oldDay(8)).v, sealed.find(r => r.day === oldDay(8)).v);
+    assert.equal(await hotCount(A, waiting), 3);
+    // The job seals the waiting day.
+    assert.equal(await sealTenant(A), 3);
+    assert.equal(await hotCount(A, waiting), 0);
   });
 
   it('keeps the evaluator window equal: the hot window covers it, and the control shows a sealed window day drops out', async function () {
@@ -763,6 +866,12 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       window=maintenance.create({namespace:control,pool,locks:[{tenant:A,key}],drainTimeoutMs:8000});
       await window.withRestore(A,{artifactDigest:artifact.digest},async ({connection,maintenanceClaim})=>{
         await assert.rejects(runSealer(),{code:'LIFECYCLE_WINDOW_SUSPENDED'});
+        if (logical) {
+          // The scheduled job skips and reports a suspended tenant (round-6 D2).
+          const job = require('../scripts/seal-devicestatus');
+          const skipped = await job.sealAll({ ownerConnectionString: uri, connectionString: u.toString(), namespace: ns, lifecycleNamespace: control, all: true });
+          assert.deepEqual([skipped.suspended, skipped.failed, skipped.sealed], [[A], [], 0]);
+        }
         if (!logical) {
           await days.create({ connection, namespace: ns, transactional: true }).thawAll();
           await connection.query('DELETE FROM '+table+' WHERE tenant_id=$1',[A]);
