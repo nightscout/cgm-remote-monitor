@@ -261,6 +261,40 @@ describe('internal hints v1: merging and bounds', () => {
   });
 });
 
+describe('internal hints v1: a peer name that does not resolve', () => {
+  // getaddrinfo cannot be cancelled, and libuv runs at most two at once with
+  // its default 4-thread pool. Under Compose's embedded DNS a stopped
+  // evaluator's name took 5 s to fail (EAI_AGAIN, measured 2026-12-01); four
+  // hints in flight to it held both slots, the datastore probe's own lookup
+  // missed its 5 s connect deadline and the api withdrew (DIAG-PROBE).
+  const dns = require('node:dns');
+  let original, held;
+  beforeEach(() => {
+    original = dns.lookup; held = [];
+    dns.lookup = (hostname, options, callback) => { held.push({ hostname, callback }); };
+  });
+  afterEach(() => { dns.lookup = original; });
+  const fail = row => row.callback(Object.assign(new Error('getaddrinfo EAI_AGAIN ' + row.hostname), { code: 'EAI_AGAIN', errno: -3001, syscall: 'getaddrinfo' }));
+
+  it('hints in flight to one unresolved peer share one name lookup, and each still settles', async () => {
+    const senders = ['a', 'b'].map(() => hints.sender.create({ maxInFlight: 4, targets: {
+      evaluator: { count: 1, address: () => ({ url: 'http://evaluator-0.evaluator:19002/' }) } } }));
+    try {
+      for (const sender of senders) for (const tenant of TENANTS.slice(0, 4)) sender.changed(tenant, {});
+      await wait(20);
+      assert.deepEqual(senders.map(sender => sender.stats().inflight), [4, 4]);
+      assert.equal(held.length, 1, 'A_DOWN_PEER_HELD_' + held.length + '_LOOKUPS');
+      held.splice(0).forEach(fail);
+      await until(() => senders.every(sender => sender.stats().unreachable === 4));
+      // Nothing is remembered: the next hint asks the resolver again.
+      senders[0].changed(TENANTS[5], {});
+      await until(() => held.length === 1);
+      held.splice(0).forEach(fail);
+      await until(() => senders[0].stats().unreachable === 5);
+    } finally { held.splice(0).forEach(fail); await Promise.all(senders.map(sender => sender.close())); }
+  });
+});
+
 describe('internal hints v1: one process', () => {
   it('calls the local handler off the caller\'s stack, and a throwing handler does not reach the writer', async () => {
     const calls = [];
