@@ -229,6 +229,7 @@
         "tests/postgres-cohort-snapshot.test.js",
         "tests/datastore-recovery.test.js",
         "tests/withdrawn-admission-refusal.test.js",
+        "tests/authority-outage-retry-after.test.js",
         "tests/timeago.test.js",
         "tests/times.test.js",
         "tests/timezone-modernization.test.js",
