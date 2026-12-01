@@ -171,15 +171,9 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
         }
       });
     });
-    it('keeps its live metadata-only backend compatible with actual restore and rejects a clinical-write grant', async () => {
+    it('keeps its live metadata-only backend compatible with actual restore', async () => {
       await service.issue(input());
       assert.equal((await f.restore(async () => 'metadata-issuer-live')).state, 'activated');
-      await admin(client => client.query('GRANT UPDATE ON preview_clock.tenant_write_clock TO native_management_issuer'));
-      try {
-        // Restore drains tenant transactions. The issuer checks its own login's grants.
-        await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_UNSAFE' });
-      } finally { await admin(client => client.query('REVOKE UPDATE ON preview_clock.tenant_write_clock FROM native_management_issuer')); }
-      assert.equal((await f.restore(async () => 'grant-removed')).state, 'activated');
     });
     it('holds the actual restore data window until issuance ends and refuses issuance after suspension', async () => {
       const tokenA = await f.base.localToken(A), tokenB = await f.base.localToken(B), request = input();
@@ -236,19 +230,18 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
         await admin(client => client.query("UPDATE preview_access.access_keys SET active=true WHERE tenant_id=$1 AND kid IN ('management-1','management-2')", [A]));
       }
     });
-    it('rechecks exact authority function and extra EXECUTE grants before every issuance', async () => {
+    it('checks the issuing function at start: SECURITY DEFINER, an owner that cannot bypass row-level security, its pinned search_path (C6(1))', async () => {
+      // Nothing outside the catalogue is audited: an unrelated executable function is ignored.
       await admin(client => client.query('CREATE FUNCTION preview_access.issuer_extra() RETURNS int LANGUAGE sql AS $$SELECT 1$$'));
-      try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
+      try { const opened = await issuerModule.createStore(config); await opened.close(); }
       finally { await admin(client => client.query('DROP FUNCTION preview_access.issuer_extra()')); }
       await admin(client => client.query('ALTER FUNCTION preview_access.management_session_authority(uuid,text,text) SET search_path=pg_catalog'));
-      try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
+      try { await assert.rejects(issuerModule.createStore(config), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
       finally { await admin(async client => { for (const sql of issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' }).authorityOwner) await client.query(sql); }); }
-      await admin(client => client.query('CREATE OR REPLACE FUNCTION preview_access.management_session_authority(target_tenant uuid,target_subject text,target_consumer text) RETURNS TABLE(kid text,public_key text) LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog AS $$BEGIN RETURN; END$$'));
-      try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
-      finally { await admin(async client => {
-        await client.query(require('../lib/management-sessions/authority').CREATE.replace('CREATE FUNCTION management_session_authority', 'CREATE OR REPLACE FUNCTION preview_access.management_session_authority'));
-        for (const sql of issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' }).authorityOwner) await client.query(sql);
-      }); }
+      await admin(client => client.query('ALTER FUNCTION preview_access.management_session_authority(uuid,text,text) OWNER TO CURRENT_USER'));
+      try { await assert.rejects(issuerModule.createStore(config), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
+      finally { await admin(async client => { for (const sql of issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' }).authorityOwner) await client.query(sql); }); }
+      const restored = await issuerModule.createStore(config); await restored.close();
       assert.equal((await service.issue(input())).outcome, 'created');
       const client = new Client({ connectionString: config.connectionString }); await client.connect();
       try {

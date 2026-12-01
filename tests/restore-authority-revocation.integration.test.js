@@ -107,8 +107,8 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
     assert.deepEqual(await windowRow(active), { phase: 'active', generation: '2' });
   });
 
-  it('RAUTH_SERVING: a serving identity is still refused, by readiness and by its privileges', async function () {
-    await assert.rejects(advance(servingPool, none), { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' });
+  it('RAUTH_SERVING: a serving identity is still refused by its privileges', async function () {
+    await assert.rejects(advance(servingPool, none), { code: '42501' });
     await assert.rejects(directUpdate(servingPool, none), { code: '42501' });
     assert.deepEqual(await windowRow(none), { phase: 'active', generation: '2' });
   });

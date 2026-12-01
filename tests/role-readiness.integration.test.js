@@ -1,61 +1,48 @@
 'use strict';
 
-// covers: lib/server/serve/role-readiness.js, lib/server/serve/role-health.js, lib/cli/commands/healthcheck.js
+// covers: lib/server/serve/role-readiness.js, lib/server/serve/role-health.js, lib/cli/commands/healthcheck.js, lib/migrations/deployment-verification.js
 
-// The forced row-level-security screen as a serving-role health check
-// (decision platform-verification-removal, 2026-11-19 follow-up). The expected
-// tables and policies come from the migration catalogue; the check is one
-// catalogue query per login plus the login's own attributes. Synthetic roles
-// and namespaces in a disposable PostgreSQL only.
+// A serving role's start checks are its login and its ledgers (contracts
+// C6(1)); forced row-level security and the SECURITY DEFINER rule are verified
+// once per deployment (deployment-verification.js), with the expected tables
+// replayed from the migration catalogue. Synthetic roles and namespaces in a
+// disposable PostgreSQL only.
 const assert = require('node:assert/strict');
-const http = require('node:http');
 const { Client } = require('pg');
 const { optInSuite } = require('./support/opt-in');
 const readiness = require('../lib/server/serve/role-readiness');
 const roleHealth = require('../lib/server/serve/role-health');
 const healthcheck = require('../lib/cli/commands/healthcheck');
+const verification = require('../lib/migrations/deployment-verification');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const LIFECYCLE = require('../lib/tenant-lifecycle/postgres-candidate.json');
 
-describe('role readiness: isolation expectations come from the migration catalogue', function () {
-  it('replays FORCE / NO FORCE and CREATE POLICY in order, qualified by the ledger namespace', function () {
-    const rows = readiness.isolationExpected('synthetic_ns', LIFECYCLE);
-    const windows = rows.find(row => row.table === 'synthetic_ns.tenant_lifecycle_windows');
-    // 0007 turns FORCE off and on again; the policies created before it stay expected.
-    assert.deepEqual(windows.policies, ['tenant_lifecycle_windows_provision', 'tenant_lifecycle_windows_read', 'tenant_restore_windows_update']);
-    for (const row of rows) assert.ok(row.policies.length, 'every forced table carries a policy: ' + row.table);
-    const entries = readiness.isolationExpected('synthetic_entries', require('../lib/storage/lean-storage-keys').domainCatalogue('entries'), 'synthetic_keys');
-    assert.deepEqual(entries.map(row => row.table).sort(), ['synthetic_entries.entries_rows']);
-    const sealed = readiness.isolationExpected('synthetic_sealed', require('../lib/server/tenant-socket-order-port').catalogues.devicestatus, 'synthetic_keys');
-    assert.deepEqual(sealed.map(row => row.table).sort(), ['synthetic_sealed.devicestatus_days',
-      'synthetic_sealed.devicestatus_rows', 'synthetic_sealed.tenant_seal_lock']);
+describe('deployment verification: forced tables come from the migration catalogue', function () {
+  it('replays FORCE / NO FORCE in order, qualified by the ledger namespace', function () {
+    const tables = verification.forcedTables('synthetic_ns', LIFECYCLE);
+    // 0007 turns FORCE off and on again.
+    assert.ok(tables.includes('synthetic_ns.tenant_lifecycle_windows'));
+    assert.ok(!tables.includes('synthetic_ns.schema_migrations'));
+    assert.deepEqual(verification.forcedTables('synthetic_entries', require('../lib/storage/lean-storage-keys').domainCatalogue('entries'), 'synthetic_keys'),
+      ['synthetic_entries.entries_rows']);
+    assert.deepEqual(verification.forcedTables('synthetic_sealed', require('../lib/server/tenant-socket-order-port').catalogues.devicestatus, 'synthetic_keys'),
+      ['synthetic_sealed.devicestatus_days', 'synthetic_sealed.devicestatus_rows', 'synthetic_sealed.tenant_seal_lock']);
   });
 
-  it('the CLI accepts --endpoint isolation', async function () {
-    const err = []; const io = { env: {}, stdout: { write () {} }, stderr: { write: s => err.push(s) } };
-    assert.ok(healthcheck.ENDPOINTS.includes('isolation'));
-    assert.equal(roleHealth.PATHS['/healthz/isolation'], 'isolation');
-    // Without a listener address it is a usage error that names serve.internal, not an unknown endpoint.
-    assert.equal(await healthcheck.run(['--endpoint', 'isolation'], io), 64);
-    assert.match(err.join(''), /needs serve\.internal/);
+  it('serving roles have no isolation endpoint', function () {
+    assert.ok(!healthcheck.ENDPOINTS.includes('isolation'));
+    assert.equal(roleHealth.PATHS['/healthz/isolation'], undefined);
   });
 });
 
-optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('role readiness: /healthz/isolation on actual PostgreSQL', function () {
+optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('role readiness and deployment verification on actual PostgreSQL', function () {
   this.timeout(60000);
   const suffix = String(process.pid);
   const namespace = 'v2_isolation_' + suffix, login = 'v2_serving_' + suffix, password = 'synthetic-' + suffix;
-  let admin, config, server, url;
+  let admin, config;
   const serving = () => { const u = new URL(uri); u.username = login; u.password = password; return u.toString(); };
-  const probe = async () => {
-    const out = [], err = [];
-    const code = await healthcheck.run(['--endpoint', 'isolation', '--url', url], { env: {}, stdout: { write: s => out.push(s) }, stderr: { write: s => err.push(s) } });
-    return { code, text: out.join('') + err.join('') };
-  };
-  const raw = () => new Promise((resolve, reject) => http.get(url, res => {
-    let body = ''; res.on('data', c => { body += c; }); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(body) }));
-  }).on('error', reject));
+  const verify = () => verification.verify(admin, { catalogues: [{ namespace, catalogue: LIFECYCLE }] });
 
   before(async function () {
     admin = new Client({ connectionString: uri }); await admin.connect();
@@ -64,13 +51,8 @@ optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('role readiness: /healthz/isolatio
     await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO "${login}"; GRANT SELECT ON "${namespace}".schema_migrations TO "${login}"`);
     // vcpool: serving login = secrets login; its ledger = the lifecycle catalogue.
     config = { secretsConnectionString: serving(), activity: { connectionString: serving(), namespace } };
-    const health = roleHealth.create({ configs: () => ({ vcpool: config }), ready: () => true });
-    server = http.createServer(health);
-    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    url = 'http://127.0.0.1:' + server.address().port + '/healthz/isolation';
   });
   after(async function () {
-    if (server) await new Promise(resolve => server.close(resolve));
     if (admin) {
       await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`).catch(() => {});
       await admin.query(`DROP OWNED BY "${login}"`).catch(() => {});
@@ -79,11 +61,17 @@ optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('role readiness: /healthz/isolatio
     }
   });
 
-  it('a migrated namespace and a safe login are healthy, and the start check admits', async function () {
-    await readiness.isolation(config, 'vcpool');
+  it('a migrated namespace and a safe login admit, and the deployment verifies', async function () {
     await readiness.admit(config, 'vcpool');
-    const answer = await probe();
-    assert.equal(answer.code, 0, answer.text);
+    assert.ok((await verify()).forced > 0);
+  });
+
+  it('a login that can bypass row-level security is refused at start', async function () {
+    await admin.query(`ALTER ROLE "${login}" BYPASSRLS`);
+    try {
+      await assert.rejects(readiness.admit(config, 'vcpool'), error => error.code === 'PLATFORM_SERVING_IDENTITY_UNSAFE' && readiness.keeps(error));
+    } finally { await admin.query(`ALTER ROLE "${login}" NOBYPASSRLS`); }
+    await readiness.admit(config, 'vcpool');
   });
 
   it('checks the API display role before it can log in and defers an absent role to the reader', async function () {
@@ -108,62 +96,47 @@ optInSuite(uri, 'NS_TEST_POSTGRES_ADMIN_URI')('role readiness: /healthz/isolatio
     try {
       api.boot = async function () {
         assert.equal((await check('live')).status, 200);
-        assert.equal((await check('ready')).status, 503);
-        await admin.query(`ALTER ROLE "${login}" BYPASSRLS`);
-        try {
-          const result = await check('isolation');
-          assert.equal(result.status, 503, 'unsafe serving login during role boot');
-          assert.equal(JSON.parse(result.body).code, 'PLATFORM_SERVING_IDENTITY_UNSAFE');
-        } finally { await admin.query(`ALTER ROLE "${login}" NOBYPASSRLS`); }
-        assert.equal((await check('isolation')).status, 200, 'restored login passes its own isolation check');
         assert.equal((await check('ready')).status, 503, 'boot is still in progress');
+        assert.equal((await check('datastore')).status, 200);
         return { app: (req, res) => res.end(), health: () => ({ storageReady: true }) };
       };
       running = await require('../lib/server/serve').start(['api'], { HOSTNAME: '127.0.0.1', PORT: 0 }, null,
         { NS_SERVE_INTERNAL_SOCKET: socketPath }, { preview: { connectionString: serving(), domains: [], namespaces: {}, writeClock: true } });
       assert.equal((await check('ready')).status, 200);
-      assert.equal((await check('isolation')).status, 200);
+      assert.equal((await check('isolation')).status, 404);
     } finally {
       api.boot = originalBoot;
       try { await running?.stop(); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     }
   });
 
-  it('control: a tenant-data table with row-level security not forced fails with the typed code, and refuses start', async function () {
+  it('a tenant-data table with row-level security not forced fails the deployment verification', async function () {
     const table = `"${namespace}".tenant_lifecycle_requests`;
     await admin.query(`ALTER TABLE ${table} NO FORCE ROW LEVEL SECURITY`);
     try {
-      const body = await raw();
-      assert.deepEqual(body, { status: 503, body: { check: 'isolation', status: 'unavailable', code: 'PLATFORM_SERVING_IDENTITY_UNSAFE' } });
-      assert.equal((await probe()).code, 1);
-      await assert.rejects(readiness.admit(config, 'vcpool'), error => {
-        assert.equal(error.code, 'PLATFORM_SERVING_IDENTITY_UNSAFE');
-        assert.ok(readiness.keeps(error), 'terminal start refusal');
-        assert.deepEqual(error.unsafe, [namespace + '.tenant_lifecycle_requests']);
+      await assert.rejects(verify(), error => {
+        assert.equal(error.code, 'DEPLOYMENT_VERIFICATION_FAILED');
+        assert.deepEqual(error.unforced, [namespace + '.tenant_lifecycle_requests']);
         return true;
       });
     } finally { await admin.query(`ALTER TABLE ${table} FORCE ROW LEVEL SECURITY`); }
-    assert.equal((await probe()).code, 0, 'restored');
+    await verify();
   });
 
-  it('a missing expected policy fails', async function () {
-    const table = `"${namespace}".tenant_lifecycle_ceremony`;
-    const def = (await admin.query(`SELECT pg_get_expr(polqual, polrelid) AS q, pg_get_expr(polwithcheck, polrelid) AS c FROM pg_policy
-      WHERE polname = 'tenant_lifecycle_ceremony_tenant'`)).rows[0];
-    await admin.query(`DROP POLICY tenant_lifecycle_ceremony_tenant ON ${table}`);
+  it('a SECURITY DEFINER function of an owner that bypasses row-level security, executable by a login, fails; other unowned objects are ignored', async function () {
+    const fn = `"${namespace}".synthetic_definer_${suffix}()`;
+    // An extension's functions and views (PUBLIC EXECUTE / SELECT) are not catalogue objects.
+    const extension = (await admin.query("SELECT 1 FROM pg_available_extensions WHERE name = 'pg_stat_statements' AND installed_version IS NULL")).rows.length === 1;
+    if (extension) await admin.query('CREATE EXTENSION pg_stat_statements');
     try {
-      await assert.rejects(readiness.isolation(config, 'vcpool'), error =>
-        error.code === 'PLATFORM_SERVING_IDENTITY_UNSAFE' && error.unsafe.includes(namespace + '.tenant_lifecycle_ceremony:tenant_lifecycle_ceremony_tenant'));
-    } finally { await admin.query(`CREATE POLICY tenant_lifecycle_ceremony_tenant ON ${table} USING (${def.q}) WITH CHECK (${def.c})`); }
-    await readiness.isolation(config, 'vcpool');
-  });
-
-  it('a login that can bypass row-level security fails the same check', async function () {
-    await admin.query(`ALTER ROLE "${login}" BYPASSRLS`);
-    try {
-      const body = await raw();
-      assert.equal(body.status, 503); assert.equal(body.body.code, 'PLATFORM_SERVING_IDENTITY_UNSAFE');
-    } finally { await admin.query(`ALTER ROLE "${login}" NOBYPASSRLS`); }
-    assert.equal((await probe()).code, 0);
+      await verify();
+      await admin.query(`CREATE FUNCTION ${fn} RETURNS integer LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog AS 'SELECT 1'`);
+      await assert.rejects(verify(), error => error.code === 'DEPLOYMENT_VERIFICATION_FAILED' && error.definers.length === 1 && /synthetic_definer/.test(error.definers[0]));
+      await admin.query(`REVOKE EXECUTE ON FUNCTION ${fn} FROM PUBLIC`);
+      await verify();
+    } finally {
+      await admin.query(`DROP FUNCTION IF EXISTS ${fn}`);
+      if (extension) await admin.query('DROP EXTENSION pg_stat_statements');
+    }
   });
 });

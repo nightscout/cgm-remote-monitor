@@ -328,9 +328,6 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
       runtimeToken = (await vaultRequest('auth/token/create', { policies: ['native-recommission-runtime'], no_default_policy: true, ttl: '1h' })).auth.client_token;
       await vaultRequest('sys/policies/acl/native-recommission-custodian', { policy: keysOf(A).map(key => 'path "transit/keys/' + key.name + '" { capabilities=["read","delete"] }\npath "transit/keys/' + key.name + '/config" { capabilities=["update"] }').join('\n') });
       custodianToken = (await vaultRequest('auth/token/create', { policies: ['native-recommission-custodian'], no_default_policy: true, ttl: '1h' })).auth.client_token;
-      const setup = new Client({ connectionString: roleURI }); await setup.connect();
-      try { await require('../../lib/tenant-lifecycle/operation-window-readiness').admit(setup, ns.lifecycle, {maintenance:true,selection:profile}); }
-      finally { await setup.end(); }
       // No lifecycle-participant peers or remote cohort census: restore is suspend,
       // drain in-flight transactions, replace, activate (decision restore-suspend-drain-replace).
       pool = new Pool({ connectionString: roleURI, max: 1 });
@@ -403,14 +400,6 @@ optInSuite(process.env.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1',
         const replacement=controller.withRestore(A,{artifactDigest:'b'.repeat(64)},async()=>{entered=true;});
         try{await sleep(150);assert.equal(entered,undefined,'checked native DATA transaction must block replacement');}finally{unlock();}
         await transaction;await replacement;assert.equal(entered,true);
-        await admin(client=>client.query('REVOKE SELECT(generation) ON '+table('lifecycle','tenant_lifecycle_recommission')+' FROM '+q(lifetime)));
-        // The serving admission owns catalogue and grant checks. A tenant's
-        // transaction checks its generation inside the already admitted scope.
-        const selected = { namespace: ns.lifecycle, nativeSelection: profile, poolOptions: { connectionString: uri(lifetime) } };
-        const catalogue = require('../../lib/server/serve/lifecycle-catalogue-check');
-        await assert.rejects(catalogue.inspect(selected), {code:'LIFECYCLE_WINDOW_SCHEMA_UNSAFE'});
-        await admin(async client=>{for(const sql of nativeSelection.servingGrants({namespace:ns.lifecycle,role:lifetime}))await client.query(sql);});
-        await catalogue.inspect(selected);
       }finally{if(lower)await lower.end();await window.close();await lifetimePool.end();}
     });
 

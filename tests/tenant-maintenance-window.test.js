@@ -5,14 +5,12 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const Module = require('node:module');
 const controller = require('../lib/tenant-lifecycle/maintenance-window');
-const protocol = require('./fixtures/operation-window-admission-protocol');
 const scope = require('../lib/storage/tenant-scope');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const DIGEST = 'a'.repeat(64), clone = value => JSON.parse(JSON.stringify(value));
 function fixture (options = {}) {
   const m = { authority: true, locked: false, pending: [], trace: [], foreign: { ordinal: 100, doc: 'B-current' },
     durable: { window: { lock_key: '41', phase: 'active', generation: '1', claim_id: null, artifact_digest: null }, audit: null, rows: [] }, ...options };
-  const metadata = protocol(require('./fixtures/lifecycle-domain-profile').metadata(options.nativeSelection,options.metadataMutation));
   const client = new EventEmitter();
   const packet = { pid: 100, birth: '2026-11-07 00:00:00.000001+00', role_oid: '71' };
   const target = () => m.working || m.durable;
@@ -20,7 +18,6 @@ function fixture (options = {}) {
     const text = typeof query === 'string' ? query : query.text;
     if (typeof query !== 'string') values = query.values || [];
     m.trace.push(text);
-    const ready = metadata(text, values); if (ready) return ready;
     if (text === 'BEGIN') { assert.equal(m.working, undefined); m.working = clone(m.durable); return { command: 'BEGIN', rows: [] }; }
     if (text === 'ROLLBACK') { delete m.working; return { command: 'ROLLBACK', rows: [] }; }
     if (text === 'COMMIT') {
@@ -270,4 +267,28 @@ describe('selected lifecycle generation controller preflight',function(){
   if(expected){await assert.rejects(run,{code:expected});assert.equal(m.durable.window.phase,'active');assert.equal(m.durable.audit,null);}
   else{assert.equal((await run).state,'activated');assert.equal(m.durable.window.phase,'active');}
   await api.close();});
+});
+
+// Kept from the retired operation-window admission suite (contracts C6(1)): grants and catalogue SQL.
+describe('lifecycle operator grants and catalogue SQL', function () {
+  it('operator grants insert only approved record columns and never audit mutation or owner selection',function () {
+    const grants=require('../lib/tenant-lifecycle/maintenance-window').operatorGrants({namespace:'synthetic_window',role:'synthetic_operator'});
+    for (const [table,columns] of [['tenant_lifecycle_restore_resume','tenant_id,resume_id,claim_id,generation,artifact_digest,interrupted'],['tenant_lifecycle_operation_clearance','tenant_id,operation_id,generation,marker_pid,marker_birth']]) {
+      assert(grants.includes('GRANT INSERT ('+columns+') ON "synthetic_window"."'+table+'" TO "synthetic_operator"'));
+      assert(!grants.some(sql=>sql.includes('"'+table+'"') && /UPDATE|DELETE|TRUNCATE/.test(sql)));
+    }
+  });
+  it('appends checksummed owner defaults and both physical-backend checks without grants or clearance SQL',function () {
+    const migrations=require('../lib/migrations/catalogue').validateCatalogue(require('../lib/tenant-lifecycle/postgres-candidate.json'));
+    const physical=migrations.find(row=>row.name==='0003_tenant_lifecycle_operation_windows');
+    const sql=physical.up.join('\n');
+    assert.match(sql,/owner_pid integer NOT NULL DEFAULT pg_backend_pid\(\)/);
+    assert.match(sql,/owner_birth timestamp with time zone NOT NULL DEFAULT tenant_lifecycle_backend_birth\(\)/);
+    for(const command of ['INSERT','UPDATE']) {
+      const policy=physical.up.find(v=>v.includes('FOR '+command));
+      assert.match(policy,/owner_pid = pg_backend_pid\(\)/);
+      assert.match(policy,/owner_birth = tenant_lifecycle_backend_birth\(\)/);
+    }
+    assert.equal(physical.up.some(v=>/^(GRANT|DELETE|TRUNCATE|UPDATE) /i.test(v)),false);
+  });
 });

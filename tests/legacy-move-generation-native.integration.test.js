@@ -68,12 +68,6 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
     assert.deepEqual(await windowRow(), { phase: 'active', generation: '2' });
   });
 
-  it('LMGN_NO_SELECTION control: without the native selection the window is refused on the native catalogue', async function () {
-    const generation = require('../lib/legacy-move/generation').create({ namespace: control, pool, drainTimeoutMs: 8000 });
-    await assert.rejects(generation.advance(tenant, { artifactDigest: digest }), { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' });
-    assert.deepEqual(await windowRow(), { phase: 'active', generation: '2' }, 'a refused window does not move the generation');
-  });
-
   it('LMGN_PRIVILEGES: the migration role holds the recommission readiness grants and no recommission write on tenant_activity (C6(3))', async function () {
     const has = async (table, column, privilege) => (await admin.query('SELECT has_column_privilege($1,$2,$3,$4) AS ok', [role, control + '.' + table, column, privilege])).rows[0].ok;
     for (const column of ['deletion_request_id', 'paused_before_deletion']) assert.equal(await has('tenant_activity', column, 'UPDATE'), false, column);

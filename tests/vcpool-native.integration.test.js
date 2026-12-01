@@ -54,11 +54,9 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal(Number((await lab.admin.query(`SELECT count(*) FROM "${ns.secrets}".secret_audit WHERE tenant_id=$1 AND secret_id LIKE 'connector-%' AND secret_id<>'connector-writer'`, [A])).rows[0].count), 3);
   });
 
-  it('VC_DEFINITION_NATIVE: a definition PUT with the native selection is created; without it the window admission refuses', async function () {
+  it('VC_DEFINITION_NATIVE: a definition PUT on the native selection is created', async function () {
     const definition = { ifGeneration: 0, enabled: true, connector: { collections: ['entries'], ...REFS, sourceCredentialKind: 'token' } };
     const operator = { principal: 'synthetic-operator', consumer: 'admin' };
-    const plain = await sources.create({ connectionString: lab.urls.connector_writer, namespaces: ns, writer: true, operator });
-    try { await assert.rejects(plain.put(A, 'nightscout', definition), { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' }); } finally { await plain.close(); }
     const writer = await sources.create({ connectionString: lab.urls.connector_writer, namespaces: ns, writer: true, operator, nativeSelection: native });
     try {
       assert.equal((await writer.put(A, 'nightscout', definition)).outcome, 'created');

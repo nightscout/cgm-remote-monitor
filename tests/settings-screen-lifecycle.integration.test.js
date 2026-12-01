@@ -21,7 +21,7 @@ const ABLATIONS = {
   // Control B sensitivity: the screen put back into every tenant read.
   perRead: ['return connection.readOnlySnapshot(tenant, async ({ query }) => {', 'return connection.readOnlySnapshot(tenant, async ({ query }) => { await screen(query);'],
   // Control A sensitivity: the catalogue privilege scan removed from the screen.
-  scope: ['await readinessCheck(query, [], { memberless: true });', 'void readinessCheck;']
+  scope: ['await readinessCheck(query, { memberless: true });', 'void readinessCheck;']
 };
 function reader (ablation) {
   if (!ablation) return require(SOURCE);
@@ -80,12 +80,6 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'disposable NS_TEST_POSTGRE
     }
     scope.setTenancyMode(previous);
   });
-  const unsafe = { message: 'unsafe settings scope' };
-  const grants = {
-    insert: [`GRANT INSERT ON "${unrelated}".synthetic TO "${role}"`, `REVOKE INSERT ON "${unrelated}".synthetic FROM "${role}"`],
-    create: [`GRANT CREATE ON SCHEMA "${unrelated}" TO "${role}"`, `REVOKE CREATE ON SCHEMA "${unrelated}" FROM "${role}"`]
-  };
-  const outcome = promise => promise.then(() => 'served', error => error.message);
   const open = ablation => reader(ablation)({ connectionString: url.toString(), namespaces });
   async function counted (fn) { const before = statements.length; const value = await fn(); return { value, texts: statements.slice(before) }; }
   async function readsOf (settings, n) { const rows = []; for (let i = 0; i < n; i++) rows.push((await counted(() => settings.read(tenant))).texts); return rows; }
@@ -190,34 +184,4 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'disposable NS_TEST_POSTGRE
     } finally { await q(`GRANT SELECT ON ${relation} TO "${role}"`).catch(() => {}); await presentation.close(); }
   });
 
-  for (const [kind, [grant, revoke]] of Object.entries(grants)) {
-    it('SL_UNSAFE_' + kind.toUpperCase() + ': a reader role granted ' + kind.toUpperCase() + ' refuses at open and at check(); health is not ready; revoked, both pass', async function () {
-      const settings = await open();
-      const presentation = require('../lib/tenant-settings/presentation-reader')({ connectionString: url.toString(), namespaces });
-      try {
-        await presentation.check(); assert.equal(presentation.health().ready, true, 'green before the grant');
-        await q(grant);
-        await assert.rejects(open(), unsafe, 'startup refuses');
-        await assert.rejects(settings.check(), unsafe, 'the held capability check refuses');
-        await assert.rejects(presentation.check(), unsafe);
-        const health = presentation.health();
-        console.log('    SL_UNSAFE_' + kind.toUpperCase() + ' red: ' + JSON.stringify(health));
-        assert.equal(health.ready, false); assert.equal(health.state, 'unavailable');
-        await q(revoke);
-        await settings.check(); const fresh = await open(); await fresh.close();
-        await presentation.check(); assert.equal(presentation.health().ready, true, 'restored green');
-        console.log('    SL_UNSAFE_' + kind.toUpperCase() + ' restored: ' + JSON.stringify(presentation.health()));
-      } finally { await q(revoke).catch(() => {}); await settings.close(); await presentation.close(); }
-    });
-  }
-  it('control A: without the catalogue privilege scan, a granted INSERT is served', async function () {
-    const [grant, revoke] = grants.insert;
-    await q(grant);
-    try {
-      const red = await outcome(open('scope').then(settings => settings.close()));
-      const intact = await outcome(open().then(settings => settings.close()));
-      console.log('    control A outcomes: ablated=' + red + ' intact=' + intact);
-      assert.equal(red, 'served'); assert.equal(intact, unsafe.message);
-    } finally { await q(revoke); }
-  });
 });

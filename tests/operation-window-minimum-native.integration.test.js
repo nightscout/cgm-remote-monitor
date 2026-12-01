@@ -1,6 +1,6 @@
 'use strict';
 
-// covers: lib/tenant-lifecycle/operation-window.js, lib/tenant-lifecycle/operation-window-readiness.js, lib/storage/postgres-connection.js
+// covers: lib/tenant-lifecycle/operation-window.js, lib/storage/postgres-connection.js
 // Native PostgreSQL is opt-in. Counter controls below require no database.
 const assert = require('node:assert/strict');
 const { Client } = require('pg');
@@ -99,14 +99,6 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
     await active();
   });
 
-  it('refuses elevated principal flags at admin pre-start and restores safely', async function () {
-    await active();
-    await f.sql('ALTER ROLE ' + f.q(f.l.roles.api) + ' CREATEDB');
-    try { await assert.rejects(f.prestart(), error => ['LIFECYCLE_WINDOW_SCHEMA_UNSAFE', 'LIFECYCLE_WINDOW_ROLE_UNSAFE'].includes(error.code)); }
-    finally { await f.sql('ALTER ROLE ' + f.q(f.l.roles.api) + ' NOCREATEDB'); }
-    await active();
-  });
-
   it('refuses a closed tenant after admission while the other tenant continues', async function () {
     await active();
     await f.sql('UPDATE ' + f.control('tenant_lifecycle_windows') + " SET phase='suspended',generation=generation+1,claim_id=$2,artifact_digest=$3 WHERE tenant_id=$1", [f.A, require('node:crypto').randomUUID(), 'a'.repeat(64)]);
@@ -182,17 +174,6 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
     f.counter.assertHot('warm-bodies-only', 4);
   });
 
-  it('admin pre-start rejects unsafe structure until restored', async function () {
-    await active();
-    await f.sql('ALTER TABLE ' + f.control('tenant_lifecycle_windows') + ' NO FORCE ROW LEVEL SECURITY');
-    try {
-      await assert.rejects(f.prestart());
-    } finally { await f.sql('ALTER TABLE ' + f.control('tenant_lifecycle_windows') + ' FORCE ROW LEVEL SECURITY'); }
-    await f.prestart();
-    const fresh = await f.openLower();
-    try { await fresh.withTenant(f.A, () => fresh.query('SELECT 1')); }
-    finally { await fresh.end(); }
-  });
 
   it('refuses the application callback after an unconfirmed observation COMMIT', async function () {
     const pool = f.freshPool('lifetime_api');
@@ -245,6 +226,5 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
     if (process.env.NS_OPERATION_WINDOW_RECEIPT_DIRECTORY) require('node:fs').writeFileSync(
       process.env.NS_OPERATION_WINDOW_RECEIPT_DIRECTORY + '/counter-minimum.json',
       JSON.stringify({ before, after, rows: f.counter.rows(), scope: 'owned clients only; migration clients excluded; no shared-stat reset' }), { flag: 'wx', mode: 0o600 });
-    assert.ok(f.counter.rows().some(r => r.phase === 'setup-admission' && r.fullAdmission), 'counter must see actual cold admission');
   });
 });

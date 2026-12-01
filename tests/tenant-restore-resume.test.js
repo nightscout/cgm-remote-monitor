@@ -6,7 +6,6 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
 const Module = require('node:module');
-const protocol = require('./fixtures/operation-window-admission-protocol');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const CLAIM = '33333333-3333-4333-8333-333333333333', OTHER = '44444444-4444-4444-8444-444444444444';
 const DIGEST = 'a'.repeat(64), clone = value => JSON.parse(JSON.stringify(value));
@@ -19,14 +18,12 @@ const record = (id, gone) => ({ operation_id: id, generation: '1', owner_pid: 7,
 // `mutate` rewrites the module source for a control.
 function fixture (options = {}, mutate) {
   const m = { authority: true, ownerPresent: false, auditVisible: true, pending: [], running: [], trace: [], durable: suspended('suspended'), ...options };
-  const metadata = protocol(require('./fixtures/lifecycle-domain-profile').metadata(options.nativeSelection));
   const client = new EventEmitter();
   const target = () => m.working || m.durable;
   client.query = async (query, values = []) => {
     const text = typeof query === 'string' ? query : query.text;
     if (typeof query !== 'string') values = query.values || [];
     m.trace.push(text);
-    const ready = metadata(text, values); if (ready) return ready;
     if (text === 'BEGIN') { assert.equal(m.working, undefined); m.working = clone(m.durable); return { command: 'BEGIN', rows: [] }; }
     if (text === 'ROLLBACK') { delete m.working; return { command: 'ROLLBACK', rows: [] }; }
     if (text === 'COMMIT') {

@@ -7,7 +7,6 @@ const B = '22222222-2222-4222-8222-222222222222';
 module.exports = function fixture (options = {}, createWindow = create) {
   const log = [], pending = new Map();
   const datastore = {database:'disposable_test',database_oid:'16384',server_address:'127.0.0.1',server_port:5432,postmaster_birth:'1700000000.000000'};
-  const admission = require('./operation-window-admission-protocol')(require('./lifecycle-domain-profile').metadata(options.nativeSelection,options.catalogueMutate));
   const client = new EventEmitter();
   client.processID = 123;
   client.release = error => log.push(['release', !!error]);
@@ -29,7 +28,6 @@ module.exports = function fixture (options = {}, createWindow = create) {
       return { rows: [{ role_oid: options.roleOid || 61, owns_control: !!options.ownsControl, rolcreaterole: !!options.createrole, rolcreatedb: !!options.createdb, rolreplication: !!options.replication, rolsuper: !!options.superuser, rolbypassrls: false, ...datastore, ...options.datastore, pid: options.sqlPid || 123, ...window }] };
     }
     if (text.includes('pg_catalog.pg_control_system()')) return options.clusterRead ? options.clusterRead() : { rows: [{ cluster: options.cluster || '7000000000000000001' }] };
-    const metadata = admission(text, values); if (metadata) return metadata;
     if (text.includes('FROM pg_roles')) return { rows: [{ role_oid: options.roleOid || 61, rolcreaterole: !!options.createrole, rolcreatedb: !!options.createdb, rolreplication: !!options.replication, rolsuper: !!options.superuser, rolbypassrls: false,
       ...(text.includes('pg_backend_pid') ? { ...datastore, ...options.datastore, pid: options.sqlPid || 123, role: options.sqlRole || 'synthetic_worker', login: options.sqlLogin || options.sqlRole || 'synthetic_worker', member: options.sqlMember === true, birth: options.sqlBirth || '1700000000.000001' } : {}) }] };
     if (text.startsWith('SELECT pg_backend_pid()')) return { rows: [{ ...datastore, ...options.datastore, pid: options.sqlPid || 123, role: options.sqlRole || 'synthetic_worker', login: options.sqlLogin || options.sqlRole || 'synthetic_worker', member: options.sqlMember === true, birth: options.sqlBirth || '1700000000.000001' }] };
