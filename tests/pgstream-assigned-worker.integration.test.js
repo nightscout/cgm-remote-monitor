@@ -3,7 +3,8 @@
 // Lifecycle authority and full preview wiring are qualified by their own suites.
 const assert=require('node:assert/strict'),crypto=require('node:crypto'),path=require('node:path'),{fork}=require('node:child_process');
 const {optInSuite}=require('./support/opt-in');
-const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222';
+// Rule sha256-range-v1: A is ordinal 0's at K=2 and K=3, B is ordinal 1's at K=2.
+const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',B='22222222-2222-4222-8222-222222222222';
 optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES_ADMIN_URI')('static slice workers on independent processes',function(){
  this.timeout(20000);let admin,namespace,role,uri,table;const actors=[];
  before(async()=>{
@@ -80,7 +81,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES
   try{
    const l=await left.call('open',{namespace,tenants:[A],slice:shape});assert.deepEqual(l.assignment.slice,shape);await right.call('open',{namespace,tenants:[B],slice:{count:2,ordinal:1}});
    await assert.rejects(duplicate.call('open',{namespace,tenants:[A],slice:shape}),/OWNER_CONFLICT/,'STATIC_DUPLICATE_MUST_REFUSE');
-   await assert.rejects(mixed.call('open',{namespace,tenants:[B],slice:{count:3,ordinal:0}}),/MIXED_LAYOUT_REFUSED/,'MIXED_K_MUST_REFUSE');
+   await assert.rejects(mixed.call('open',{namespace,tenants:[A],slice:{count:3,ordinal:0}}),/MIXED_LAYOUT_REFUSED/,'MIXED_K_MUST_REFUSE');
    await admin.query('UPDATE '+table+' SET work_observed=ARRAY[NULL,NULL,NULL,NULL,NULL,1]::bigint[],work_observed_at=ARRAY[NULL,NULL,NULL,NULL,NULL,1]::bigint[],work_completed=ARRAY[NULL,NULL,NULL,NULL,NULL,NULL]::bigint[],work_pending_at=1');
    const stale=left.call('complete',{tenant:A,marker:'static-stale',hold:true});stale.catch(()=>{});await left.held();
    await right.call('complete',{tenant:B,marker:'static-healthy'});

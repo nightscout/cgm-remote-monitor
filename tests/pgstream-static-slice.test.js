@@ -47,9 +47,10 @@ describe('static evaluator process assignment',()=>{
   assert.equal(slice.sqlRange(1,0).sql,'TRUE');assert.equal(slice.sqlRange(2,0).values.length,1,'the first ordinal has no lower bound');
  });
  it('holds one slice resource and uses the original completion transaction without repeated owner probes',async()=>{
-  const worker=assigned.configure({slice:{count:2,ordinal:0},roster:()=>[A],currentGeneration:()=>1},{namespace:'synthetic_checkpoint',consumer:'evaluator-static'});
+  // Rule sha256-range-v1: at K=2 the tenant ffff... is ordinal 0's (A is ordinal 1's).
+  const Z='ffffffff-ffff-4fff-bfff-ffffffffffff',worker=assigned.configure({slice:{count:2,ordinal:0},roster:()=>[Z],currentGeneration:()=>1},{namespace:'synthetic_checkpoint',consumer:'evaluator-static'});
   const owner={available:true,withTenantTransaction:async()=>{},check(){throw Error('REPEATED_OWNER_PROBE');}};
   const guard=await worker.open({readOnly:async()=>({rows:[{marker:String(slice.layout(2)*slice.MAX_MEMBERS)}]})},owner);
-  const context=await guard.start(A,'1');await guard.finish(context);owner.available=false;await assert.rejects(guard.finish(context),/OWNER_UNAVAILABLE/);
+  const context=await guard.start(Z,'1');await guard.finish(context);owner.available=false;await assert.rejects(guard.finish(context),/OWNER_UNAVAILABLE/);
  });
 });

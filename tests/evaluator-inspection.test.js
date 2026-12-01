@@ -191,7 +191,8 @@ describe('bounded evaluator inspection v3',function(){
 
 // Static configuration is carried explicitly; this is not a peer census.
 describe('static evaluator private ownership inspection',function(){
- const B='22222222-2222-4222-8222-222222222222',slice=require('../lib/pool-membership/slice');
+ // Rule sha256-range-v1 at K=2: B is ordinal 1's, OTHER ordinal 0's (fixed vectors, tenant-slice-ownership.test.js).
+ const B='22222222-2222-4222-8222-222222222222',OTHER='ffffffff-ffff-4fff-bfff-ffffffffffff',slice=require('../lib/pool-membership/slice');
  it('reports ordinal1 at K2 over the paired private v3 wire without scanning a roster or doing membership work',async()=>{
   let available=true,scans=0;const ids=new Map([[B,true]]),tenants=new Proxy(ids,{get(target,key){if(['keys','values','entries',Symbol.iterator].includes(key))return()=>{scans++;throw Error('STATIC_INSPECTION_ROSTER_SCAN');};return typeof target[key]==='function'?target[key].bind(target):target[key];}});
   const gate=require('../lib/pgstream/static-gate').create({shape:{count:2,ordinal:1},tenants:[B],available:()=>available});
@@ -200,7 +201,7 @@ describe('static evaluator private ownership inspection',function(){
   const dir=createSocketDirectory(),endpoint={socketPath:path.join(dir,'inspect.sock'),maxBytes:1048576,timeoutMs:1000};let listener;
   try{listener=await transport.compose(endpoint,[{service,create:()=>({inspectEvaluator:(ctx,body)=>inspect(body)})}]);const client=transport.client(endpoint,service);
    for(let n=0;n<5;n++){const dto=await client.inspectEvaluator({tenants:[B]});assert.deepEqual(dto.configured,{mode:'static',count:2,ordinal:1,rule:slice.RULE,leaseMs:null,configuredTenants:1});assert.equal(dto.observed,null,'CONFIGURED_K_IS_NOT_A_LIVE_PEER_CENSUS');assert.equal(dto.gate.members,2);assert.equal(dto.gate.eligible,true);assert.equal(dto.gate.reads,0);assert.equal(dto.gate.heartbeats,null);assert.equal(dto.tenants[0].assignedOrdinal,1,'STATIC_INSPECTION_MUST_USE_CONFIGURED_K');assert.equal(dto.tenants[0].admitted,true);}
-   assert.equal(scans,0);assert.equal(gate.admits(A),false,'WRONG_STATIC_OWNER_REFUSES');available=false;const lost=await client.inspectEvaluator({tenants:[B]});assert.equal(lost.gate.eligible,false);assert.equal(lost.tenants[0].admitted,false);assert.equal(lost.gate.reason,'EVALUATOR_OWNER_UNAVAILABLE');available=true;gate.close();assert.equal(gate.admits(B),false);assert.equal((await gate.inspect()).gate.reason,'EVALUATOR_STATIC_GATE_CLOSED');
+   assert.equal(scans,0);assert.equal(gate.admits(OTHER),false,'WRONG_STATIC_OWNER_REFUSES');available=false;const lost=await client.inspectEvaluator({tenants:[B]});assert.equal(lost.gate.eligible,false);assert.equal(lost.tenants[0].admitted,false);assert.equal(lost.gate.reason,'EVALUATOR_OWNER_UNAVAILABLE');available=true;gate.close();assert.equal(gate.admits(B),false);assert.equal((await gate.inspect()).gate.reason,'EVALUATOR_STATIC_GATE_CLOSED');
    await assert.rejects(transport.client(endpoint,{...service,version:2}).inspectEvaluator({tenants:[B]}),/SOCKET_IPC_UNAVAILABLE/,'COORDINATED_PRIVATE_V3_UPGRADE_REQUIRED');
   }finally{await listener?.close();gate.close();fs.rmSync(dir,{recursive:true,force:true});}
  });
@@ -208,7 +209,7 @@ describe('static evaluator private ownership inspection',function(){
   const actual=require('../lib/pgstream/static-gate'),control=require('./lib/clinical-working-set/control'),crypto=require('node:crypto');
   const ids=Array.from({length:100},(_,i)=>crypto.createHash('sha256').update(String(i)).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
   for(const count of [3,7])for(let ordinal=0;ordinal<count;ordinal++){const owned=ids.filter(t=>slice.bucket(t,count)===ordinal),gate=actual.create({shape:{count,ordinal},tenants:owned,available:()=>true}),view=await gate.inspect();for(const tenant of ids){assert.equal(view.owner(tenant),slice.bucket(tenant,count));assert.equal(view.admits(tenant),slice.bucket(tenant,count)===ordinal);}assert.equal(view.observed,null);gate.close();}
-  assert.throws(()=>actual.create({shape:{count:2,ordinal:1},tenants:[A],available:()=>true}),/ROSTER_REFUSED/);
+  assert.throws(()=>actual.create({shape:{count:2,ordinal:1},tenants:[OTHER],available:()=>true}),/ROSTER_REFUSED/);
   const criterion=async module=>{const gate=module.create({shape:{count:2,ordinal:1},tenants:[B],available:()=>true});try{assert.equal((await gate.inspect()).owner(B),1,'STATIC_INSPECTION_MUST_USE_CONFIGURED_K');}finally{gate.close();}};
   const interval=global.setInterval;global.setInterval=()=>{throw Error('STATIC_MEMBERSHIP_TIMER_FORBIDDEN');};try{const quiet=actual.create({shape:{count:2,ordinal:1},tenants:[B],available:()=>true});quiet.start(100);await quiet.refresh();await quiet.inspect();quiet.close();}finally{global.setInterval=interval;}
   await criterion(actual);const broken=control('../lib/pgstream/static-gate','const owner=tenant=>bucket(tenant,shape.count);','const owner=tenant=>bucket(tenant,1);');await assert.rejects(criterion(broken),e=>e.code==='ERR_ASSERTION'&&e.message.includes('STATIC_INSPECTION_MUST_USE_CONFIGURED_K'));await criterion(actual);

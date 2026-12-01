@@ -200,7 +200,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical storag
     const keyLock = async (client, ns) => one(client, "EXISTS(SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='relation' AND relation=to_regclass($1) AND mode='RowExclusiveLock')", [ns + '.storage_tenant_keys']);
     await bound(writer, tenantB, ensure);
     assert.equal(await bound(writer, tenantB, async c => { await ensure(c); return keyLock(c, namespace); }), false, 'NO_KEY_TABLE_WRITE_LOCK');
-    assert.equal(await bound(independent, '33333333-3333-4333-8333-333333333333', async c => { await ensure(c); return keyLock(c, namespace); }), true, 'a first use still inserts');
+    assert.equal(await bound(independent, '44444444-4444-4444-8444-444444444444', async c => { await ensure(c); return keyLock(c, namespace); }), true, 'a first use still inserts');
     const released = namespace + '_r5', role = namespace + '_writer', previous = { ...keys.catalogue, migrations: keys.catalogue.migrations.filter(m => m.name === '0001_storage_keys') };
     try {
       await run('up', { namespace: released, catalogue: previous, direct: true, connectionString: uri });

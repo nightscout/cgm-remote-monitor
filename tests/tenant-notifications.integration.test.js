@@ -89,8 +89,14 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
   it('enforces forced RLS and narrow SQL authority with actual denied writes', async function () {
     lab.cycle(); await lab.component().run(lab.A); const a = await lab.rows();
     lab.cycle(undefined, lab.B); await lab.component().run(lab.B); const b = await lab.rows(lab.B);
-    const observed = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT tenant_id FROM "${lab.name}".tenant_notification_requests`));
-    assert.deepEqual(observed.rows.map(row => row.tenant_id), [lab.A], 'NOTIFICATION_NATIVE_RLS_FOREIGN_READ');
+    // C6(4) as amended for round 6: the outbox login reads requests and producer state across tenants (discovery
+    // policy, FOR SELECT only); the heads stay tenant-bound and every write stays bound.
+    const observed = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM "${lab.name}".tenant_notification_requests ORDER BY 1`));
+    assert.deepEqual(observed.rows.map(row => row.tenant_id), [lab.A, lab.B].sort(), 'NOTIFICATION_NATIVE_DISCOVERY_READ');
+    const heads = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM "${lab.name}".tenant_notification_heads`));
+    assert.deepEqual(heads.rows.map(row => row.tenant_id), [lab.A], 'NOTIFICATION_NATIVE_RLS_FOREIGN_READ');
+    const foreignUpdate = await scope.withTenant(lab.A, () => lab.connection.query(`UPDATE "${lab.name}".tenant_notification_requests SET next_at=next_at WHERE tenant_id=$1`, [lab.B]));
+    assert.equal(foreignUpdate.rowCount, 0, 'NOTIFICATION_NATIVE_FOREIGN_WRITE_BOUND');
     await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO "${lab.name}".tenant_notification_heads (tenant_id,consumer,dedup_key,blocked_until) VALUES($1,'foreign','foreign',0)`, [lab.B])), { code: '42501' });
     await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO "${lab.name}".forbidden_clinical VALUES($1,'synthetic')`, [lab.A])), { code: '42501' });
     await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`CREATE TABLE "${lab.name}".forbidden_schema (value text)`)), { code: '42501' });

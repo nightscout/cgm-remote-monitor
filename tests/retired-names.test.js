@@ -95,8 +95,8 @@ const RETIRED = [
   // Lane R6-D1 (round 6): the leased pool-membership service (its table, operator, agreement rule and transaction
   // lock) is deleted, not ported (D1, C7(5)); vcpool keeps the standalone member, evaluator and realtime the static slice.
   // Common basenames (postgres, operator) are ruled by their directory-qualified name.
-  ...['lib/pool-membership/assess.js', 'lib/pool-membership/transaction-lock.js'].map(file => ({ path: file, cite: 'D1 round 6, C7(5): the retired membership service' })),
-  ...['pool-membership/postgres', 'pool-membership/operator', 'pool_membership', 'pool_desired'].map(word => ({ word, scope: 'lib',
+  { path: 'lib/pool-membership/transaction-lock.js', cite: 'D1 round 6, C7(5): the retired membership service' },
+  ...['pool-membership/assess', 'pool-membership/postgres', 'pool-membership/operator', 'pool_membership', 'pool_desired'].map(word => ({ word, scope: 'lib',
     cite: 'D1 round 6, C7(5): the retired membership service', allowIn: [] })),
   // Lane R6-D1 (round 6): rule sha256-range-v1 replaces modulo; the due-time index is dropped (C2(2), C3 Open).
   { word: 'pgstream_evaluator_due', scope: 'lib', cite: 'C2(2) round 6 (D3): the due time has no index; only the forward migration that drops it names it',

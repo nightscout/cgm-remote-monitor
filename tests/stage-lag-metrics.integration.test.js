@@ -36,7 +36,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST === '1' && !!process.env.NS_TEST_PO
     after(() => lab.close());
 
     let checkpoint = 0;
-    const result = () => ({ checkpoint: ++checkpoint, trigger: 'acquisition', properties: { bgnow: 100 + checkpoint }, emitted: [], requested: [], rows: [],
+    const result = () => ({ checkpoint: ++checkpoint, readTenant: lab.A, trigger: 'acquisition', properties: { bgnow: 100 + checkpoint }, emitted: [], requested: [], rows: [],
       frame: { sgvs: [{ mgdl: 100 + checkpoint }], lastUpdated: Date.now() }, due: { dueAt: Date.now() + 60000, slow: [] } });
     const runtime = env => startRuntime({ tenants: [lab.A], externalRecovery: true, recoveryIntervalMs: 60000, timeIntervalMs: 60000,
       completionDelayMs: delay.fromEnvironment(env),
