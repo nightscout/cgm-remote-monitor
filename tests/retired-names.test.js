@@ -99,7 +99,8 @@ const RETIRED = [
   ...['pool-membership/postgres', 'pool-membership/operator', 'pool_membership', 'pool_desired'].map(word => ({ word, scope: 'lib',
     cite: 'D1 round 6, C7(5): the retired membership service', allowIn: [] })),
   // Lane R6-D1 (round 6): rule sha256-range-v1 replaces modulo; the due-time index is dropped (C2(2), C3 Open).
-  { word: 'pgstream_evaluator_due', scope: 'lib', cite: 'C2(2) round 6 (D3): the due time has no index', allowIn: [] },
+  { word: 'pgstream_evaluator_due', scope: 'lib', cite: 'C2(2) round 6 (D3): the due time has no index; only the forward migration that drops it names it',
+    allowIn: ['lib/pgstream/evaluator-checkpoint-rewrite-sql.js'] },
   { word: 'pgstream_evaluator_due', scope: 'migrations', cite: 'C2(2) round 6 (D3): the released 0002 creates the due index, 0011 drops it',
     allowIn: ['migrations/candidates/postgres-evaluator-work-v2.json'] },
   { word: "'sha256-modulo-v1'", scope: 'lib', cite: 'C3 Open round 6: the slice rule is sha256-range-v1; the modulo rule keeps only its marker id',

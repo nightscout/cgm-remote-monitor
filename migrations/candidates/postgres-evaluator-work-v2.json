@@ -77,16 +77,23 @@
     },
     {
       "name": "0011_evaluator_slice_scans",
-      "checksum": "4e0bde6897b27d62ad5f02ab19c77b562964d967756bc561ddf7224783568935",
+      "operation": {
+        "kind": "evaluator-checkpoint-rewrite-v1",
+        "domain": "evaluator"
+      },
       "up": [
-        "DROP INDEX pgstream_evaluator_pending",
-        "CREATE INDEX pgstream_evaluator_pending ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND work_pending_at IS NOT NULL",
-        "DROP INDEX pgstream_evaluator_due",
-        "CREATE INDEX pgstream_evaluator_slice ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled",
-        "DROP INDEX pgstream_evaluator_notification_pending",
-        "CREATE INDEX pgstream_evaluator_notification_pending ON tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND notification_work_pending",
-        "ALTER TABLE tenant_consumer_checkpoint SET (fillfactor=60)"
-      ]
+        "SET LOCAL lock_timeout = '5s'",
+        "ALTER TABLE \"nightscout_migration_namespace\".tenant_consumer_checkpoint SET (fillfactor=60)",
+        "DROP INDEX \"nightscout_migration_namespace\".pgstream_evaluator_pending",
+        "DROP INDEX \"nightscout_migration_namespace\".pgstream_evaluator_due",
+        "DROP INDEX \"nightscout_migration_namespace\".pgstream_evaluator_notification_pending",
+        "CLUSTER \"nightscout_migration_namespace\".tenant_consumer_checkpoint USING tenant_consumer_checkpoint_pkey",
+        "ALTER TABLE \"nightscout_migration_namespace\".tenant_consumer_checkpoint SET WITHOUT CLUSTER",
+        "CREATE INDEX pgstream_evaluator_pending ON \"nightscout_migration_namespace\".tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND work_pending_at IS NOT NULL",
+        "CREATE INDEX pgstream_evaluator_slice ON \"nightscout_migration_namespace\".tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled",
+        "CREATE INDEX pgstream_evaluator_notification_pending ON \"nightscout_migration_namespace\".tenant_consumer_checkpoint (consumer, (substr(sha256(tenant_id::text::bytea),1,8)), tenant_id) WHERE work_version=2 AND work_enabled AND notification_work_pending"
+      ],
+      "checksum": "19102a7491f9c8061ffbe5e14ab9bd0433a6202d5c294186088adcf386f898d0"
     }
   ]
 }

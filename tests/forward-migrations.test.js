@@ -17,7 +17,8 @@ const typed = () => files.flatMap(file => read(file).migrations.filter(m => m.op
 // as an edit to the builder after the baseline would.
 const BUILDERS = [['../lib/storage/lean-clinical-layout', 'build'], ['../lib/storage/devicestatus-sealing', 'build'],
   ['../lib/storage/identifier-array-index-sql', 'build'], ['../lib/tenant-lifecycle/tenant-insertion-sql', 'build'],
-  ['../lib/tenant-lifecycle/tenant-insertion-sql', 'bindingCorrectionUp'], ['../lib/pgstream/realtime-receipt-removal-sql', 'build']];
+  ['../lib/tenant-lifecycle/tenant-insertion-sql', 'bindingCorrectionUp'], ['../lib/pgstream/realtime-receipt-removal-sql', 'build'],
+  ['../lib/pgstream/evaluator-checkpoint-rewrite-sql', 'build']];
 function editBuilders () {
   const undo = BUILDERS.map(([mod, fn]) => {
     const target = require(mod), original = target[fn];
