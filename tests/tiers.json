@@ -168,6 +168,7 @@
         "tests/modern-reports.test.js",
         "tests/modern-ui.test.js",
         "tests/profile-sinks.test.js",
+        "tests/profiles-report.test.js",
         "tests/profileeditor.defaults.test.js",
         "tests/profileeditor.empty-name.test.js",
         "tests/report-daytoday-durations.test.js",
