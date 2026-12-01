@@ -203,7 +203,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       if (killed) throw new Error('EVALUATOR_KILLED');
       let completed;
       try {
-        completed = await store.complete(tenant, { observed, identity: IDENTITY, result, restoreGeneration: result.generation });
+        completed = await store.complete(tenant, { readTenant:tenant,observed, identity: IDENTITY, result, restoreGeneration: result.generation });
       } catch (error) {
         if (error.code === 'EVALUATOR_COMPLETION_RESTORE_REFUSED') stats.refused++;
         else stats.errors.push(error.code || error.message);

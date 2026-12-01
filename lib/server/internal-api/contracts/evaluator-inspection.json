@@ -102,7 +102,7 @@
                     "type": "null"
                   },
                   {
-                    "const": "sha256-modulo-v1"
+                    "const": "sha256-range-v1"
                   }
                 ]
               },

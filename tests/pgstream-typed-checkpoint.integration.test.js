@@ -12,16 +12,16 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
  const result=()=>({checkpoint:1,trigger:'acquisition',properties:{bgnow:123},emitted:[],requested:[],encodedRows:[{synthetic:'x'.repeat(32768)}],frame:{sgvs:[{mgdl:123}],lastUpdated:10},due:{dueAt:8572.42857142857,slow:[]}});
  const row=async tenant=>(await lab.admin.query('SELECT * FROM '+table+' WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];
  it('commits exact source versions and control outbox while tenant work is suspended',async()=>{await store.observe(lab.A,'clock','9007199254740993');await store.observe(lab.B,'activity','1',false);assert.deepEqual(await store.begin(lab.A),{clock:'9007199254740993'});assert.equal((await row(lab.B)).work_enabled,false);assert.equal((await row(lab.B)).delivery_revision,'1','CONTROL_COMMITS_DELIVERY_OBLIGATION');assert.equal((await row(lab.A)).delivery_revision,'0');assert.deepEqual((await store.work()).map(r=>r.tenant),[lab.A]);});
- it('atomically separates typed progress from immutable output and advances durable handoff once',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));const stored=await row(lab.A);assert.equal(stored.work_due_at,'8573');assert.equal(stored.output_restore_generation,'9007199254740993');assert.deepEqual(Object.keys(stored.projection[0]).sort(),['kind','output']);assert(!Object.hasOwn(stored.projection[0].output,'outputRevision'));assert.equal(stored.delivery_revision,'1');assert.equal(first.deliveryPending,true);await store.observe(lab.A,'clock','2');const next=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'2'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));assert.equal(next.changed,false);assert.deepEqual(next.output,first.output);const saved=await row(lab.A);assert.deepEqual(saved.projection,stored.projection);assert.equal(saved.delivery_revision,'1');assert.equal(next.deliveryPending,false,'UNCHANGED_OUTPUT_IS_NO_NEW_OBLIGATION');assert.equal(saved.delivery_ack_revision,'0','EVALUATOR_WRITES_NO_DELIVERY_ACK');});
+ it('atomically separates typed progress from immutable output and advances durable handoff once',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));const stored=await row(lab.A);assert.equal(stored.work_due_at,'8573');assert.equal(stored.output_restore_generation,'9007199254740993');assert.deepEqual(Object.keys(stored.projection[0]).sort(),['kind','output']);assert(!Object.hasOwn(stored.projection[0].output,'outputRevision'));assert.equal(stored.delivery_revision,'1');assert.equal(first.deliveryPending,true);await store.observe(lab.A,'clock','2');const next=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'2'},identity:'a'.repeat(64),restoreGeneration:'9007199254740993',result:result()}));assert.equal(next.changed,false);assert.deepEqual(next.output,first.output);const saved=await row(lab.A);assert.deepEqual(saved.projection,stored.projection);assert.equal(saved.delivery_revision,'1');assert.equal(next.deliveryPending,false,'UNCHANGED_OUTPUT_IS_NO_NEW_OBLIGATION');assert.equal(saved.delivery_ack_revision,'0','EVALUATOR_WRITES_NO_DELIVERY_ACK');});
  // M1 (lib/metrics): a completion reports the writer's durable mark of the
  // oldest owed input only when it covers that input.
- it('reports coveredAt only when the completion covers the oldest owed input',async()=>{await store.observe(lab.A,'clock','1');const pending=Number((await row(lab.A)).work_pending_at);assert(Number.isSafeInteger(pending)&&pending>0);const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(first.coveredAt,pending,'COVERED_MARK');assert.equal(first.pendingAt,null);await store.observe(lab.A,'clock','2');const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(second.coveredAt,null,'UNCOVERED_INPUT_REPORTED_COVERED');assert.equal(second.pendingAt,Number((await row(lab.A)).work_pending_at));});
+ it('reports coveredAt only when the completion covers the oldest owed input',async()=>{await store.observe(lab.A,'clock','1');const pending=Number((await row(lab.A)).work_pending_at);assert(Number.isSafeInteger(pending)&&pending>0);const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(first.coveredAt,pending,'COVERED_MARK');assert.equal(first.pendingAt,null);await store.observe(lab.A,'clock','2');const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));assert.equal(second.coveredAt,null,'UNCOVERED_INPUT_REPORTED_COVERED');assert.equal(second.pendingAt,Number((await row(lab.A)).work_pending_at));});
  // All-input M1 (lane mt-plannable-scale-20261121, R2). The carried mark must
  // stay at or before every input still owed. Counterexample on the old carry
  // (each source's latest mark): U at 3000 and V at 5000 both arrive after
  // begin() read; the completion covers neither and carried 5000, past U.
  const writerMark=at=>require('../lib/writer-driven').mark((text,values)=>lab.admin.query(text,values),{table,consumer:store.consumer},lab.A,{source:'clock',at});
- const finish=(observed,extra={})=>scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result(),...extra}));
+ const finish=(observed,extra={})=>scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result(),...extra}));
  for(const [name,beganAt]of [['fixed',2000],['red control: no begin time (the old carry)',undefined]])
  it('carries the pending mark at or before every input the completion left uncovered ('+name+')',async()=>{
   await writerMark(1000);await finish(await store.begin(lab.A));assert.equal((await row(lab.A)).work_pending_at,null);
@@ -49,8 +49,25 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
    assert.equal(await unobserved(),1,'UNCONFIRMED_COMMIT_NOT_COUNTED');
   }finally{await lab.admin.query('DROP TRIGGER IF EXISTS r2_fail_at_commit ON '+table);await lab.admin.query('DROP FUNCTION IF EXISTS '+fn+'()');metrics.reset();}
  });
+ // Kept gate (C6(3) round 6, D5 C'): a completion writes only the row of the tenant bound when its input was
+ // read. Completing B with A's result refuses before any statement and leaves B's row unchanged. Red control:
+ // the same store without the guard writes A's computed output into B's row.
+ it('refuses to complete tenant B with a result read under tenant A; without the guard the output lands in B (red)',async()=>{
+  await store.observe(lab.B,'clock','1');const before=await row(lab.B);
+  const misplaced=()=>scope.withTenant(lab.B,()=>store.complete(lab.B,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:{...result(),readTenant:lab.A}}));
+  await assert.rejects(misplaced(),/EVALUATOR_COMPLETION_TENANT_REFUSED/);
+  await assert.rejects(scope.withTenant(lab.B,()=>store.complete(lab.B,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()})),/EVALUATOR_COMPLETION_TENANT_REFUSED/,'a result with no bound tenant refuses');
+  assert.deepEqual(await row(lab.B),before,'B_ROW_UNCHANGED');
+  const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
+  const file=require.resolve('../lib/pgstream/typed-checkpoint'),source=fs.readFileSync(file,'utf8'),needle="if(readTenant!==tenant)throw Object.assign(new Error('EVALUATOR_COMPLETION_TENANT_REFUSED'),{code:'EVALUATOR_COMPLETION_TENANT_REFUSED'});";
+  assert.equal(source.split(needle).length,2);
+  const unguarded={exports:{}};vm.runInThisContext('(function(require,module,exports){'+source.replace(needle,'')+'\n})',{filename:file})(createRequire(file),unguarded,unguarded.exports);
+  await store.close();store=unguarded.exports.create({connection:lab.reader,namespace:lab.replayNamespace,consumer:'evaluator-typed',maxBytes:4194304,timeIntervalMs:60000});await store.own(()=>{});await store.admit([lab.A,lab.B]);
+  await misplaced();
+  assert.notEqual((await row(lab.B)).output_digest,before.output_digest,'RED_CONTROL: the unguarded store wrote A\'s output under B');
+ });
  // Contract C2(2): the stored output holds no frame and no window rows; a cold read is the stored output.
- it('stores and reads back the computed results only',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));const stored=(await row(lab.A)).projection[0].output;for(const key of ['frame','rows','encodedRows'])assert.equal(Object.hasOwn(stored,key)||Object.hasOwn(stored.result,key),false,'STORED_OUTPUT_HOLDS_NO_'+key.toUpperCase());const cold=await store.output(lab.A,'a'.repeat(64));assert.deepEqual(cold,JSON.parse(JSON.stringify(first.output)));await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
+ it('stores and reads back the computed results only',async()=>{await store.observe(lab.A,'clock','1');const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:result()}));const stored=(await row(lab.A)).projection[0].output;for(const key of ['frame','rows','encodedRows'])assert.equal(Object.hasOwn(stored,key)||Object.hasOwn(stored.result,key),false,'STORED_OUTPUT_HOLDS_NO_'+key.toUpperCase());const cold=await store.output(lab.A,'a'.repeat(64));assert.deepEqual(cold,JSON.parse(JSON.stringify(first.output)));await store.observe(lab.A,'activity','1',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);});
  // The runtime's cold loadOutput: one statement, so a completion landing
  // between two reads cannot label one revision's body with another's version.
  it('reads a cold output in one statement from one snapshot',async()=>{
@@ -58,11 +75,11 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
   const reader={...lab.reader,async query(text,values){const result=await lab.reader.query(text,values);if(String(text).includes('tenant_consumer_checkpoint')){queries.push(text);if(between){const step=between;between=null;await step();}}return result;}};
   await store.close();store=create({connection:reader,namespace:lab.replayNamespace,consumer:'evaluator-typed',maxBytes:4194304,timeIntervalMs:60000,typed:true});await store.own(()=>{});await store.admit([lab.A,lab.B]);
   await store.observe(lab.A,'clock','1');const one=result();delete one.encodedRows;
-  const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:one}));
+  const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:one}));
   queries.length=0;const cold=await store.output(lab.A,'a'.repeat(64));
   assert.equal(queries.length,1,'COLD_OUTPUT_ONE_STATEMENT');assert.deepEqual(cold.result.properties,one.properties);assert.equal(cold.outputRevision,first.output.outputRevision);
   await store.observe(lab.A,'clock','2');const two={...result(),properties:{bgnow:150},frame:{sgvs:[{mgdl:150}],lastUpdated:20}};delete two.encodedRows;
-  let second;between=()=>scope.withTenant(lab.A,async()=>{second=await store.complete(lab.A,{observed:{clock:'2'},identity:'a'.repeat(64),result:two});});
+  let second;between=()=>scope.withTenant(lab.A,async()=>{second=await store.complete(lab.A,{readTenant:lab.A,observed:{clock:'2'},identity:'a'.repeat(64),result:two});});
   const raced=await store.output(lab.A,'a'.repeat(64));
   assert(second?.changed,'COMPLETION_INTERLEAVED_AFTER_FIRST_STATEMENT');
   const body=raced.outputRevision===first.output.outputRevision?one:two;
@@ -70,11 +87,11 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
  });
  it('persists and reuses row-free clinical completion through cold output recovery',async()=>{
   await store.observe(lab.A,'clock','1');const clinical=result();delete clinical.encodedRows;
-  const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
+  const first=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
   const stored=(await row(lab.A)).projection[0].output;
   assert.equal(Object.hasOwn(stored,'rows'),false,'STREAM_OUTPUT_MUST_NOT_PERSIST_RAW_PROJECTION');assert.equal(Object.hasOwn(stored,'frame'),false);
   const cold=await store.output(lab.A,'a'.repeat(64));assert.equal(cold.rows,undefined);assert.equal(cold.frame,undefined);
-  const same=await scope.withTenant(lab.A,()=>store.complete(lab.A,{observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
+  const same=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed:{clock:'1'},identity:'a'.repeat(64),result:clinical}));
   assert.equal(same.changed,false);assert.deepEqual(same.output,cold);assert.deepEqual((await row(lab.A)).projection[0].output,stored);
  });
  it('detects a removed actual typed UPDATE grant and succeeds only after restoration',async()=>{await lab.admin.query('REVOKE UPDATE(work_observed) ON '+table+' FROM "'+lab.readerRole+'"');try{await assert.rejects(store.observe(lab.A,'clock','1'),error=>error.code==='42501');assert.deepEqual(await store.begin(lab.A),{});}finally{await lab.admin.query('GRANT UPDATE(work_observed) ON '+table+' TO "'+lab.readerRole+'"');}await store.observe(lab.A,'clock','1');assert.deepEqual(await store.begin(lab.A),{clock:'1'});});
@@ -108,7 +125,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
   // output is built: once, or before every attempt.
   const interposed=(between,{every=false}={})=>{let armed=true;const sent=[];return {sent,connection:{...lab.reader,async query(text,values){if(COMPLETION_UPDATE.test(String(text))){sent.push(text);if(armed){armed=every;await between();}}return lab.reader.query(text,values);}}};};
   const on=async connection=>{await store.close();store=create({connection,namespace:lab.replayNamespace,consumer:'evaluator-typed',maxBytes:4194304,timeIntervalMs:60000,typed:true});await store.own(()=>{});await store.admit([lab.A,lab.B]);};
-  const finish=observed=>scope.withTenant(lab.A,()=>store.complete(lab.A,{observed,identity:'a'.repeat(64),result:result()}));
+  const finish=observed=>scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));
   // Another session that gives up on a row lock after 2 s instead of waiting
   // on this test's own open transaction (the locking read before the fix).
   const other=async(text,values)=>{const client=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await client.connect();try{await client.query("SET lock_timeout='2s'");return await client.query(text,values);}finally{await client.end();}};
@@ -161,12 +178,13 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
  describe('durable completion lag on the work row',function(){
   const lagOf=async tenant=>{const r=(await lab.admin.query('SELECT work_pending_at::text AS pending,work_completed_at::text AS completed,lag_count::text AS count,lag_sum_ms::text AS sum,lag_max_ms::text AS max,lag_buckets::text[] AS buckets,lag_over_120s::text AS over,lag_negative::text AS negative FROM '+table+' WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];return {...r,count:Number(r.count),sum:Number(r.sum),max:Number(r.max),buckets:r.buckets.map(Number),over:Number(r.over),negative:Number(r.negative)};};
   const mark=at=>require('../lib/writer-driven').mark((text,values)=>lab.admin.query(text,values),{table,consumer:store.consumer},lab.A,{source:'clock',at});
-  const finish=(observed,extra={},target=store)=>scope.withTenant(lab.A,()=>target.complete(lab.A,{observed,identity:'a'.repeat(64),result:result(),...extra}));
+  const finish=(observed,extra={},target=store)=>scope.withTenant(lab.A,()=>target.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result(),...extra}));
   const only=(index,n=1)=>Array.from({length:10},(_,i)=>i===index-1?n:0);
   it('migration 0010 brings a schema built by the previous catalogue forward; existing rows read zero observations',async()=>{
    const current=require('../migrations/candidates/postgres-evaluator-work-v2.json');
-   const previous={...current,migrations:current.migrations.filter(m=>m.name!=='0010_evaluator_completion_lag')};
-   assert.equal(previous.migrations.length,current.migrations.length-1);assert.equal(current.migrations.at(-1).name,'0010_evaluator_completion_lag');
+   // The catalogue before 0010 (round 6 appends 0011_evaluator_slice_scans after it).
+   const previous={...current,migrations:current.migrations.filter(m=>m.name<'0010')};
+   assert.equal(previous.migrations.length,current.migrations.length-2);assert.deepEqual(current.migrations.slice(-2).map(m=>m.name),['0010_evaluator_completion_lag','0011_evaluator_slice_scans']);
    const namespace=lab.replayNamespace+'_m1seed',seed='"'+namespace+'".tenant_consumer_checkpoint',uri=process.env.NS_TEST_POSTGRES_ADMIN_URI;
    await lab.admin.query('CREATE SCHEMA "'+namespace+'"');
    try{
@@ -180,7 +198,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
     const row=(await lab.admin.query('SELECT work_pending_at::text AS pending,lag_count::text AS count,lag_sum_ms::text AS sum,lag_max_ms::text AS max,lag_buckets::text AS buckets,lag_over_120s::text AS over,lag_negative::text AS negative FROM '+seed)).rows[0];
     assert.deepEqual(row,{pending:'7',count:'0',sum:'0',max:'0',buckets:'{0,0,0,0,0,0,0,0,0,0}',over:'0',negative:'0'},'EXISTING_ROW_DEFAULTS');
     const ledger=async()=>(await lab.admin.query('SELECT name FROM "'+namespace+'".schema_migrations ORDER BY name')).rows.map(r=>r.name);
-    assert.equal((await ledger()).at(-1),'0010_evaluator_completion_lag');const applied=(await ledger()).length;
+    assert.equal((await ledger()).at(-1),'0011_evaluator_slice_scans');const applied=(await ledger()).length;
     await run('up',{direct:true,connectionString:uri,namespace,catalogue:current});assert.equal((await ledger()).length,applied,'REPEAT_UP_IS_A_NO_OP');
    }finally{await lab.admin.query('DROP SCHEMA IF EXISTS "'+namespace+'" CASCADE');}
   });

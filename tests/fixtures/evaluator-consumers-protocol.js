@@ -13,7 +13,7 @@ const A = alarms.A, B = alarms.B;
 // The durable notification mark (typed-checkpoint notification_work_pending:
 // set by a completion whose output requests, or previously had, a
 // notification; cleared only for the exact output consumed) and the outbox
-// schedule (tenant_notification_schedule: retry next_at, attempt_until and the
+// discovery statement (retry next_at, attempt_until and the
 // producer repeatAt / ackPending), read from the protocol files.
 function discoveryProtocol ({ files, current, route, operationWindow }) {
   const consumed = new Map(), had = new Map();

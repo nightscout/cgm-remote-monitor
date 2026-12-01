@@ -52,6 +52,55 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGR
 // Physical delivery-progress SQL and COMMIT visibility. Realtime reads the
 // evaluator's committed delivery_revision and owns completion and retry;
 // lifecycle fencing uses the recording protocol fixture.
+// Kept gate (round 6, maintainer 2026-12-01, option A): the evaluator checkpoint's forward migration 0011
+// rewrites a populated round-5 table once, so the fillfactor holds on every existing page (read as rows per
+// heap page from ctid, no extension needed). Red control: the same statements without the CLUSTER step leave
+// the existing pages full. A lock that cannot be had in 5 s fails the migration cleanly (no ledger row) and
+// a re-run applies it.
+optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_PGSTREAM_ROLE_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('evaluator checkpoint rewrite on a populated round-5 table (round 6, 0011)',function(){
+ this.timeout(60000);
+ const rewrite=require('../lib/pgstream/evaluator-checkpoint-rewrite-sql'),suffix=crypto.randomBytes(6).toString('hex');
+ const prior={...candidate,migrations:candidate.migrations.filter(m=>m.name<rewrite.NAME)};
+ const migrate=(namespace,selected)=>run('up',{direct:true,connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI,namespace,catalogue:selected});
+ const names=['typed_rw_'+suffix,'typed_rw_red_'+suffix];let admin,blocker;
+ before(async()=>{admin=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await admin.connect();});
+ after(async()=>{await blocker?.end().catch(()=>{});if(admin){try{for(const name of names)await admin.query('DROP SCHEMA IF EXISTS "'+name+'" CASCADE');}finally{await admin.end();}}});
+ const table=namespace=>'"'+namespace+'".tenant_consumer_checkpoint';
+ const perPage=async namespace=>Number((await admin.query('SELECT count(*)::float/count(DISTINCT (ctid::text::point)[0]) AS n FROM '+table(namespace))).rows[0].n);
+ async function populate(namespace){
+  await migrate(namespace,prior);
+  await admin.query(`INSERT INTO ${table(namespace)} (tenant_id,consumer,contract_digest,checkpoint,work_version,work_observed,work_completed,work_observed_at,work_due_at,output_digest)
+   SELECT ('00000000-0000-4000-8000-'||lpad(to_hex(i),12,'0'))::uuid,c,$1,0,2,ARRAY[1,1,1,1,1,1]::bigint[],ARRAY[1,1,1,1,1,1]::bigint[],ARRAY[1,1,1,1,1,1]::bigint[],1000+i,$1
+   FROM generate_series(1,3000) i CROSS JOIN (VALUES ('evaluator-rw'),('evaluator-rw-completed')) v(c)`,['a'.repeat(64)]);
+  return perPage(namespace);
+ }
+ it('rewrites existing pages to the fillfactor; without CLUSTER they stay full (red); a held lock fails it cleanly for a re-run',async()=>{
+  const [green,red]=names;
+  // Red control: the operation's statements without its CLUSTER step, in one transaction as the runner runs them.
+  const full=await populate(red);
+  await admin.query('BEGIN');
+  try{await admin.query('SET LOCAL search_path TO "'+red+'", pg_catalog');for(const sql of rewrite.build({namespace:red}).filter(sql=>!sql.startsWith('CLUSTER ')&&!sql.endsWith('SET WITHOUT CLUSTER')))await admin.query(sql);await admin.query('COMMIT');}
+  catch(error){await admin.query('ROLLBACK');throw error;}
+  assert.equal(await perPage(red),full,'RED_CONTROL: without the rewrite the existing pages stay full');
+  // A transaction holding a conflicting lock: the migration fails within its 5 s lock_timeout and applies nothing.
+  assert.equal(await populate(green),full);
+  blocker=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await blocker.connect();
+  await blocker.query('BEGIN');await blocker.query('LOCK TABLE '+table(green)+' IN ACCESS SHARE MODE');
+  const started=Date.now();await assert.rejects(migrate(green,candidate),error=>error.code==='55P03'||/lock timeout/.test(String(error.message)));
+  assert(Date.now()-started<15000,'LOCK_TIMEOUT_BOUNDS_THE_WAIT');
+  const ledger=async()=>(await admin.query('SELECT name FROM "'+green+'".schema_migrations ORDER BY name')).rows.map(r=>r.name);
+  assert.equal((await ledger()).includes(rewrite.NAME),false,'NOTHING_APPLIED');assert.equal(await perPage(green),full);
+  await blocker.query('ROLLBACK');
+  const second=await migrate(green,candidate);assert.deepEqual(second.done,[rewrite.NAME]);
+  const after=await perPage(green);
+  assert(after<=full*(rewrite.FILLFACTOR/100)+1,'FILLFACTOR_ON_EXISTING_PAGES '+after+' of '+full);
+  const meta=(await admin.query("SELECT c.reloptions,(SELECT bool_or(i.indisclustered) FROM pg_index i WHERE i.indrelid=c.oid) AS clustered FROM pg_class c WHERE c.oid=$1::regclass",[table(green)])).rows[0];
+  assert.deepEqual(meta.reloptions,['fillfactor='+rewrite.FILLFACTOR]);assert.equal(meta.clustered,false);
+  assert.deepEqual((await admin.query("SELECT indexname FROM pg_indexes WHERE schemaname=$1 AND tablename='tenant_consumer_checkpoint' ORDER BY 1",[green])).rows.map(r=>r.indexname),
+   ['pgstream_evaluator_delivery','pgstream_evaluator_notification_pending','pgstream_evaluator_pending','pgstream_evaluator_slice','tenant_consumer_checkpoint_pkey']);
+ });
+});
+
 optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1'&&!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_PGSTREAM_ROLE_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime receipt removal on actual PostgreSQL (decision D23)',function(){
  this.timeout(30000);
  const suffix=crypto.randomBytes(6).toString('hex'),namespace='typed_rt_'+suffix,source='typed_ev_'+suffix;

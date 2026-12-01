@@ -166,13 +166,13 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     // catalogues are deleted (33 -> 28, with the retired pool-mutation successor); the lean pair, the keys and the sealed device-status file stop being alternatives (8 -> 3).
     assert.deepEqual(admission.census.selected.map(entry => entry.kind), ['storage_keys', ...KINDS]);
     assert.equal(admission.census.tables, 55);
-    assert.equal(admission.census.candidates.length, 28);
+    assert.equal(admission.census.candidates.length, 27); // round 6: the pool-membership catalogue is deleted
     assert.equal(admission.census.candidates.filter(entry => entry.disposition === 'reviewed alternative').length, 3);
-    // Pool membership and registry metadata are deployment-operational:
+    // Legacy-move and registry metadata are deployment-operational:
     // censused, digest-pinned and never part of a tenant artifact.
     assert.deepEqual(admission.census.candidates.filter(entry => entry.disposition === 'operational, no tenant data').map(entry => entry.file),
-      ['lib/legacy-move/postgres-candidate.json', 'lib/pool-membership/postgres-candidate.json', 'lib/tenant-registry/postgres-candidate.json']);
-    assert.ok(!admission.catalogues.some(entry => entry.candidatePath === 'lib/pool-membership/postgres-candidate.json'));
+      ['lib/legacy-move/postgres-candidate.json', 'lib/tenant-registry/postgres-candidate.json']);
+    assert.ok(!admission.catalogues.some(entry => entry.candidatePath === 'lib/legacy-move/postgres-candidate.json'));
     assert.ok(!admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('pool_membership')));
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('tenant_owner_configuration_authority')));
     assert.ok(!admission.lifecycle.CATALOGUE.some(entry => entry.tables.includes('tenant_lifecycle_requests')));
@@ -282,7 +282,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const plan = admit(admitted);
     assert.equal(plan.census.tables, 56);
     // An operational catalogue changed without moving its reviewed pin refuses.
-    const pool = 'lib/pool-membership/postgres-candidate.json';
+    const pool = 'lib/legacy-move/postgres-candidate.json';
     const changed = JSON.parse(await fs.promises.readFile(path.join(scratch, pool), 'utf8'));
     changed.migrations[0].up = changed.migrations[0].up.slice(0, 2);
     changed.migrations[0].checksum = require('crypto').createHash('sha256').update(JSON.stringify(changed.migrations[0].up)).digest('hex');
@@ -335,7 +335,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     const admission = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
     assert.equal(admission.census.selected.length, 23);
     assert.equal(admission.census.tables, 56);
-    assert.equal(admission.census.candidates.length, 28);
+    assert.equal(admission.census.candidates.length, 27); // round 6: the pool-membership catalogue is deleted
     assert.deepEqual(admission.census.selected.filter(entry => entry.kind.includes('checkpoint')).map(entry => [entry.kind, entry.namespace, entry.instanceOf]),
       [['checkpoint', input.realtime.namespace, null], ['evaluator_checkpoint', input.evaluator.namespace, 'checkpoint']]);
     assert.ok(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint'));
@@ -370,7 +370,7 @@ describe('deployment catalogue admission and tenant fixture controls', function 
     assert(chosen.every(entry => entry.tables.includes('tenant_consumer_checkpoint')));
     assert.equal(admission.census.candidates.find(entry => entry.file === rt).disposition, 'selected');
     assert.equal(admission.census.candidates.find(entry => entry.file === ev).disposition, 'selected');
-    assert(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint' && entry.candidate.migrations.length === 5));
+    assert(admission.lifecycle.CATALOGUE.some(entry => entry.kind === 'evaluator_checkpoint' && entry.candidate.migrations.length === 6)); // round 6 appends 0011_evaluator_slice_scans
     const legacy = admit({ namespaces: input.namespaces, instances: checkpoints.instances });
     assert(legacy.catalogues.filter(entry => entry.kind.includes('checkpoint')).every(entry => entry.candidatePath === 'migrations/candidates/postgres-consumer-checkpoint-v1.json'));
     const partial = admit({ namespaces: input.namespaces, instances: checkpoints.instances, selection: { checkpoint: rt } });

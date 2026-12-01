@@ -20,7 +20,7 @@ running binary. Original-tenant export, restore and deletion use the
 JSON migration catalogues under `lib/` and `migrations/candidates/`. It never selects
 all database schemas. It refuses an unadmitted candidate, missing namespace,
 omitted/extra table, unsupported DDL, shared namespace or unknown selection.
-A deployment-operational catalogue with no tenant data (`lib/pool-membership`, `lib/change-stamps`)
+A deployment-operational catalogue with no tenant data (`lib/legacy-move`, `lib/tenant-registry`)
 is censused with disposition `operational, no tenant data`, pinned by digest in
 `OPERATIONAL`, and never enters a tenant artifact; a changed one refuses.
 Historical assembled whole-C selection: **23 candidate files, 21 physical instances, 37 tables**; the three

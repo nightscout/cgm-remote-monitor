@@ -49,6 +49,21 @@
         "CREATE FUNCTION tenant_notification_mark_ack(subject uuid, route text) RETURNS void LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path FROM CURRENT AS $mark$\n  UPDATE tenant_notification_state\n    SET producer=jsonb_set(producer,'{ackPending}','true'::jsonb)\n    WHERE subject=nullif(current_setting('app.current_tenant_id',true),'')::uuid\n      AND tenant_id=subject AND consumer=route AND NOT (producer @> '{\"ackPending\":true}'::jsonb)\n$mark$",
         "REVOKE EXECUTE ON FUNCTION tenant_notification_mark_ack(uuid,text) FROM PUBLIC"
       ]
+    },
+    {
+      "name": "0007_notification_slice_discovery",
+      "checksum": "05af7c67c21c023e0bac54e7d55cc40abf9f61475e9f60decb62c29bbb8a702c",
+      "up": [
+        "DROP FUNCTION tenant_notification_schedule(text,uuid[],integer,integer,bigint)",
+        "DROP POLICY notification_schedule_owner ON tenant_notification_requests",
+        "DROP POLICY notification_schedule_owner ON tenant_notification_state",
+        "DROP INDEX tenant_notification_retry_schedule",
+        "CREATE INDEX tenant_notification_retry_schedule ON tenant_notification_requests (consumer,(substr(sha256(tenant_id::text::bytea),1,8)),tenant_id) WHERE state IN ('pending','uncertain') AND dedup_key LIKE 'realtime-cycle:%'",
+        "DROP INDEX tenant_notification_attempt_schedule",
+        "CREATE INDEX tenant_notification_attempt_schedule ON tenant_notification_requests (consumer,(substr(sha256(tenant_id::text::bytea),1,8)),tenant_id) WHERE state='attempting' AND attempt_until IS NOT NULL AND dedup_key LIKE 'realtime-cycle:%'",
+        "DROP INDEX tenant_notification_producer_schedule",
+        "CREATE INDEX tenant_notification_producer_schedule ON tenant_notification_state (consumer,(substr(sha256(tenant_id::text::bytea),1,8)),tenant_id) WHERE (producer @> '{\"ackPending\":true}'::jsonb OR jsonb_typeof(producer->'repeatAt')='number')"
+      ]
     }
   ]
 }

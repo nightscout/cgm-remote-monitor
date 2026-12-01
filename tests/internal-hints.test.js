@@ -13,7 +13,7 @@ const tenantOf = i => crypto.createHash('sha256').update('s3-synthetic-' + i).di
   .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12})$/, '$1-$2-4$3-8$4-$5');
 const TENANTS = Array.from({ length: 200 }, (_, i) => tenantOf(i));
 // Independent of slice.js: the first 8 bytes of sha256(tenant), unsigned, mod K.
-const expected = (tenant, k) => Number(crypto.createHash('sha256').update(tenant, 'utf8').digest().readBigUInt64BE(0) % BigInt(k));
+const expected = (tenant, k) => Number((crypto.createHash('sha256').update(tenant, 'utf8').digest().readBigUInt64BE(0) * BigInt(k)) >> 64n);
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function until (check, ms = 3000) {
   const end = Date.now() + ms;
@@ -49,7 +49,7 @@ async function receivers (k, answer = () => 202, { hold } = {}) {
 describe('internal hints v1: owner computation', () => {
   it('slice.js agrees with an independent sha256-modulo at K 1..9 (and its SQL form is the same rule)', () => {
     for (let k = 1; k <= 9; k++) for (const tenant of TENANTS) assert.equal(hints.contract.owner(tenant, k), expected(tenant, k));
-    assert.equal(hints.contract.RULE, 'sha256-modulo-v1');
+    assert.equal(hints.contract.RULE, 'sha256-range-v1');
   });
 
   async function routed (k, owner) {

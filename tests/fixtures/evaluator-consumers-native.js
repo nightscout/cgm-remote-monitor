@@ -42,11 +42,11 @@ module.exports = function consumersLab () {
     }
     await lab.admin.query(`CREATE ROLE "${outboxOwner}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
     createdRoles.add(outboxOwner);
-    for (const table of require('../../lib/tenant-notifications/partition-candidate').TABLES) {
+    for (const table of require('../../lib/tenant-notifications/contract').TABLES) {
       await lab.admin.query(`ALTER TABLE "${namespaces.outbox}"."${table}" OWNER TO "${outboxOwner}"`);
     }
     await lab.admin.query(`ALTER SCHEMA "${namespaces.outbox}" OWNER TO "${outboxOwner}"`);
-    for (const sql of require('../../lib/server/ordinary-deployment-grants').notificationScheduleGrants({
+    for (const sql of require('../../lib/server/ordinary-deployment-grants').notificationDiscoveryGrants({
       namespace:namespaces.outbox,owner:outboxOwner,outboxRole:roles.outbox,ackRole:roles.writer
     })) await lab.admin.query(sql);
     await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.outbox}" TO "${roles.outbox}"`);

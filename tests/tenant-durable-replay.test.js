@@ -55,8 +55,9 @@ describe('dormant durable replay source protocol', function () {
       async query (sql, values) {
         calls.push({ sql, values });
         if (sql.startsWith('SELECT checkpoint') && sql.includes('projection IS NULL AS empty')) return { rows: saved
-          ? [{ checkpoint: saved.checkpoint, contract_digest: saved.contract_digest, empty: saved.projection === null }] : [] };
-        if (sql.startsWith('SELECT checkpoint')) return { rows: saved ? [structuredClone(saved)] : [] };
+          ? [{ checkpoint: saved.checkpoint, contract_digest: saved.contract_digest, empty: saved.projection === null, bound_tenant: scope.currentTenant() }] : [] };
+        // The head read returns the transaction's tenant binding (C6(3), D5 C').
+        if (sql.startsWith('SELECT checkpoint')) return { rows: saved ? [{ ...structuredClone(saved), bound_tenant: scope.currentTenant() }] : [] };
         if (sql.startsWith('SELECT projection')) return { rows: saved ? [{ projection: structuredClone(saved.projection) }] : [] };
         if (sql.startsWith('SELECT last_stamp')) return { rows: [{ last_stamp: String(floor) }] };
         if (sql.startsWith('SELECT 1')) return { rows: [] };

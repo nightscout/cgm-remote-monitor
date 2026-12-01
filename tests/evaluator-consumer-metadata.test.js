@@ -152,14 +152,13 @@ describe('selected API evaluator metadata without worker credentials',function()
         {},apiEnv({NS_DISPLAY_PG:env.EVALUATOR_PG}),
         {namespace:'metadata_alarm',connectionString:env.SUPPRESSION_PG});
       const a=require('./fixtures/tenant-alarm-protocol')(),n=require('./fixtures/tenant-notifications')();
-      if(partitioned)n.unsafe({partition:true,ledger:parse.parseMetadata(value).consumers.realtime.expectedCatalogue.migrations.map(({name,checksum})=>({name,checksum}))});
       const db={transaction:fn=>n.connection.transaction(()=>a.db.transaction(fn)),async query(sql,args){
         assert(!/pool_membership|pool_desired|tenant_consumer_checkpoint/.test(sql),'ACK_NEVER_READS_LIVE_WORKERS_OR_ASSIGNMENTS');
         if(sql.startsWith('SELECT c.anonymous_roles'))return {rows:[{anonymous_roles:['denied']}]};
         if(sql.includes('notification-ack-time'))return a.db.query(sql,args);
         if(sql.includes('notification-')||sql.includes('tenant_notification_state')){
           const result=await n.connection.query(sql,args);
-          if(sql.includes('notification-readiness-schedule'))for(const row of result.rows){row.executable=!row.schedule;row.proconfig=['search_path=metadata_outbox, pg_catalog'];}
+          if(sql.includes('notification-readiness-mark'))for(const row of result.rows)row.proconfig=['search_path=metadata_outbox, pg_catalog'];
         if(sql.includes('notification-readiness-table'))for(const row of result.rows){row.inserts=false;row.any_writes=false;row.columns.forEach(column=>{column.inserts=false;column.updates=false;});}
           return result;
         }
@@ -183,12 +182,6 @@ describe('selected API evaluator metadata without worker credentials',function()
       await call(make('metadata_registry'));
       assert.equal(reads-before,2,'current metadata is rechecked inside the ACK boundary');
       assert.equal(a.calls.at(-1),'COMMIT');assert.equal(a.rows().length,2,'actual writer protocol commits both suppression levels');
-      if(partitioned){
-        const before=structuredClone(a.rows());n.unsafe({});
-        await assert.rejects(call(make('metadata_registry')),/SOCKET_FORWARD_UNAVAILABLE/,'selected static metadata refuses the old ledger');
-        const ledger=parse.parseMetadata(value).consumers.realtime.expectedCatalogue.migrations.map(({name,checksum})=>({name,checksum}));ledger.at(-1).checksum='f'.repeat(64);n.unsafe({ledger});
-        await assert.rejects(call(make('metadata_registry')),/SOCKET_FORWARD_UNAVAILABLE/,'selected static metadata refuses a wrong added migration');assert.deepEqual(a.rows(),before);
-      }
       // This is not a native PostgreSQL, producer clear or client delivery claim.
     } finally {scope.setTenancyMode(previous);}
   });

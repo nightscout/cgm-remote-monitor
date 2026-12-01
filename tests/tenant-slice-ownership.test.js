@@ -83,31 +83,32 @@ describe('tenant slice ownership at K = 1, 2, 4, 8, 9, 16, 20, 32', function () 
     assert.throws(() => exactlyOnce((k, ordinal) => realtimeOwns(k, ordinal, orphan), 'realtime'), /exactly one owner/);
     exactlyOnce(evaluatorOwns, 'evaluator'); exactlyOnce(realtimeOwns, 'realtime');
   });
-  // sha256-modulo-v1 as fixed values: the alignment harness holds the same table
-  // (tools/mt-bench/kubernetes/test_evaluator_slices.py CORE_BUCKETS), so a change on either side is red.
+  // sha256-range-v1 as fixed values, computed independently (Python: (p * K) >> 64 of the
+  // first 8 bytes of sha256). The alignment harness's table
+  // (tools/mt-bench/kubernetes/test_evaluator_slices.py CORE_BUCKETS) must carry the same values.
   const VECTOR_KS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 20, 32];
   const VECTORS = {
-    '11111111-1111-4111-8111-111111111111': [0, 0, 1, 0, 0, 4, 0, 4, 1, 4, 0, 20],
-    '22222222-2222-4222-8222-222222222222': [0, 1, 0, 3, 2, 3, 0, 3, 6, 11, 7, 11],
-    '33333333-3333-4333-8333-333333333333': [0, 1, 1, 3, 1, 1, 3, 7, 7, 15, 11, 15],
-    '44444444-4444-4444-8444-444444444444': [0, 0, 0, 0, 4, 0, 3, 4, 6, 4, 4, 4],
-    '55555555-5555-4555-8555-555555555555': [0, 1, 0, 1, 2, 3, 1, 5, 3, 5, 17, 21],
-    '66666666-6666-4666-8666-666666666666': [0, 1, 0, 1, 3, 3, 5, 5, 0, 5, 13, 5],
-    '0f0e0d0c-0b0a-4908-8706-050403020100': [0, 0, 1, 0, 1, 4, 6, 4, 4, 4, 16, 4],
-    'ffffffff-ffff-4fff-bfff-ffffffffffff': [0, 0, 1, 0, 0, 4, 5, 0, 4, 0, 0, 0]
+    '11111111-1111-4111-8111-111111111111': [0, 1, 2, 2, 3, 4, 5, 5, 6, 11, 14, 23],
+    '22222222-2222-4222-8222-222222222222': [0, 1, 2, 2, 3, 4, 4, 5, 6, 11, 14, 22],
+    '33333333-3333-4333-8333-333333333333': [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 19, 30],
+    '44444444-4444-4444-8444-444444444444': [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 18, 30],
+    '55555555-5555-4555-8555-555555555555': [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 19, 31],
+    '66666666-6666-4666-8666-666666666666': [0, 1, 1, 2, 3, 3, 4, 5, 5, 10, 13, 21],
+    '0f0e0d0c-0b0a-4908-8706-050403020100': [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 19, 31],
+    'ffffffff-ffff-4fff-bfff-ffffffffffff': [0, 0, 1, 1, 2, 2, 2, 3, 3, 6, 8, 12]
   };
   const vectors = rule => { for (const [tenant, expected] of Object.entries(VECTORS)) assert.deepEqual(VECTOR_KS.map(k => rule.bucket(tenant, k)), expected, 'vector ' + tenant); };
-  it('sha256-modulo-v1 fixed vectors at K = 1..8, 9, 16, 20, 32; a little-endian prefix is red', function () {
-    assert.equal(slice.RULE, 'sha256-modulo-v1');
-    // Independent of slice.js: the first 16 hex digits of sha256(id) as an unsigned integer, modulo K.
+  it('sha256-range-v1 fixed vectors at K = 1..8, 9, 16, 20, 32; a little-endian prefix is red', function () {
+    assert.equal(slice.RULE, 'sha256-range-v1');
+    // Independent of slice.js: the first 16 hex digits of sha256(id) as an unsigned integer p, floor(p * K / 2^64).
     for (const tenant of TENANTS.slice(0, 500)) for (const k of LARGE) {
-      assert.equal(slice.bucket(tenant, k), Number(BigInt('0x' + crypto.createHash('sha256').update(tenant).digest('hex').slice(0, 16)) % BigInt(k)), 'K=' + k);
+      assert.equal(slice.bucket(tenant, k), Number((BigInt('0x' + crypto.createHash('sha256').update(tenant).digest('hex').slice(0, 16)) * BigInt(k)) >> 64n), 'K=' + k);
     }
     assert.throws(() => vectors(mutated('../lib/pool-membership/slice', 'readBigUInt64BE(0)', 'readBigUInt64LE(0)')), /vector/);
     vectors(slice);
   });
   it('control: a rule that folds K above 8 onto 8 ordinals passes K <= 8 and is red at K = 9, 16, 20, 32', function () {
-    const folded = mutated('../lib/pool-membership/slice', 'return Number(prefix % BigInt(members));', 'return Number(prefix % BigInt(Math.min(members, 8)));');
+    const folded = mutated('../lib/pool-membership/slice', 'return Number((prefix * BigInt(members)) >> 64n);', 'return Number((prefix * BigInt(Math.min(members, 8))) >> 64n);');
     const owner = (k, ordinal) => folded.predicate(k, ordinal);
     exactlyOnce(owner, 'folded', SMALL);
     for (const k of LARGE) assert.throws(() => exactlyOnce(owner, 'folded', [k]), /every ordinal owns tenants/, 'K=' + k);
