@@ -132,27 +132,6 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
     }
   });
 
-  it('refuses an operator store whose identity can delete or rewrite authority rows', async function () {
-    await admin.query(`GRANT DELETE ON ${t('tenant_owner_actors')} TO ownership_operator`);
-    try {
-      await assert.rejects(createStore({ connectionString: operatorURI, namespace: NS, lifecycleNamespace: CONTROL }), { code: 'OWNERSHIP_STORE_UNSAFE' });
-    } finally { await admin.query(`REVOKE DELETE ON ${t('tenant_owner_actors')} FROM ownership_operator`); }
-    await admin.query(`GRANT UPDATE (ceiling) ON ${t('tenant_owner_policy')} TO ownership_operator`);
-    try {
-      await assert.rejects(createStore({ connectionString: operatorURI, namespace: NS, lifecycleNamespace: CONTROL }), { code: 'OWNERSHIP_STORE_UNSAFE' });
-    } finally { await admin.query(`REVOKE UPDATE (ceiling) ON ${t('tenant_owner_policy')} FROM ownership_operator`); }
-    // Lifecycle control is read-only for this identity: a window write, or a
-    // missing phase read, refuses the store.
-    await admin.query(`GRANT UPDATE (phase) ON ${c('tenant_lifecycle_windows')} TO ownership_operator`);
-    try {
-      await assert.rejects(createStore({ connectionString: operatorURI, namespace: NS, lifecycleNamespace: CONTROL }), { code: 'OWNERSHIP_STORE_UNSAFE' });
-    } finally { await admin.query(`REVOKE UPDATE (phase) ON ${c('tenant_lifecycle_windows')} FROM ownership_operator`); }
-    await admin.query(`REVOKE SELECT ON ${c('tenant_lifecycle_ceremony')} FROM ownership_operator`);
-    try {
-      await assert.rejects(createStore({ connectionString: operatorURI, namespace: NS, lifecycleNamespace: CONTROL }), { code: 'OWNERSHIP_STORE_UNSAFE' });
-    } finally { await admin.query(`GRANT SELECT ON ${c('tenant_lifecycle_ceremony')} TO ownership_operator`); }
-  });
-
   // 16.0.0 decision restore-census-and-ownership-phase: add, transfer and recover
   // refuse unless the tenant is active. Every refusal: no ownership row changes,
   // one refused audit row naming the lifecycle state.

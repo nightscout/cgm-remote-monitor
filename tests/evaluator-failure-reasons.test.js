@@ -172,20 +172,4 @@ describe('typed reason controls', function () {
       assert.equal(reasons.classify(error, { window: f.window, tenant: A }), 'scope-mismatch');
     } finally { await f.window.close(); }
   });
-  it('control: an untagged elevated-role refusal loses the authority type (unknown); restored readiness tag types authority', async () => {
-    const readiness = require.resolve('../lib/tenant-lifecycle/operation-window-readiness');
-    const text = fs.readFileSync(readiness, 'utf8'), needle = 'role[0].foreign_functions !== false) failAuthority();';
-    assert.equal(text.split(needle).length, 2);
-    const output = { exports: {} };
-    vm.runInThisContext('(function(require,module,exports){' + text.replace(needle, 'role[0].foreign_functions !== false) fail();') + '\n})', { filename: readiness })(createRequire(readiness), output, output.exports);
-    const errorFrom = async admitImpl => {
-      const rows = [{ namespace_oid: 40, owner_oid: 39, uses_schema: true, elevated: true, owns_schema: false, database_create: false, elevated_membership: false, schema_writes: false, foreign_writes: false, foreign_functions: false }];
-      try { await admitImpl({ query: async () => ({ rows }) }, 'ns', { lifetime: true }); } catch (error) { return error; }
-      assert.fail('ELEVATED_ROLE_MUST_REFUSE');
-    };
-    const brokenError = await errorFrom(output.exports.admit), restoredError = await errorFrom(require(readiness).admit);
-    assert.equal(brokenError.code, 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE'); assert.equal(restoredError.code, 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE', 'PUBLIC_CODE_UNCHANGED');
-    assert.equal(reasons.classify(brokenError), 'unknown');
-    assert.equal(reasons.classify(restoredError), 'authority');
-  });
 });

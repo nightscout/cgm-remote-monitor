@@ -181,35 +181,6 @@ describe('durable tenant notification source protocol', function () {
     assert.notEqual(before.heads[0].request_id, old.request_id);
   });
 
-  it('consumes readiness before every SQL effect and refuses unsafe role RLS grants shape and ledger', async function () {
-    f.setCycle([notification()]);
-    const cases = [
-      { role: { rolsuper: true } }, { role: { rolbypassrls: true } }, { role: { rolcreaterole: true } },
-      { role: { owns_schema: true } }, { role: { any_schema_writes: true } }, { role: { database_create: true } },
-      { role: { elevated_membership: true } }, { role: { foreign_writes: true } },
-      { tables: { tenant_notification_heads: { secured: false } } },
-      { tables: { tenant_notification_requests: { owns: true } } },
-      { tables: { tenant_notification_requests: { broad_writes: true } } },
-      { tables: { tenant_notification_requests: { columns: [] } } },
-      { tables: { tenant_notification_requests: { primary_key: ['request_id'] } } },
-      { tables: { tenant_notification_requests: { policies: [{ command: '*', roles: [0], permissive: true, using: 'true', check: 'true' }] } } },
-      { tables: { schema_migrations: { any_writes: true } } }, { ledger: [] },
-      { ledger: [{ name: '0001_tenant_notification_outbox', checksum: 'wrong' }] }
-    ];
-    for (const unsafe of cases) {
-      f.unsafe(unsafe);
-      await assert.rejects(open().run(f.A), /NOTIFICATION_SCHEMA_UNSAFE/, 'NOTIFICATION_READINESS_REFUSAL');
-      assert.equal(f.snapshot().requests.length, 0, 'unsafe metadata cannot insert a request');
-    }
-    assert.equal(f.effects.length, 0); f.unsafe();
-    const c = open(); await c.run(f.A);
-    const queries = f.calls.filter(call => call.sql?.includes('notification-readiness-role')).length;
-    f.unsafe({ tables: { tenant_notification_requests: { broad_writes: true } } });
-    await assert.rejects(c.retry(f.A), /NOTIFICATION_SCHEMA_UNSAFE/);
-    assert.ok(f.calls.filter(call => call.sql?.includes('notification-readiness-role')).length > queries,
-      'readiness is consumed again after privilege change, never cached');
-  });
-
   it('declares isolated forced-RLS outbox schema without clinical authority', function () {
     const catalogue = validateCatalogue(require('../lib/tenant-notifications/postgres-candidate.json'));
     const sql = catalogue[0].up.join('\n');

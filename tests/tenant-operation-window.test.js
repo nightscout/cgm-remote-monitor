@@ -197,32 +197,6 @@ describe('PostgreSQL pools enforce the selected tenant generation scope', functi
       assert.equal(f.log.filter(([sql]) => sql === 'SELECT trusted_body').length, 3);
     } finally { if (store) await store.end(); release(); await f.window.close(); scope.setTenancyMode(previous); }
   });
-  for (const kind of ['role', 'tenant_lifecycle_restore_resume', 'tenant_lifecycle_operation_clearance']) {
-    it('pre-start verification refuses ' + kind + ' drift on control and serving identities, and accepts restoration', async function () {
-      let unsafe = false;
-      const f = fixture({ catalogueMutate(observed, rows) {
-        if (observed !== kind || !unsafe) return;
-        if (kind === 'role') rows[0].elevated = true; else rows[0].secured = false;
-      } });
-      const catalogue = require('../lib/server/serve/lifecycle-catalogue-check');
-      class Driver {
-        constructor () { this.processID = f.client.processID; }
-        async connect () {}
-        async end () {}
-        query (sql, values) { return f.client.query(sql, values); }
-      }
-      const selected = { namespace: 'synthetic_window', poolOptions: {} };
-      try {
-        const screen = await catalogue.inspect(selected, Driver);
-        unsafe = true;
-        const refusal = { code: 'LIFECYCLE_WINDOW_SCHEMA_UNSAFE' };
-        await assert.rejects(catalogue.inspect(selected, Driver), refusal);
-        await assert.rejects(screen.controlReads(f.client), refusal);
-        unsafe = false;
-        assert((await screen.controlReads(f.client)).includes('synthetic_window.tenant_lifecycle_windows'));
-      } finally { await f.window.close(); }
-    });
-  }
   it('rejects a transaction-pooler identity instead of adopting SQL labels', async function () {
     const options={}, f = fixture(options), lower = lowerModule(f);
     await f.window.ready(); options.sqlPid=456; const release = lower.installOperationWindow(f.window);

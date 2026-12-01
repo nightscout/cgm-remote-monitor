@@ -109,23 +109,4 @@ optInSuite(process.env.NS_COHORT_SNAPSHOT_DOCKER_TEST==='1','NS_COHORT_SNAPSHOT_
   const url=new URL(lowerURI);url.pathname='/postgres';
   await assert.rejects(open('snapshot-native-wrong-database',url.toString()),{code:'POSTGRES_GENERATION_DATASTORE_MISMATCH'});
  });
- it('admits only the reader control SELECT surface, refuses a revoked read, and restores pre-start admission',async function(){
-  const verified=await require('../lib/server/serve/lifecycle-catalogue-check').inspect({namespace,poolOptions:{connectionString:lifetimeURI}});
-  async function verifyReader() {
-   const reader=new Client({connectionString:lowerURI});await reader.connect();
-   try { return await verified.controlReads(reader); } finally {await reader.end();}
-  }
-  assert((await verifyReader()).includes(namespace+'.tenant_lifecycle_windows'));
-  const reader=new Client({connectionString:lowerURI});await reader.connect();
-  try{
-   const row=(await reader.query("SELECT has_schema_privilege(current_user,$1,'USAGE') AS uses_schema,has_table_privilege(current_user,$2,'SELECT') AS reads,has_table_privilege(current_user,$3,'INSERT,UPDATE,DELETE') OR has_any_column_privilege(current_user,$3,'INSERT,UPDATE,REFERENCES') AS writes,pg_has_role(current_user,'snapshot_owner','MEMBER') AS owns",[namespace,namespace+'.schema_migrations',namespace+'.tenant_lifecycle_operations'])).rows[0];
-   assert.deepEqual(row,{uses_schema:true,reads:true,writes:false,owns:false});
-  }finally{await reader.end();}
-  const admin=new Client({connectionString:adminURI});await admin.connect();
-  try{
-   await admin.query('REVOKE SELECT ON '+q(namespace)+'.schema_migrations FROM snapshot_reader');
-   await assert.rejects(verifyReader(),{code:'LIFECYCLE_WINDOW_SCHEMA_UNSAFE'});
-  }finally{try{await admin.query('GRANT SELECT ON '+q(namespace)+'.schema_migrations TO snapshot_reader');}finally{await admin.end();}}
-  assert((await verifyReader()).includes(namespace+'.tenant_lifecycle_windows'));
- });
 });

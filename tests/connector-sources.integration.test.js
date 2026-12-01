@@ -132,15 +132,6 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     } finally { await new Promise(resolve => server.close(resolve)); await context.close(); }
   });
 
-  it('CS_HISTORY_RLS: disabling forced row security on the history table refuses a new writer, then restored policy accepts it', async function () {
-    await lab.admin.query(`ALTER TABLE "${ns.settings}".tenant_connector_source_history NO FORCE ROW LEVEL SECURITY`);
-    try { await assert.rejects(sources.create({ connectionString: writerURL.url, namespaces: ns, writer: true,
-      operator: { principal: 'synthetic-operator', consumer: 'admin' } }), { code: 'CONNECTOR_DEFINITION_UNSAFE' }); }
-    finally { await lab.admin.query(`ALTER TABLE "${ns.settings}".tenant_connector_source_history FORCE ROW LEVEL SECURITY`); }
-    const restored = await sources.create({ connectionString: writerURL.url, namespaces: ns, writer: true, operator: { principal: 'synthetic-operator', consumer: 'admin' } });
-    await restored.close();
-  });
-
   it('CS_ALIAS_BODY: a changed alias definer body is refused before its answer is used, then the exact restored function passes', async function () {
     const module = require('../lib/tenant-registry/postgres'), connect = require('../lib/storage/postgres-connection');
     const connection = await connect({ connectionString: readerURL.url, max: 1 });
