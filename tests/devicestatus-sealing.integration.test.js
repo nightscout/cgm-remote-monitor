@@ -114,7 +114,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const newest = iso(today + 1200), old = iso(today - 8 * DAY), oldest = iso(today - 9 * DAY);
     const port = require('../lib/server/tenant-app/devicestatus')({ connection: conn, catalogue, table }).storage;
     const latest = field => scope.withTenant(A, () => port.getLastModified(field));
-    const write = doc => mutate(A, w => w.insertOne(doc));
+    // Round-6 D2 (C1(3) as amended 2026-11-30): a day past the horizon is sealed by
+    // the job, not by the write; each write here is followed by the job's tenant step.
+    const write = async doc => { await mutate(A, w => w.insertOne(doc)); await sealTenant(A); };
     const inflate = require('node:zlib').zstdDecompressSync;
     let decoded = 0;
     require('node:zlib').zstdDecompressSync = (...args) => { decoded++; return inflate(...args); };
@@ -127,9 +129,12 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     }
     try {
       await check(null, null, 0);
-      await assert.rejects(write({ _id: oid('bad-stamp'), created_at: old, srvModified: 1.5 }),
-        /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
+      // The seal refuses a stamp that is not integral epoch milliseconds (the API admits only those).
+      await mutate(A, w => w.insertOne({ _id: oid('bad-stamp'), created_at: old, srvModified: 1.5 }));
+      await assert.rejects(sealTenant(A), /DEVICE_STATUS_SEAL_INVALID_SRV_MODIFIED/);
+      await mutate(A, w => w.deleteMany(fromMongo({ _id: oid('bad-stamp') })));
       await mutate(B, w => w.insertOne({ _id: oid('foreign-sealed'), created_at: old, srvModified: today + DAY }));
+      await sealTenant(B);
       await mutate(B, w => w.insertOne({ _id: oid('foreign-hot'), created_at: iso(today + DAY), srvModified: today + DAY }));
       await check(null, null, 0);
       await write({ _id: oid('missing'), created_at: oldest });

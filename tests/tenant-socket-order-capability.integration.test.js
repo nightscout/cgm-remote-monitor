@@ -96,10 +96,15 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
           for (const [id, dia] of [[zFirst, 3], [aSecond, 9]]) {
             await lab.clocks[0].transaction(() => port.storage.insertOne({ ...input, _id: sealed ? new ObjectId(id) : id, store: { Synthetic: { dia } } }));
           }
-          // A device status of a closed day is folded into its tenant-day row on
-          // arrival, where SQL on the view no longer reaches it: edit it through
-          // the port, which rewrites that row.
-          if (logical === 'devicestatus') await lab.clocks[0].transaction(() => port.storage.updateOne(zFirst, { notes: 'edited' }));
+          // A device status of a closed day stays hot until the seal job folds it
+          // into its tenant-day row (round-6 D2, C1(3) as amended 2026-11-30), where
+          // SQL on the view no longer reaches it: seal, then edit it through the
+          // port, which rewrites that row.
+          if (logical === 'devicestatus') {
+            assert.equal(await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
+              () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin, namespace }).sealTenant()), 2);
+            await lab.clocks[0].transaction(() => port.storage.updateOne(zFirst, { notes: 'edited' }));
+          }
           else await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, zFirst]);
           const ordinary = await reads.list(port.storage, {}, { count: 2 });
           assert.deepEqual(ordinary.map(doc => String(doc._id)), [aSecond, zFirst]);

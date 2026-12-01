@@ -44,13 +44,20 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
 
     async function rows (tenant = lab.A, domain = 'treatments') {
       assert(['treatments', 'devicestatus'].includes(domain));
-      const result = await lab.admin.query(`SELECT id_kind,doc FROM "${lab.namespaces[domain]}"."${domain}" WHERE tenant_id=$1 ORDER BY "_id",id_kind`, [tenant]);
-      if (domain !== 'devicestatus') return result.rows.map(decodeDocument);
-      // A device status of a closed day is sealed on arrival: merge its tenant-day members.
-      const sealed = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, tenant,
-        () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin, namespace: lab.namespaces.devicestatus }).candidates(null));
+      if (domain !== 'devicestatus') {
+        const result = await lab.admin.query(`SELECT id_kind,doc FROM "${lab.namespaces[domain]}"."${domain}" WHERE tenant_id=$1 ORDER BY "_id",id_kind`, [tenant]);
+        return result.rows.map(decodeDocument);
+      }
+      // Device status: the tenant's hot rows (any day; a closed day stays hot until the seal
+      // job, round-6 D2) and its sealed tenant-day members.
+      const store = () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin, namespace: lab.namespaces.devicestatus });
+      const [hot, sealed] = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, tenant, async () => {
+        const n = await store().names();
+        const result = await lab.admin.query(`SELECT 'objectid' AS id_kind, doc FROM ${n.rows} WHERE tenant=(SELECT ${n.tenantKey})`);
+        return [result.rows, await store().candidates(null)];
+      });
       const key = row => String(row.doc._id) + '\u0000' + row.id_kind;
-      return [...result.rows, ...sealed].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).map(decodeDocument);
+      return [...hot, ...sealed].sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0).map(decodeDocument);
     }
     function norm (value, key) {
       if (value && value._bsontype === 'ObjectId') return { objectId: value.toHexString() };
