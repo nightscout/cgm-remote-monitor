@@ -138,6 +138,8 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const connector = frame.create({ tenant: id, api: 'http://127.0.0.1:' + worker.port, host, endpoint: new URL(upstream.url),
       credential: upstream.reader, credentialKind: 'token', writeCredential: created.rootSecret,
       collections: ['entries', 'treatments', 'devicestatus', 'profiles'], onRefusal: event => refusals.push(event) });
+    // The resume point's read (ruling 2026-12-02, item 5): an empty tenant has no newest reading.
+    assert.equal(await connector.newestReading(), null);
     let result, failure;
     try { result = await connector.run(); } catch (error) { failure = error; }
     assert.deepEqual(refusals, [], 'no write refused on the first poll ' + JSON.stringify(refusals));
@@ -146,5 +148,12 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal(result.counts.profiles, 1);
     const stored = await lab.admin.query(`SELECT count(*)::int AS n FROM "${lab.layout.namespaces.entries}".entries WHERE tenant_id = $1`, [id]);
     assert.equal(stored.rows[0].n, result.counts.entries);
+    // A fresh connector (a restarted member) reads the newest stored reading from the tenant.
+    const fresh = frame.create({ tenant: id, api: 'http://127.0.0.1:' + worker.port, host, endpoint: new URL(upstream.url),
+      credential: upstream.reader, credentialKind: 'token', writeCredential: created.rootSecret,
+      collections: ['entries', 'treatments', 'devicestatus', 'profiles'] });
+    const newest = await fresh.newestReading();
+    assert.equal(newest % GRID.entries, 0, 'newest reading is a source grid time: ' + newest);
+    assert.ok(Date.now() - newest < 2 * GRID.entries, 'newest reading within two intervals: ' + newest);
   });
 });

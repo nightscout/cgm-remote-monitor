@@ -9,7 +9,7 @@ const runtime = require('../lib/tenant-connector/runtime');
 const INTERVAL = 300000, CYCLE = 15000;
 const ids = n => Array.from({ length: n }, (_, i) => '00000000-0000-4000-8000-' + String(i).padStart(12, '0'));
 
-function lab (count, { random = () => 0.5 } = {}) {
+function lab (count, { random = () => 0.5, newest = () => undefined } = {}) {
   const connector = config.connectorOf({ collections: ['entries'], sourceEndpoint: 'a', sourceCredential: 'b', sourceCredentialKind: 'token', writeCredential: 'c' });
   const map = new Map(ids(count).map(id => [id, Object.freeze({ id, host: 'h', connector, binding: Object.freeze({ tenant: id, principal: 'vcpool', consumer: 'tenant-connector' }) })]));
   let t = 1e12;
@@ -20,7 +20,8 @@ function lab (count, { random = () => 0.5 } = {}) {
     inspect: async () => ({ kind: 'vcpool', configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null }, observed: null }) };
   const activity = require('../lib/tenant-activity/eligibility').create({ read: async () => ({ state: 'active' }) });
   const frame = { create: options => ({ run: async () => { polls.push([options.tenant, t - start]); if (!firstPoll.has(options.tenant)) firstPoll.set(options.tenant, t - start);
-    return { counts: { entries: 1, treatments: 0, devicestatus: 0, profiles: 0 }, alignTo: null }; } }) };
+    return { counts: { entries: 1, treatments: 0, devicestatus: 0, profiles: 0 }, alignTo: null }; },
+  ...(newest(options.tenant, start) === undefined ? {} : { newestReading: async () => newest(options.tenant, start) }) }) };
   const r = runtime.create({ config: parsed, member, activity, log: () => {}, now: () => t, random, frame,
     decrypt: async (tenant, ref) => Buffer.from(ref === 'a' ? 'http://x.example.test/' : 'synthetic') });
   parsed.sources = { allowHosts: ['x.example.test'], allowInsecureHttp: true };
@@ -90,6 +91,32 @@ describe('vcpool poll pacing', function () {
     for (const x of [a, b]) for (let i = 0; i <= INTERVAL / CYCLE + 1; i++) { await x.r.cycle(); x.step(); }
     assert.deepEqual([...a.firstPoll], [...b.firstPoll]);
   });
+  // Ruling 2026-12-02 (5): a fresh row is due at the tenant's resume point (newest stored reading
+  // + 5 min + 18-36 s) when that is sooner than its offset.
+  it('polls an overdue tenant at once after a start, not at its offset', async function () {
+    const late = ids(400).filter(id => phase(id) >= INTERVAL / 2).slice(0, 20);
+    const { r, firstPoll, step } = lab(400, { newest: (id, start) => late.includes(id) ? start - 7 * 60000 : null });
+    await r.cycle(); step();
+    for (const id of late) assert.equal(firstPoll.get(id), 0, 'overdue tenant polled by the first cycle (offset ' + phase(id) + ' ms)');
+    assert.ok([...firstPoll.keys()].every(id => late.includes(id) || phase(id) === 0), 'a tenant with no stored reading keeps its offset');
+  });
+  it('polls at the resume point when it falls before the offset, with 18-36 s after the next reading', async function () {
+    const late = ids(400).filter(id => phase(id) >= 270000).slice(0, 5);
+    for (const [random, extra] of [[0, 18000], [0.999, 35982]]) {
+      // Newest reading 2 min before the start: next reading at +3 min, resume point +3 min + 18-36 s.
+      const { r, firstPoll, step } = lab(400, { random: () => random, newest: (id, start) => late.includes(id) ? start - 120000 : null });
+      for (let i = 0; i <= INTERVAL / CYCLE; i++) { await r.cycle(); step(); }
+      const due = 180000 + extra;
+      for (const id of late) assert.equal(firstPoll.get(id), Math.ceil(due / CYCLE) * CYCLE, 'first poll on the cycle after ' + due + ' ms');
+    }
+  });
+  it('keeps the offset when the resume point comes after it', async function () {
+    const early = ids(400).filter(id => phase(id) > 0 && phase(id) < 60000).slice(0, 5);
+    const { r, firstPoll, step } = lab(400, { newest: (id, start) => early.includes(id) ? start : null });
+    for (let i = 0; i <= INTERVAL / CYCLE; i++) { await r.cycle(); step(); }
+    for (const id of early) assert.equal(firstPoll.get(id), Math.ceil(phase(id) / CYCLE) * CYCLE);
+  });
+
   it('adds random jitter to each later interval, never shortening it', async function () {
     const low = lab(1, { random: () => 0 }), high = lab(1, { random: () => 0.999 });
     for (const x of [low, high]) for (let i = 0; i < 40; i++) { await x.r.cycle(); x.step(); }
