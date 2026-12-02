@@ -24,8 +24,9 @@ const CATALOGUES = {
 const DOMAINS = Object.keys(CATALOGUES);
 const LEAN = new Set(['entries', 'treatments', 'devicestatus']);
 
-// commission(adminUri, tenants) -> { namespaces, roleUri, drop() }
-async function commission (adminUri, tenants) {
+// commission(adminUri, tenants, { mode }) -> { namespaces, roleUri, drop() }
+// mode: the identity's insertion grant mode, 'restore' (default) or 'load'.
+async function commission (adminUri, tenants, { mode = 'restore' } = {}) {
   const prefix = 'ta_' + randomBytes(4).toString('hex');
   const namespaces = Object.fromEntries([...DOMAINS, 'storageKeys', 'clock'].map(kind => [kind, prefix + '_' + kind.toLowerCase()]));
   const role = prefix + '_restore';
@@ -41,10 +42,10 @@ async function commission (adminUri, tenants) {
       const lean = ['entries', 'treatments', 'devicestatus'].includes(domain);
       await run('up', { namespace: namespaces[domain], catalogue, ...(lean ? { storageKeysNamespace: namespaces.storageKeys } : {}), connectionString: adminUri, direct: true });
       await admin.query(`GRANT USAGE ON SCHEMA ${namespaces[domain]} TO ${role}`);
-      for (const sql of insertionGrants({ namespace: namespaces[domain], domain, role, mode: 'restore', catalogue, ...(lean ? { storageKeysNamespace: namespaces.storageKeys } : {}) })) await admin.query(sql);
+      for (const sql of insertionGrants({ namespace: namespaces[domain], domain, role, mode, catalogue, ...(lean ? { storageKeysNamespace: namespaces.storageKeys } : {}) })) await admin.query(sql);
     }
     await admin.query(`GRANT USAGE ON SCHEMA ${namespaces.clock} TO ${role}`);
-    await admin.query(`GRANT SELECT, UPDATE(last_stamp) ON ${namespaces.clock}.tenant_write_clock TO ${role}`);
+    await admin.query(`GRANT SELECT${mode === 'load' ? '(tenant_id,last_stamp)' : ''}, UPDATE(last_stamp) ON ${namespaces.clock}.tenant_write_clock TO ${role}`);
     for (const tenant of tenants) await admin.query(`INSERT INTO ${namespaces.clock}.tenant_write_clock (tenant_id, last_stamp) VALUES ($1, 1000)`, [tenant]);
   } finally {
     await admin.end();
