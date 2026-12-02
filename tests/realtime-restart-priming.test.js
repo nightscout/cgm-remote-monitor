@@ -101,3 +101,47 @@ describe('realtime restart priming (C5(6) A)', function () {
     try { assert.equal(runtime.probe().ready, true); assert.equal(runtime.probe().readiness, 'serve'); } finally { await runtime.close(); }
   });
 });
+
+// C5(6), owed before the first operator tenant: a slice primes under its own
+// authority. The tenant start (which priming and a socket's contact both run)
+// reads only realtime's own tables and makes no api call; each socket is still
+// authorized by the api at admission (protocol.js). The actual preview wiring,
+// with the database and the api replaced by doubles.
+describe('realtime tenant start makes no api call', function () {
+  it('RP_NO_API_AUTHORIZATION: the start initializer runs without calling the api', async function () {
+    const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
+    const ownership = require('../lib/realtime-ownership'), scope = require('../lib/storage/tenant-scope'), previous = scope.getTenancyMode();
+    const filename = require.resolve('../lib/server/serve/preview-realtime'), local = createRequire(filename);
+    const noop = async () => {}, apiCalls = [], queries = [];
+    let initialize, role;
+    const owned = ownership.create({ count: 1, ordinal: 0 });
+    const connection = { end: noop, withTenant: async (tenant, fn) => fn(), query: async (sql, params) => { queries.push(params); return { rows: [] }; } };
+    const overrides = {
+      './role-readiness': require('./fixtures/role-readiness')(), './evaluator-readiness': { provisionTenant: noop },
+      '../../storage/postgres-connection': async () => connection,
+      '../../realtime-ownership/owner': { hold: () => ({ available: true, start: noop, close: noop }) },
+      '../internal-api/clients': { socketAuthority: () => ({}) },
+      '../realtime/api-client': { create: () => ({ authorizeSocket: async body => { apiCalls.push(body); return { denied: true }; }, executeSocketMutation: noop }) },
+      './tenant-startup': { create: (tenants, window, init) => { initialize = init; return { addTenant () {}, ensure: noop, close: noop, tenants: () => [] }; } },
+      '../realtime/protocol': { create: () => ({ close () {}, stats: () => ({}), fanout () {}, watched: () => false, watchedTenants: () => [], lagging: () => [], watchedCount: () => 0 }) },
+      './registry-tenant-set': { openDemand: async () => ({ tenants: new Map(), resolver: { resolve: noop }, onRemove () {}, isActive: () => true, close: noop, stats: () => ({}), enumerate: async () => [] }) },
+      '../../trusted-worker/postgres': { create: () => ({ scan: async () => new Map(), read: noop, current: () => null, state: () => ({ available: true, generation: 1 }), close: noop }) },
+      '../../trusted-worker/lifecycle': async () => ({ close: noop, verify: noop }),
+      '../realtime/window-read': { FRAME_DOMAINS: ['entries'], changes: () => Object.assign(noop, { stats: () => ({}) }), projection: () => ({}) },
+      '../../storage/postgres-durable-replay': () => ({}),
+      '../realtime/runtime': async () => ({ probe: () => ({ live: true, ready: true }), close: noop })
+    };
+    const sandbox = { module: { exports: {} }, process, console, setInterval: () => ({ unref () {} }), clearInterval () {},
+      require: name => Object.hasOwn(overrides, name) ? overrides[name] : local(name) };
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
+    try {
+      role = await sandbox.module.exports.boot({ registry: { namespace: 'rt_registry', maxTenants: 10, refreshMs: 500 },
+        completedOutput: { namespace: 'ev_checkpoint', consumer: 'evaluator-test' }, trustedWorker: {}, tenants: new Map(), operationTimeoutMs: 100,
+        ownership: owned, consumer: 'realtime-test', api: {}, admission: {}, namespaces: { checkpoint: 'ev_checkpoint' }, activity: { namespace: 'rt_control' }, maxRows: 100, maxBytes: 1000 });
+      assert.equal(typeof initialize, 'function');
+      await initialize(A);
+      assert.equal(queries.length, 1, 'the checkpoint scope check ran');
+      assert.deepEqual(apiCalls, [], 'RP_NO_API_AUTHORIZATION');
+    } finally { await role?.close?.(); scope.setTenancyMode(previous); }
+  });
+});

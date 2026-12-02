@@ -93,7 +93,7 @@ describe('actual static realtime boot observations', function () {
         }},
         '../internal-api/clients': {socketAuthority: () => ({})},
         '../realtime/api-client': {create: () => ({})},
-        './tenant-startup': {notReadyRetry: () => ({}), create: () => ({warm: noop, close: noop, isReady: tenant => tenant === A})},
+        './tenant-startup': {create: () => ({warm: noop, close: noop, isReady: tenant => tenant === A})},
         '../realtime/protocol': {create: () => ({close () {}, stats: () => ({}), fanout () {}, watched: () => false, watchedTenants: () => [], lagging: () => [], watchedCount: () => 0})},
         './registry-tenant-set': {openDemand: async () => ({tenants: new Map(), resolver:{resolve: noop}, onRemove () {}, isActive: () => false, close: noop, stats: () => ({})})},
         '../../tenant-registry/resolver': {createRegistryResolver: () => ({start: noop, resolve: noop, close () {}})},

@@ -460,11 +460,8 @@ including a refused tenant, a suspended tenant, a denial and any non-200 status,
 is unmarked.
 
 The transport performs no retries. A caller may retry a `notReady` error of an
-idempotent read: realtime's startup warm retries its `authorizeSocket` check
-against a restarting api with bounded jittered backoff, within
-`NS_TENANT_WARM_RETRY_MS` (default 60000, `0` disables) and inside the warm's
-bounded concurrency (`NS_TENANT_STARTUP_CONCURRENCY`), then marks the tenant
-failed as before. A timeout or disconnected response is
+idempotent read: realtime's api client retries `authorizeSocket` once on a new
+connection. Realtime's tenant start makes no api call (C5(6)). A timeout or disconnected response is
 ambiguous: the operation may already have committed. Socket writes must not be
 replayed automatically. Alarm acceptance means realtime handoff, not device
 receipt; durable notification retries can repeat delivery. Restore coordination

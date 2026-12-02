@@ -5,7 +5,8 @@
 // Realtime restart (contracts C5(6)): a new socket session is accepted only
 // while the process is ready; before that it is answered 503 with a jittered
 // Retry-After within the constant bound, over polling and over a websocket
-// upgrade.
+// upgrade. While the slice primes, a session for a tenant it has already loaded
+// is admitted; others get the typed REALTIME_NOT_READY 503.
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
@@ -57,5 +58,40 @@ describe('realtime socket server: new sessions wait for readiness', function () 
     bounded(/\r\nRetry-After: (\d+)\r\n/.exec(refused)[1]);
     ready = true;
     assert.match(await upgrade(), /^HTTP\/1\.1 101 /);
+  });
+});
+
+describe('realtime socket server: a priming slice admits its loaded tenants', function () {
+  const LOADED = '00000000-0000-4000-8000-0000000000a1', LOADING = '00000000-0000-4000-8000-0000000000a2';
+  const tenantOf = host => host.startsWith('loaded.') ? LOADED : LOADING;
+  let server, attached, port;
+  const refusals = [];
+  beforeEach(async function () {
+    refusals.length = 0;
+    server = http.createServer();
+    const admission = { resolve: async request => tenantOf(request.headers.host) };
+    attached = socketServer.attach(server, { maxMessageBytes: 65536, ready: () => false,
+      loaded: async request => (await admission.resolve(request)) === LOADED,
+      protocol: { bind () {}, prepare: async () => {}, handshakeRefused: code => refusals.push(code) }, admission });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    port = server.address().port;
+  });
+  afterEach(async function () {
+    await attached.close();
+    await new Promise(resolve => server.close(resolve));
+  });
+  const poll = host => new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port, path: '/socket.io/?EIO=4&transport=polling', headers: { host } }, res => {
+    let body = ''; res.setEncoding('utf8'); res.on('data', chunk => { body += chunk; }); res.on('end', () => resolve({ res, body }));
+  }).on('error', reject));
+
+  it('opens a session for a loaded tenant and answers a still-loading one 503 REALTIME_NOT_READY with a bounded Retry-After', async function () {
+    assert.equal((await poll('loaded.synthetic.example.test')).res.statusCode, 200);
+    const { res, body } = await poll('loading.synthetic.example.test');
+    assert.equal(res.statusCode, 503);
+    assert.deepEqual(JSON.parse(body), { error: 'REALTIME_NOT_READY' });
+    const seconds = Number(res.headers['retry-after']);
+    assert.ok(seconds >= socketServer.RETRY_AFTER_SECONDS.min && seconds <= socketServer.RETRY_AFTER_SECONDS.max);
+    assert.deepEqual(refusals, ['REALTIME_NOT_READY']);
+    assert.deepEqual(require('../lib/diagnostics/realtime-handshake').counts({ REALTIME_NOT_READY: 3 }), { REALTIME_NOT_READY: 3 }, 'typed, not UNCLASSIFIED');
   });
 });

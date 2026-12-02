@@ -317,3 +317,27 @@ describe('realtime tenant roster (actual protocol with state-visit instrument)',
   });
 
 });
+
+// C5(6), ruled 2026-12-02: a restore, generation (role) or datastore
+// invalidation closes the socket's transport, so the stock client reconnects
+// and is sent the full frame; revocation and removal keep the namespace
+// disconnect, which ends the client's reconnect.
+describe('realtime: invalidation closes by transport only for restore, role and datastore', function () {
+  let mode;
+  beforeEach(() => { mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
+  afterEach(() => scope.setTenancyMode(mode));
+  for (const source of ['restore', 'role', 'datastore', 'registry', 'activity', 'completed-output']) {
+    const reconnects = ['restore', 'role', 'datastore'].includes(source);
+    it('RT_INVALIDATE ' + source + ': ' + (reconnects ? 'transport close (client reconnects)' : 'namespace disconnect (client stops)'), async function () {
+      const f = lab();
+      try {
+        const s = await f.primed();
+        s.conn = { closed: false, close () { this.closed = true; } };
+        f.protocol.invalidateTenant(A, source);
+        assert.equal(s.conn.closed, reconnects, 'transport closed');
+        assert.equal(!!s.disconnected, !reconnects, 'namespace disconnect');
+        assert.deepEqual(f.protocol.stats().disconnectReasons, { [CAUSES.TENANT_INVALIDATED + ':' + source]: 1 });
+      } finally { f.close(); }
+    });
+  }
+});
