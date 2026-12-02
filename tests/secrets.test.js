@@ -192,6 +192,13 @@ describe('Vault adapter transport refusal', function () {
     assert.equal(calls, 1);
   });
 
+  it('answers a sealed or overloaded Vault as unavailable and a 4xx as a refusal', async function () {
+    for (const [status, code] of [[503, 'SECRETS_PROVIDER_UNAVAILABLE'], [429, 'SECRETS_PROVIDER_UNAVAILABLE'], [403, 'SECRETS_PROVIDER_REFUSED']]) {
+      handler = (req, res) => { res.writeHead(status); res.end('{"errors":["Vault is sealed"]}'); };
+      await assert.rejects(createVaultTransit(config()).encrypt(Buffer.from('secret')), { code });
+    }
+  });
+
   it('redacts malformed responses and rejects malformed ciphertexts', async function () {
     for (const body of ['plaintext-sensitive-not-json', '{"data":{"ciphertext":"plaintext-sensitive"}}', '{"data":{}}']) {
       handler = (req, res) => { res.end(body); };

@@ -122,6 +122,12 @@ describe('bounded Vault metadata and nested lifetime awaits',function(){
    await assert.rejects(service.ensure(key,'ed25519'));assert.deepEqual(calls,['GET']);
   }
  });
+ it('a sealed or overloaded Vault is unavailable (retryable), a 4xx is a refusal',async function(){
+  for(const [status,code] of [[503,'TENANT_PROVISION_VAULT_UNAVAILABLE'],[429,'TENANT_PROVISION_VAULT_UNAVAILABLE'],[500,'TENANT_PROVISION_VAULT_UNAVAILABLE'],[403,'TENANT_PROVISION_VAULT_REFUSED']]){
+   const service=createVaultKeys({...base,fetchImpl:async()=>({status,ok:false,body:{cancel:async()=>{}}})});
+   await assert.rejects(service.ensure(key,'ed25519'),{code});
+  }
+ });
  it('accepts a bounded chunked valid reply without writing',async function(){
   const calls=[];const service=createVaultKeys({...base,fetchImpl:async(_url,init)=>{calls.push(init.method);return{status:200,ok:true,body:(async function*(){yield good.subarray(0,30);yield good.subarray(30);})()};}});
   assert.equal(await service.status(key,'ed25519'),'present');assert.deepEqual(calls,['GET']);
