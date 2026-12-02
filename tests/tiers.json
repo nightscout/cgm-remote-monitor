@@ -253,6 +253,7 @@
         "tests/record-identity-parity.socket-id.test.js",
         "tests/batch-chunks.test.js",
         "tests/multitenant-startup-signal.test.js",
+        "tests/datastore-boot-wait.test.js",
         "tests/write-intent.identifier-match.test.js",
         "tests/write-intent.identifier-format.test.js",
         "tests/write-settings.resend.test.js",
