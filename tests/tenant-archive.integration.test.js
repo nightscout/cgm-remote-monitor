@@ -481,6 +481,79 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     });
   });
 
+  // C6(3), the cohort history load's migration login: insertionGrants mode 'load' holds the reads and inserts an
+  // initial import makes, and nothing that updates, deletes or reads a logical view. Its own commissioned layout.
+  describe('load-mode identity: reads and inserts only (C6(3))', function () {
+    let loadEnv;
+    const loadTarget = () => ({ NS_LOAD_TARGET_PG: loadEnv.roleUri, NS_LOAD_TARGET_NAMESPACES: JSON.stringify(loadEnv.namespaces) });
+    const sourceOfB = () => 'mongodb://' + mongoHost + '/' + database + '_b';
+    before(async function () { loadEnv = await lab.commission(pg, [A], { mode: 'load' }); });
+    after(async function () { if (loadEnv) await loadEnv.drop(); });
+
+    // Each statement the load never makes, run as `uri` under a tenant binding: 'ok', 'denied' (permission denied), or
+    // the SQLSTATE and message of any other outcome.
+    async function probe (uri, n) {
+      const statements = [
+        `UPDATE ${n.entries}.entries_rows SET sgv=sgv WHERE false`,
+        `DELETE FROM ${n.treatments}.treatments_rows WHERE false`,
+        `SELECT 1 FROM ${n.entries}.entries LIMIT 0`,
+        `SELECT 1 FROM ${n.devicestatus}.devicestatus LIMIT 0`,
+        `UPDATE ${n.devicestatus}.devicestatus_rows SET doc=doc WHERE false`,
+        `DELETE FROM ${n.devicestatus}.devicestatus_rows WHERE false`,
+        `DELETE FROM ${n.devicestatus}.devicestatus_days WHERE false`,
+        `DELETE FROM ${n.devicestatus}.tenant_seal_lock WHERE false`,
+        `UPDATE ${n.profile}.profile SET doc=doc WHERE false`,
+        `DELETE FROM ${n.food}.food WHERE false`,
+        `UPDATE ${n.activity}.activity SET doc=doc WHERE false`
+      ];
+      const c = new Client({ connectionString: uri }); await c.connect();
+      const out = {};
+      const label = sql => sql.split(' WHERE')[0].split(' LIMIT')[0].replace(/"?[a-z0-9]+_[a-z0-9]+_(\w+)"?\./, '$1.');
+      try {
+        await c.query('BEGIN');
+        await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
+        for (const sql of statements) {
+          await c.query('SAVEPOINT p');
+          try { await c.query(sql); out[label(sql)] = 'ok'; await c.query('RELEASE SAVEPOINT p'); }
+          catch (error) { out[label(sql)] = error.code === '42501' && /^permission denied/.test(error.message) ? 'denied' : error.code + ' ' + error.message; await c.query('ROLLBACK TO SAVEPOINT p'); }
+        }
+      } finally { await c.query('ROLLBACK').catch(() => {}); await c.end(); }
+      return out;
+    }
+
+    it('an initial load as the load identity stores the source; the same archive again is found already there', async function () {
+      const out = dir();
+      const r = await load({ tenant: A, source: sourceOfB(), out }, { NS_LOAD_SOURCE_CREDENTIAL: credsB.tenantCredential, NS_LOAD_SOURCE_CREDENTIAL_KIND: 'mongodb-tenant', ...loadTarget() });
+      assert.equal(r.ok, true, JSON.stringify(r.checked));
+      const imported = check(r, 'import').detail;
+      assert.ok(imported.devicestatus.sealedDays >= 1 && imported.devicestatus.hot > 0, JSON.stringify(imported.devicestatus));
+      assert.ok(imported.clock.after >= imported.clock.before, JSON.stringify(imported.clock));
+      assert.deepEqual(lab.diff(lab.expectedFrom(sourceB, transform), await lab.readBack(pg, loadEnv.namespaces, A)), {});
+      const again = await load({ tenant: A, archive: path.join(out, 'archive'), out: dir() }, loadTarget());
+      assert.equal(check(again, 'import').ok, true, JSON.stringify(check(again, 'import').detail));
+      assert.equal(check(again, 'import').detail.already, true);
+    });
+
+    it('kept gate: the load identity is refused every update, delete and view read; red control: the restore identity passes each', async function () {
+      const narrowed = await probe(loadEnv.roleUri, loadEnv.namespaces);
+      const wide = await probe(env.roleUri, env.namespaces);
+      assert.equal(Object.keys(narrowed).length, 11, JSON.stringify(narrowed));
+      assert.deepEqual(Object.entries(narrowed).filter(([, code]) => code !== 'denied'), [], 'refused to the load identity');
+      // Red control: the old grant set (restore mode, as the operator login holds it) passes the same statements.
+      assert.deepEqual(Object.entries(wide).filter(([, code]) => code !== 'ok'), [], 'passed by the restore identity');
+    });
+
+    it('a window repair is outside the load set: refused with 42501 before any effect', async function () {
+      const before = await lab.readBack(pg, loadEnv.namespaces, A);
+      const from = Math.floor((end - 3 * DAY) / DAY) * DAY;
+      const r = await load({ tenant: A, source: sourceOfB(), window: { from, to: from + DAY }, out: dir() },
+        { NS_LOAD_SOURCE_CREDENTIAL: credsB.tenantCredential, NS_LOAD_SOURCE_CREDENTIAL_KIND: 'mongodb-tenant', ...loadTarget() });
+      assert.equal(check(r, 'import').ok, false);
+      assert.equal(check(r, 'import').detail.code, '42501', JSON.stringify(check(r, 'import').detail));
+      assert.deepEqual(lab.diff(before, await lab.readBack(pg, loadEnv.namespaces, A)), {});
+    });
+  });
+
   async function clearTenant (tenant) {
     const c = new Client({ connectionString: pg }); await c.connect();
     try {

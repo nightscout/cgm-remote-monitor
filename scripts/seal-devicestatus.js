@@ -90,7 +90,7 @@ async function sealTenant (options) {
   try { return (await sealer.seal(options.tenant)).documents; } finally { await sealer.close(); }
 }
 
-// The owner connection: the migration role, or the table owner with BYPASSRLS.
+// The owner connection: the seal owner login (a BYPASSRLS member of the device-status owner role, C6(3)).
 async function withOwner (ownerConnectionString, fn) {
   const owner = new Client({ connectionString: ownerConnectionString });
   await owner.connect();
@@ -143,6 +143,13 @@ async function ensurePartitions (owner, { namespace, now = Date.now(), aheadDays
   const ns = checkNamespace(namespace), parent = ns + '.devicestatus_rows';
   const have = new Set((await partitions(owner, namespace)).map(p => p.name));
   const waiting = new Set(await unattached(owner, namespace));
+  // A child is built as this connection's role (the seal owner login: ATTACH's foreign-key validation against the
+  // forced-RLS key table needs its BYPASSRLS) and handed to the parent's owner before it attaches, so every day
+  // partition belongs to the device-status owner role (C6(3)); the login holds SET on that role for ALTER ... OWNER.
+  const parentOwner = (await owner.query(`SELECT pg_get_userbyid(relowner) AS name, pg_get_userbyid(relowner)=current_user AS self
+    FROM pg_class WHERE oid=to_regclass($1)`, [parent])).rows[0];
+  if (!parentOwner) throw new Error('DEVICE_STATUS_PARENT_MISSING');
+  const handOver = parentOwner.self ? null : ' OWNER TO "' + parentOwner.name.replace(/"/g, '""') + '"';
   const created = [], pending = [], stats = { attempts: 0, timeouts: 0 };
   for (let ms = Date.parse(dayText(now - HOT_MS)); ms <= Date.parse(dayText(now + aheadDays * DAY)); ms += DAY) {
     const day = dayText(ms), next = dayText(ms + DAY), name = partition(day), child = ns + '.' + name;
@@ -160,6 +167,7 @@ async function ensurePartitions (owner, { namespace, now = Date.now(), aheadDays
     // partition's ACCESS EXCLUSIVE and the key table's SHARE ROW EXCLUSIVE
     // (foreign-key clone; R6-LOCK); rows the DEFAULT holds for the day move first.
     const attached = built && await withRetry(owner, async () => {
+      if (handOver) await owner.query('ALTER TABLE ' + child + handOver);
       await owner.query('WITH moved AS (DELETE FROM ' + ns + ".devicestatus_rows_default WHERE day='" + day +
         "'::date RETURNING tenant,doc,day,resend_order) INSERT INTO " + child + ' (tenant,doc,day,resend_order) SELECT tenant,doc,day,resend_order FROM moved');
       await owner.query('ALTER TABLE ' + parent + ' ATTACH PARTITION ' + child + " FOR VALUES FROM ('" + day + "') TO ('" + next + "')");
