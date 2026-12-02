@@ -42,7 +42,8 @@ describe('durable connector source configuration', function () {
     const f = runtimeLab();
     try {
       f.add(A, 'one'); f.add(A, 'two'); f.add(B, 'one'); await f.first(); assert.deepEqual(f.runs, [A, A, B]);
-      const first = f.decrypted.length, frames = f.callbacks.length; f.advance(); await f.runtime.cycle(); assert.equal(f.decrypted.length, first * 2);
+      // Three sources, three references each, read again for every poll.
+      const first = f.decrypted.length, frames = f.callbacks.length; f.advance(); await f.runtime.cycle(); assert.equal(f.decrypted.length - first, 9);
       assert.equal(f.callbacks.length, frames, 'unchanged credentials preserve the driver bookmark/session');
       f.map.delete(A + '/two'); f.add(A, 'one', 2, 2); f.add(B, 'two'); await f.runtime.cycle();
       // Round 3, O3: a source added while the pool runs is polled on the next cycle, as an updated one is.
