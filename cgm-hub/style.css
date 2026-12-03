@@ -1115,3 +1115,17 @@ button.cal-tip { color: var(--accent); cursor: pointer; }
 .set-sec-b input:not([type=checkbox]):not([type=radio]):not([type=file]), .set-sec-b select { background: var(--set-field); border: 2px solid var(--set-head); border-radius: 10px; color: var(--set-text); }
 .set-sec-b .btn { border-radius: 14px; background: var(--set-field); border: 2px solid var(--set-head); color: var(--set-text); }
 .set-sec-b .btn.primary { background: var(--set-btn); border-color: var(--set-btn); color: #fff; }
+
+/* ---------- 🔎 Explore quick check ---------- */
+.ex-quick { background: var(--card-2); border-radius: 14px; padding: 12px; margin: 6px 0 10px; }
+.ex-quick > .small.b { margin: 8px 0 4px; }
+.ex-quick > .small.b:first-child { margin-top: 0; }
+.ex-qrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 6px; }
+.ex-qbtn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 10px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--card); color: var(--text); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.ex-qbtn small { color: var(--muted); font-size: .75rem; }
+.ex-qbtn.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--card)); }
+.ex-quick .check { margin-top: 8px; }
+/* 🌙 basal: what came before */
+.bc-before { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; color: var(--text-2); margin-top: 4px; }
+.bc-before .near { color: var(--high); font-weight: 600; }
+.bc-night { cursor: pointer; }

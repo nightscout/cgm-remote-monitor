@@ -29,7 +29,13 @@
     { key: 'lows', label: '⬇️ Anything that went low', f: { after: ['low'] }, tip: 'Every dose or meal that was followed by a low, so you can look for what they have in common.' },
     { key: 'treat', label: '🍬 Low treatments', f: { kind: ['treat'] }, tip: 'How fast and how far your low treatments bring you up.' },
   ];
-  const st = { f: Object.assign(F0(), PRESETS[0].f), preset: 'corr', days: 30, split: '' };
+  const QUICK = [
+    { key: 'isf', label: '💧 My ISF', sub: 'corrections only', f: { kind: ['corr'] }, ask: [['What time of day?', 'tod', TOD]], tip: 'Insulin with no food, so you can see how far 1 unit really drops you. Pick a time of day to check that part of your ISF.' },
+    { key: 'icr', label: '🍞 My carb ratio', sub: 'just food + its bolus', f: { kind: ['meal'], start: ['in'] }, ask: [['Which meal?', 'slot', SLOT]], tip: 'Meals with a normal bolus and no correction mixed in. Ending near where you started means your ratio fits.' },
+    { key: 'lows', label: '⬇️ My lows', sub: 'what went low', f: { after: ['low'] }, ask: [['What time of day?', 'tod', TOD]], tip: 'Every dose or meal that was followed by a low. Look for what they have in common.' },
+    { key: 'treat', label: '🍬 Low treats', sub: 'how fast they work', f: { kind: ['treat'] }, ask: [], tip: 'How fast and how far your low treatments bring you up.' },
+  ];
+  const st = { f: Object.assign(F0(), QUICK[0].f), preset: '', quick: 'isf', days: 30, split: '' };
   // what kind of question the current filters ask (for the plain-language read and the columns)
   function mode () {
     const k = st.f.kind;
@@ -205,16 +211,54 @@
     const box = $('ex-body');
     if (!box || busy) return;
     box.textContent = '';
-    // presets (shortcuts that set the filters below)
+    // quick check: pick what to check, then just the one follow-up that matters for it
+    const qc = el('div', 'ex-quick');
+    qc.appendChild(el('div', 'small b', '⚡ Quick check: what do you want to look at?'));
+    const qrow = el('div', 'ex-qrow');
+    for (const q of QUICK) {
+      const c = el('button', 'ex-qbtn' + (st.quick === q.key ? ' on' : '')); c.type = 'button'; c.setAttribute('aria-pressed', String(st.quick === q.key));
+      c.appendChild(el('b', null, q.label)); c.appendChild(el('small', null, q.sub));
+      c.addEventListener('click', () => { st.quick = q.key; st.preset = ''; st.f = Object.assign(F0(), JSON.parse(JSON.stringify(q.f))); render(); });
+      qrow.appendChild(c);
+    }
+    qc.appendChild(qrow);
+    const Q = QUICK.find((q) => q.key === st.quick);
+    if (Q) {
+      qc.appendChild(el('p', 'muted small ex-tip', Q.tip));
+      for (const [title, key, items] of Q.ask) {
+        qc.appendChild(el('div', 'small b', title));
+        const row = el('div', 'chips ex-chips');
+        const any = el('button', 'chip' + (!st.f[key].length ? ' on' : ''), 'Any'); any.type = 'button';
+        any.addEventListener('click', () => { st.f[key] = []; render(); }); row.appendChild(any);
+        for (const [v, label] of items) {
+          const on = st.f[key].includes(v);
+          const c = el('button', 'chip' + (on ? ' on' : ''), label); c.type = 'button'; c.setAttribute('aria-pressed', String(on));
+          c.addEventListener('click', () => { st.f[key] = on ? st.f[key].filter((x) => x !== v) : st.f[key].concat([v]); render(); });
+          row.appendChild(c);
+        }
+        qc.appendChild(row);
+      }
+      if (Q.key === 'icr') {
+        const lab = el('label', 'check small'); const cb = el('input'); cb.type = 'checkbox'; cb.checked = st.f.start.length === 1 && st.f.start[0] === 'in';
+        cb.addEventListener('change', () => { st.f.start = cb.checked ? ['in'] : []; render(); });
+        lab.appendChild(cb); lab.appendChild(el('span', null, ' Only when I started in range (takes corrections out of it)'));
+        qc.appendChild(lab);
+      }
+      qc.appendChild(el('div', 'small b', 'Over the last'));
+      chips(qc, [[7, '7 days'], [14, '14 days'], [30, '30 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
+    }
+    box.appendChild(qc);
+    // presets (shortcuts that set the filters below), inside the full filters
     const pre = el('div', 'chips ex-presets');
-    for (const p of PRESETS) { const c = el('button', 'chip' + (st.preset === p.key ? ' on' : ''), p.label); c.type = 'button'; c.addEventListener('click', () => { st.preset = p.key; st.f = Object.assign(F0(), JSON.parse(JSON.stringify(p.f))); render(); }); pre.appendChild(c); }
-    box.appendChild(pre);
+    for (const p of PRESETS) { const c = el('button', 'chip' + (st.preset === p.key ? ' on' : ''), p.label); c.type = 'button'; c.addEventListener('click', () => { st.preset = p.key; st.quick = ''; st.f = Object.assign(F0(), JSON.parse(JSON.stringify(p.f))); render(); }); pre.appendChild(c); }
     const P = PRESETS.find((p) => p.key === st.preset);
-    if (P) box.appendChild(el('p', 'muted small ex-tip', P.tip));
     // filters: tap any number of chips in each group
     const names = (group, key) => st.f[key].map((v) => (group.find((g) => g[0] === v) || ['', v])[1].replace(/^[^A-Za-z]+/, '').replace(/ \d.*$/, '')).join(' / ');
     const sumTxt = [st.f.kind.length ? names(KIND, 'kind') : 'everything', st.f.slot.length ? names(SLOT, 'slot') : '', st.f.tod.length ? names(TOD, 'tod') : '', st.f.start.length ? 'starting ' + names(START, 'start').toLowerCase() : '', st.f.after.length ? names(AFTER, 'after').toLowerCase() : '', st.days + ' days'].filter(Boolean).join(' · ');
-    const fl = el('details', 'ex-filters'); fl.appendChild(el('summary', null, '⚙️ Filters: ' + sumTxt));
+    const fl = el('details', 'ex-filters'); fl.appendChild(el('summary', null, '⚙️ ' + (st.quick ? 'All filters' : 'Filters') + ': ' + sumTxt));
+    fl.appendChild(el('div', 'small b', 'Shortcuts'));
+    fl.appendChild(pre);
+    if (P) fl.appendChild(el('p', 'muted small ex-tip', P.tip));
     const group = (title, key, items) => {
       fl.appendChild(el('div', 'small b', title));
       const row = el('div', 'chips ex-chips');
@@ -235,9 +279,9 @@
     fl.appendChild(el('div', 'small b', 'Time span'));
     chips(fl, [[3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
     const clr = el('button', 'link small', 'Clear all filters'); clr.type = 'button';
-    clr.addEventListener('click', () => { st.f = F0(); st.preset = ''; render(); });
+    clr.addEventListener('click', () => { st.f = F0(); st.preset = ''; st.quick = ''; render(); });
     fl.appendChild(clr);
-    fl.open = !st.preset || exOpen;
+    fl.open = exOpen || (!st.preset && !st.quick);
     fl.addEventListener('toggle', () => { exOpen = fl.open; });
     box.appendChild(fl);
     const res = el('div', 'ex-res'); box.appendChild(res);
@@ -383,7 +427,7 @@
     if (c.what === 'isf') st.f.kind = ['corr'];
     else if (c.what === 'ratio') { st.f.kind = ['meal']; st.f.start = ['in']; st.f.slot = slotOf(c.win); }
     else if (c.what === 'basal' || c.what === 'target') st.f.after = [];
-    st.preset = ''; st.split = String(c.t);
+    st.preset = ''; st.quick = c.what === 'isf' ? 'isf' : c.what === 'ratio' ? 'icr' : ''; st.split = String(c.t);
     st.days = [14, 30, 60, 90].find((d) => d * DAY >= (Date.now() - c.t) * 2) || 90;
     data = null;
     C.go('trends');
