@@ -270,15 +270,21 @@ describe('realtime publish on change (actual protocol, runtime and detector)', f
     } finally { await f.close(); }
   });
 
-  it('RT_EXPIRY: no frame is sent past the credential expiry, and the next sweep retires the socket', async function () {
+  it('RT_EXPIRY: no frame is sent past the credential expiry; the next sweep closes the transport, so the stock client reconnects with its renewed token', async function () {
     const f = await fixture({ authorizationRecheckMs: 300 });
     try {
       const exp = Math.floor(Date.now() / 1000) + 1, socket = await f.socket('a.test', { token: jwt(exp) });
+      // An engine.io transport: closing it ends every namespace on it as 'transport close', which the stock client reconnects from.
+      socket.conn = { writeBuffer: [], close () { socket.transportClosed = true; socket.disconnected = true; socket.disconnectedAt = Date.now(); EventEmitter.prototype.emit.call(socket, 'disconnect', 'transport close'); } };
       assert.equal(socket.frames().length, 1);
       await sleep(exp * 1000 - Date.now() + 2); f.write(A);
       assert.ok(await until(() => socket.disconnected, 2500), 'disconnected after expiry');
       assert.equal(socket.frames().length, 1, 'RT_EXPIRY_NO_FRAME the write after exp is not sent');
       assert.ok(socket.disconnectedAt >= exp * 1000 && socket.disconnectedAt - exp * 1000 < 300, 'RT_EXPIRY_BOUND one sweep after exp: ' + (socket.disconnectedAt - exp * 1000) + ' ms');
+      assert.equal(socket.transportClosed, true, 'RT_EXPIRY_RECONNECTS the transport is closed, not the namespace (a namespace DISCONNECT stops the stock client reconnecting)');
+      assert.deepEqual(f.protocol.stats().disconnects, { [protocolFactory.CAUSES.CREDENTIAL_EXPIRED]: 1 });
+      const renewed = await f.socket('a.test', { token: jwt(Math.floor(Date.now() / 1000) + 60) });
+      assert.equal(renewed.frames().length, 1, 'RT_EXPIRY_RENEWED the reconnect with the renewed token is sent the frame');
     } finally { await f.close(); }
   });
 
