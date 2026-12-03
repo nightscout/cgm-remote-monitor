@@ -14,7 +14,7 @@
   // =====================================================================
   // Sheets
   // =====================================================================
-  const TITLES = { mood: '🙂 How do you feel?', food: '🍽️ Food', rapid: '💧 Rapid insulin', basal: '💧 Long-acting insulin', meds: '💊 Meds & supplements', activity: '🏃 Activity', water: '💧 Water', period: '🌸 Period', bg: '👆 Blood check', note: '📝 Note', setting: '⚙️ Setting change' };
+  const TITLES = { mood: '🙂 How do you feel?', food: '🍽️ Food', rapid: '💧 Rapid insulin', basal: '💧 Long-acting insulin', meds: '💊 Meds & supplements', activity: '🏃 Activity', water: '💧 Water', period: '🌸 Period', bg: '👆 Blood check', note: '📝 Note', setting: '⚙️ Setting change', lowtreat: '🍬 Low treatment' };
   function openSheet (name) {
     $('log-sheet').hidden = false;
     document.body.classList.add('sheet-open');
@@ -29,6 +29,7 @@
     if (name === 'bg') { $('bg-time').value = nowInput(); document.querySelectorAll('.unit-label').forEach((e) => { e.textContent = C.unitLabel(); }); }
     if (name === 'note') $('note-time').value = nowInput();
     if (name === 'setting' && window.CGMHubChanges) window.CGMHubChanges.openForm();
+    if (name === 'lowtreat' && window.CGMHubLowTreat) window.CGMHubLowTreat.open();
     if (name === 'meds') renderMeds();
     if (name === 'mood') resetMood();
     $('log-sheet').querySelector('.sheet-card').scrollTop = 0;
@@ -316,7 +317,7 @@
     const carbs = today.reduce((s, t) => s + t.carbs, 0);
     const md = today.find((t) => t.eventType === 'Mood');
     $('st-mood').textContent = md ? (md.notes || '').replace(/^Feeling: /, '') : 'Quick check-in';
-    $('st-food').textContent = carbs ? Math.round(carbs) + ' g carbs today' : 'Search, scan, or by hand';
+    $('st-food').textContent = carbs ? Math.round(carbs) + ' g carbs today' : 'Add ›';
     $('st-rapid-name').textContent = C.S.rapidName || 'Rapid insulin';
     $('st-basal-name').textContent = C.S.basalName || 'Long-acting';
     const rapid = today.filter((t) => t.insulin > 0 && !C.isBasal(t));

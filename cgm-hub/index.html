@@ -143,7 +143,8 @@
     <section class="view" id="view-log" data-view="log" hidden>
       <h1 class="page-title">New log</h1>
       <div class="log-hub">
-        <button class="hub-tile wide t-food" data-sheet="food" type="button"><span class="hub-ic">🍽️</span><span class="hub-txt"><b>Food</b><small id="st-food">Search, scan, or by hand</small></span><span class="hub-add">Add ›</span></button>
+        <button class="hub-tile t-food" data-sheet="food" type="button"><span class="hub-ic">🍽️</span><span class="hub-txt"><b>Food</b><small id="st-food">Add ›</small></span></button>
+        <button class="hub-tile t-treat" data-sheet="lowtreat" type="button"><span class="hub-ic">🍬</span><span class="hub-txt"><b>Low treat</b><small id="st-treat">One tap ›</small></span></button>
         <button class="hub-tile t-ins" data-sheet="rapid" type="button"><span class="hub-ic">💧</span><span class="hub-txt"><b id="st-rapid-name">Rapid insulin</b><small id="st-rapid">Add ›</small></span></button>
         <button class="hub-tile t-basal" data-sheet="basal" type="button"><span class="hub-ic">💧</span><span class="hub-txt"><b id="st-basal-name">Long-acting</b><small id="st-basal">Add ›</small></span></button>
         <button class="hub-tile wide t-meds" data-sheet="meds" type="button"><span class="hub-ic">💊</span><span class="hub-txt"><b>Meds &amp; supplements</b><small id="st-meds">Set up your meds</small></span><span class="hub-add">Open ›</span></button>
@@ -356,6 +357,26 @@
             <label class="field"><span>When</span><input type="datetime-local" id="note-time"></label>
             <button class="btn primary" id="note-save" type="button">Save note</button>
             <div class="notice" id="note-msg" hidden></div>
+          </div>
+
+          <div data-logpanel="lowtreat" hidden>
+            <div class="lt-now" id="lt-now"></div>
+            <div class="small b">Your low treats <span class="muted">(tap to add · tap again for more)</span></div>
+            <div class="lt-grid" id="lt-grid"></div>
+            <details class="lt-add">
+              <summary>＋ Add a new one</summary>
+              <div class="grid2">
+                <label class="field"><span>Name</span><input type="text" id="lt-name" maxlength="40" placeholder="e.g. Fruit snacks"></label>
+                <label class="field"><span>Carbs per serving (g)</span><input type="number" inputmode="decimal" id="lt-carbs" min="1" step="1" placeholder="15"></label>
+              </div>
+              <label class="field"><span>Serving (optional)</span><input type="text" id="lt-serv" maxlength="30" placeholder="e.g. 1 pouch, 10 beans"></label>
+              <button class="btn" id="lt-add" type="button">Save to my low treats</button>
+            </details>
+            <div class="lt-total" id="lt-total"></div>
+            <label class="field"><span>When</span><input type="datetime-local" id="lt-time"></label>
+            <label class="check"><input type="checkbox" id="lt-timer" checked> ⏲️ Remind me to re-check in 15 min</label>
+            <button class="btn primary" id="lt-save" type="button" disabled>Log low treat</button>
+            <div class="notice" id="lt-msg" hidden></div>
           </div>
 
           <div data-logpanel="setting" hidden>
@@ -839,6 +860,7 @@
   <script src="foodtab.js"></script>
   <script src="minichart.js"></script>
   <script src="changes.js"></script>
+  <script src="lowtreat.js"></script>
   <script src="explore.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
