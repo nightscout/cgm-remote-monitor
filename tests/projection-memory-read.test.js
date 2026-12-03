@@ -17,6 +17,37 @@ function reader (documents) {
 const ids = docs => docs.map(d => typeof d._id === 'string' ? d._id : 'oid:' + d._id.toHexString());
 
 describe('projection-memory-read: the SQL path\'s answers without SQL', function () {
+  it('takes a document parsed from jsonb text as its own ordered copy: the same text as the copy it replaces', function () {
+    const { parseJsonb, deepFreeze, inJsonbOrder } = require('../lib/data/json-copy');
+    const { fitted } = require('../lib/data/window-levers');
+    // PostgreSQL's jsonb text: keys shorter first, then bytewise, at every level.
+    const order = (a, b) => Buffer.byteLength(a) - Buffer.byteLength(b) || Buffer.compare(Buffer.from(a), Buffer.from(b));
+    const pgText = value => Array.isArray(value) ? '[' + value.map(pgText).join(', ') + ']'
+      : value && typeof value === 'object' ? '{' + Object.keys(value).sort(order).map(k => JSON.stringify(k) + ': ' + pgText(value[k])).join(', ') + '}'
+        : JSON.stringify(value);
+    const doc = { _id: 'ds-1', zz: 1, b: { y: [{ bb: 1, a: 2 }], x: 'é' }, '10': 'a', '9': 'b', 'é': 3, created_at: '2026-12-01T00:00:00.000Z',
+      openaps: { iob: { iob: 1 }, suggested: { bg: 1, reason: 'r', extra: true }, enacted: { rate: 0 } }, pump: { battery: { percent: 50 }, status: {} } };
+    const parsed = deepFreeze(parseJsonb(pgText(doc)));
+    const plain = deepFreeze(JSON.parse(JSON.stringify(doc)));
+    const [mine] = memoryRead.rowsOf([{ id_kind: 'string', doc: parsed }]);
+    const [copy] = memoryRead.rowsOf([{ id_kind: 'string', doc: plain }]);
+    assert.equal(mine.doc, parsed, 'no second copy');
+    assert.notEqual(copy.doc, plain, 'an unmarked document is copied');
+    assert.equal(JSON.stringify(mine.doc), JSON.stringify(copy.doc));
+    const known = new WeakMap();
+    const [delta] = memoryRead.rowsOf([{ id_kind: 'string', doc: parsed }], null, known);
+    assert.equal(delta.doc, parsed);
+    assert.equal(known.get(parsed), delta);
+    // A fitted status keeps its source's order.
+    const fit = fitted(parsed);
+    assert.equal(inJsonbOrder(fit), true);
+    assert.equal(inJsonbOrder(fitted(plain)), false);
+    const [fitRow] = memoryRead.rowsOf([{ id_kind: 'string', doc: deepFreeze(fit) }]);
+    const [fitCopy] = memoryRead.rowsOf([{ id_kind: 'string', doc: deepFreeze(fitted(plain)) }]);
+    assert.equal(fitRow.doc, fit);
+    assert.equal(JSON.stringify(fitRow.doc), JSON.stringify(fitCopy.doc));
+  });
+
   it('normalizes nested snapshots in UTF-8 length/byte order without retaining their values', function () {
     const keys = ['zz', 'a', 'é', '中', '😀', '￿', '\ud800', '\ud801', '�', '',
       '__proto__', 'constructor', 'toString', '01', '2', '10'];
