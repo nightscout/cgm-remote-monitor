@@ -77,7 +77,13 @@ const SCENARIOS = {
   // closed so the client re-syncs over REST.
   [CAUSES.STORAGE_CONTINUITY]: async f => { const s=await f.primed('/storage');f.ctl.api='unavailable';await f.protocol.recheckTenant(A);f.ctl.api='read';await f.protocol.storageHint({kind:'storage-events-hint-v1',tenant:A,generation:null,events:[{event:'create',colName:'entries',doc:{identifier:'synthetic'}}]});return s; },
   [CAUSES.TENANT_INVALIDATED]: async f => { const s = await f.primed(); f.protocol.invalidateTenant(A, 'role'); return s; },
-  [CAUSES.UNAUTHORIZED_DEADLINE]: async f => f.socket('/storage') // never subscribes; deadline below
+  [CAUSES.UNAUTHORIZED_DEADLINE]: async f => f.socket('/storage'), // never subscribes; deadline below
+  [CAUSES.CREDENTIAL_EXPIRED]: async f => {
+    const part = value => Buffer.from(JSON.stringify(value)).toString('base64url'), exp = Math.floor(Date.now() / 1000) + 1;
+    const s = await f.socket('/'); await s.receive('authorize', { token: part({ alg: 'HS256' }) + '.' + part({ exp }) + '.c2lnbmF0dXJl' });
+    assert.ok(await until(() => f.protocol.stats().primed >= 1, 2000), 'primed before expiry');
+    await sleep(exp * 1000 - Date.now() + 2); await f.protocol.recheckTenant(A); return s;
+  }
 };
 describe('realtime: a cause code and a counter on every server-side disconnect', function () {
   this.timeout(10000);
