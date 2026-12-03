@@ -1077,3 +1077,14 @@ body.rp-open { overflow: hidden; }
 .lows-scroll { margin: 6px 0; }
 .rp-page h2, .rp-page h3, .rp-page b { color: #111; }
 .rp-sec > .rp-tbl td:first-child { width: 34%; color: #444; }
+
+/* ---------- 📅 Today (calendar) ---------- */
+.cal-card .btn.slim { min-height: 40px; }
+.cal-list { list-style: none; margin: 0; padding: 0; }
+.cal-list li { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.cal-list li:last-child { border-bottom: 0; }
+.cal-row { display: flex; gap: 10px; align-items: baseline; }
+.cal-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cal-time { flex: 0 0 64px; color: var(--accent); font-weight: 600; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.cal-tip { display: block; margin: 4px 0 0 74px; font-size: .82rem; color: var(--text-2); text-align: left; background: none; border: 0; padding: 0; font-family: inherit; }
+button.cal-tip { color: var(--accent); cursor: pointer; }
