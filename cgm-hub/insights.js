@@ -481,7 +481,7 @@
     if (insulinTrs.length >= 5) {
       let noBolus = 0, late = 0;
       for (const m of carbTrs) {
-        if (m.carbs < 15 || m.insulin > 0) continue;
+        if (m.carbs < 15 || m.insulin > 0 || isTreat(m)) continue;
         const ins = insulinTrs.filter((t) => t.t >= m.t - 20 * MIN && t.t <= m.t + 90 * MIN);
         if (!ins.length) noBolus++;
         else if (ins.every((t) => t.t - m.t >= 20 * MIN)) late++;

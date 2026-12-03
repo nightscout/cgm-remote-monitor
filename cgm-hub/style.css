@@ -1020,3 +1020,60 @@ button.dot.ok { border: 2px solid var(--text-2); background: transparent; }
 .log-hub .hub-ic { font-size: 1.9rem; }
 .log-hub .hub-txt b { font-size: 1.2rem; }
 .log-hub .hub-txt small { white-space: normal; line-height: 1.2; font-size: .76rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* ---------- 🥴 Low insights ---------- */
+.lows-h { margin: 12px 0 4px; }
+.lows-bar { display: grid; grid-template-columns: 110px 1fr 28px; gap: 8px; align-items: center; padding: 3px 0; font-size: .9rem; }
+.lows-bar b { text-align: right; }
+.lows-track { height: 10px; background: var(--card-2); border-radius: 6px; overflow: hidden; }
+.lows-track i { display: block; height: 100%; background: var(--low); border-radius: 6px; }
+.chip.static { cursor: default; }
+.lows-item { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+.lows-item .grow { flex: 1; min-width: 0; }
+.lows-tbl td:first-child { white-space: normal; min-width: 90px; }
+
+/* ---------- 📄 Doctor report (always paper colours) ---------- */
+.rp-open-btn { width: 100%; margin: 0 0 12px; }
+body.rp-open { overflow: hidden; }
+.rp-modal { position: fixed; inset: 0; z-index: 20; overflow-y: auto; background: #e9e8e3; -webkit-overflow-scrolling: touch; }
+.rp-actions { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 16px; background: var(--card); border-bottom: 1px solid var(--line); }
+.rp-actions .chips { margin: 0; }
+.rp-btns { display: flex; gap: 8px; width: 100%; }
+.rp-btns .btn { flex: 1; }
+.rp-page { max-width: 760px; margin: 12px auto 40px; padding: 20px 16px; background: #fff; color: #111; border-radius: 8px; font-size: 13px; line-height: 1.4; }
+.rp-page .muted { color: #666; }
+.rp-head h2 { margin: 0; font-size: 20px; }
+.rp-sub { color: #555; margin-top: 2px; }
+.rp-sec { margin-top: 16px; break-inside: avoid; page-break-inside: avoid; }
+.rp-sec h3 { margin: 0 0 6px; font-size: 15px; border-bottom: 2px solid #ddd; padding-bottom: 3px; }
+.rp-tbl { width: 100%; border-collapse: collapse; margin: 4px 0; }
+.rp-tbl th, .rp-tbl td { text-align: left; padding: 4px 6px; border-bottom: 1px solid #e5e5e5; vertical-align: top; }
+.rp-tbl th { font-size: 11px; color: #555; text-transform: uppercase; letter-spacing: .02em; }
+.rp-note { color: #666; font-size: 11px; margin: 4px 0 0; }
+.rp-two { display: grid; grid-template-columns: 70px 1fr; gap: 14px; align-items: stretch; }
+.rp-tir { display: flex; flex-direction: column; min-height: 180px; border-radius: 6px; overflow: hidden; }
+.rp-tir > div { display: flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 12px; min-height: 2px; }
+.rp-tir-0 { background: #8b1a1a; } .rp-tir-1 { background: #d03b3b; } .rp-tir-2 { background: #0ca30c; } .rp-tir-3 { background: #f2a516; } .rp-tir-4 { background: #c46a00; }
+.rp-agp { width: 100%; height: auto; display: block; }
+.rp-agp .rp-band { fill: rgba(12,163,12,.10); }
+.rp-agp .rp-grid { stroke: #ddd; stroke-width: 1; }
+.rp-agp .rp-y, .rp-agp .rp-x { fill: #666; font-size: 10px; text-anchor: middle; }
+.rp-agp .rp-y { text-anchor: end; }
+.rp-agp .rp-outer { fill: rgba(57,135,229,.15); }
+.rp-agp .rp-inner { fill: rgba(57,135,229,.35); }
+.rp-agp .rp-med { fill: none; stroke: #1d5fb0; stroke-width: 2; }
+.rp-notes { width: 100%; background: #fafafa; color: #111; border: 1px solid #ccc; border-radius: 6px; padding: 8px; font: inherit; }
+.rp-notes-print { display: none; white-space: pre-wrap; }
+.rp-foot { color: #888; font-size: 10px; margin-top: 18px; text-align: center; }
+@media print {
+  body.rp-open > *:not(#report-modal) { display: none !important; }
+  body.rp-open { overflow: visible; background: #fff; }
+  .rp-modal { position: static; overflow: visible; background: #fff; }
+  .rp-actions, .rp-notes { display: none !important; }
+  .rp-page { margin: 0; max-width: none; border-radius: 0; padding: 0; }
+  .rp-notes-print { display: block; min-height: 2em; }
+}
+.rp-btns .btn { margin-top: 0; padding: 10px; }
+.lows-scroll { margin: 6px 0; }
+.rp-page h2, .rp-page h3, .rp-page b { color: #111; }
+.rp-sec > .rp-tbl td:first-child { width: 34%; color: #444; }
