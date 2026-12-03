@@ -89,6 +89,45 @@
     return e;
   }
 
+  // little icon badges on charts: 💉 bolus · 🍽️ food · 🍬 low treatment · 🌙 long-acting · 💊 meds
+  const LOW_TREAT = /\b(low|hypo)\b|jelly ?beans?|juice|glucose|dex(tro)?|skittles|gummies|smarties|rockets|candy|sugar tabs?|gatorade|g ?perform/i;
+  function badgesFor (t) {
+    const out = [];
+    const basal = t.insulin > 0 && isBasal(t);
+    if (t.insulin > 0 && !basal) out.push(['ins', '💉', r1(t.insulin) + 'u']);
+    if (basal) out.push(['basal', '🌙', r1(t.insulin) + 'u']);
+    if (t.carbs > 0) out.push(!(t.insulin > 0) && LOW_TREAT.test(t.notes || '') ? ['treat', '🍬', Math.round(t.carbs) + 'g'] : ['carb', '🍽️', Math.round(t.carbs) + 'g']);
+    return out;
+  }
+  // draws one badge centred on x; returns the group
+  function trBadge (svg, x, y, kind, icon, label, small) {
+    const h = small ? 14 : 18, fs = small ? 8 : 10, iw = small ? 10 : 13;
+    const w = iw + 4 + String(label).length * (fs * 0.62) + 6;
+    const g = sv('g', { class: 'trb trb-' + kind });
+    g.appendChild(sv('rect', { x: x - w / 2, y: y - h / 2, width: w, height: h, rx: h / 2 }));
+    g.appendChild(sv('text', { class: 'trb-ic', x: x - w / 2 + 3 + iw / 2, y, 'font-size': fs + 1 }, icon));
+    g.appendChild(sv('text', { class: 'trb-t', x: x - w / 2 + iw + 5, y, 'font-size': fs }, label));
+    svg.appendChild(g);
+    return g;
+  }
+  function drawBadges (svg, trs, x, inView, opts) {
+    opts = opts || {};
+    const rows = opts.rows || [10, 30, 50];
+    const lastEnd = rows.map(() => -Infinity);
+    for (const t of trs.slice().sort((a, b) => a.t - b.t)) {
+      if (!inView(t)) continue;
+      for (const [kind, icon, label] of badgesFor(t)) {
+        const cx = x(t.t);
+        const w = (opts.small ? 10 : 13) + 10 + label.length * ((opts.small ? 8 : 10) * 0.62);
+        // first row where it doesn't overlap the previous badge
+        let r = rows.findIndex((_, i) => cx - w / 2 > lastEnd[i] + 2);
+        if (r < 0) r = rows.length - 1;
+        trBadge(svg, cx, rows[r], kind, icon, label, opts.small);
+        lastEnd[r] = cx + w / 2;
+      }
+    }
+  }
+
   // ---------- Nightscout API ----------
   function apiUrl (path, params) {
     const base = S.url.replace(/\/+$/, '');
@@ -603,19 +642,8 @@
     for (const p of fc) g.appendChild(sv('circle', { class: 'pt-fc', cx: x(p.t), cy: y(p.mg), r: 2.6 }));
     svg.appendChild(g);
 
-    // treatments along the top edge
-    for (const t of treatments) {
-      if (t.t < t0 || t.t > now) continue;
-      if (t.insulin > 0 && !isBasal(t)) {
-        svg.appendChild(sv('circle', { class: 'tr-ins', cx: x(t.t), cy: 10, r: 9 }));
-        svg.appendChild(sv('text', { class: 'tr-text', x: x(t.t), y: 10 }, String(r1(t.insulin))));
-      }
-      if (t.carbs > 0) {
-        const cy = t.insulin > 0 && !isBasal(t) ? 30 : 10;
-        svg.appendChild(sv('circle', { class: 'tr-carb', cx: x(t.t), cy, r: 9 }));
-        svg.appendChild(sv('text', { class: 'tr-text', x: x(t.t), y: cy }, String(Math.round(t.carbs))));
-      }
-    }
+    // treatments along the top edge, as icon badges
+    drawBadges(svg, treatments, x, (t) => t.t >= t0 && t.t <= now);
     for (const t of treatments) {
       if (t.kind !== 'med' || t.t < t0 || t.t > now) continue;
       svg.appendChild(sv('circle', { class: 'tr-med', cx: x(t.t), cy: H - padB - 9, r: 8 }));
@@ -1070,7 +1098,7 @@
   // internal API for features.js
   window.CGMHubCore = {
     get S () { return S; }, get entries () { return entries; }, get treatments () { return treatments; }, get periods () { return periods; },
-    hooks, onBoard: (t) => onBoard(t), calcFor, ARROWS, apiGet, apiUrl, apiPostTreatment, apiPutTreatment, apiDeleteTreatment, tappable, refresh, saveSettings, go, showMsg, normEntries, normTreatments, isBasal, stats,
+    hooks, onBoard: (t) => onBoard(t), calcFor, drawBadges, trBadge, badgesFor, ARROWS, apiGet, apiUrl, apiPostTreatment, apiPutTreatment, apiDeleteTreatment, tappable, refresh, saveSettings, go, showMsg, normEntries, normTreatments, isBasal, stats,
     $, el, sv, fmtBG, toMg, fromMg, mmol, unitLabel, clockTime, durText, toLocalInput, statusOf, treatmentLabel, iconFor,
     MIN, HOUR, DAY, MGDL_PER_MMOL,
   };

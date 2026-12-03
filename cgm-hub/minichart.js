@@ -10,7 +10,7 @@
   // series: [{t, mg}] ascending or not; trs: normalized treatments
   function chart (series, trs, a, b, opts) {
     opts = opts || {};
-    const W = 320, H = opts.h || 130, padL = 26, padR = 6, padT = 8, padB = 30;
+    const W = 320, H = opts.h || 130, padL = 26, padR = 6, padT = 8, padB = 44;
     const pts = series.filter((p) => p.t >= a && p.t <= b).sort((x, y) => x.t - y.t);
     const L = C.toMg(C.S.low), Hi = C.toMg(C.S.high);
     const lo = Math.min(40, ...pts.map((p) => p.mg)), hi = Math.max(250, ...pts.map((p) => p.mg));
@@ -41,18 +41,13 @@
     for (const p of pts) { d += (prev && p.t - prev.t <= 15 * MIN ? 'L' : 'M') + x(p.t).toFixed(1) + ' ' + y(p.mg).toFixed(1); prev = p; }
     if (d) svg.appendChild(sv('path', { d, class: 'mc-path' }));
     for (const p of pts) if (p.mg < L || p.mg > Hi) svg.appendChild(sv('circle', { cx: x(p.t), cy: y(p.mg), r: 1.8, class: p.mg < L ? 'mc-lo' : 'mc-hi' }));
-    // food and insulin along the bottom
-    const row1 = H - padB + 21;
+    // food and insulin: a faint line at the time, and an icon badge along the bottom
     for (const t of trs) {
-      if (t.t < a || t.t > b) continue;
-      const bits = [];
-      if (t.carbs > 0) bits.push(Math.round(t.carbs) + 'g');
-      if (t.insulin > 0 && !C.isBasal(t)) bits.push(Math.round(t.insulin * 10) / 10 + 'u');
-      if (!bits.length) continue;
-      const cls = t.carbs > 0 && t.insulin > 0 ? 'mc-both' : t.carbs > 0 ? 'mc-carb' : 'mc-ins';
-      svg.appendChild(sv('line', { x1: x(t.t), x2: x(t.t), y1: padT, y2: H - padB, class: 'mc-tr ' + cls }));
-      svg.appendChild(sv('text', { x: x(t.t), y: row1, class: 'mc-tr-t ' + cls }, bits.join(' ')));
+      if (t.t < a || t.t > b || !C.badgesFor(t).length) continue;
+      const k = C.badgesFor(t)[0][0];
+      svg.appendChild(sv('line', { x1: x(t.t), x2: x(t.t), y1: padT, y2: H - padB, class: 'mc-tr mc-' + k }));
     }
+    C.drawBadges(svg, trs, x, (t) => t.t >= a && t.t <= b, { small: true, rows: [H - padB + 23, H - padB + 37] });
     return svg;
   }
 
@@ -93,7 +88,7 @@
       const d = await I.loadData(a - 30 * MIN, b + 30 * MIN);
       box.textContent = '';
       box.appendChild(chart(d.series, d.trs, a, b, { h: 170, mark: opts.mark, cut: opts.cut }));
-      box.appendChild(el('div', 'mc-legend muted small', 'Shaded = in range · orange = food · blue = insulin · red dots = low'));
+      box.appendChild(el('div', 'mc-legend muted small', 'Shaded = in range · 💉 bolus · 🍽️ food · 🍬 low treatment · 🌙 long-acting · red dots = low'));
       const logs = d.trs.filter((t) => t.t >= a && t.t <= b).sort((x, y) => x.t - y.t);
       if (!logs.length) ul.appendChild(el('li', 'muted', 'Nothing logged in this window.'));
       for (const t of logs) {

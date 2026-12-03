@@ -954,3 +954,14 @@ button.dot.ok { border: 2px solid var(--text-2); background: transparent; }
 .sc-chips { gap: 6px; margin: 4px 0 10px; }
 .sc-chips .chip { padding: 7px 11px; font-size: .85rem; }
 .card.chg-check { border: 1px solid var(--accent); }
+
+/* chart badges: 💉 bolus · 🍽️ food · 🍬 low treat · 🌙 long-acting */
+.trb rect { stroke: var(--card); stroke-width: 1.5; }
+.trb-ins rect { fill: var(--ins); }
+.trb-carb rect { fill: var(--carb); }
+.trb-treat rect { fill: var(--low); }
+.trb-basal rect { fill: #6b5bd6; }
+.trb text { dominant-baseline: central; pointer-events: none; }
+.trb .trb-ic { text-anchor: middle; }
+.trb .trb-t { fill: #fff; font-weight: 700; text-anchor: start; }
+.mc-tr.mc-ins { stroke: var(--ins); } .mc-tr.mc-carb { stroke: var(--carb); } .mc-tr.mc-treat { stroke: var(--low); } .mc-tr.mc-basal { stroke: #6b5bd6; }
