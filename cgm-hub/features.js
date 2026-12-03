@@ -483,7 +483,7 @@
   qaTab();
 
   // ---------- barcode scanning ----------
-  let scanStream = null, scanTimer = null;
+  let scanStream = null, scanTimer = null, scanTarget = null; // scanTarget: who gets the product (default: the food basket)
   function closeScanner () {
     clearInterval(scanTimer); scanTimer = null;
     if (scanStream) { scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; }
@@ -504,14 +504,17 @@
       const units = N().unitsFrom({ servingText: p.serving_size || '', servingG: Number(p.serving_quantity) || 0 });
       const def = units.findIndex((u) => !/^(g|oz|100 g)$/.test(u.label));
       closeScanner();
-      addToBasket({ name: p.product_name || 'Scanned item', brand: (p.brands || '').split(',')[0], code, n100: N().fromOff(p.nutriments), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1 });
+      const item = { name: p.product_name || 'Scanned item', brand: (p.brands || '').split(',')[0], code, n100: N().fromOff(p.nutriments), units, unit: def >= 0 ? def : units.findIndex((u) => u.label === '100 g'), qty: 1 };
+      const to = scanTarget; scanTarget = null;
+      (to || addToBasket)(item);
     } catch (e) {
       $('scan-status').textContent = 'Couldn’t reach the food database. Check your connection.';
     }
   }
   // in the Android app: Google's scanner (fast, needs no camera permission)
   const nativeScan = () => { const cap = window.Capacitor; return cap && cap.isNativePlatform && cap.isNativePlatform() && cap.Plugins && cap.Plugins.BarcodeScan; };
-  async function openScanner () {
+  async function openScanner (target) {
+    scanTarget = typeof target === 'function' ? target : null;
     $('scanner').hidden = false;
     $('scan-code').value = '';
     const NS = nativeScan();
@@ -551,7 +554,7 @@
         : 'Couldn’t open the camera. Type the numbers under the barcode instead.';
     }
   }
-  $('scan-open').addEventListener('click', openScanner);
+  $('scan-open').addEventListener('click', () => openScanner());
   $('scan-close').addEventListener('click', closeScanner);
   $('scan-form').addEventListener('submit', (ev) => { ev.preventDefault(); lookupBarcode($('scan-code').value); });
   C.hooks.view.push((v) => { if (v !== 'log') closeScanner(); });
@@ -953,5 +956,5 @@
   renderRecents();
   $('set-fdc').value = C.S.fdcKey || '';
   $('set-fdc-save').addEventListener('click', () => { C.S.fdcKey = $('set-fdc').value.trim(); C.saveSettings(); C.showMsg('fdc-msg', C.S.fdcKey ? '✅ Saved. Food search will use your key.' : 'Cleared. Using the shared key.', 'ok'); });
-  window.CGMHubFeatures = { favs, useFav, qaRow, qaTab, saveMeal, mealFromLog, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
+  window.CGMHubFeatures = { openScanner, favs, useFav, qaRow, qaTab, saveMeal, mealFromLog, renderGroups, setMealGroup, showLogTab, cycleModel, phaseAt, renderPeriodPanel, phaseName };
 })();

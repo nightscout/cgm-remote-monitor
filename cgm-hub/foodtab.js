@@ -81,7 +81,8 @@
     const lowLogs = trs.filter(isLowTreat).sort((a, b) => a.t - b.t);
     const foodLogs = trs.filter((t) => (t.carbs > 0 || kcalOf(t)) && !isLowTreat(t));
     let kcal = 0, carbs = 0, protein = 0, fat = 0, unknownKcal = 0;
-    for (const t of foodLogs) {
+    const eaten = foodLogs.concat(lowLogs.filter((t) => t.carbs > 0)); // low treats are food too: they count toward the day
+    for (const t of eaten) {
       const k = kcalOf(t); if (k) kcal += k; else unknownKcal++;
       carbs += t.carbs; protein += Number(t.protein) || 0; fat += Number(t.fat) || 0;
     }
@@ -94,7 +95,7 @@
     const center = el('div', 'ft-center');
     const net = !N() || N().carbMode() === 'net';
     const carbGoal = Math.round(G.carbs - (net ? ((N() && N().targets().fiber) || 25) : 0));
-    const fiber = foodLogs.reduce((a, t) => a + (Number(t.fiber) || 0), 0);
+    const fiber = eaten.reduce((a, t) => a + (Number(t.fiber) || (t.nutrients && Number(t.nutrients.fiber)) || 0), 0);
     const insulin = trs.filter((t) => t.insulin > 0 && !C.isBasal(t)).reduce((a, t) => a + t.insulin, 0);
     if (C.S.foodFocus === 'calories') {
       mid.appendChild(ring(kcal, burned, G.kcal));
@@ -131,7 +132,7 @@
     });
 
     // highlighted nutrients (tap for details / daily report)
-    if (window.CGMHubNutReport && $('ft-nutri')) window.CGMHubNutReport.renderHighlights($('ft-nutri'), foodLogs);
+    if (window.CGMHubNutReport && $('ft-nutri')) window.CGMHubNutReport.renderHighlights($('ft-nutri'), eaten);
 
     // meals
     const ml = $('ft-meals'); ml.textContent = '';

@@ -327,7 +327,7 @@
     const carbs = today.reduce((s, t) => s + t.carbs, 0);
     const md = today.find((t) => t.eventType === 'Mood');
     $('st-mood').textContent = md ? (md.notes || '').replace(/^Feeling: /, '') : 'How do you feel?';
-    const foodCarbs = today.filter((t) => !(t.raw && t.raw.lowTreat)).reduce((s2, t) => s2 + t.carbs, 0);
+    const foodCarbs = today.reduce((s2, t) => s2 + t.carbs, 0); // low treats count toward the day too
     $('st-food').textContent = foodCarbs ? Math.round(foodCarbs) + ' g carbs today' : 'Add ›';
     const e = C.entries && C.entries[0];
     $('st-treat').textContent = e && Date.now() - e.t < 15 * MIN ? 'Current BG = ' + C.fmtBG(e.mg) : 'Treat a low';

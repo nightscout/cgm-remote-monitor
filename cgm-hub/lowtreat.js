@@ -84,12 +84,42 @@
     paintSym(); renderTotal();
   }));
 
+  // scan a barcode: fills the form with the product's per-serving numbers and keeps its nutrients
+  let scanned = null; // { code, nutrients (per serving), carbs }
+  const NUT = () => window.CGMHubNutrition;
+  $('lt-scan').addEventListener('click', () => {
+    const F = window.CGMHubFeatures;
+    if (!F || !F.openScanner) return;
+    F.openScanner((item) => {
+      const u = (item.units && item.units[item.unit]) || { label: '100 g', g: 100 };
+      const per = NUT().scaled(item.n100 || {}, u.g);
+      const carbs = Math.round((per.carbs || 0) * 10) / 10;
+      scanned = { code: item.code, nutrients: per, carbs };
+      $('lt-name').value = String(item.name || '').slice(0, 40);
+      $('lt-carbs').value = carbs || '';
+      $('lt-serv').value = u.label.replace(/^1 serving \((.*)\)$/, '$1').slice(0, 30);
+      const box = $('lt-scanned');
+      box.hidden = false;
+      box.textContent = '✅ Scanned' + (item.brand ? ' · ' + item.brand : '') + ' · ' + carbs + ' g carbs per ' + u.label + (per.sugars != null ? ' (' + Math.round(per.sugars) + ' g sugar)' : '') + '. Its nutrients will count toward your food targets. Check the numbers, then save.';
+      document.querySelector('.lt-add').open = true;
+      if (!(carbs > 0)) $('lt-carbs').focus();
+    });
+  });
+
   // add your own
   $('lt-add').addEventListener('click', () => {
     const name = $('lt-name').value.trim(), carbs = Number($('lt-carbs').value), serv = $('lt-serv').value.trim();
     if (!name) { $('lt-name').focus(); return; }
     if (!(carbs > 0)) { $('lt-carbs').focus(); return; }
-    C.S.lowTreats = treats().filter((t) => t.name.toLowerCase() !== name.toLowerCase()).concat([{ icon: '🍬', name, carbs, serv }]);
+    const t = { icon: scanned ? '🏷️' : '🍬', name, carbs, serv };
+    if (scanned) {
+      // if you changed the carbs, scale the rest of the label to match
+      const f = scanned.carbs > 0 ? carbs / scanned.carbs : 1;
+      t.nutrients = {}; for (const k in scanned.nutrients) if (typeof scanned.nutrients[k] === 'number') t.nutrients[k] = Math.round(scanned.nutrients[k] * f * 100) / 100;
+      t.code = scanned.code;
+    }
+    scanned = null; $('lt-scanned').hidden = true;
+    C.S.lowTreats = treats().filter((x) => x.name.toLowerCase() !== name.toLowerCase()).concat([t]);
     C.saveSettings();
     $('lt-name').value = ''; $('lt-carbs').value = ''; $('lt-serv').value = '';
     pick[name] = 1;
@@ -122,7 +152,18 @@
       lowTreat: true, treats: items, symptoms: sym.map((x) => x.replace(/^[^A-Za-z]+/, '')), mealGroup: 'Low treat',
       notes: 'Low' + (what ? ' treat: ' + what : '') + (symTxt ? ' · ' + symTxt : ''),
     };
-    if (g) rec.carbs = g;
+    if (g) {
+      rec.carbs = g;
+      // nutrients for your daily targets: the scanned label, or just the sugar for the usual treats
+      const nut = {};
+      for (const t of treats()) {
+        const n = pick[t.name]; if (!n) continue;
+        const per = t.nutrients && Object.keys(t.nutrients).length ? t.nutrients : { carbs: t.carbs, sugars: t.carbs, kcal: t.carbs * 4 };
+        for (const k in per) if (typeof per[k] === 'number') nut[k] = Math.round(((nut[k] || 0) + per[k] * n) * 100) / 100;
+      }
+      rec.nutrients = nut;
+      if (nut.kcal) rec.calories = Math.round(nut.kcal);
+    }
     if (e) rec.bgAtTreat = e.mg;
     $('lt-save').disabled = true;
     try {
