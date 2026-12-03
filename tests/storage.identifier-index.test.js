@@ -211,7 +211,7 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
       identifierIndex.summary(status).collections.treatments.should.eql({ state: 'built', nonStringIdentifiers: 3 });
     });
 
-    it('an identifier array is not stored: writes treat a non-string identifier as absent (slice 2)', async function () {
+    it('an identifier array is refused before the write reaches the index', async function () {
       var booted = await bootWith('try');
       var app = require('express')();
       app.enable('api');
@@ -220,10 +220,9 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
       await request(app).post('/api/treatments/').set('api-secret', require('crypto')
         .createHash('sha1').update('this is my long pass phrase').digest('hex'))
         .send([{ identifier: ['a'], eventType: 'Note', notes: 'array identifier', created_at: '2019-05-11T07:40:00.000Z', idxTest: true }])
-        .expect(200);
+        .expect(400);
       var docs = await col('treatments').find({ idxTest: true, notes: 'array identifier' }).toArray();
-      docs.length.should.equal(1);
-      docs[0].should.not.have.property('identifier');
+      docs.length.should.equal(0);
     });
 
     it('require with stored duplicates: refuses to start', async function () {

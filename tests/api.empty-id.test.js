@@ -136,15 +136,12 @@ describe('entries and treatments: an empty _id is replaced by a server id', func
     });
   });
 
-  it('POST /treatments with an Extended JSON {$oid} _id keeps that id, and a re-POST adds no copy', async function () {
-    var hex = '5f2500000000000000000d02';
-    await request(self.app).post('/api/treatments/').set('api-secret', known)
-      .send(treatment(50, { _id: { $oid: hex } })).expect(200);
-    await request(self.app).post('/api/treatments/').set('api-secret', known)
-      .send(treatment(50, { _id: { $oid: hex } })).expect(200);
-    var docs = await collection('treatments').find({ enteredBy: TAG, created_at: treatment(50).created_at }).toArray();
-    docs.length.should.equal(1);
-    docs[0]._id.toHexString().should.equal(hex);
+  it('POST /treatments refuses an object-shaped wire _id and stores nothing', async function () {
+    var doc = treatment(50, { _id: { $oid: '5f2500000000000000000d02' } });
+    var reply = await request(self.app).post('/api/treatments/').set('api-secret', known).send(doc).expect(400);
+    reply.body.message.should.match(/_id must be a scalar value/);
+    var docs = await collection('treatments').find({ enteredBy: TAG, created_at: doc.created_at }).toArray();
+    docs.length.should.equal(0);
   });
 
   describe('a record already stored with a null _id', function () {

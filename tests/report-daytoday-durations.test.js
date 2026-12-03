@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert/strict');
-const moment = require('moment');
+const moment = require('moment-timezone');
 const createSecureDOM = require('./fixtures/secure-jsdom').createSecureDOM;
 const domGlobals = require('./fixtures/dom-globals');
 

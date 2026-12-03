@@ -131,7 +131,7 @@ describe('compat card A, option (i): API v3 refuses a whitespace-only or numeric
 
   // 15.0.9 accepted these on API v3; they stay lenient (slice 2, ID-Q6).
   [['the empty string', ''], ['JSON null', null], ['a placeholder', 'undefined'], ['a placeholder', 'NaN']
-    , ['an over-length string', 'x'.repeat(257)], ['an object', { $ne: null }], ['a boolean', true]].forEach(function ([label, value]) {
+    , ['an over-length string', 'x'.repeat(257)], ['a boolean', true]].forEach(function ([label, value]) {
     it('treatments: ' + label + ' is treated as absent and an identifier computed (201)', async function ( ) {
       const res = await v3('treatments', body('treatments', 0, { identifier: value }));
       res.status.should.equal(201);
@@ -140,6 +140,13 @@ describe('compat card A, option (i): API v3 refuses a whitespace-only or numeric
       docs[0].identifier.should.be.a.String();
       docs[0].identifier.should.not.equal(value);
     });
+  });
+
+  it('treatments: a nonscalar identifier is refused before an identifier is computed', async function () {
+    const res = await v3('treatments', body('treatments', 0, { identifier: { $ne: null } }));
+    res.status.should.equal(400);
+    res.body.message.should.equal('Bad or missing identifier field');
+    (await stored('treatments')).length.should.equal(0);
   });
 
   it('API v1: whitespace and a number are treated as absent, not refused', async function ( ) {

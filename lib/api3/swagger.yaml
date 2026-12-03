@@ -17,6 +17,12 @@ info:
     API v3 is configured with the `API3_*` environment variables. Their defaults, the spellings Nightscout accepts, and what each one does are listed in one place, the *API v3* section of the README shipped with Nightscout (https://github.com/nightscout/cgm-remote-monitor#api-v3-optional). That includes the fallback deduplication rules referred to below, and `API3_AUTOPRUNE_<COLLECTION>`, which is off unless set and permanently deletes older records when it is set.
 
 
+    Writes refuse arrays and objects in fields declared as single values with HTTP 400. A number field accepts finite plain decimal text and stores it as a number. Empty strings, false and null in number fields are omitted.
+
+
+    Date text in created_at, dateString and sysTime requires an explicit UTC offset and is stored as UTC ISO 8601 with milliseconds. When an entry upload includes both date and dateString, the timestamps must differ by less than one second. A new entry with only dateString uses its instant as date. The date field on POST and PUT continues to accept seconds, milliseconds and ISO 8601 with an optional offset.
+
+
 tags:
   - name: generic
     description: Generic operations with each database collection (devicestatus, entries, food, profile, settings, treatments)
@@ -1277,10 +1283,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/DocumentBase'
         - type: object
-          properties:
-            some_property:
-              type: string
-              description: ...
+          additionalProperties: true
 
 
     Entry:
@@ -1406,10 +1409,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/DocumentBase'
         - type: object
-          properties:
-            some_property:
-              type: string
-              description: ...
+          additionalProperties: true
 
 
     Settings:
@@ -1425,10 +1425,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/DocumentBase'
         - type: object
-          properties:
-            some_property:
-              type: string
-              description: ...
+          additionalProperties: true
 
 
     Treatment:
@@ -1450,8 +1447,8 @@ components:
             #              type: string
             #              description: The date of the event, might be set retroactively.
             glucose:
-              type: string
-              description: Current glucose.
+              type: number
+              description: Current glucose. A plain decimal string on write is converted to a number.
             glucoseType:
               type: string
               example: '"Sensor", "Finger", "Manual"'
