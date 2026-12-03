@@ -201,6 +201,24 @@ describe('resident window: what a resident row computes once', function () {
     }
   });
 
+  it('counts a row read from jsonb text by that text\'s length: exact envelope, never below the JSON text', function () {
+    // PostgreSQL's jsonb text: a space after each ':' and ','; numbers as stored.
+    const pgText = value => Array.isArray(value) ? '[' + value.map(pgText).join(', ') + ']'
+      : value && typeof value === 'object' ? '{' + Object.keys(value).map(k => JSON.stringify(k) + ': ' + pgText(value[k])).join(', ') + '}'
+        : JSON.stringify(value);
+    const docs = [{ _id: 'ds-1', created_at: '2026-12-01T00:00:00.000Z', openaps: { iob: { iob: 1.25, time: 'x' }, suggested: { bg: 120, reason: 'é ✓ "q"' } }, n: [1, 2.5, -3] },
+      { _id: 'ds-2', '1': 'integer-like', a: { '10': 1, '9': 2 } }];
+    const list = prepare(docs.map(doc => { const text = pgText(doc);
+      return { domain: 'devicestatus', id_kind: 'string', doc: JSON.parse(text), wt: doc.created_at || null, bytes: Buffer.byteLength(text), jsonb: true }; }));
+    const exact = list.map(row => Buffer.byteLength(JSON.stringify({ domain: row.domain, id_kind: row.id_kind, doc: row.doc })));
+    const counted = list.map(row => Buffer.byteLength(JSON.stringify({ domain: row.domain, id_kind: row.id_kind, doc: 0 })) - 1 + row.bytes);
+    assert.equal(residentWindow.textBytes(list), 2 + counted.reduce((a, b) => a + b) + list.length - 1);
+    counted.forEach((n, i) => assert.ok(n >= exact[i], 'never below the JSON text'));
+    // A row without the mark keeps the exact JSON length.
+    const plain = prepare(docs.map(doc => ({ domain: 'devicestatus', id_kind: 'string', doc, wt: doc.created_at || null, bytes: 1 })));
+    assert.equal(residentWindow.textBytes(plain), 2 + exact.reduce((a, b) => a + b) + plain.length - 1);
+  });
+
   it('takes the evaluator\'s prepared copy of each document, and only an equal frozen one', function () {
     const list = prepare(rows().filter(row => row.domain === 'entries').slice(0, 20));
     const resident = { rows: list };
