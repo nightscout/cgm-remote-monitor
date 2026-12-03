@@ -120,17 +120,21 @@
   // Settings switch
   function renderSettings () {
     if (!Cal) return;
-    const v = $('view-settings'); if (!v) return;
+    const slot = $('cal-slot'); if (!slot) return;
     let box = $('cal-set');
-    if (!box) { box = el('div', 'card'); box.id = 'cal-set'; v.appendChild(box); }
-    box.textContent = '';
-    box.appendChild(el('h2', null, '📅 Calendar'));
-    box.appendChild(el('p', 'muted small', 'Show today’s events on Home with tips to prepare. Read-only; nothing leaves your phone.'));
+    if (!box) {
+      box = el('details', 'set-sec'); box.id = 'cal-set'; box.open = true;
+      const sm = el('summary', 'set-sec-h'); sm.appendChild(el('span', 'set-ic', '📅')); sm.appendChild(el('h2', null, 'Calendar')); sm.appendChild(el('span', 'set-chev'));
+      box.appendChild(sm); box.appendChild(el('div', 'set-sec-b')); slot.appendChild(box);
+    }
+    const inner = box.querySelector('.set-sec-b');
+    inner.textContent = '';
+    inner.appendChild(el('p', 'muted small', 'Show today’s events on Home with tips to prepare. Read-only; nothing leaves your phone.'));
     const lab = el('label', 'check');
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!C.S.calOn && !!granted;
     cb.addEventListener('change', async () => { if (cb.checked) { await connect(); cb.checked = !!granted; } else { C.S.calOn = false; C.saveSettings(); card.hidden = true; } });
     lab.appendChild(cb); lab.appendChild(el('span', null, 'Show my calendar on Home'));
-    box.appendChild(lab);
+    inner.appendChild(lab);
   }
 
   C.hooks.render.push(() => { if (!$('view-home').hidden) render(); });

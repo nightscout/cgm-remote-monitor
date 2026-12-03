@@ -468,7 +468,7 @@
 
   $('ft-prev').addEventListener('click', () => { day -= DAY; render(); });
   $('ft-next').addEventListener('click', () => { if (day < dayStart(Date.now())) { day += DAY; render(); } });
-  $('ft-goals').addEventListener('click', () => { C.go('settings'); const n = document.getElementById('nut-settings') || document.querySelector('#view-settings h2'); if (n) n.scrollIntoView(); });
+  $('ft-goals').addEventListener('click', () => { if (window.CGMHubSettings) window.CGMHubSettings.open('nutrition', 'nut-settings'); else C.go('settings'); });
   C.hooks.view.push((v) => { if (v === 'food') { if (day > dayStart(Date.now())) day = dayStart(Date.now()); render(); } });
   C.hooks.logSaved.push(() => { if (!$('view-food').hidden) render(); });
   let lastAuto = 0;
