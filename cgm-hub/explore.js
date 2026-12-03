@@ -43,13 +43,23 @@
   function near (s, t, tol) { tol = tol || 12 * MIN; const i = lb(s, t); let best = null, bd = Infinity; for (const j of [i - 1, i]) { if (j < 0 || j >= s.length) continue; const d = Math.abs(s[j].t - t); if (d < bd) { bd = d; best = s[j]; } } return best && bd <= tol ? best.mg : null; }
   function pts (s, a, b) { const out = []; for (let i = lb(s, a); i < s.length && s[i].t <= b; i++) out.push(s[i]); return out; }
   const slotOf = (t) => { const g = String((t.raw && t.raw.mealGroup) || '').toLowerCase(); if (/^(breakfast|lunch|dinner|snack)$/.test(g)) return g; const h = new Date(t.t).getHours() + new Date(t.t).getMinutes() / 60; return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : 'snack'; };
-  function isfAt (t) {
-    const S = C.S; const list = S.sched && Array.isArray(S.sched.isf) && S.sched.isf.length ? S.sched.isf : S.isf != null ? [{ t: '00:00', v: S.isf }] : [];
-    if (!list.length) return null;
+  // the setting that was in effect at time t: today's schedule, walked back through 📜 Settings history
+  let CHANGES = [];
+  function settingAt (kind, t) {
+    const S = C.S;
+    const cur = S.sched && Array.isArray(S.sched[kind]) && S.sched[kind].length ? S.sched[kind] : S[kind] != null ? [{ t: '00:00', v: S[kind] }] : [];
     const d = new Date(t); const hm = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
-    let v = list[0].v; for (const x of list) if (x.t <= hm) v = x.v;
-    return C.toMg(Number(v)); // per unit, in mg/dL
+    const at = (list) => { let v = list.length ? Number(list[0].v) : null; for (const x of list) if (x.t <= hm) v = Number(x.v); return v; };
+    let v = at(cur);
+    for (const c of CHANGES) { // newest first
+      if (c.t <= t) break;
+      if (c.what !== kind) continue;
+      if (Array.isArray(c.raw && c.raw.fromVal) && c.raw.fromVal.length) v = at(c.raw.fromVal);
+      else { const m = String(c.from || '').match(/^\s*(?:1:)?\s*([\d.]+)/); if (m && !/·/.test(c.from)) v = Number(m[1]); }
+    }
+    return v == null || !isFinite(v) ? null : v;
   }
+  const isfAt = (t) => { const v = settingAt('isf', t); return v == null ? null : C.toMg(v); }; // per unit, in mg/dL
 
   // ---------- find the events ----------
   function events (series, trs) {
@@ -87,7 +97,7 @@
       const hr = new Date(t.t).getHours();
       const tod = hr < 6 ? 'night' : hr < 11 ? 'morning' : hr < 17 ? 'afternoon' : hr < 22 ? 'evening' : 'late';
       out.push({ kind, tod, highIn: peak > H, t: t.t, type, slot: slotOf(t), name: t.notes || (type === 'corr' ? 'Correction' : 'Food'), carbs: t.carbs || 0, units, pre, at, end, lowIn, peak, nadir,
-        startState, isf: isfAt(t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
+        startState, isf: isfAt(t.t), isfSet: settingAt('isf', t.t), icrSet: settingAt('ratio', t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
     }
     return out;
   }
@@ -173,10 +183,16 @@
     if (data && data.key === key && Date.now() - data.at < 5 * MIN) return data;
     const I = window.CGMHubInsights;
     const d = await I.loadData(a, b);
+    let all = [];
+    try { if (window.CGMHubChanges) all = await window.CGMHubChanges.list(); } catch (e) { /* none */ }
+    CHANGES = all;
+    const changes = all.filter((c) => c.t >= a);
     const ev = events(d.series, d.trs);
-    for (const e of ev) e.raw = pts(d.series, e.t - 15 * MIN, e.t + 4 * HOUR);
-    let changes = [];
-    try { if (window.CGMHubChanges) changes = (await window.CGMHubChanges.list()).filter((c) => c.t >= a); } catch (e) { /* none */ }
+    for (const e of ev) {
+      e.raw = pts(d.series, e.t - 15 * MIN, e.t + 4 * HOUR);
+      const last = e.raw.filter((p) => p.t <= e.end).pop();
+      e.endBg = last ? last.mg : null; e.endH = last ? (last.t - e.t) / HOUR : null;
+    }
     data = { key, at: Date.now(), ev, changes };
     return data;
   }
@@ -217,7 +233,7 @@
     group('Glucose before', 'start', START);
     group('What happened after', 'after', AFTER);
     fl.appendChild(el('div', 'small b', 'Time span'));
-    chips(fl, [[14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
+    chips(fl, [[3, '3 days'], [7, '7 days'], [14, '14 days'], [30, '30 days'], [60, '60 days'], [90, '90 days']], st.days, (v) => { st.days = v; data = null; render(); });
     const clr = el('button', 'link small', 'Clear all filters'); clr.type = 'button';
     clr.addEventListener('click', () => { st.f = F0(); st.preset = ''; render(); });
     fl.appendChild(clr);
@@ -289,12 +305,15 @@
       ['Start', (e) => e.pre, (v) => C.fmtBG(v)],
       f.type !== 'corr' ? ['Carbs', (e) => e.carbs || null, (v) => Math.round(v) + 'g'] : null,
       f.type !== 'treat' ? ['Insulin', (e) => e.units || null, (v) => r1(v) + 'u'] : null,
+      [...kinds].some((k) => k === 'meal' || k === 'mealcorr') ? ['ICR', (e) => (e.kind === 'meal' || e.kind === 'mealcorr' ? e.icrSet : null), (v) => '1:' + r1(v)] : null,
+      [...kinds].some((k) => k === 'corr' || k === 'mealcorr') ? ['ISF', (e) => (e.kind === 'corr' || e.kind === 'mealcorr' ? e.isfSet : null), (v) => String(r1(v))] : null,
       ['1 h', (e) => (e.at[1] != null ? e.at[1] - e.pre : null), signed],
       ['2 h', (e) => (e.at[2] != null ? e.at[2] - e.pre : null), signed],
       ['3 h', (e) => (e.at[3] != null ? e.at[3] - e.pre : null), signed],
       ['4 h', (e) => (e.at[4] != null ? e.at[4] - e.pre : null), signed],
+      ['End', (e) => e.endBg, (v) => C.fmtBG(v)],
       f.type !== 'corr' ? ['Peak', (e) => e.peak - e.pre, signed] : null,
-      kinds.has('corr') ? ['Drop / u', (e) => (e.kind === 'corr' ? dropPerUnit(e) : null), (v) => amt(v)] : null,
+      list.some((e) => e.kind === 'corr' && dropPerUnit(e) != null) ? ['Drop / u', (e) => (e.kind === 'corr' ? dropPerUnit(e) : null), (v) => amt(v)] : null,
       ['Low', (e) => (e.lowIn ? 1 : 0), (v) => (v ? '⬇️' : '–')],
     ].filter(Boolean);
     const rows = list.slice().sort((a, b) => b.t - a.t).slice(0, 120);
@@ -319,7 +338,7 @@
         if (c[0] === 'Date') v = new Date(e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + new Date(e.t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).replace(/\s?([ap])\.?m\.?/i, (m, x) => x.toLowerCase());
         else if (c[0] === 'Meal') v = e.kind === 'corr' ? '' : e.slot.charAt(0).toUpperCase() + e.slot.slice(1, 3);
         else if (c[0] === 'Type') v = ICON[e.kind] || '';
-        else { const n = c[1](e); v = n == null ? '–' : c[2](n); }
+        else { const n = c[1](e); v = n == null ? '–' : c[2](n) + (c[0] === 'End' && e.endH != null ? ' @' + (Math.round(e.endH * 2) / 2) + 'h' : ''); }
         const td = el('td', /^[+−-]/.test(v) ? (v[0] === '+' ? 'up' : 'down') : null, v);
         tr.appendChild(td); cells.push(v);
       }
@@ -345,7 +364,7 @@
     tbl.appendChild(tf);
     scroller.appendChild(tbl);
     wrap.appendChild(scroller);
-    wrap.appendChild(el('p', 'muted small', 'Changes are from the start, in ' + C.unitLabel() + '. – = something else (food or a dose) happened before then, so it isn’t counted. Tap a row for its chart. Swipe sideways for more columns.'));
+    wrap.appendChild(el('p', 'muted small', 'Changes are from the start, in ' + C.unitLabel() + '. – = something else (food or a dose) happened before then, so it isn’t counted. End = your glucose where the event stopped counting (@ hours after). ICR / ISF = the setting in effect then (from 📜 Settings history).' + (kinds.has('corr') && !list.some((e) => e.kind === 'corr' && dropPerUnit(e) != null) ? ' Drop / u is hidden: it needs a correction with 2+ hours before the next food or dose.' : kinds.has('corr') ? ' Drop / u is for corrections only.' : '') + ' Tap a row for its chart. Swipe sideways for more columns.'));
     copy.addEventListener('click', async () => {
       const txt = text.join('\n');
       try { await navigator.clipboard.writeText(txt); copy.textContent = '✅ Copied'; }
