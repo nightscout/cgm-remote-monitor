@@ -93,6 +93,11 @@
     const clean = rows.filter((r) => r.clean);
     const v = judge(clean, 'isf');
     const per = median(clean.map((r) => r.perU)), set = median(clean.map((r) => r.e.isfSet));
+    if (clean.length && clean.length < T.minClean && per != null && set) {
+      const ratio = per / set;
+      if (ratio > 1.25 || ratio < 0.75) { v.cls = 'warn'; v.text = 'Early hint (only ' + clean.length + ' of ' + T.minClean + ' clean corrections): 1 u drops you about ' + (per / MG).toFixed(1) + ', your setting says ' + (set / MG).toFixed(1) + '. Corrections look ' + (ratio > 1 ? 'stronger' : 'weaker') + ' than the setting expects.'; }
+      return { rows, clean, verdict: v, perU: per, isf: set };
+    }
     if (v.cls !== 'none' && per != null && set) {
       const ratio = per / set;
       if (v.cls === 'warn' || ratio > 1.25) { v.cls = 'warn'; v.text = '1 u really drops you ' + (per / MG).toFixed(1) + ' (setting says ' + (set / MG).toFixed(1) + '). Corrections look too strong here: a bigger ISF number would mean less insulin.'; }

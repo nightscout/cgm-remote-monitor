@@ -209,9 +209,16 @@
     bar.appendChild(seg);
     const pr = el('button', 'btn primary', '🖨️ Print / Save PDF'); pr.type = 'button';
     pr.addEventListener('click', async () => {
-      if (Printer) { try { await Printer.print({ name: 'CGM Hub report ' + new Date().toISOString().slice(0, 10) }); return; } catch (e) { /* fall back */ } }
-      try { window.print(); } catch (e) { /* not supported */ }
+      const native = Cap && Cap.isNativePlatform && Cap.isNativePlatform();
+      const has = native && Cap.isPluginAvailable ? Cap.isPluginAvailable('Print') : !!Printer;
+      if (native && !has) { note('📲 Saving as PDF needs the newest CGM Hub app. Settings → Connections → Health Connect → “Get the Android app”, install it over this one, then try again. Or use 📋 Copy as text.'); return; }
+      if (native) {
+        try { await Printer.print({ name: 'CGM Hub report ' + new Date().toISOString().slice(0, 10) }); } catch (e) { note('Couldn’t open the print screen: ' + (e && e.message ? e.message : e) + '. Use 📋 Copy as text instead.'); }
+        return;
+      }
+      try { window.print(); } catch (e) { note('This browser can’t print. Use 📋 Copy as text instead.'); }
     });
+    const note = (t) => { let n = bar.querySelector('.rp-note-msg'); if (!n) { n = el('p', 'notice warn rp-note-msg'); bar.appendChild(n); } n.textContent = t; };
     const cp = el('button', 'btn', '📋 Copy as text'); cp.type = 'button';
     cp.addEventListener('click', async () => {
       const t = text.concat(C.S.reportNotes ? ['', 'MY NOTES & QUESTIONS', C.S.reportNotes] : []).join('\n');

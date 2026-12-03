@@ -33,6 +33,7 @@
     const start = Math.max(wStart, last ? last.t + CLEAR : wStart);
     const basal = trs.filter((t) => C.isBasal(t) && t.t <= wEnd && t.t > wEnd - 30 * HOUR).sort((a, b) => b.t - a.t)[0] || null;
     const base = { label, wStart, wEnd, basal, before: lastBefore(trs, wEnd, wStart - 12 * HOUR) };
+    if (C.S.basalReq && !basal) return Object.assign(base, { state: 'skip', why: 'no long-acting dose logged' });
     if (wEnd - start < MIN_LEN) {
       return Object.assign(base, { state: 'skip', why: last ? (last.carbs > 0 ? 'food' : 'insulin') + ' at ' + C.clockTime(last.t) : 'too short' });
     }
@@ -181,6 +182,8 @@
     render();
   }));
   document.querySelectorAll('#basal-nights [data-n]').forEach((x) => x.classList.toggle('on', Number(x.dataset.n) === nights));
+  const req = $('basal-req');
+  if (req) { req.checked = !!C.S.basalReq; req.addEventListener('change', () => { C.S.basalReq = req.checked; C.saveSettings(); render(); }); }
   const fromIn = $('basal-from'), toIn = $('basal-to');
   if (fromIn && toIn) {
     fromIn.value = C.S.basalFrom || '22:00'; toIn.value = C.S.basalTo || '07:00';

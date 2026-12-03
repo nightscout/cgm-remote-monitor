@@ -38,5 +38,13 @@
   });
   // Android back button / Escape goes back to the menu first
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !view.hidden && view.dataset.page) show(null); });
+  // which app am I running? (so "does Save as PDF work here?" has an answer)
+  const foot = view.querySelector('.foot');
+  if (foot) {
+    const cap = window.Capacitor; const native = cap && cap.isNativePlatform && cap.isNativePlatform();
+    const avail = (n) => !!(native && cap.isPluginAvailable && cap.isPluginAvailable(n));
+    const info = native ? '📱 Android app · ' + ['Print', 'Calendar', 'Timer', 'HealthConnect'].map((n) => n.replace('HealthConnect', 'Health') + (avail(n) ? ' ✓' : ' ✗')).join(' · ') + (avail('Print') && avail('Calendar') ? '' : ' · ✗ = install the newest app') : '🌐 Web version';
+    foot.parentNode.insertBefore(Object.assign(document.createElement('p'), { className: 'foot muted small', textContent: info }), foot.nextSibling);
+  }
   window.CGMHubSettings = { open, show };
 })();

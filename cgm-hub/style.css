@@ -1129,3 +1129,7 @@ button.cal-tip { color: var(--accent); cursor: pointer; }
 .bc-before { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: .8rem; color: var(--text-2); margin-top: 4px; }
 .bc-before .near { color: var(--high); font-weight: 600; }
 .bc-night { cursor: pointer; }
+.ex-smart .ex-verdict { margin: 6px 0; }
+.ex-why { margin: 6px 0 0; padding-left: 18px; font-size: .82rem; color: var(--text-2); }
+.ex-why li { margin: 3px 0; }
+.rp-note-msg { width: 100%; margin: 0; }
