@@ -103,7 +103,9 @@
       const hr = new Date(t.t).getHours();
       const tod = hr < 6 ? 'night' : hr < 11 ? 'morning' : hr < 17 ? 'afternoon' : hr < 22 ? 'evening' : 'late';
       out.push({ kind, tod, highIn: peak > H, t: t.t, type, slot: slotOf(t), name: t.notes || (type === 'corr' ? 'Correction' : 'Food'), carbs: t.carbs || 0, units, pre, at, end, lowIn, peak, nadir,
-        startState, isf: isfAt(t.t), isfSet: settingAt('isf', t.t), icrSet: settingAt('ratio', t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '' });
+        startState, isf: isfAt(t.t), isfSet: settingAt('isf', t.t), icrSet: settingAt('ratio', t.t), cutBy: next && next.t < t.t + 4 * HOUR ? (next.notes || (next.carbs ? Math.round(next.carbs) + ' g' : next.insulin + ' u')) : '',
+        cutTreat: !!(next && next.t < t.t + 4 * HOUR && ((next.raw && next.raw.lowTreat) || (next.carbs > 0 && !(next.insulin > 0) && TREAT.test(next.notes || '')))),
+        stacked: all.some((x) => x !== t && x !== ownBolus && x.insulin > 0 && !C.isBasal(x) && x.t < t.t - 15 * MIN && t.t - x.t < 4 * HOUR) });
     }
     return out;
   }
@@ -154,6 +156,44 @@
     }
     if (f.type === 'treat') return { cls: '', text: `A low treatment brought you up ${s.d[1] != null ? signed(s.d[1]) + ' in 1 h' : ''}${s.d[2] != null ? ' and ' + signed(s.d[2]) + ' by 2 h' : ''}.` };
     return { cls: '', text: '' };
+  }
+
+  // ---------- honest verdicts (verdicts.js): lows count, clean events only, per time-of-day block ----------
+  function smartVerdict (list, type, label) {
+    const V = window.CGMHubVerdicts;
+    const box = el('div', 'ex-smart');
+    const ask = C.S.selfAdjust ? '' : ' Talk it over with your care team before changing it.';
+    const ev = list.map((e) => Object.assign({}, e, { units: e.units || 0, isfSet: e.isf, icrSet: e.icrSet, endBg: e.endBg }));
+    const run = (l) => (type === 'corr' ? V.isfVerdict(l) : V.icrVerdict(l));
+    const blocks = V.byBlock(ev, run);
+    const show = blocks.length > 1 ? blocks : [Object.assign({ label: '' }, run(ev))];
+    const excluded = [];
+    for (const b of show) {
+      const v = b.verdict;
+      const head = (label ? label + ' · ' : '') + (b.label ? b.label : '');
+      const icon = v.cls === 'ok' ? '✅ ' : v.cls === 'warn' ? '⚠️ ' : v.cls === 'tip' ? '⏱️ ' : 'ℹ️ ';
+      box.appendChild(el('p', 'ex-verdict ' + (v.cls === 'none' ? '' : v.cls === 'tip' ? 'warn' : v.cls), icon + (head ? head + ': ' : '') + v.text + (v.cls === 'warn' && !/Not enough|Early hint/.test(v.text) ? ask : '')));
+      if (type === 'meal' && b.wider && b.wider.lows) {
+        const why = { extra: 0, stacked: 0, corr: 0, range: 0, clean: 0 };
+        for (const r of b.rows.filter((r) => r.o.lowInterrupted)) {
+          if (!r.why.length) why.clean++;
+          if (r.why.some((w) => /extra insulin/.test(w))) why.extra++;
+          if (r.why.some((w) => /still working/.test(w))) why.stacked++;
+          if (r.why.some((w) => /correction in it/.test(w))) why.corr++;
+        }
+        const parts = [why.extra && why.extra + ' had extra insulin on top of carbs ÷ ratio', why.corr && why.corr + ' included a correction', why.stacked && why.stacked + ' had an earlier dose still working', why.clean && why.clean + ' clean (points at the ratio itself)'].filter(Boolean);
+        if (b.wider.share >= 0.25 && why.clean < b.wider.lows) box.appendChild(el('p', 'ex-verdict warn', '⬇️ ' + (head ? head + ': ' : '') + b.wider.lows + ' of ' + b.wider.n + ' meals went low or near-low (≤ ' + C.fmtBG(V.T.nearLow) + ') or needed sugar. ' + parts.join(', ') + '.' + (why.extra + why.corr + why.stacked > why.clean ? ' Look at corrections and extra insulin first.' : '')));
+      }
+      for (const r of b.rows) if (!r.clean) excluded.push(r);
+    }
+    if (excluded.length) {
+      const det = el('details', 'more-det'); det.appendChild(el('summary', null, 'Why ' + excluded.length + ' event' + (excluded.length === 1 ? ' wasn’t' : 's weren’t') + ' used for the verdict'));
+      const ul = el('ul', 'ex-why');
+      for (const r of excluded.sort((a, b) => b.e.t - a.e.t)) ul.appendChild(el('li', null, new Date(r.e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + C.clockTime(r.e.t) + ': ' + r.why.join('; ') + (r.o.lowInterrupted ? ' · ⬇️ went to ' + C.fmtBG(r.o.nadir) : '')));
+      det.appendChild(ul); box.appendChild(det);
+    }
+    box.appendChild(el('p', 'muted small', 'Lows count: a meal or correction that dips to ' + C.fmtBG(V.T.nearLow) + ' or needs sugar is never dropped. “Fits” needs 3+ clean events (no extra insulin, nothing still working' + (type === 'meal' ? ', starting ' + C.fmtBG(V.T.icrLo) + '–' + C.fmtBG(V.T.icrHi) : '') + ').'));
+    return box;
   }
 
   // ---------- drawing ----------
@@ -323,7 +363,13 @@
     res.appendChild(tbl);
     res.appendChild(el('p', 'muted small', 'Changes are the typical (median) value from where you started. Each event only counts until the next food or dose; (n) = how many lasted that long.'));
     // what it means
-    for (const [n, , s] of sums) { const v = verdict(s); if (v.text) res.appendChild(el('p', 'ex-verdict ' + v.cls, (n ? n + ': ' : '') + v.text)); }
+    const smart = window.CGMHubVerdicts && (M.type === 'corr' || M.type === 'meal');
+    if (smart) {
+      // the ICR check looks at every meal in the same filters (any start), so lows can't hide
+      const wide = M.type === 'meal' ? filter(d.ev, Object.assign({}, st.f, { kind: ['meal', 'mealcorr'], start: [] })) : list;
+      const wg = split ? [['Before', wide.filter((e) => e.t < split)], ['After', wide.filter((e) => e.t >= split)]] : [['', wide]];
+      for (const [n, l] of wg) res.appendChild(smartVerdict(l, M.type, n));
+    } else for (const [n, , s] of sums) { const v = verdict(s); if (v.text) res.appendChild(el('p', 'ex-verdict ' + v.cls, (n ? n + ': ' : '') + v.text)); }
     // chart
     const ch = el('div', 'ex-chart-box');
     ch.appendChild(overlay(list));
