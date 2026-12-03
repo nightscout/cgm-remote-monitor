@@ -87,10 +87,7 @@
       cls = c; seg.push(pt); prev = p;
     }
     flush();
-    for (const t of trs) {
-      if (t.insulin > 0) { svg.appendChild(sv('circle', { class: 'tr-ins', cx: x(t.t), cy: 10, r: 8 })); svg.appendChild(sv('text', { class: 'tr-text', x: x(t.t), y: 10 }, String(Math.round(t.insulin * 10) / 10))); }
-      if (t.carbs > 0) { const cy = t.insulin > 0 ? 28 : 10; svg.appendChild(sv('circle', { class: 'tr-carb', cx: x(t.t), cy, r: 8 })); svg.appendChild(sv('text', { class: 'tr-text', x: x(t.t), y: cy }, String(Math.round(t.carbs)))); }
-    }
+    C.drawBadges(svg, trs, x, (t) => t.t >= a && t.t < b, { small: true, rows: [9, 25, 41] });
   }
 
   // ---------- summary (Day summary / Daily average) ----------

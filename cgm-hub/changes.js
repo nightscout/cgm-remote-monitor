@@ -62,7 +62,7 @@
     if (C.S.demo || !C.S.url || !C.S.token) return [];
     if (cache && !force && Date.now() - cache.at < 5 * MIN) return cache.list;
     const raw = await C.apiGet('/api/v1/treatments.json', { 'find[eventType]': TYPE, count: '300' });
-    const out = raw.map((d) => ({ _id: d._id, t: Date.parse(d.created_at), what: KINDS[d.what] ? d.what : 'other', from: d.from || '', to: d.to || '', notes: d.notes || '', note: d.note || '', auto: !!d.auto, raw: d }))
+    const out = raw.map((d) => ({ _id: d._id, t: Date.parse(d.created_at), what: KINDS[d.what] ? d.what : 'other', from: d.from || '', to: d.to || '', notes: d.notes || '', note: d.note || '', reasons: Array.isArray(d.reasons) ? d.reasons : [], win: d.window || '', checkAt: Number(d.checkAt) || 0, auto: !!d.auto, raw: d }))
       .filter((x) => isFinite(x.t)).sort((a, b) => b.t - a.t);
     cache = { at: Date.now(), list: out };
     return out;
@@ -82,7 +82,8 @@
       li.appendChild(el('span', 'chg-ic', KINDS[x.what][0]));
       const mid = el('div', 'grow');
       mid.appendChild(el('div', 'b', KINDS[x.what][1]));
-      mid.appendChild(el('div', 'small', (x.from || '?') + ' → ' + (x.to || '?')));
+      mid.appendChild(el('div', 'small', (x.from || '?') + ' → ' + (x.to || '?') + (x.win && x.win !== 'all day' ? ' · ' + x.win : '')));
+      if (x.reasons.length) mid.appendChild(el('div', 'small', x.reasons.join(' · ')));
       mid.appendChild(el('div', 'muted small', new Date(x.t).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) + (x.auto ? ' · saved in CGM Hub' : ' · added by you') + (x.note ? ' · ' + x.note : '')));
       li.appendChild(mid);
       const del = el('button', 'link small', 'Delete'); del.type = 'button';
@@ -116,10 +117,125 @@
     });
   }
 
+  // ---------- Log → ⚙️ Setting change ----------
+  const sc = { what: 'ratio', win: 'all', why: [], check: 3 };
+  const WIN = { all: null, '06-11': [6, 11], '11-16': [11, 16], '16-22': [16, 22], '00-06': [0, 6] };
+  const hm = (h) => String(h).padStart(2, '0') + ':00';
+  function winRange () {
+    if (sc.win === 'custom') { const a = $('sc-a').value, b = $('sc-b').value; return a && b && a < b ? [a, b] : null; }
+    const w = WIN[sc.win]; return w ? [hm(w[0]), w[1] >= 24 ? null : hm(w[1])] : null;
+  }
+  const schedKind = () => ['ratio', 'isf', 'target'].includes(sc.what);
+  function curValue () {
+    if (sc.what === 'basal') return C.S.basalUnits ?? '';
+    if (sc.what === 'dia') return C.S.dia ?? '';
+    if (!schedKind()) return '';
+    const list = sched(sc.what); const r = winRange();
+    if (!list.length) return '';
+    const at = r ? r[0] : '00:00';
+    let v = list[0].v; for (const x of list) if (x.t <= at) v = x.v;
+    return String(Math.round(Number(v) * 10) / 10);
+  }
+  function setWindow (list, range, v) {
+    // range null = all day
+    if (!range) return [{ t: '00:00', v }];
+    const [A, B] = range;
+    const valAt = (t) => { let x = list.length ? list[0].v : v; for (const y of list) if (y.t <= t) x = y.v; return x; };
+    const out = list.filter((x) => x.t < A || (B && x.t >= B));
+    out.push({ t: A, v });
+    if (B && !list.some((x) => x.t === B)) out.push({ t: B, v: valAt(B) });
+    out.sort((a, b) => a.t.localeCompare(b.t));
+    if (!out.length || out[0].t !== '00:00') out.unshift({ t: '00:00', v: valAt('00:00') });
+    return out.filter((x, i, arr) => i === 0 || Number(x.v) !== Number(arr[i - 1].v));
+  }
+  function paint () {
+    const set = (id, v) => document.querySelectorAll('#' + id + ' .chip').forEach((c) => { const on = c.dataset.v === String(v); c.classList.toggle('on', on); c.setAttribute('aria-checked', String(on)); });
+    set('sc-what', sc.what); set('sc-win', sc.win); set('sc-check', sc.check);
+    document.querySelectorAll('#sc-why .chip').forEach((c) => { const on = sc.why.includes(c.textContent); c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on)); });
+    $('sc-when-wrap').hidden = !schedKind();
+    $('sc-custom').hidden = sc.win !== 'custom';
+    $('sc-apply-l').hidden = sc.what === 'other';
+    const unit = { ratio: 'g per unit (1:__)', isf: C.unitLabel() + ' per unit', target: C.unitLabel(), basal: 'units', dia: 'hours', other: '' }[sc.what];
+    $('sc-from-l').textContent = 'From' + (unit ? ' (' + unit + ')' : '');
+    $('sc-to-l').textContent = 'To' + (unit ? ' (' + unit + ')' : '');
+    $('sc-from').inputMode = $('sc-to').inputMode = sc.what === 'other' ? 'text' : 'decimal';
+  }
+  function openForm () {
+    sc.what = 'ratio'; sc.win = 'all'; sc.why = []; sc.check = 3;
+    $('sc-to').value = ''; $('sc-note').value = ''; $('sc-msg').hidden = true; $('sc-apply').checked = true;
+    $('sc-time').value = C.toLocalInput(new Date());
+    paint(); $('sc-from').value = curValue();
+  }
+  function wireLog () {
+    if (!$('sc-save')) return;
+    const pick = (id, key, conv) => document.querySelectorAll('#' + id + ' .chip').forEach((c) => c.addEventListener('click', () => { sc[key] = conv ? conv(c.dataset.v) : c.dataset.v; paint(); if (key !== 'check') $('sc-from').value = curValue(); }));
+    pick('sc-what', 'what'); pick('sc-win', 'win'); pick('sc-check', 'check', Number);
+    ['sc-a', 'sc-b'].forEach((id) => $(id).addEventListener('change', () => { $('sc-from').value = curValue(); }));
+    document.querySelectorAll('#sc-why .chip').forEach((c) => c.addEventListener('click', () => { const t = c.textContent; sc.why = sc.why.includes(t) ? sc.why.filter((x) => x !== t) : sc.why.concat([t]); paint(); }));
+    $('sc-save').addEventListener('click', async () => {
+      const from = $('sc-from').value.trim(), to = $('sc-to').value.trim(), note = $('sc-note').value.trim();
+      if (!to) { $('sc-to').focus(); C.showMsg('sc-msg', 'Add the new value.', 'warn'); return; }
+      const num = Number(String(to).replace(/^1:/, ''));
+      const numeric = sc.what !== 'other';
+      if (numeric && !(num > 0)) { C.showMsg('sc-msg', 'The new value should be a number.', 'warn'); return; }
+      if (sc.win === 'custom' && !winRange()) { C.showMsg('sc-msg', 'Pick a time window where “from” is before “to” (no crossing midnight).', 'warn'); return; }
+      const when = $('sc-time').value ? new Date($('sc-time').value) : new Date();
+      const r = schedKind() ? winRange() : null;
+      const winTxt = schedKind() ? (r ? r[0] + '–' + (r[1] || '24:00') : 'all day') : '';
+      const rec = { eventType: TYPE, created_at: when.toISOString(), enteredBy: 'CGM Hub', what: sc.what, from: sc.what === 'ratio' && Number(String(from).replace(/^1:/, '')) > 0 ? '1:' + Number(String(from).replace(/^1:/, '')) : (from || '?'), to: sc.what === 'ratio' ? '1:' + num : to, window: winTxt, reasons: sc.why.slice(), note, auto: false };
+      // put it in the calculator (and keep the automatic logger from logging it twice)
+      const apply = $('sc-apply').checked && numeric;
+      if (apply) {
+        if (schedKind()) { const before = sched(sc.what); const after = setWindow(before, r, num); rec.fromVal = before; rec.toVal = after; C.S.sched = Object.assign({}, C.S.sched || {}, { [sc.what]: after }); }
+        else if (sc.what === 'basal') C.S.basalUnits = num;
+        else if (sc.what === 'dia') C.S.dia = num;
+        rec.applied = true;
+      } else if (schedKind() && Number(String(from).replace(/^1:/, '')) > 0) {
+        rec.fromVal = setWindow(sched(sc.what), r, Number(String(from).replace(/^1:/, ''))); rec.toVal = setWindow(sched(sc.what), r, num);
+      }
+      if (sc.check) rec.checkAt = when.getTime() + sc.check * DAY;
+      rec.notes = KINDS[sc.what][1] + (winTxt && winTxt !== 'all day' ? ' (' + winTxt + ')' : '') + ': ' + rec.from + ' → ' + rec.to + (sc.why.length ? ' · ' + sc.why.join(', ') : '') + (note ? ' · ' + note : '');
+      $('sc-save').disabled = true;
+      try {
+        await C.apiPostTreatment(rec);
+        if (apply) { C.S.changeSnap = snapshot(); C.saveSettings(); }
+        C.showMsg('sc-msg', '✅ Saved' + (apply ? ' and the calculator now uses ' + rec.to : '') + (sc.check ? '. I’ll remind you on Home in ' + sc.check + ' days to check if it helped.' : '.'), 'ok');
+        cache = null; render(); renderCard();
+        $('sc-to').value = ''; $('sc-note').value = ''; sc.why = []; paint(); $('sc-from').value = curValue();
+      } catch (e) { C.showMsg('sc-msg', e.message, 'danger'); } finally { $('sc-save').disabled = false; }
+    });
+  }
+
+  // ---------- Home: "did it help?" a few days after a change ----------
+  const DONE_KEY = 'cgmhub.chgChecked';
+  const doneIds = () => { try { return JSON.parse(localStorage.getItem(DONE_KEY)) || []; } catch (e) { return []; } };
+  const card = el('div', 'card chg-check'); card.hidden = true;
+  async function renderCard () {
+    if (!card.parentNode) { const a = $('brief-open'); if (a) a.parentNode.insertBefore(card, a); else return; }
+    let items = [];
+    try { items = await list(); } catch (e) { card.hidden = true; return; }
+    const done = doneIds();
+    const due = items.find((x) => x.checkAt && x.checkAt <= Date.now() && Date.now() - x.checkAt < 21 * DAY && !done.includes(x._id));
+    card.hidden = !due;
+    if (!due) return;
+    card.textContent = '';
+    const days = Math.round((Date.now() - due.t) / DAY);
+    card.appendChild(el('div', 'b', '🔍 ' + days + ' days since you changed your ' + KINDS[due.what][1].toLowerCase().replace(/ \(.*\)/, '') + (due.win && due.win !== 'all day' ? ' (' + due.win + ')' : '')));
+    card.appendChild(el('p', 'muted small', due.from + ' → ' + due.to + (due.reasons.length ? ' · because: ' + due.reasons.join(', ') : '') + '. Did it help?'));
+    const row = el('div', 'tune-btns');
+    const see = el('button', 'btn primary slim', 'See before vs after'); see.type = 'button';
+    see.addEventListener('click', () => { if (window.CGMHubExplore && window.CGMHubExplore.focusChange) window.CGMHubExplore.focusChange(due); });
+    const ok = el('button', 'btn slim', 'Done'); ok.type = 'button';
+    ok.addEventListener('click', () => { try { localStorage.setItem(DONE_KEY, JSON.stringify(done.concat([due._id]).slice(-100))); } catch (e) { /* ignore */ } card.hidden = true; });
+    row.append(see, ok); card.appendChild(row);
+  }
+
+  wireLog();
+  C.hooks.render.push(() => { renderCard(); });
   wireForm();
   C.hooks.render.push(() => { check(); });
   C.hooks.view.push((v) => { if (v === 'settings') render(); check(); });
   document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('#set-save, .exp-btn, .tune-btns button, #basal-save')) setTimeout(check, 800); }, true);
 
-  window.CGMHubChanges = { list, check, KINDS, describe };
+  window.CGMHubChanges = { list, check, KINDS, describe, openForm };
 })();

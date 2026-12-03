@@ -61,8 +61,10 @@
           <span><i class="sw sw-in"></i>In range</span>
           <span><i class="sw sw-high"></i>High</span>
           <span><i class="sw sw-fc"></i>Forecast</span>
-          <span><i class="sw sw-ins"></i>Insulin</span>
-          <span><i class="sw sw-carb"></i>Carbs</span>
+          <span>💉 Bolus</span>
+          <span>🍽️ Food</span>
+          <span>🍬 Low treat</span>
+          <span>🌙 Long-acting</span>
         </div>
       </div>
 
@@ -151,6 +153,7 @@
         <button class="hub-tile wide t-mood" data-sheet="mood" type="button"><span class="hub-ic">🙂</span><span class="hub-txt"><b>How do you feel?</b><small id="st-mood">Quick check-in</small></span><span class="hub-add">Add ›</span></button>
         <button class="hub-tile t-bg" data-sheet="bg" type="button"><span class="hub-ic">👆</span><span class="hub-txt"><b>Blood check</b><small>Fingerstick</small></span></button>
         <button class="hub-tile t-note" data-sheet="note" type="button"><span class="hub-ic">📝</span><span class="hub-txt"><b>Note</b><small>Stress, sick, etc.</small></span></button>
+        <button class="hub-tile wide t-set" data-sheet="setting" type="button"><span class="hub-ic">⚙️</span><span class="hub-txt"><b>Setting change</b><small>Ratio, ISF, target, long-acting dose…</small></span><span class="hub-add">Add ›</span></button>
         <button class="hub-tile wide t-calc" data-goto="calc" type="button"><span class="hub-ic">🧮</span><span class="hub-txt"><b>Bolus calculator</b><small>The full calculator with all the maths</small></span><span class="hub-add">Open ›</span></button>
       </div>
 
@@ -353,6 +356,48 @@
             <label class="field"><span>When</span><input type="datetime-local" id="note-time"></label>
             <button class="btn primary" id="note-save" type="button">Save note</button>
             <div class="notice" id="note-msg" hidden></div>
+          </div>
+
+          <div data-logpanel="setting" hidden>
+            <div class="small b">What did you change?</div>
+            <div class="chips sc-chips" id="sc-what" role="radiogroup">
+              <button class="chip on" type="button" data-v="ratio">🍞 Carb ratio (ICR)</button><button class="chip" type="button" data-v="isf">💧 ISF</button>
+              <button class="chip" type="button" data-v="target">🎯 Target</button><button class="chip" type="button" data-v="basal">🌙 Long-acting dose</button>
+              <button class="chip" type="button" data-v="dia">⏳ Insulin duration</button><button class="chip" type="button" data-v="other">⚙️ Other</button>
+            </div>
+            <div id="sc-when-wrap">
+              <div class="small b">For which part of the day?</div>
+              <div class="chips sc-chips" id="sc-win" role="radiogroup">
+                <button class="chip on" type="button" data-v="all">All day</button><button class="chip" type="button" data-v="06-11">🍳 Breakfast 6–11</button>
+                <button class="chip" type="button" data-v="11-16">🥪 Lunch 11–16</button><button class="chip" type="button" data-v="16-22">🍝 Dinner 16–22</button>
+                <button class="chip" type="button" data-v="00-06">🌙 Overnight 0–6</button><button class="chip" type="button" data-v="custom">Custom…</button>
+              </div>
+              <div class="grid2" id="sc-custom" hidden>
+                <label class="field"><span>From</span><input type="time" id="sc-a" value="06:00"></label>
+                <label class="field"><span>To</span><input type="time" id="sc-b" value="11:00"></label>
+              </div>
+            </div>
+            <div class="grid2">
+              <label class="field"><span id="sc-from-l">From</span><input type="text" inputmode="decimal" id="sc-from" maxlength="30"></label>
+              <label class="field"><span id="sc-to-l">To</span><input type="text" inputmode="decimal" id="sc-to" maxlength="30"></label>
+            </div>
+            <div class="small b">Why? (tap any)</div>
+            <div class="chips sc-chips" id="sc-why">
+              <button class="chip" type="button">📈 High after meals</button><button class="chip" type="button">📉 Low after meals</button>
+              <button class="chip" type="button">🎯 Not coming down to target</button><button class="chip" type="button">⬇️ Corrections overshoot</button>
+              <button class="chip" type="button">🌙 Lows overnight</button><button class="chip" type="button">🌅 High in the morning</button>
+              <button class="chip" type="button">🏃 More / less active</button><button class="chip" type="button">🩸 Cycle / hormones</button>
+              <button class="chip" type="button">👩‍⚕️ Care team suggested</button><button class="chip" type="button">🧪 Experiment</button>
+            </div>
+            <label class="field"><span>Note (optional)</span><input type="text" id="sc-note" maxlength="140" placeholder="e.g. running high after breakfast all week"></label>
+            <label class="field"><span>When</span><input type="datetime-local" id="sc-time"></label>
+            <label class="check" id="sc-apply-l"><input type="checkbox" id="sc-apply" checked> Use the new number in CGM Hub’s calculator too</label>
+            <div class="small b">🔔 Check if it helped</div>
+            <div class="chips sc-chips" id="sc-check" role="radiogroup">
+              <button class="chip" type="button" data-v="0">No reminder</button><button class="chip on" type="button" data-v="3">In 3 days</button><button class="chip" type="button" data-v="7">In 7 days</button>
+            </div>
+            <button class="btn primary" id="sc-save" type="button">Save setting change</button>
+            <div class="notice" id="sc-msg" hidden></div>
           </div>
         </div>
       </div>

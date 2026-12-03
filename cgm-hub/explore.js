@@ -376,5 +376,18 @@
 
   C.hooks.view.push((v) => { if (v === 'trends') render(); });
   C.hooks.logSaved.push(() => { data = null; });
-  window.CGMHubExplore = { render, events, summarize, filter };
+  // from a "did it help?" reminder: the right question, split at that change
+  function focusChange (c) {
+    const slotOf = (w) => { const m = /^(\d\d):/.exec(w || ''); if (!m) return []; const h = Number(m[1]); return h >= 4 && h < 11 ? ['breakfast'] : h >= 11 && h < 16 ? ['lunch'] : h >= 16 && h < 22 ? ['dinner'] : []; };
+    st.f = F0();
+    if (c.what === 'isf') st.f.kind = ['corr'];
+    else if (c.what === 'ratio') { st.f.kind = ['meal']; st.f.start = ['in']; st.f.slot = slotOf(c.win); }
+    else if (c.what === 'basal' || c.what === 'target') st.f.after = [];
+    st.preset = ''; st.split = String(c.t);
+    st.days = [14, 30, 60, 90].find((d) => d * DAY >= (Date.now() - c.t) * 2) || 90;
+    data = null;
+    C.go('trends');
+    setTimeout(() => { render(); const card = $('ex-card'); if (card) card.scrollIntoView({ behavior: 'smooth' }); }, 300);
+  }
+  window.CGMHubExplore = { render, events, summarize, filter, focusChange };
 })();
