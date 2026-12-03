@@ -32,7 +32,7 @@
     const last = events[0];
     const start = Math.max(wStart, last ? last.t + CLEAR : wStart);
     const basal = trs.filter((t) => C.isBasal(t) && t.t <= wEnd && t.t > wEnd - 30 * HOUR).sort((a, b) => b.t - a.t)[0] || null;
-    const base = { label, wStart, wEnd, basal };
+    const base = { label, wStart, wEnd, basal, before: lastBefore(trs, wEnd, wStart - 12 * HOUR) };
     if (wEnd - start < MIN_LEN) {
       return Object.assign(base, { state: 'skip', why: last ? (last.carbs > 0 ? 'food' : 'insulin') + ' at ' + C.clockTime(last.t) : 'too short' });
     }
@@ -50,6 +50,29 @@
       state, start, end, sMg, eMg, drift, perHour: drift / ((end - start) / HOUR),
       min: Math.min(...used.map((p) => p.mg)), max: Math.max(...used.map((p) => p.mg)), pts: used, after: last,
     });
+  }
+
+  // the last food, meal bolus and correction before the end of the night (up to 12 h before it starts)
+  function lastBefore (trs, until, from) {
+    const xs = trs.filter((t) => t.t >= from && t.t < until).sort((a, b) => b.t - a.t);
+    const food = xs.find((t) => t.carbs > 0);
+    const withFood = (b) => trs.some((t) => t.carbs > 0 && Math.abs(t.t - b.t) <= 30 * MIN);
+    const bolus = xs.find((t) => isBolus(t) && withFood(t));
+    const corr = xs.find((t) => isBolus(t) && !withFood(t));
+    return { food, bolus, corr };
+  }
+  function beforeLine (n) {
+    const ref = n.start || n.wStart;
+    const ago = (t) => { const m = Math.round((ref - t.t) / MIN); return m <= 0 ? 'during' : m < 60 ? m + ' min before' : Math.floor(m / 60) + ' h' + (m % 60 ? ' ' + (m % 60) + ' m' : '') + ' before'; };
+    const near = (t) => ref - t.t < 5 * HOUR; // rapid insulin / food can still be working
+    const line = el('div', 'bc-before');
+    const add = (ic, word, t, amt) => { if (!t) return; line.appendChild(el('span', near(t) ? 'near' : null, ic + ' ' + word + ' ' + C.clockTime(t.t) + ' · ' + amt + ' (' + ago(t) + ')')); };
+    const B = n.before || {};
+    add(B.food && B.food.raw && B.food.raw.lowTreat ? '🍬' : '🍽️', 'Ate', B.food, B.food ? Math.round(B.food.carbs) + ' g' : '');
+    add('💉', 'Bolus', B.bolus, B.bolus ? Math.round(B.bolus.insulin * 10) / 10 + ' u' : '');
+    add('💧', 'Correction', B.corr, B.corr ? Math.round(B.corr.insulin * 10) / 10 + ' u' : '');
+    if (!line.childNodes.length) line.appendChild(el('span', null, 'No food or rapid insulin in the 12 h before'));
+    return line;
   }
 
   function spark (n) {
@@ -119,6 +142,10 @@
       if (n.state === 'skip') top.appendChild(el('span', 'muted small', 'Skipped: ' + n.why));
       else top.appendChild(el('span', 'bc-chip ' + n.state, WORDS[n.state][0] + ' ' + WORDS[n.state][1]));
       row.appendChild(top);
+      row.appendChild(beforeLine(n));
+      row.tabIndex = 0; row.setAttribute('role', 'button');
+      const go = () => window.CGMHubMini && window.CGMHubMini.open('🌙 ' + n.label, n.wStart - 5 * HOUR, Math.min(Date.now(), n.wEnd), { mark: n.start || n.wStart, sub: 'from 5 h before the night' });
+      row.addEventListener('click', go); row.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
       if (n.state !== 'skip') {
         const mid = el('div', 'bc-mid');
         mid.appendChild(spark(n));
@@ -137,7 +164,8 @@
     const det = el('details', 'bc-how');
     det.appendChild(el('summary', null, 'How the basal check works'));
     const ul = el('ul');
-    ['A “clean” night has no food and no rapid insulin for 4 hours before and during the part we look at, so it mostly shows your long-acting insulin at work.',
+    ['Under each night: the last food, meal bolus and correction before it. Orange = less than 5 h before, so it may still have been working. Tap a night to see the chart from 5 h before.',
+      'A “clean” night has no food and no rapid insulin for 4 hours before and during the part we look at, so it mostly shows your long-acting insulin at work.',
       `Flat means start and end are within ${C.fmtBG(DRIFT)} ${C.unitLabel()} of each other. More than that is rising or falling. Hitting your low line counts as “went low” and the night stops there.`,
       'Want more clean nights? On a few nights, finish dinner and boluses about 4 hours before bed and skip late snacks, but only if that’s safe for you. Always treat lows as usual (that night just won’t count).',
       'Sensor compression (lying on the sensor) can fake overnight lows. If a “went low” night looks odd, check your fingerstick.',
