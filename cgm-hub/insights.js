@@ -184,7 +184,7 @@
     // food or dose counts (a dinner bolus 3 h after lunch isn't lunch's fault; neither is a spike after juice)
     const TREAT = /\b(low|hypo)\b|jelly ?beans?|juice|glucose|dex(tro)?|skittles|gummies|smarties|rockets|candy|sugar tabs?|gatorade|g ?perform/i;
     const lowNear = (t) => series.some((p) => p.t >= t - 30 * MIN && p.t <= t + 5 * MIN && p.mg < L);
-    const isTreat = (t) => !(t.insulin > 0) && !(t.raw && t.raw.bolusUnits) && (TREAT.test(t.notes || '') || lowNear(t.t) || (valueNear(series, t.t) != null && valueNear(series, t.t) < L + 10));
+    const isTreat = (t) => (t.raw && t.raw.lowTreat) || !(t.insulin > 0) && !(t.raw && t.raw.bolusUnits) && (TREAT.test(t.notes || '') || lowNear(t.t) || (valueNear(series, t.t) != null && valueNear(series, t.t) < L + 10));
     const food = carbTrs.filter((t) => !isTreat(t) && (t.carbs >= 15 || t.insulin > 0 || (t.raw && t.raw.bolusUnits))).sort((a, b) => a.t - b.t);
     const events = trs.filter((x) => (x.carbs >= 5 || (x.insulin > 0 && !C.isBasal(x)))).sort((a, b) => a.t - b.t);
     let lastMeal = -Infinity;

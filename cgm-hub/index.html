@@ -141,21 +141,19 @@
 
     <!-- ============ LOG ============ -->
     <section class="view" id="view-log" data-view="log" hidden>
-      <h1 class="page-title">New log</h1>
+      <div class="log-top"><span></span><h1 class="page-title">New Log</h1><button class="icon-btn log-gear" type="button" data-goto="settings" aria-label="Settings">⚙️</button></div>
       <div class="log-hub">
         <button class="hub-tile t-food" data-sheet="food" type="button"><span class="hub-ic">🍽️</span><span class="hub-txt"><b>Food</b><small id="st-food">Add ›</small></span></button>
-        <button class="hub-tile t-treat" data-sheet="lowtreat" type="button"><span class="hub-ic">🍬</span><span class="hub-txt"><b>Low treat</b><small id="st-treat">One tap ›</small></span></button>
-        <button class="hub-tile t-ins" data-sheet="rapid" type="button"><span class="hub-ic">💧</span><span class="hub-txt"><b id="st-rapid-name">Rapid insulin</b><small id="st-rapid">Add ›</small></span></button>
-        <button class="hub-tile t-basal" data-sheet="basal" type="button"><span class="hub-ic">💧</span><span class="hub-txt"><b id="st-basal-name">Long-acting</b><small id="st-basal">Add ›</small></span></button>
-        <button class="hub-tile wide t-meds" data-sheet="meds" type="button"><span class="hub-ic">💊</span><span class="hub-txt"><b>Meds &amp; supplements</b><small id="st-meds">Set up your meds</small></span><span class="hub-add">Open ›</span></button>
-        <button class="hub-tile t-act" data-sheet="activity" type="button"><span class="hub-ic">🏃</span><span class="hub-txt"><b>Activity</b><small id="st-act">Add ›</small></span></button>
-        <button class="hub-tile t-water" data-sheet="water" type="button"><span class="hub-ic">💧</span><span class="hub-txt"><b>Water</b><small id="st-water">Add ›</small></span></button>
-        <button class="hub-tile wide t-period" data-sheet="period" type="button"><span class="hub-ic">🌸</span><span class="hub-txt"><b>Period</b><small id="st-period">Log your period</small></span><span class="hub-add">Start ›</span></button>
-        <button class="hub-tile wide t-mood" data-sheet="mood" type="button"><span class="hub-ic">🙂</span><span class="hub-txt"><b>How do you feel?</b><small id="st-mood">Quick check-in</small></span><span class="hub-add">Add ›</span></button>
-        <button class="hub-tile t-bg" data-sheet="bg" type="button"><span class="hub-ic">👆</span><span class="hub-txt"><b>Blood check</b><small>Fingerstick</small></span></button>
-        <button class="hub-tile t-note" data-sheet="note" type="button"><span class="hub-ic">📝</span><span class="hub-txt"><b>Note</b><small>Stress, sick, etc.</small></span></button>
-        <button class="hub-tile wide t-set" data-sheet="setting" type="button"><span class="hub-ic">⚙️</span><span class="hub-txt"><b>Setting change</b><small>Ratio, ISF, target, long-acting dose…</small></span><span class="hub-add">Add ›</span></button>
-        <button class="hub-tile wide t-calc" data-goto="calc" type="button"><span class="hub-ic">🧮</span><span class="hub-txt"><b>Bolus calculator</b><small>The full calculator with all the maths</small></span><span class="hub-add">Open ›</span></button>
+        <button class="hub-tile t-low" data-sheet="lowtreat" type="button"><span class="hub-ic">🥴</span><span class="hub-txt"><b>Low</b><small id="st-treat">Treat a low</small></span></button>
+        <button class="hub-tile t-meds" data-sheet="meds" type="button"><span class="hub-ic">💊</span><span class="hub-txt"><b>Meds</b><small id="st-meds">Set up your meds</small></span></button>
+        <button class="hub-tile t-ins" data-sheet="insulin" type="button"><span class="hub-ic">💉</span><span class="hub-txt"><b>Insulin</b><small id="st-basal">Long-acting: not yet</small><small id="st-rapid">Rapid: none yet</small></span></button>
+        <button class="hub-tile t-act" data-sheet="activity" type="button"><span class="hub-ic">🏃‍♀️</span><span class="hub-txt"><b>Activity</b><small id="st-act">Add ›</small></span></button>
+        <button class="hub-tile t-water" data-sheet="water" type="button"><span class="hub-ic">🚰</span><span class="hub-txt"><b>Water</b><small id="st-water">Add ›</small></span></button>
+        <button class="hub-tile t-period" data-sheet="period" type="button"><span class="hub-ic">🌸</span><span class="hub-txt"><b>Period</b><small id="st-period">Log your period</small></span></button>
+        <button class="hub-tile t-mood" data-sheet="mood" type="button"><span class="hub-ic">😶</span><span class="hub-txt"><b>Mood</b><small id="st-mood">How do you feel?</small></span></button>
+        <button class="hub-tile t-bg" data-sheet="bg" type="button"><span class="hub-ic">👆</span><span class="hub-txt"><b>BG</b><small>Manual reading</small></span></button>
+        <button class="hub-tile t-note" data-sheet="note" type="button"><span class="hub-ic">📝</span><span class="hub-txt"><b>Note</b><small>Extra info to log</small></span></button>
+        <button class="hub-tile wide t-set" data-sheet="setting" type="button"><span class="hub-ic">⚙️</span><span class="hub-txt"><b>Setting Adjustment</b><small>Log a change to ICR, ISF, Target BG, etc.</small></span></button>
       </div>
 
       <div class="card">
@@ -232,6 +230,7 @@
           </div>
 
           <div data-logpanel="rapid" hidden>
+            <div class="seg ins-seg" role="tablist"><button type="button" class="on" data-instab="rapid">💧 Rapid</button><button type="button" data-instab="basal">🌙 Long-acting</button></div>
             <label class="field"><span>Insulin name</span><input type="text" id="rapid-name" maxlength="30" placeholder="Novorapid"></label>
             <label class="field"><span>Units</span><input type="number" inputmode="decimal" id="rapid-units" min="0" step="0.5" placeholder="2"></label>
             <div class="dose-help" id="dose-rapid"></div>
@@ -243,6 +242,7 @@
           </div>
 
           <div data-logpanel="basal" hidden>
+            <div class="seg ins-seg" role="tablist"><button type="button" data-instab="rapid">💧 Rapid</button><button type="button" class="on" data-instab="basal">🌙 Long-acting</button></div>
             <div class="grid2">
               <label class="field"><span>Insulin</span><input type="text" id="basal-name" maxlength="30" placeholder="Basaglar"></label>
               <label class="field"><span>Units</span><input type="number" inputmode="decimal" id="basal-units" min="0" step="0.5" placeholder="17"></label>
@@ -372,10 +372,18 @@
               <label class="field"><span>Serving (optional)</span><input type="text" id="lt-serv" maxlength="30" placeholder="e.g. 1 pouch, 10 beans"></label>
               <button class="btn" id="lt-add" type="button">Save to my low treats</button>
             </details>
+            <div class="small b">Symptoms <span class="muted">(tap any)</span></div>
+            <div class="chips lt-sym" id="lt-sym">
+              <button class="chip" type="button">🫨 Shaky</button><button class="chip" type="button">💦 Sweaty</button><button class="chip" type="button">😵‍💫 Dizzy</button>
+              <button class="chip" type="button">😋 Hungry</button><button class="chip" type="button">💓 Heart racing</button><button class="chip" type="button">🌫️ Foggy / confused</button>
+              <button class="chip" type="button">😴 Tired / weak</button><button class="chip" type="button">🤕 Headache</button><button class="chip" type="button">👀 Blurry vision</button>
+              <button class="chip" type="button">😤 Anxious / irritable</button><button class="chip" type="button">👄 Tingly lips</button><button class="chip" type="button">🌙 Woke me up</button>
+              <button class="chip" type="button">🤷 No symptoms</button>
+            </div>
             <div class="lt-total" id="lt-total"></div>
             <label class="field"><span>When</span><input type="datetime-local" id="lt-time"></label>
             <label class="check"><input type="checkbox" id="lt-timer" checked> ⏲️ Remind me to re-check in 15 min</label>
-            <button class="btn primary" id="lt-save" type="button" disabled>Log low treat</button>
+            <button class="btn primary" id="lt-save" type="button">Log low</button>
             <div class="notice" id="lt-msg" hidden></div>
           </div>
 

@@ -76,7 +76,7 @@
       const units = (t.insulin || 0) + (t.carbs > 0 && ownBolus ? ownBolus.insulin : 0) || Number(t.raw && t.raw.bolusUnits) || 0;
       if (t.carbs > 0) {
         const lowNow = pts(series, t.t - 30 * MIN, t.t + 5 * MIN).some((p) => p.mg < L);
-        type = !units && (TREAT.test(t.notes || '') || lowNow || (pre != null && pre < L + 10)) ? 'treat' : 'meal';
+        type = (t.raw && t.raw.lowTreat) || (!units && (TREAT.test(t.notes || '') || lowNow || (pre != null && pre < L + 10))) ? 'treat' : 'meal';
       } else {
         if (ownFood) continue; // the bolus for a meal (counted with the meal)
         type = 'corr';

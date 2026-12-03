@@ -96,7 +96,7 @@
     const basal = t.insulin > 0 && isBasal(t);
     if (t.insulin > 0 && !basal) out.push(['ins', '💉', r1(t.insulin) + 'u']);
     if (basal) out.push(['basal', '🌙', r1(t.insulin) + 'u']);
-    if (t.carbs > 0) out.push(!(t.insulin > 0) && LOW_TREAT.test(t.notes || '') ? ['treat', '🍬', Math.round(t.carbs) + 'g'] : ['carb', '🍽️', Math.round(t.carbs) + 'g']);
+    if (t.carbs > 0) out.push(!(t.insulin > 0) && ((t.raw && t.raw.lowTreat) || LOW_TREAT.test(t.notes || '')) ? ['treat', '🍬', Math.round(t.carbs) + 'g'] : ['carb', '🍽️', Math.round(t.carbs) + 'g']);
     return out;
   }
   // draws one badge centred on x; returns the group
