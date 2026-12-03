@@ -19,6 +19,8 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(BarcodeScanPlugin.class);
         registerPlugin(WidgetPlugin.class);
         registerPlugin(TimerPlugin.class);
+        registerPlugin(PrintPlugin.class);
+        registerPlugin(CalendarPlugin.class);
         super.onCreate(savedInstanceState);
         keepContentClearOfSystemBars();
     }

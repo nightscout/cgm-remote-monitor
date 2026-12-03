@@ -549,6 +549,8 @@
         </div>
       </div>
 
+      <button class="btn rp-open-btn mode-hist" type="button" data-report>📄 Report for your doctor</button>
+
       <div class="card mode-hist" id="hist-summary-card">
         <h2 id="hist-sum-title">Day summary</h2>
         <p class="muted small" id="hist-sum-note"></p>
@@ -561,6 +563,11 @@
         <p class="muted small" id="ins-status">&nbsp;</p>
         <div id="ins-list"></div>
         <p class="muted small">Only things that happened more than once are shown. These are patterns, not diagnoses. Check anything involving insulin doses with your care team.</p>
+      </div>
+
+      <div class="card mode-hist" id="lows-card">
+        <div class="card-head"><h2>🥴 Lows</h2></div>
+        <div id="lows-body"></div>
       </div>
 
       <div class="card mode-hist" id="ex-card">
@@ -870,6 +877,9 @@
   <script src="changes.js"></script>
   <script src="lowtreat.js"></script>
   <script src="explore.js"></script>
+  <script src="lows.js"></script>
+  <script src="report.js"></script>
+  <script src="calendar.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
   <script src="when.js"></script>
