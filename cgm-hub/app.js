@@ -1073,17 +1073,21 @@
     $('set-confirmed').addEventListener('change', () => { confirmTouched = true; });
     document.querySelectorAll('.sched [data-add]').forEach((b) => b.addEventListener('click', () => addSchedRow(b.closest('.sched').dataset.kind)));
     $('set-from-profile').addEventListener('click', fillFromProfile);
-    $('set-save').addEventListener('click', async () => {
+    // Save lives in two places: Connections (Nightscout) and Insulin & BG; both save the whole form
+    const saveAll = async (msg) => {
       const next = readSettingsForm();
-      if (!next.demo && next.url && !/^https:\/\//i.test(next.url)) { showMsg('set-msg', 'The URL should start with https://', 'warn'); return; }
-      if (next.low >= next.high) { showMsg('set-msg', 'The low line must be below the high line.', 'warn'); return; }
+      if (!next.demo && next.url && !/^https:\/\//i.test(next.url)) { showMsg(msg, 'The URL should start with https://', 'warn'); return; }
+      if (next.low >= next.high) { showMsg(msg, 'The low line must be below the high line.', 'warn'); return; }
       const changedSource = next.url !== S.url || next.token !== S.token || next.demo !== S.demo;
       S = next; saveSettings();
       if (changedSource) { entries = []; treatments = []; demoStore = null; }
-      showMsg('set-msg', S.confirmed ? '✅ Saved.' : '✅ Saved. To use the calculator, tick “I’ve checked these numbers” and Save again.', S.confirmed ? 'ok' : 'warn');
+      if (msg === 'ns-msg') showMsg(msg, changedSource ? '✅ Saved. Connecting…' : '✅ Saved.', 'ok');
+      else showMsg(msg, S.confirmed ? '✅ Saved.' : '✅ Saved. To use the calculator, tick “I’ve checked these numbers” and Save again.', S.confirmed ? 'ok' : 'warn');
       fillSettingsForm();
       await refresh(true);
-    });
+    };
+    $('set-save').addEventListener('click', () => saveAll('set-msg'));
+    if ($('ns-save')) $('ns-save').addEventListener('click', () => saveAll('ns-msg'));
 
     window.addEventListener('resize', () => { if (!$('view-home').hidden) renderChart(); });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(false); });

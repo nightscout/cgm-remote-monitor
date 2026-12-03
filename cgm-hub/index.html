@@ -623,191 +623,242 @@
 
     <!-- ============ SETTINGS ============ -->
     <section class="view" id="view-settings" data-view="settings" hidden>
-      <div class="card">
-        <h2>Connect to Nightscout</h2>
-        <label class="field"><span>Nightscout URL</span>
-          <input type="url" id="set-url" placeholder="https://your-site.code.run" autocomplete="off"></label>
-        <label class="field"><span>Access token</span>
-          <input type="password" id="set-token" placeholder="cgmhub-1234abcd…" autocomplete="off"></label>
-        <details class="help">
-          <summary>How do I get a token?</summary>
-          <ol>
-            <li>Open your Nightscout site and log in.</li>
-            <li>☰ menu → <b>Admin Tools</b> → <b>Add new Subject</b>.</li>
-            <li>Name: <code>cgmhub</code>. Roles: <code>readable</code> and <code>careportal</code>. Save.</li>
-            <li>Copy the token next to it (it starts with <code>cgmhub-</code>) and paste it here.</li>
-          </ol>
-          <p class="muted small">The token stays on this phone only. Don’t use your API_SECRET here.</p>
-        </details>
-        <label class="check"><input type="checkbox" id="set-demo"> Demo mode (fake data, nothing is saved)</label>
-      </div>
-
-      <div class="card">
-        <h2>Your numbers</h2>
-        <p class="muted small">From your care team. The calculator won’t run until you confirm them below.</p>
-        <div class="grid2">
-          <label class="field"><span>Units</span>
-            <select id="set-units"><option value="mmol">mmol/L</option><option value="mgdl">mg/dL</option></select></label>
-          <label class="field"><span>Dose rounding</span>
-            <select id="set-round"><option value="0.5">0.5 u</option><option value="1">1 u</option><option value="0.1">0.1 u</option></select></label>
-          <label class="field"><span>Low line</span><input type="number" step="0.1" id="set-low"></label>
-          <label class="field"><span>High line</span><input type="number" step="0.1" id="set-high"></label>
-          <label class="field"><span>Insulin duration (h)</span><input type="number" step="0.5" id="set-dia"></label>
-          <label class="field"><span>Carb absorption (g/h)</span><input type="number" step="1" id="set-carbshr"></label>
-        </div>
-        <div class="sched" id="sched-ratio" data-kind="ratio">
-          <h3>Carb ratio <span class="muted small">(grams per 1u)</span></h3>
-          <div class="sched-rows"></div>
-          <button class="link" type="button" data-add>+ Add a time</button>
-        </div>
-        <div class="sched" id="sched-isf" data-kind="isf">
-          <h3>Sensitivity <span class="muted small">(<span class="unit-label"></span> per 1u)</span></h3>
-          <div class="sched-rows"></div>
-          <button class="link" type="button" data-add>+ Add a time</button>
-        </div>
-        <div class="sched" id="sched-target" data-kind="target">
-          <h3>Target glucose <span class="muted small">(<span class="unit-label"></span>)</span></h3>
-          <div class="sched-rows"></div>
-          <button class="link" type="button" data-add>+ Add a time</button>
-        </div>
-        <button class="btn" id="set-from-profile">Fill in from my Nightscout profile</button>
-        <label class="check"><input type="checkbox" id="set-confirmed"> I’ve checked these numbers match what my care team gave me.</label>
-        <button class="btn primary" id="set-save">Save</button>
-        <div class="notice" id="set-msg" hidden></div>
-      </div>
-      <div class="card" id="chg-card">
-        <h2>📜 Settings history</h2>
-        <p class="muted small">Changes to your carb ratio, correction factor, target, insulin duration and long-acting dose are saved here automatically, so you can see later what changed and when (and compare before vs after in Trends → 🔎 Explore).</p>
-        <div id="chg-list"></div>
-        <details class="chg-add">
-          <summary>＋ Add a change you made earlier</summary>
-          <form id="chg-form" class="chg-form">
-            <div class="grid2">
-              <label class="field"><span>When (roughly is fine)</span><input type="date" id="chg-when"></label>
-              <label class="field"><span>What</span><select id="chg-what">
-                <option value="isf">💧 Correction factor (ISF)</option><option value="ratio">🍞 Carb ratio (ICR)</option><option value="target">🎯 Target</option><option value="basal">🌙 Long-acting dose</option><option value="dia">⏳ Insulin duration</option><option value="other">⚙️ Other</option></select></label>
-              <label class="field"><span>From</span><input type="text" id="chg-from" maxlength="60" placeholder="e.g. 2.5"></label>
-              <label class="field"><span>To</span><input type="text" id="chg-to" maxlength="60" placeholder="e.g. 2.0"></label>
-            </div>
-            <label class="field"><span>Note (optional)</span><input type="text" id="chg-note" maxlength="120" placeholder="e.g. lunch only, care team said try it"></label>
-            <button class="btn primary" type="submit">Add to history</button>
-            <div class="notice" id="chg-msg" hidden></div>
-          </form>
-        </details>
-      </div>
-      <div class="card">
-        <h2>📥 Import Libre history</h2>
-        <details class="help">
-          <summary>How to get your file from LibreView</summary>
-          <ol>
-            <li>On a computer, go to <b>libreview.com</b> and sign in with your LibreLink account.</li>
-            <li>Click <b>Glucose History</b> (top right) → <b>Download glucose data</b>.</li>
-            <li>Complete the captcha → <b>Download</b>. You get a <code>.csv</code> file.</li>
-            <li>Send it to your phone (email, Google Drive) or open this page on the computer.</li>
-          </ol>
-        </details>
-        <details class="help">
-          <summary>Before you import: give your token upload permission</summary>
-          <ol>
-            <li>Nightscout ☰ → <b>Admin Tools</b> → <b>Add new Role</b>. Name: <code>import</code>. Permissions: <code>api:entries:create</code>. Save.</li>
-            <li>Edit your <code>cgmhub</code> subject and add the <code>import</code> role.</li>
-            <li>After importing, you can remove that role again.</li>
-          </ol>
-        </details>
-        <label class="field"><span>LibreView CSV file</span><input type="file" id="imp-file" accept=".csv,text/csv"></label>
-        <div id="imp-opts" hidden>
-          <div class="grid2">
-            <label class="field"><span>Date format in file</span>
-              <select id="imp-order"><option value="MDY">Month-Day-Year</option><option value="DMY">Day-Month-Year</option></select></label>
-            <label class="field"><span>How far back</span>
-              <select id="imp-range"><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option><option value="0">All</option></select></label>
+      <h1 class="set-title">Settings</h1>
+      <nav class="set-menu" id="set-menu" aria-label="Settings">
+        <button class="set-row" type="button" data-setpage="connections"><span class="set-ic" aria-hidden="true">🔗</span><span class="grow">Connections</span><span class="set-go" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-setpage="insulin"><span class="set-ic" aria-hidden="true">💉</span><span class="grow">Insulin &amp; BG Settings</span><span class="set-go" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-setpage="nutrition"><span class="set-ic" aria-hidden="true">🥗</span><span class="grow">Nutrition Settings</span><span class="set-go" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-setpage="insights"><span class="set-ic" aria-hidden="true">📊</span><span class="grow">Insights &amp; Trend Settings</span><span class="set-go" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-setpage="quests"><span class="set-ic" aria-hidden="true">✨</span><span class="grow">Quests &amp; XP Settings</span><span class="set-go" aria-hidden="true">›</span></button>
+        <button class="set-row" type="button" data-setpage="widgets"><span class="set-ic" aria-hidden="true">📱</span><span class="grow">Widgets &amp; Notifications</span><span class="set-go" aria-hidden="true">›</span></button>
+      </nav>
+      <div class="set-page" data-page="connections" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">🔗</span> Connections</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">🔎</span><h2>Nightscout</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <label class="field"><span>Nightscout URL</span>
+              <input type="url" id="set-url" placeholder="https://your-site.code.run" autocomplete="off"></label>
+            <label class="field"><span>Access token</span>
+              <input type="password" id="set-token" placeholder="cgmhub-1234abcd…" autocomplete="off"></label>
+            <details class="help">
+              <summary>How do I get a token?</summary>
+              <ol>
+                <li>Open your Nightscout site and log in.</li>
+                <li>☰ menu → <b>Admin Tools</b> → <b>Add new Subject</b>.</li>
+                <li>Name: <code>cgmhub</code>. Roles: <code>readable</code> and <code>careportal</code>. Save.</li>
+                <li>Copy the token next to it (it starts with <code>cgmhub-</code>) and paste it here.</li>
+              </ol>
+              <p class="muted small">The token stays on this phone only. Don’t use your API_SECRET here.</p>
+            </details>
+            <label class="check"><input type="checkbox" id="set-demo"> Demo mode (fake data, nothing is saved)</label>
+            <button class="btn primary" id="ns-save" type="button">💾 Save &amp; connect</button>
+            <div class="notice" id="ns-msg" hidden></div>
           </div>
-          <label class="check"><input type="checkbox" id="imp-treat"> Also import insulin and carbs you logged in the Libre app (skip this if Diabetes:M already sends them to Nightscout, to avoid doubles)</label>
-          <div id="imp-preview"></div>
-          <button class="btn primary" id="imp-go" disabled>Import to Nightscout</button>
-          <div class="bar imp-bar" hidden><span id="imp-bar"></span></div>
-        </div>
-        <div class="notice" id="imp-msg" hidden></div>
-      </div>
-      <div class="card">
-        <h2>❤️ Health Connect</h2>
-        <div id="hc-box"></div>
-        <div class="notice" id="hc-msg" hidden></div>
-      </div>
-      <div class="card">
-        <h2>📱 Home-screen widget</h2>
-        <p class="muted small">In the CGM Hub Android app: long-press your home screen → <b>Widgets</b> → <b>CGM Hub</b>, then drag it on. It shows your number, arrow, change, insulin on board and your top side quest or next med. The colour shows low, in range or high, and it greys out if the reading is old.</p>
-        <p class="muted small">It updates live while CGM Hub is open, and about every 15 minutes in the background. Android doesn’t allow widgets to refresh more often than that. Tap it to open the app and get the latest.</p>
-      </div>
-      <div class="card">
-        <h2 id="nut-settings">🥗 Nutrition</h2>
-        <label class="field"><span>Count carbs as</span>
-          <select id="set-carbmode"><option value="net">Net carbs (carbs − fibre)</option><option value="total">Total carbs</option></select></label>
-        <p class="muted small">This is what gets logged and used by the bolus calculator and forecast. Ask your care team which way they want you to count.</p>
-        <label class="field"><span>Food tab focus</span>
-          <select id="set-foodfocus"><option value="carbs">Carbs first (calories small)</option><option value="calories">Calories first</option></select></label>
-        <label class="field"><span>Nutrient targets for</span>
-          <select id="set-dri"><option value="dv">Standard label Daily Values</option><option value="f19">Women 19–50</option><option value="f51">Women 51+</option><option value="m19">Men 19–50</option><option value="m51">Men 51+</option></select></label>
-        <p class="muted small">Uses the Dietary Reference Intakes (RDA / AI) for that group, like Cronometer. Numbers you type under Daily targets win.</p>
-        <details class="help">
-          <summary>Daily targets</summary>
-          <p class="muted small">Standard adult Daily Values to start. Change them to what your dietitian recommends; leave blank to use the default. Calories and carbs have no default.</p>
-          <div class="grid2" id="nut-targets"></div>
-          <button class="btn" id="nut-reset" type="button">Reset to standard values</button>
         </details>
-        <button class="btn primary" id="nut-save" type="button">Save nutrition settings</button>
-        <div class="notice" id="nut-msg" hidden></div>
-      </div>
-      <div class="card">
-        <h2>🍎 Food search</h2>
-        <p class="muted small">Food search uses USDA FoodData Central (plain foods + brands). Barcode scans use Open Food Facts. The shared key only allows a few searches an hour, so get your own free key:</p>
-        <ol class="small">
-          <li>Open <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener">fdc.nal.usda.gov/api-key-signup</a>, enter your name + email.</li>
-          <li>Copy the key from the email and paste it here.</li>
-        </ol>
-        <label class="field"><span>USDA key</span><input type="password" id="set-fdc" autocomplete="off" placeholder="paste your free key"></label>
-        <button class="btn" id="set-fdc-save" type="button">Save key</button>
-        <div class="notice" id="fdc-msg" hidden></div>
-      </div>
-      <div class="card">
-        <h2>🔔 Phone reminders</h2>
-        <p class="muted small">Sent to the Pushover app every 15 minutes when something is due, and only if you haven’t already logged it.</p>
-        <details class="help">
-          <summary>One-time setup (Pushover)</summary>
-          <ol>
-            <li>Install <b>Pushover</b> on your phone and create an account (30-day free trial, then a one-time purchase).</li>
-            <li>On <b>pushover.net</b>, copy your <b>User Key</b>. Then <b>Create an Application/API Token</b> (name it “CGM Hub”) and copy its <b>API Token</b>.</li>
-            <li>In Northflank → project <b>nightcloud</b> → <b>Secrets</b> → <b>nightscout</b>, add <code>PUSHOVER_API_TOKEN</code> and <code>PUSHOVER_ALARM_KEY</code> (your User Key). Save.</li>
-            <li>Come back here and tap <b>Send a test</b>.</li>
-          </ol>
-          <p class="muted small">The same keys also turn on Nightscout’s low/high alarms on your phone.</p>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">❤️</span><h2>Health Connect</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <div id="hc-box"></div>
+            <div class="notice" id="hc-msg" hidden></div>
+          </div>
         </details>
-        <div id="rem-list"></div>
-        <div class="grid2">
-          <label class="field"><span>New reminder</span><input type="text" id="rem-text" maxlength="100" placeholder="e.g. Change sensor"></label>
-          <label class="field"><span>Time</span><input type="time" id="rem-time" value="12:00"></label>
-        </div>
-        <button class="btn" id="rem-add" type="button">+ Add reminder</button>
-        <button class="btn primary" id="rem-save" type="button">Save reminders</button>
-        <button class="btn" id="rem-test" type="button">📨 Send a test</button>
-        <div class="notice" id="rem-msg" hidden></div>
-      </div>
-      <div class="card">
-        <h2>💡 Insights &amp; trends</h2>
-        <details class="help">
-          <summary>Choose which insights to show</summary>
-          <div id="set-ins" class="checks"></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">🍎</span><h2>Food search</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <p class="muted small">Food search uses USDA FoodData Central (plain foods + brands). Barcode scans use Open Food Facts. The shared key only allows a few searches an hour, so get your own free key:</p>
+            <ol class="small">
+              <li>Open <a href="https://fdc.nal.usda.gov/api-key-signup" target="_blank" rel="noopener">fdc.nal.usda.gov/api-key-signup</a>, enter your name + email.</li>
+              <li>Copy the key from the email and paste it here.</li>
+            </ol>
+            <label class="field"><span>USDA key</span><input type="password" id="set-fdc" autocomplete="off" placeholder="paste your free key"></label>
+            <button class="btn primary" id="set-fdc-save" type="button">💾 Save key</button>
+            <div class="notice" id="fdc-msg" hidden></div>
+          </div>
         </details>
-        <details class="help">
-          <summary>Choose Trends sections</summary>
-          <div id="set-trend" class="checks"></div>
+        <details class="set-sec">
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">📥</span><h2>Import Libre history</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <details class="help">
+              <summary>How to get your file from LibreView</summary>
+              <ol>
+                <li>On a computer, go to <b>libreview.com</b> and sign in with your LibreLink account.</li>
+                <li>Click <b>Glucose History</b> (top right) → <b>Download glucose data</b>.</li>
+                <li>Complete the captcha → <b>Download</b>. You get a <code>.csv</code> file.</li>
+                <li>Send it to your phone (email, Google Drive) or open this page on the computer.</li>
+              </ol>
+            </details>
+            <details class="help">
+              <summary>Before you import: give your token upload permission</summary>
+              <ol>
+                <li>Nightscout ☰ → <b>Admin Tools</b> → <b>Add new Role</b>. Name: <code>import</code>. Permissions: <code>api:entries:create</code>. Save.</li>
+                <li>Edit your <code>cgmhub</code> subject and add the <code>import</code> role.</li>
+                <li>After importing, you can remove that role again.</li>
+              </ol>
+            </details>
+            <label class="field"><span>LibreView CSV file</span><input type="file" id="imp-file" accept=".csv,text/csv"></label>
+            <div id="imp-opts" hidden>
+              <div class="grid2">
+                <label class="field"><span>Date format in file</span>
+                  <select id="imp-order"><option value="MDY">Month-Day-Year</option><option value="DMY">Day-Month-Year</option></select></label>
+                <label class="field"><span>How far back</span>
+                  <select id="imp-range"><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option><option value="0">All</option></select></label>
+              </div>
+              <label class="check"><input type="checkbox" id="imp-treat"> Also import insulin and carbs you logged in the Libre app (skip this if Diabetes:M already sends them to Nightscout, to avoid doubles)</label>
+              <div id="imp-preview"></div>
+              <button class="btn primary" id="imp-go" disabled>Import to Nightscout</button>
+              <div class="bar imp-bar" hidden><span id="imp-bar"></span></div>
+            </div>
+            <div class="notice" id="imp-msg" hidden></div>
+          </div>
+        </details>
+        <div id="cal-slot"></div>
+      </div>
+      <div class="set-page" data-page="insulin" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">💉</span> Insulin &amp; BG Settings</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">🎯</span><h2>Your numbers</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <p class="muted small">From your care team. The calculator won’t run until you confirm them below.</p>
+            <div class="grid2">
+              <label class="field"><span>Units</span>
+                <select id="set-units"><option value="mmol">mmol/L</option><option value="mgdl">mg/dL</option></select></label>
+              <label class="field"><span>Dose rounding</span>
+                <select id="set-round"><option value="0.5">0.5 u</option><option value="1">1 u</option><option value="0.1">0.1 u</option></select></label>
+              <label class="field"><span>Low line</span><input type="number" step="0.1" id="set-low"></label>
+              <label class="field"><span>High line</span><input type="number" step="0.1" id="set-high"></label>
+              <label class="field"><span>Insulin duration (h)</span><input type="number" step="0.5" id="set-dia"></label>
+              <label class="field"><span>Carb absorption (g/h)</span><input type="number" step="1" id="set-carbshr"></label>
+            </div>
+            <div class="sched" id="sched-ratio" data-kind="ratio">
+              <h3>Carb ratio <span class="muted small">(grams per 1u)</span></h3>
+              <div class="sched-rows"></div>
+              <button class="link" type="button" data-add>+ Add a time</button>
+            </div>
+            <div class="sched" id="sched-isf" data-kind="isf">
+              <h3>Sensitivity <span class="muted small">(<span class="unit-label"></span> per 1u)</span></h3>
+              <div class="sched-rows"></div>
+              <button class="link" type="button" data-add>+ Add a time</button>
+            </div>
+            <div class="sched" id="sched-target" data-kind="target">
+              <h3>Target glucose <span class="muted small">(<span class="unit-label"></span>)</span></h3>
+              <div class="sched-rows"></div>
+              <button class="link" type="button" data-add>+ Add a time</button>
+            </div>
+            <button class="btn" id="set-from-profile">Fill in from my Nightscout profile</button>
+            <label class="check"><input type="checkbox" id="set-confirmed"> I’ve checked these numbers match what my care team gave me.</label>
+            <button class="btn primary" id="set-save">Save</button>
+            <div class="notice" id="set-msg" hidden></div>
+          </div>
+        </details>
+        <details class="set-sec" id="chg-card" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">📜</span><h2>Settings history</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <p class="muted small">Changes to your carb ratio, correction factor, target, insulin duration and long-acting dose are saved here automatically, so you can see later what changed and when (and compare before vs after in Trends → 🔎 Explore).</p>
+            <div id="chg-list"></div>
+            <details class="chg-add">
+              <summary>＋ Add a change you made earlier</summary>
+              <form id="chg-form" class="chg-form">
+                <div class="grid2">
+                  <label class="field"><span>When (roughly is fine)</span><input type="date" id="chg-when"></label>
+                  <label class="field"><span>What</span><select id="chg-what">
+                    <option value="isf">💧 Correction factor (ISF)</option><option value="ratio">🍞 Carb ratio (ICR)</option><option value="target">🎯 Target</option><option value="basal">🌙 Long-acting dose</option><option value="dia">⏳ Insulin duration</option><option value="other">⚙️ Other</option></select></label>
+                  <label class="field"><span>From</span><input type="text" id="chg-from" maxlength="60" placeholder="e.g. 2.5"></label>
+                  <label class="field"><span>To</span><input type="text" id="chg-to" maxlength="60" placeholder="e.g. 2.0"></label>
+                </div>
+                <label class="field"><span>Note (optional)</span><input type="text" id="chg-note" maxlength="120" placeholder="e.g. lunch only, care team said try it"></label>
+                <button class="btn primary" type="submit">Add to history</button>
+                <div class="notice" id="chg-msg" hidden></div>
+              </form>
+            </details>
+          </div>
         </details>
       </div>
-      <div class="card">
-        <h2>🎮 Game</h2>
-        <label class="check"><input type="checkbox" id="game-toggle"> Show my pet, XP and quests</label>
-        <label class="check"><input type="checkbox" id="set-brief" checked> Show the ☀️ morning brief once each morning</label>
-        <label class="check"><input type="checkbox" id="set-side-home"> Also show ✨ side quests on Home</label>
+      <div class="set-page" data-page="nutrition" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">🥗</span> Nutrition Settings</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">🥗</span><h2 id="nut-settings">Nutrition</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <label class="field"><span>Count carbs as</span>
+              <select id="set-carbmode"><option value="net">Net carbs (carbs − fibre)</option><option value="total">Total carbs</option></select></label>
+            <p class="muted small">This is what gets logged and used by the bolus calculator and forecast. Ask your care team which way they want you to count.</p>
+            <label class="field"><span>Food tab focus</span>
+              <select id="set-foodfocus"><option value="carbs">Carbs first (calories small)</option><option value="calories">Calories first</option></select></label>
+            <label class="field"><span>Nutrient targets for</span>
+              <select id="set-dri"><option value="dv">Standard label Daily Values</option><option value="f19">Women 19–50</option><option value="f51">Women 51+</option><option value="m19">Men 19–50</option><option value="m51">Men 51+</option></select></label>
+            <p class="muted small">Uses the Dietary Reference Intakes (RDA / AI) for that group, like Cronometer. Numbers you type under Daily targets win.</p>
+            <details class="help">
+              <summary>Daily targets</summary>
+              <p class="muted small">Standard adult Daily Values to start. Change them to what your dietitian recommends; leave blank to use the default. Calories and carbs have no default.</p>
+              <div class="grid2" id="nut-targets"></div>
+              <button class="btn" id="nut-reset" type="button">Reset to standard values</button>
+            </details>
+            <button class="btn primary" id="nut-save" type="button">Save nutrition settings</button>
+            <div class="notice" id="nut-msg" hidden></div>
+          </div>
+        </details>
+      </div>
+      <div class="set-page" data-page="insights" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">📊</span> Insights &amp; Trend Settings</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">💡</span><h2>Insights &amp; trends</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <details class="help">
+              <summary>Choose which insights to show</summary>
+              <div id="set-ins" class="checks"></div>
+            </details>
+            <details class="help">
+              <summary>Choose Trends sections</summary>
+              <div id="set-trend" class="checks"></div>
+            </details>
+          </div>
+        </details>
+      </div>
+      <div class="set-page" data-page="quests" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">✨</span> Quests &amp; XP Settings</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">✨</span><h2>Quests, pet &amp; brief</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <label class="check"><input type="checkbox" id="game-toggle"> Show my pet, XP and quests</label>
+            <label class="check"><input type="checkbox" id="set-brief" checked> Show the ☀️ morning brief once each morning</label>
+            <label class="check"><input type="checkbox" id="set-side-home"> Also show ✨ side quests on Home</label>
+          </div>
+        </details>
+      </div>
+      <div class="set-page" data-page="widgets" hidden>
+        <div class="set-page-head"><button class="set-back" type="button" aria-label="Back to Settings">‹</button><h1><span aria-hidden="true">📱</span> Widgets &amp; Notifications</h1></div>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">📱</span><h2>Home-screen widget</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <p class="muted small">In the CGM Hub Android app: long-press your home screen → <b>Widgets</b> → <b>CGM Hub</b>, then drag it on. It shows your number, arrow, change, insulin on board and your top side quest or next med. The colour shows low, in range or high, and it greys out if the reading is old.</p>
+            <p class="muted small">It updates live while CGM Hub is open, and about every 15 minutes in the background. Android doesn’t allow widgets to refresh more often than that. Tap it to open the app and get the latest.</p>
+          </div>
+        </details>
+        <details class="set-sec" open>
+          <summary class="set-sec-h"><span class="set-ic" aria-hidden="true">🔔</span><h2>Phone reminders</h2><span class="set-chev" aria-hidden="true"></span></summary>
+          <div class="set-sec-b">
+            <p class="muted small">Sent to the Pushover app every 15 minutes when something is due, and only if you haven’t already logged it.</p>
+            <details class="help">
+              <summary>One-time setup (Pushover)</summary>
+              <ol>
+                <li>Install <b>Pushover</b> on your phone and create an account (30-day free trial, then a one-time purchase).</li>
+                <li>On <b>pushover.net</b>, copy your <b>User Key</b>. Then <b>Create an Application/API Token</b> (name it “CGM Hub”) and copy its <b>API Token</b>.</li>
+                <li>In Northflank → project <b>nightcloud</b> → <b>Secrets</b> → <b>nightscout</b>, add <code>PUSHOVER_API_TOKEN</code> and <code>PUSHOVER_ALARM_KEY</code> (your User Key). Save.</li>
+                <li>Come back here and tap <b>Send a test</b>.</li>
+              </ol>
+              <p class="muted small">The same keys also turn on Nightscout’s low/high alarms on your phone.</p>
+            </details>
+            <div id="rem-list"></div>
+            <div class="grid2">
+              <label class="field"><span>New reminder</span><input type="text" id="rem-text" maxlength="100" placeholder="e.g. Change sensor"></label>
+              <label class="field"><span>Time</span><input type="time" id="rem-time" value="12:00"></label>
+            </div>
+            <button class="btn" id="rem-add" type="button">+ Add reminder</button>
+            <button class="btn primary" id="rem-save" type="button">Save reminders</button>
+            <button class="btn" id="rem-test" type="button">📨 Send a test</button>
+            <div class="notice" id="rem-msg" hidden></div>
+          </div>
+        </details>
       </div>
       <p class="foot muted small">CGM Hub is a personal tool, not a medical device. Always double-check doses. Keep your Libre app alarms on.</p>
     </section>
@@ -880,6 +931,7 @@
   <script src="lows.js"></script>
   <script src="report.js"></script>
   <script src="calendar.js"></script>
+  <script src="settings.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
   <script src="when.js"></script>
