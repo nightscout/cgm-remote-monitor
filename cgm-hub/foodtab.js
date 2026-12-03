@@ -77,7 +77,9 @@
   function draw () {
     const { trs, wins, health } = data;
     const G = goals();
-    const foodLogs = trs.filter((t) => t.carbs > 0 || kcalOf(t));
+    const isLowTreat = (t) => !!(t.raw && t.raw.lowTreat);
+    const lowLogs = trs.filter(isLowTreat).sort((a, b) => a.t - b.t);
+    const foodLogs = trs.filter((t) => (t.carbs > 0 || kcalOf(t)) && !isLowTreat(t));
     let kcal = 0, carbs = 0, protein = 0, fat = 0, unknownKcal = 0;
     for (const t of foodLogs) {
       const k = kcalOf(t); if (k) kcal += k; else unknownKcal++;
@@ -200,6 +202,37 @@
           const tl = timeline(logs.slice(s0, ci + 1), trs);
           if (tl) card.appendChild(tl);
         }
+      }
+      ml.appendChild(card);
+    }
+
+    // 🥴 lows of the day, kept apart from meals
+    if (lowLogs.length) {
+      const card = el('div', 'ft-meal ft-lows');
+      const head = el('div', 'ft-meal-head');
+      head.appendChild(el('span', 'ft-meal-ic', '🥴'));
+      const ht = el('div', 'grow');
+      ht.appendChild(el('div', 'ft-meal-name', 'Lows'));
+      const g = lowLogs.reduce((s2, t) => s2 + (t.carbs || 0), 0);
+      ht.appendChild(el('div', 'muted small', lowLogs.length + ' low' + (lowLogs.length === 1 ? '' : 's') + ' · ' + Math.round(g) + ' g fast carbs (not counted as food)'));
+      head.appendChild(ht);
+      card.appendChild(head);
+      for (const t of lowLogs) {
+        const r = t.raw || {};
+        const row = el('div', 'ft-entry');
+        const eh = el('div', 'ft-entry-head');
+        eh.appendChild(el('span', 'muted small', C.clockTime(t.t) + (r.bgAtTreat ? ' · at ' + C.fmtBG(r.bgAtTreat) : '')));
+        const ed = el('button', 'ft-edit', '✏️'); ed.type = 'button'; ed.setAttribute('aria-label', 'Edit or delete');
+        ed.addEventListener('click', (e) => { e.stopPropagation(); if (window.CGMHubEdit) window.CGMHubEdit.open(t); });
+        eh.appendChild(ed);
+        row.appendChild(eh);
+        const what = (Array.isArray(r.treats) && r.treats.length ? r.treats.map((i) => i.name + (i.n > 1 ? ' ×' + i.n : '')).join(' + ') : t.carbs ? 'Fast carbs' : 'Low (no treatment logged)');
+        const fr = el('div', 'ft-food'); fr.appendChild(el('div', 'grow ft-food-n', '🍬 ' + what)); fr.appendChild(el('div', 'ft-food-k', t.carbs ? Math.round(t.carbs) + ' g' : '')); row.appendChild(fr);
+        if (Array.isArray(r.symptoms) && r.symptoms.length) row.appendChild(el('div', 'muted small lt-syms', r.symptoms.join(' · ')));
+        C.tappable(row, t);
+        card.appendChild(row);
+        const tl = !r.timeUnknown && t.carbs ? timeline([t], trs) : null;
+        if (tl) card.appendChild(tl);
       }
       ml.appendChild(card);
     }
