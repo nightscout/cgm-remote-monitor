@@ -3,10 +3,12 @@
 // covers: lib/server/realtime/socket-server.js
 //
 // Realtime restart (contracts C5(6)): a new socket session is accepted only
-// while the process is ready; before that it is answered 503 with a jittered
+// while the process is serving; before that it is answered 503 with a jittered
 // Retry-After within the constant bound, over polling and over a websocket
-// upgrade. While the slice primes, a session for a tenant it has already loaded
-// is admitted; others get the typed REALTIME_NOT_READY 503.
+// upgrade. While the slice primes (serving, not yet ready), every session is
+// admitted, whether or not its tenant is loaded (design RT-PRIME-WATCHED
+// 2026-12-03); a slice that is not serving answers the typed
+// REALTIME_NOT_READY 503.
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
@@ -61,17 +63,16 @@ describe('realtime socket server: new sessions wait for readiness', function () 
   });
 });
 
-describe('realtime socket server: a priming slice admits its loaded tenants', function () {
+describe('realtime socket server: a priming slice admits every tenant it owns', function () {
   const LOADED = '00000000-0000-4000-8000-0000000000a1', LOADING = '00000000-0000-4000-8000-0000000000a2';
   const tenantOf = host => host.startsWith('loaded.') ? LOADED : LOADING;
-  let server, attached, port;
+  let server, attached, port, serving;
   const refusals = [];
   beforeEach(async function () {
-    refusals.length = 0;
+    refusals.length = 0; serving = true;
     server = http.createServer();
     const admission = { resolve: async request => tenantOf(request.headers.host) };
-    attached = socketServer.attach(server, { maxMessageBytes: 65536, ready: () => false,
-      loaded: async request => (await admission.resolve(request)) === LOADED,
+    attached = socketServer.attach(server, { maxMessageBytes: 65536, ready: () => false, serving: () => serving,
       protocol: { bind () {}, prepare: async () => {}, handshakeRefused: code => refusals.push(code) }, admission });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     port = server.address().port;
@@ -84,8 +85,11 @@ describe('realtime socket server: a priming slice admits its loaded tenants', fu
     let body = ''; res.setEncoding('utf8'); res.on('data', chunk => { body += chunk; }); res.on('end', () => resolve({ res, body }));
   }).on('error', reject));
 
-  it('opens a session for a loaded tenant and answers a still-loading one 503 REALTIME_NOT_READY with a bounded Retry-After', async function () {
+  it('opens a session for a loaded and a still-loading tenant while serving, and answers 503 REALTIME_NOT_READY with a bounded Retry-After when not serving', async function () {
     assert.equal((await poll('loaded.synthetic.example.test')).res.statusCode, 200);
+    assert.equal((await poll('loading.synthetic.example.test')).res.statusCode, 200, 'a still-loading owned tenant is admitted while priming');
+    assert.deepEqual(refusals, []);
+    serving = false;
     const { res, body } = await poll('loading.synthetic.example.test');
     assert.equal(res.statusCode, 503);
     assert.deepEqual(JSON.parse(body), { error: 'REALTIME_NOT_READY' });
