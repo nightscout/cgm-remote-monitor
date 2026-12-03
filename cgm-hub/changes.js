@@ -49,7 +49,7 @@
     const note = C.S.changeNote || ''; // e.g. "Meal tuner experiment"
     try {
       for (const k of diffs) {
-        await C.apiPostTreatment({ eventType: TYPE, created_at: new Date().toISOString(), enteredBy: 'CGM Hub', what: k, from: describe(k, prev[k]), to: describe(k, cur[k]), auto: true, notes: KINDS[k][1] + ': ' + describe(k, prev[k]) + ' → ' + describe(k, cur[k]) + (note ? ' (' + note + ')' : '') });
+        await C.apiPostTreatment({ eventType: TYPE, created_at: new Date().toISOString(), enteredBy: 'CGM Hub', what: k, from: describe(k, prev[k]), to: describe(k, cur[k]), fromVal: prev[k], toVal: cur[k], auto: true, notes: KINDS[k][1] + ': ' + describe(k, prev[k]) + ' → ' + describe(k, cur[k]) + (note ? ' (' + note + ')' : '') });
       }
       C.S.changeSnap = cur; delete C.S.changeNote; C.saveSettings();
       cache = null; render();
