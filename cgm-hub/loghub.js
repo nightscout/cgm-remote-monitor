@@ -14,7 +14,7 @@
   // =====================================================================
   // Sheets
   // =====================================================================
-  const TITLES = { mood: '🙂 How do you feel?', food: '🍽️ Food', rapid: '💧 Rapid insulin', basal: '💧 Long-acting insulin', meds: '💊 Meds & supplements', activity: '🏃 Activity', water: '💧 Water', period: '🌸 Period', bg: '👆 Blood check', note: '📝 Note' };
+  const TITLES = { mood: '🙂 How do you feel?', food: '🍽️ Food', rapid: '💧 Rapid insulin', basal: '💧 Long-acting insulin', meds: '💊 Meds & supplements', activity: '🏃 Activity', water: '💧 Water', period: '🌸 Period', bg: '👆 Blood check', note: '📝 Note', setting: '⚙️ Setting change' };
   function openSheet (name) {
     $('log-sheet').hidden = false;
     document.body.classList.add('sheet-open');
@@ -28,6 +28,7 @@
     if (name === 'rapid') { $('rapid-name').value = C.S.rapidName || ''; $('rapid-time').value = nowInput(); }
     if (name === 'bg') { $('bg-time').value = nowInput(); document.querySelectorAll('.unit-label').forEach((e) => { e.textContent = C.unitLabel(); }); }
     if (name === 'note') $('note-time').value = nowInput();
+    if (name === 'setting' && window.CGMHubChanges) window.CGMHubChanges.openForm();
     if (name === 'meds') renderMeds();
     if (name === 'mood') resetMood();
     $('log-sheet').querySelector('.sheet-card').scrollTop = 0;

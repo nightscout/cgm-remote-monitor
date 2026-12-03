@@ -951,3 +951,6 @@ button.dot.ok { border: 2px solid var(--text-2); background: transparent; }
 .ex-tbl thead th { position: static; }
 .ex-tbl tfoot td { position: static; }
 .ex-tbl th, .ex-tbl td { padding: 7px 6px; }
+.sc-chips { gap: 6px; margin: 4px 0 10px; }
+.sc-chips .chip { padding: 7px 11px; font-size: .85rem; }
+.card.chg-check { border: 1px solid var(--accent); }
