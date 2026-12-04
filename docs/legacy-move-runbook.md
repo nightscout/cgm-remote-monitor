@@ -24,6 +24,11 @@ Every receipt ends with a `signals` row, and `status` returns the same signals a
 | `follower lag` (status only, while follow is on) | the newest entry on each side and the difference | never; read the number |
 | `multitenant activity` (status only) | active, paused or suspended; migration never changes it | the activity state cannot be read |
 | `last step` (status only) | the last step run on the tenant and whether its receipt was ok | never; read it |
+| `running` (status only, while a step runs) | the step running on the tenant in this admin process, and since when | never; read it |
+
+`status` reads the committed record and does not wait for a running step, so a cohort's status
+answers while a long history load runs: tenants already loaded show `loaded`, the loading one shows
+its previous state with `running`. Changing steps on one tenant still run one at a time.
 
 A running legacy site delivers by its own settings and polls its own vendor source (Connect,
 Bridge or MMConnect). Multitenant delivers, and the connector pool polls the tenant's vendor source,

@@ -151,6 +151,44 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.match((await codes('load', tenant, { source: 'rest:a', window: 'yesterday' })).join(), /MIGRATION_INPUT_INVALID "window"/);
   });
 
+  it('LMK_STATUS_DURING_LOAD: status answers from the committed record while a cohort load runs; a changing verb still waits (RED CONTROL)', async function () {
+    const store = record.memory();
+    const real = require('../lib/legacy-move/tools').create({ loader: p.tools.loader, comparator: p.tools.comparator, catchup: p.tools.catchup,
+      credentialsDir: p.tools.dir, outputDir: p.tools.dir + '/out', timeoutMs: 20000 });
+    // The first tenant's load is held open, as a long history load is.
+    let release, started;
+    const held = new Promise(resolve => { release = resolve; }), loading = new Promise(resolve => { started = resolve; });
+    const tools = { ...real, async load (input) { started(input.tenant); await held; return real.load(input); } };
+    const controller = controllerOf.create({ store, ...lab.ports(p), settings: lab.SETTINGS, now: p.clock.now, tools });
+    const [A, B] = [randomUUID(), randomUUID()].sort();
+    for (const [tenant, name] of [[A, 'sa'], [B, 'sb']]) {
+      await controller.apply('enroll', tenant, { hostname: name + '.example.test', legacyUpstream: 'http://legacy-' + name + '.example.test', source: 'rest:' + name, cohort: 'wave-s' });
+    }
+    const within = (promise, what) => Promise.race([promise,
+      new Promise((resolve, reject) => setTimeout(() => reject(new Error(what + ' waited for the running load')), 2000))]);
+    const load = controller.cohort('load', { cohort: 'wave-s' });
+    try {
+      assert.equal(await loading, A);
+      const one = await within(controller.apply('status', A), 'status');
+      assert.equal(one.checked.find(row => row.name === 'state').detail, 'enrolled', 'the committed record, not the running load');
+      assert.equal(one.checked.find(row => row.name === 'running').detail.verb, 'load');
+      const all = await within(controller.cohort('status', { cohort: 'wave-s' }), 'cohort status');
+      assert.deepEqual(all.checked.map(row => row.name), [A, B]);
+      assert.equal(all.checked[1].detail.status.some(row => row.name === 'running'), false, 'B is not running yet');
+      // One writer per tenant: a changing verb on the loading tenant waits for the load.
+      let followed = false;
+      const follow = controller.apply('follow-on', A).then(result => { followed = true; return result; });
+      await new Promise(resolve => setTimeout(resolve, 200));
+      assert.equal(followed, false, 'a changing verb ran beside the load');
+      release();
+      assert.equal((await load).ok, true);
+      assert.equal((await follow).ok, true);
+    } finally { release(); await load.catch(() => {}); }
+    const after = await controller.cohort('status', { cohort: 'wave-s' });
+    assert.deepEqual(after.checked.map(row => row.detail.status.find(item => item.name === 'state').detail), ['shadow', 'loaded']);
+    assert.equal(after.checked.some(row => row.detail.status.some(item => item.name === 'running')), false, 'nothing running after the load');
+  });
+
   it('LMK_TOOL_RECEIPT: a tool that prints no receipt is a failed load, and the state stays', async function () {
     const store = record.memory(), tenant = randomUUID();
     const controller = controllerOf.create({ store, ...lab.ports(p), settings: lab.SETTINGS, now: p.clock.now,
