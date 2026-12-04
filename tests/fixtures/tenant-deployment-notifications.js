@@ -45,8 +45,8 @@ function notificationInputs ({ tenants, now, outboxRole, checkpointWriterRole, a
   return {
     extension: { kind: 'notification_outbox', candidatePath: 'lib/tenant-notifications/postgres-candidate.json',
       sourceCommit: '5600192558a10462c159d00ef53ba770a647765d',
-      sourceSha256: '5676662911000da33153e92a46a3cb57328e864fdecef6686e9f0e1c4b99a25c',
-      candidateDigest: '2f888ac5f253d5eb6e590df19425efd194470c18d96c7dd5a45e30e72ef6da89',
+      sourceSha256: '386924be9f1a784261640814b9c5f5fed04e1de029b5694e19c848c2f4b5ab4a',
+      candidateDigest: '3f1c4b570670e3e665ef93f998bd937a4f25507bd0a1769bedff36c0803921d5',
       tables: ['tenant_notification_heads', 'tenant_notification_requests', 'tenant_notification_state'], secrets: [] },
     rows,
     acl: { grants: [
