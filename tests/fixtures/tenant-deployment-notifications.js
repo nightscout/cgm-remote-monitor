@@ -51,9 +51,9 @@ function notificationInputs ({ tenants, now, outboxRole, checkpointWriterRole, a
     rows,
     acl: { grants: [
       { role: outboxRole, kind: 'notification_outbox', table: 'schema_migrations', privileges: ['SELECT'] },
-      { role: outboxRole, kind: 'notification_outbox', table: 'tenant_notification_heads', privileges: ['SELECT', 'INSERT'],
+      { role: outboxRole, kind: 'notification_outbox', table: 'tenant_notification_heads', privileges: ['SELECT', 'INSERT', 'DELETE'],
         columnPrivileges: { UPDATE: ['request_id', 'blocked_until'] } },
-      { role: outboxRole, kind: 'notification_outbox', table: 'tenant_notification_requests', privileges: ['SELECT', 'INSERT'],
+      { role: outboxRole, kind: 'notification_outbox', table: 'tenant_notification_requests', privileges: ['SELECT', 'INSERT', 'DELETE'],
         columnPrivileges: { UPDATE: ['state', 'next_at', 'attempt', 'attempt_token', 'attempt_until', 'accepted_at', 'receipt', 'cleared_at'] } },
       { role: outboxRole, kind: 'notification_outbox', table: 'tenant_notification_state', privileges: ['SELECT', 'INSERT'], columnPrivileges: { UPDATE: ['revision', 'config_identity', 'producer'] } },
       { role: ackReaderRole, kind: 'notification_outbox', table: 'schema_migrations', privileges: ['SELECT'] },

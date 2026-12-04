@@ -21,7 +21,7 @@ describe('selected ACK and producer share durable state admission', function () 
     service.notifications.requestNotify({level:1,title:'Synthetic',message:'Synthetic',plugin:{name:'synthetic'}});
     service.notifications.requestSnooze({level:1,title:'Synthetic',message:'Synthetic',lengthMills:1000}); service.notifications.process();
     const producer = {alarms: service.snapshot(), effects: [], acks: [], output:null}; bus.emit('teardown');
-    await scope.withTenant(n.A, () => n.store.consume({tenant:n.A,consumer,transform:async () => ({configIdentity:'config-current',producer,intents:[]})}));
+    await scope.withTenant(n.A, () => n.store.consume({tenant:n.A,consumer,at:n.now(),transform:async () => ({configIdentity:'config-current',producer,intents:[]})}));
     const selectedKeys = n.calls.filter(row => row.sql?.includes('notification-producer-lock')).map(row => row.values[0]);
     let locks = [], attemptedWrites = 0;
     const connection = {transaction: fn => n.connection.transaction(() => a.db.transaction(fn)), async query (sql, values) {

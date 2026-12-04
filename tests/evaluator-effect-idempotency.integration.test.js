@@ -52,8 +52,8 @@ optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFEC
   await admin.query('GRANT EXECUTE ON FUNCTION '+q(control)+'.tenant_lifecycle_backend_birth() TO effect_lifetime');
   await admin.query('INSERT INTO '+q(control)+".tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES ($1,17,'active',1),($2,19,'active',1)",[A,B]);
   await admin.query('GRANT USAGE ON SCHEMA '+q(outbox)+' TO effect_worker');await admin.query('GRANT SELECT ON '+q(outbox)+'.schema_migrations TO effect_worker');
-  await admin.query('GRANT SELECT,INSERT,UPDATE(request_id,blocked_until) ON '+q(outbox)+'.tenant_notification_heads TO effect_worker');
-  await admin.query('GRANT SELECT,INSERT,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON '+q(outbox)+'.tenant_notification_requests TO effect_worker');
+  await admin.query('GRANT SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until) ON '+q(outbox)+'.tenant_notification_heads TO effect_worker');
+  await admin.query('GRANT SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON '+q(outbox)+'.tenant_notification_requests TO effect_worker');
   await admin.query('GRANT SELECT,INSERT,UPDATE(revision,config_identity,producer) ON '+q(outbox)+'.tenant_notification_state TO effect_worker');
   oldMode=scope.getTenancyMode();scope.setTenancyMode('multi');
   pool=new Pool({connectionString:urls.effect_lifetime,max:2,connectionTimeoutMillis:1000});

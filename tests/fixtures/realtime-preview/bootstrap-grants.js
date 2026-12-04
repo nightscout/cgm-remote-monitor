@@ -35,8 +35,8 @@ function grants (layout) {
   for(const who of ['api','activity_reader'])sql.push(...require('../../../lib/tenant-activity/postgres').grants({namespace:ns.control,reader:roles[who]}));
   schema('alarm','suppression');grant('SELECT',table('alarm','tenant_alarm_suppression'),'suppression');grant('SELECT',table('alarm','schema_migrations'),'suppression');
   schema('outbox','outbox');grant('SELECT',table('outbox','schema_migrations'),'outbox');
-  grant('SELECT,INSERT,UPDATE(request_id,blocked_until)',table('outbox','tenant_notification_heads'),'outbox');
-  grant('SELECT,INSERT,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at)',table('outbox','tenant_notification_requests'),'outbox');
+  grant('SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until)',table('outbox','tenant_notification_heads'),'outbox');
+  grant('SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at)',table('outbox','tenant_notification_requests'),'outbox');
   grant('SELECT,INSERT,UPDATE(revision,config_identity,producer)',table('outbox','tenant_notification_state'),'outbox');
   for(const name of ['alarm','authorization','access','outbox'])schema(name,'alarm');
   grant('SELECT,INSERT,UPDATE(acked_at,expires_at)',table('alarm','tenant_alarm_suppression'),'alarm');

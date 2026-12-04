@@ -22,7 +22,7 @@ describe('consumer pass preread (H3)', function () {
   // reader, authority check and version read ran inside store.consume.
   async function selection ({ options = {}, seed = null, ackRows = [], clock } = {}) {
     const f = fixture(), events = []; let inside = false, at = f.now();
-    if (seed) await scope.withTenant(f.A, () => f.store.consume({ tenant: f.A, consumer: 'h3', transform: async () => seed }));
+    if (seed) await scope.withTenant(f.A, () => f.store.consume({ tenant: f.A, consumer: 'h3', at: f.now(), transform: async () => seed }));
     f.calls.length = 0;
     const store = { ...f.store, async consume (args) { inside = true; try { return await f.store.consume(args); } finally { inside = false; } } };
     const reader = { async read () { events.push(['read', inside]); return Object.freeze(ackRows.map(row => Object.freeze({ tenant: f.A, ...row }))); } };
@@ -80,7 +80,7 @@ describe('consumer pass preread (H3)', function () {
   it('the coordinator prereads only with the ACK witness (discovery catalogue); without it the reads stay under the lock', async function () {
     async function pass (ackWitness) {
       const f = fixture(), seen = []; let inside = false;
-      await scope.withTenant(f.A, () => f.store.consume({ tenant: f.A, consumer: 'h3', transform: async () => seeded() }));
+      await scope.withTenant(f.A, () => f.store.consume({ tenant: f.A, consumer: 'h3', at: f.now(), transform: async () => seeded() }));
       const store = { ...f.store, async consume (args) { inside = true; try { return await f.store.consume(args); } finally { inside = false; } } };
       const value = consumers.coordinate({ tenants: [f.A], route: 'h3', current: async () => null, currentConfig: async tenant => ({ tenant, identity: 'config' }),
         isCurrent: async () => true, store, reader: { read: async () => { seen.push(inside); return []; }, allows: async () => true },
