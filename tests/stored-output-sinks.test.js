@@ -50,6 +50,7 @@ describe('stored-data browser output encoding', function () {
         data: {
           profile: {
             applyTimezone: function (value) { return moment(value); }
+            , getUnits: function () { return 'mg/dl'; }
           }
         }
       }
@@ -125,6 +126,7 @@ describe('stored-data browser output encoding', function () {
         data: {
           profile: {
             applyTimezone: function (value) { return moment(value); }
+            , getUnits: function () { return 'mg/dl'; }
           }
         }
       }
