@@ -363,4 +363,62 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     await lab.admin.query('DROP ROLE IF EXISTS "' + role + '"');
   }
 });
+
+// OUTBOX-SCAN (2026-12-04): the evaluator's discovery sweep (evaluator-consumers.js
+// notificationDeadlinesSql) takes the earliest 64 per arm. Each arm must read its
+// due range in deadline order and stop at 64; reading every pending, attempting or
+// producer-deadline row of the slice and sorting it makes the per-call cost grow with
+// the backlog (PG-SCALE 2B: 2.8k -> 39k buffers per call as never-resolved rows
+// accumulated). Kept gate, red on b192e8152 (0007 indexes have no deadline column).
+it('reads at most 64 rows per discovery arm whatever the due backlog, in K=1 and K=4 slices', async function () {
+  const { Client } = require('pg');
+  const slice = require('../lib/pool-membership/slice');
+  const { notificationDeadlinesSql } = require('../lib/server/serve/evaluator-consumers');
+  const ns = '"' + lab.name + '"', route = 'synthetic-route', now = lab.now, tenants = 400, backlog = 3000;
+  const tenant = 'md5(\'scan-\' || (g % ' + tenants + '))::uuid';
+  const insert = (state, count, deadline, extra) => lab.admin.query('INSERT INTO ' + ns + '.tenant_notification_requests' +
+    ' (tenant_id,request_id,consumer,dedup_key,origin,config_identity,payload,state,created_at,next_at,attempt,attempt_token,attempt_until)' +
+    ' SELECT ' + tenant + ',gen_random_uuid(),$1,\'realtime-cycle:\' || g,\'synthetic\',\'scan-config\',\'{}\'::jsonb,$2,$3::bigint - g,' + deadline +
+    ',0,' + extra + ' FROM generate_series(1,$4) g', [route, state, now, count]);
+  await insert('pending', backlog, '$3::bigint - g', 'NULL,NULL');                       // due retries
+  await insert('uncertain', backlog, '$3::bigint + 60000 + g', 'NULL,NULL');           // retries not yet due
+  await insert('attempting', backlog, '$3::bigint', 'gen_random_uuid(),$3::bigint - g'); // expired attempts
+  await insert('accepted', backlog, '$3::bigint - g', 'NULL,NULL');                      // history
+  await lab.admin.query('INSERT INTO ' + ns + '.tenant_notification_state (tenant_id,consumer,revision,config_identity,producer)' +
+    ' SELECT md5(\'scan-\' || g)::uuid,$1,1,\'scan-config\',CASE WHEN g % 10 = 0 THEN \'{"ackPending":true}\'::jsonb' +
+    ' ELSE jsonb_build_object(\'repeatAt\',$2::bigint - g) END FROM generate_series(0,$3) g', [route, now, tenants - 1]);
+  await lab.admin.query('ANALYZE ' + ns + '.tenant_notification_requests'); await lab.admin.query('ANALYZE ' + ns + '.tenant_notification_state');
+  const candidates = (await lab.admin.query('SELECT tenant_id::text AS tenant,next_at AS deadline FROM ' + ns + '.tenant_notification_requests' +
+    ' WHERE consumer=$1 AND state IN (\'pending\',\'uncertain\') AND next_at<=$2 UNION ALL SELECT tenant_id::text,attempt_until FROM ' + ns +
+    '.tenant_notification_requests WHERE consumer=$1 AND state=\'attempting\' AND attempt_until<=$2 UNION ALL SELECT tenant_id::text,' +
+    'CASE WHEN producer @> \'{"ackPending":true}\'::jsonb THEN 0 ELSE (producer->>\'repeatAt\')::bigint END FROM ' + ns +
+    '.tenant_notification_state WHERE consumer=$1', [route, now])).rows.map(row => ({ tenant: row.tenant, at: Number(row.deadline) }));
+  const worker = new Client({ connectionString: lab.childConfig.connectionString }); await worker.connect();
+  try {
+    for (const [count, ordinal] of [[1, 0], [4, 1]]) {
+      const sql = notificationDeadlinesSql(ns, count, ordinal), values = [route, [], now, ...sql.values];
+      const expected = candidates.filter(row => slice.bucket(row.tenant, count) === ordinal)
+        .sort((a, b) => a.at - b.at || (a.tenant < b.tenant ? -1 : a.tenant > b.tenant ? 1 : 0)).slice(0, 64);
+      const got = (await lab.connection.readOnly(sql.text, values)).rows.map(row => ({ tenant: row.tenant, at: Number(row.deadline) }));
+      assert.deepEqual(got, expected, 'NOTIFICATION_DEADLINES_EARLIEST_64');
+      const plan = (await worker.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) ' + sql.text, values)).rows[0]['QUERY PLAN'][0];
+      const arms = [];
+      (function walk (node) {
+        if (node['Node Type'] === 'Append' || node['Node Type'] === 'Merge Append') { arms.push(...node.Plans); return; }
+        for (const child of node.Plans || []) walk(child);
+      })(plan.Plan);
+      const read = arms.map(arm => {
+        let rows = 0;
+        (function walk (node) {
+          if (/Scan$/.test(node['Node Type'])) rows += node['Actual Rows'] * node['Actual Loops'] + (node['Rows Removed by Filter'] || 0) + (node['Rows Removed by Index Recheck'] || 0);
+          for (const child of node.Plans || []) walk(child);
+        })(arm);
+        return rows;
+      });
+      lab.trace('discovery-scan', { count, ordinal, backlog, read, buffers: plan.Plan['Shared Hit Blocks'] + plan.Plan['Shared Read Blocks'], ms: plan['Execution Time'] });
+      assert.equal(arms.length, 3);
+      for (const rows of read) assert(rows <= 64, 'NOTIFICATION_DEADLINES_BOUNDED_SCAN: an arm read ' + rows + ' rows for a LIMIT 64 (K=' + count + ')');
+    }
+  } finally { await worker.end(); }
+});
 });

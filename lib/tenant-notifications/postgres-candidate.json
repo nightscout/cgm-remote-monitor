@@ -64,6 +64,18 @@
         "DROP INDEX tenant_notification_producer_schedule",
         "CREATE INDEX tenant_notification_producer_schedule ON tenant_notification_state (consumer,(substr(sha256(tenant_id::text::bytea),1,8)),tenant_id) WHERE (producer @> '{\"ackPending\":true}'::jsonb OR jsonb_typeof(producer->'repeatAt')='number')"
       ]
+    },
+    {
+      "name": "0008_notification_deadline_order",
+      "checksum": "ca8de02bec2f6a72b0cc8a66e8884a6f0a75a21a2320b369c316eb49a46d8bab",
+      "up": [
+        "DROP INDEX tenant_notification_retry_schedule",
+        "CREATE INDEX tenant_notification_retry_schedule ON tenant_notification_requests (consumer,next_at,tenant_id,(substr(sha256(tenant_id::text::bytea),1,8))) WHERE state IN ('pending','uncertain') AND dedup_key LIKE 'realtime-cycle:%'",
+        "DROP INDEX tenant_notification_attempt_schedule",
+        "CREATE INDEX tenant_notification_attempt_schedule ON tenant_notification_requests (consumer,attempt_until,tenant_id,(substr(sha256(tenant_id::text::bytea),1,8))) WHERE state='attempting' AND attempt_until IS NOT NULL AND dedup_key LIKE 'realtime-cycle:%'",
+        "DROP INDEX tenant_notification_producer_schedule",
+        "CREATE INDEX tenant_notification_producer_schedule ON tenant_notification_state (consumer,(CASE WHEN producer @> '{\"ackPending\":true}'::jsonb THEN 0 ELSE (producer->>'repeatAt')::bigint END),tenant_id,(substr(sha256(tenant_id::text::bytea),1,8))) WHERE (producer @> '{\"ackPending\":true}'::jsonb OR jsonb_typeof(producer->'repeatAt')='number')"
+      ]
     }
   ]
 }
