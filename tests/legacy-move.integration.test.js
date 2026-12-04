@@ -156,6 +156,45 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
     assert.equal(status.verb, 'status'); assert.equal(status.before, null);
   });
 
+  it('LMK_HTTP_STATUS_DURING_LOAD: GET status and `admin migrate status` answer while a cohort load holds the request open (RED CONTROL)', async function () {
+    const real = require('../lib/legacy-move/tools').create({ loader: parts.tools.loader, comparator: parts.tools.comparator, catchup: parts.tools.catchup,
+      credentialsDir, outputDir: parts.tools.dir + '/out', timeoutMs: 20000 });
+    let release, started;
+    const held = new Promise(resolve => { release = resolve; }), loading = new Promise(resolve => { started = resolve; });
+    const tools = { ...real, async load (input) { started(input.tenant); await held; return real.load(input); } };
+    const heldController = require('../lib/legacy-move/controller').create({ store, ...lab.ports(parts), credentials: lab.credentials(), settings: lab.SETTINGS, now: parts.clock.now, tools });
+    const heldRest = require('../lib/legacy-move/rest').create({ controller: heldController });
+    const server = await listen((req, res) => heldRest.handle(req, res));
+    const wave = [crypto.randomUUID(), crypto.randomUUID()].sort();
+    const base = origin(server);
+    try {
+      for (const [i, tenant] of wave.entries()) {
+        const enrolled = await heldController.apply('enroll', tenant, { hostname: 'held-' + i + '.example.test', legacyUpstream: origin(legacySite), source: 'rest:held-' + i, cohort: 'wave-held' });
+        assert.equal(enrolled.ok, true, JSON.stringify(enrolled));
+      }
+      const load = fetch(base + '/v1/migration/cohort/load', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cohort: 'wave-held' }) });
+      assert.equal(await loading, wave[0]);
+      const res = await fetch(base + '/v1/migration/status?cohort=wave-held', { signal: AbortSignal.timeout(3000) });
+      const body = await res.json();
+      assert.deepEqual(body.checked.map(row => row.name), wave);
+      const first = body.checked[0].detail.status;
+      assert.equal(first.find(row => row.name === 'state').detail, 'enrolled');
+      assert.equal(first.find(row => row.name === 'running').detail.verb, 'load');
+      // The operator's CLI, as a child process with a short timeout.
+      const run = await cli(['status', '--cohort', 'wave-held', '--url', base, '--timeout', '5000']);
+      assert.ok([0, 1].includes(run.code), 'exit ' + run.code + ' ' + run.err);
+      assert.deepEqual(JSON.parse(run.out).checked.map(row => row.name), wave);
+      release();
+      const done = await (await load).json();
+      assert.equal(done.ok, true, JSON.stringify(done));
+      const after = await fetch(base + '/v1/migration/status?cohort=wave-held').then(r => r.json());
+      assert.deepEqual(after.checked.map(row => row.detail.status.find(item => item.name === 'state').detail), ['loaded', 'loaded']);
+    } finally {
+      release();
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+
   it('LMK_RECORD_GUARDS: the record refuses a second tenant on a hostname and a stale revision; routes read one snapshot', async function () {
     const tenant = crypto.randomUUID(), at = parts.clock.now();
     const base = { hostname: 'guard.example.test', legacyUpstream: 'http://127.0.0.1:1', cohort: null, source: null, active: 'legacy', legacyActive: true, delivery: false,
