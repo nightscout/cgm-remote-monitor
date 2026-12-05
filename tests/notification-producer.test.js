@@ -71,7 +71,7 @@ describe('actual durable producer and outbox recreation protocol', function () {
         if (kind !== 'current') expected.push(row.request_id);
       }
     }
-    const empty = await scope.withTenant(f.A, () => store.consume({tenant:f.A, consumer,
+    const empty = await scope.withTenant(f.A, () => store.consume({tenant:f.A, consumer, at:f.now(),
       transform: async () => ({configIdentity:'restored', producer:{}, retireObsolete:true, intents:[]})}));
     assert.deepEqual(empty.preserved.sort(), expected.sort(), 'AUDIT_METADATA_MUST_NOT_CONTROL_RETENTION');
 

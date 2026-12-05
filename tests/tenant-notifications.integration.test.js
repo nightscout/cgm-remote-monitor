@@ -178,7 +178,7 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
       service.notifications.requestNotify({ level: 2, title: 'Synthetic urgent', message: 'Synthetic', plugin: { name: 'synthetic' } });
       service.notifications.process();
       const seeded = { alarms: service.snapshot(), effects: [], acks: [], output: null }; bus.emit('teardown');
-      await scope.withTenant(lab.A, () => lab.store.consume({ tenant: lab.A, consumer, transform: async () => ({ configIdentity: identity, producer: seeded, intents: [] }) }));
+      await scope.withTenant(lab.A, () => lab.store.consume({ tenant: lab.A, consumer, at: lab.now, transform: async () => ({ configIdentity: identity, producer: seeded, intents: [] }) }));
       let ack = null;
       const racing = { allows: reader.allows, async read (args) {
         const rows = await reader.read(args);
@@ -339,7 +339,7 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     service.notifications.requestSnooze({level: 1, title: 'Synthetic', message: 'Synthetic', lengthMills: 120000});
     service.notifications.process();
     const producer = {alarms: service.snapshot(), effects: [], acks: [], output: null}; bus.emit('teardown');
-    await scope.withTenant(lab.A, () => lab.store.consume({tenant: lab.A, consumer,
+    await scope.withTenant(lab.A, () => lab.store.consume({tenant: lab.A, consumer, at: lab.now,
       transform: async () => ({configIdentity: 'native-stream-current', producer, intents: []})}));
     const originalState = (await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows;
     const admit = admission({namespace: lab.name, consumer, alarmNamespace: ns, maxRows: 20, maxBytes: 100000, maxPayloadBytes: 10000});
@@ -420,5 +420,143 @@ it('reads at most 64 rows per discovery arm whatever the due backlog, in K=1 and
       for (const rows of read) assert(rows <= 64, 'NOTIFICATION_DEADLINES_BOUNDED_SCAN: an arm read ' + rows + ' rows for a LIMIT 64 (K=' + count + ')');
     }
   } finally { await worker.end(); }
+});
+
+// Retention (option B, 2026-12-04; lib/tenant-notifications/postgres.js
+// retainIn). Each producer consume pass deletes up to 64 accepted or
+// cancelled realtime requests older than 24 h that no current producer effect
+// names, with the heads that point at them, under the tenant binding.
+const RETAIN_DAY = 24 * 60 * 60 * 1000;
+async function seedOutbox (rows, heads, states) {
+  for (const row of rows) {
+    await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_requests (tenant_id,request_id,consumer,dedup_key,origin,config_identity,payload,state,created_at,next_at,attempt,accepted_at,receipt)
+      VALUES ($1,$2,$3,$4,$5,'retention-config',$6::jsonb,$7,$8,$8,1,$9,'null'::jsonb)`,
+    [row.tenant, row.id, row.consumer, row.key, row.origin, JSON.stringify(notification()), row.state, row.at, row.state === 'accepted' ? row.at : null]);
+  }
+  for (const head of heads) await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_heads (tenant_id,consumer,dedup_key,request_id,blocked_until) VALUES ($1,$2,$3,$4,0)`,
+    [head.tenant, head.consumer, head.key, head.id]);
+  for (const state of states) await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_state (tenant_id,consumer,revision,config_identity,producer) VALUES ($1,$2,1,'retention-config',$3::jsonb)`,
+    [state.tenant, state.consumer, JSON.stringify({ alarms: [], acks: [], output: null, effects: state.origins.map(origin => ({ origin, payload: { clear: true, title: 'All Clear', message: 'Synthetic', group: 'default' } })) })]);
+}
+const unchangedPass = (tenant, consumer, at) => scope.withTenant(tenant, () => lab.store.consume({ tenant, consumer, at,
+  transform: async previous => ({ configIdentity: previous.config_identity, producer: previous.producer, intents: [] }) }));
+
+it('retention deletes old finished unreferenced requests with their own heads, and keeps referenced, young, active, superseded heads and other tenants', async function () {
+  const { randomUUID } = require('node:crypto');
+  const consumer = 'retention-route', now = lab.now, old = now - RETAIN_DAY - 1, young = now - RETAIN_DAY + 60000, ancient = now - 30 * RETAIN_DAY;
+  const rows = [], heads = [], named = {};
+  const add = (tenant, label, state, at, { head = true, policy = 'realtime-cycle', origin = label + '-origin' } = {}) => {
+    const row = { tenant, id: randomUUID(), consumer, key: policy + ':retention:' + label, origin, state, at };
+    rows.push(row); if (head) heads.push({ tenant, consumer, key: row.key, id: row.id });
+    named[tenant + ':' + label] = row; return row;
+  };
+  for (const tenant of [lab.A, lab.B]) {
+    add(tenant, 'old-accepted', 'accepted', old);
+    add(tenant, 'old-cancelled', 'cancelled', old);
+    add(tenant, 'referenced-accepted', 'accepted', ancient);
+    add(tenant, 'young-accepted', 'accepted', young);
+    for (const state of ['pending', 'uncertain', 'attempting']) add(tenant, 'old-' + state, state, old);
+    add(tenant, 'old-pushnotify', 'accepted', old, { policy: 'pushnotify' });
+    // A cancelled request superseded under the same key: its head has moved on
+    // to the current (pending) request, so only the cancelled request goes.
+    const current = add(tenant, 'superseded-current', 'pending', old);
+    rows.push({ ...current, id: randomUUID(), state: 'cancelled', at: old - 1000 }); named[tenant + ':superseded-old'] = rows.at(-1);
+  }
+  await seedOutbox(rows, heads, [lab.A, lab.B].map(tenant => ({ tenant, consumer, origins: ['referenced-accepted-origin'] })));
+  const result = await unchangedPass(lab.A, consumer, now);
+  const left = new Set((await lab.rows(lab.A)).map(row => row.request_id));
+  const leftHeads = new Set((await lab.heads(lab.A)).map(head => head.request_id));
+  lab.trace('retention-selection', { retired: result.retired, left: left.size, heads: leftHeads.size });
+  for (const label of ['old-accepted', 'old-cancelled', 'superseded-old']) assert(!left.has(named[lab.A + ':' + label].id), 'NOTIFICATION_RETENTION_DELETES ' + label);
+  for (const label of ['old-accepted', 'old-cancelled']) assert(!leftHeads.has(named[lab.A + ':' + label].id), 'NOTIFICATION_RETENTION_DELETES_OWN_HEAD ' + label);
+  for (const label of ['referenced-accepted', 'young-accepted', 'old-pending', 'old-uncertain', 'old-attempting', 'old-pushnotify', 'superseded-current']) {
+    assert(left.has(named[lab.A + ':' + label].id), 'NOTIFICATION_RETENTION_KEEPS ' + label);
+    assert(leftHeads.has(named[lab.A + ':' + label].id), 'NOTIFICATION_RETENTION_KEEPS_HEAD ' + label);
+  }
+  assert.deepEqual(result.retired, { requests: 3, heads: 2 });
+  assert.equal((await lab.rows(lab.B)).length, rows.filter(row => row.tenant === lab.B).length, 'NOTIFICATION_RETENTION_TENANT_BOUND');
+  assert.equal((await lab.heads(lab.B)).length, heads.filter(head => head.tenant === lab.B).length, 'NOTIFICATION_RETENTION_TENANT_BOUND_HEADS');
+});
+
+it('retention deletes at most 64 requests per pass whatever the backlog', async function () {
+  const { randomUUID } = require('node:crypto');
+  const consumer = 'retention-route', old = lab.now - 2 * RETAIN_DAY, rows = [];
+  for (let i = 0; i < 200; i++) rows.push({ tenant: lab.A, id: randomUUID(), consumer, key: 'realtime-cycle:retention:' + i, origin: 'backlog-' + i, state: i % 5 ? 'accepted' : 'cancelled', at: old + i });
+  await seedOutbox(rows, rows, [{ tenant: lab.A, consumer, origins: [] }]);
+  const passes = [];
+  for (let i = 0; i < 4; i++) passes.push((await unchangedPass(lab.A, consumer, lab.now)).retired);
+  lab.trace('retention-backlog', { passes });
+  assert.deepEqual(passes.map(pass => pass.requests), [64, 64, 64, 8], 'NOTIFICATION_RETENTION_BOUNDED_PASS');
+  assert.deepEqual(passes.map(pass => pass.heads), [64, 64, 64, 8]);
+  assert.equal((await lab.rows()).length, 0); assert.equal((await lab.heads()).length, 0);
+});
+
+// The safety gate. An ACK's clear stays a current producer effect, and its
+// accepted request is that effect's dedup record, for as long as the group
+// emits nothing new (producer-state.js). Retention must keep it at any age:
+// the next passes neither refuse (NOTIFICATION_REQUEST_MISSING) nor deliver the
+// clear twice. Control: the same store without the reference check is red.
+it('retention keeps a finished request that a current producer effect names at any age; control without the reference check delivers the clear twice', async function () {
+  const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
+  const makeProducer = require('../lib/tenant-notifications/producer');
+  const makeNotifier = require('../lib/tenant-notifications/component');
+  const { contentDigest } = require('../lib/server/serve/evaluator-runtime');
+  const { filterEmitted } = require('../lib/tenant-alarms/cycle');
+  const levels = require('../lib/levels');
+  const env = require('../lib/server/tenant-app/environment')({ settings: { enable: ['simplealarms'] } });
+  const view = require('../lib/data/views')(env, { language: require('../lib/language')(), levels, moment: require('moment-timezone') });
+  const withoutReferenceCheck = () => {
+    const file = require.resolve('../lib/tenant-notifications/postgres'), module = { exports: {} };
+    const text = fs.readFileSync(file, 'utf8');
+    const needle = " AND NOT EXISTS (SELECT 1 FROM ' + states + ' s WHERE s.tenant_id=$1 AND s.consumer=$2' +\n    ' AND s.producer->\\'effects\\' @> jsonb_build_array(jsonb_build_object(\\'origin\\',r.origin)))";
+    assert(text.includes(needle), 'retention reference check present');
+    vm.runInThisContext('(function(require,module,exports){' + text.replace(needle, "' + '") + '\n})', { filename: file })(createRequire(file), module, module.exports);
+    return module.exports({ connection: lab.connection, namespace: lab.name, maxRows: 10, maxBytes: 65536 });
+  };
+  async function scenario (store) {
+    await lab.reset();
+    const consumer = 'retention-realtime', start = lab.now; let at = start, source, acks = [];
+    const clinical = mgdl => {
+      const ddata = require('../lib/data/ddata')(); ddata.lastUpdated = at;
+      ddata.sgvs = [{ _id: 'synthetic', mgdl, mills: at - 1000, type: 'sgv', direction: 'Flat' }];
+      const result = { tenant: lab.A, ...view.evaluateCycle({ now: at, ddata }) };
+      source = { tenant: lab.A, identity: 'retention-config', runtimeId: 'retention-runtime', outputRevision: 1, inputCheckpoint: 0, eligible: true, contentDigest: contentDigest(result), result };
+    };
+    const reader = { read: async () => acks, allows: async ({ tenant, notification, at }) => filterEmitted([notification], acks, { tenant, at }).length === 1 };
+    const delivered = [];
+    const producer = makeProducer({ store, reader, current: () => source, currentConfig: async () => ({ tenant: lab.A, identity: source.identity }), isCurrent: async () => true,
+      consumer, now: () => at, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
+    const notifier = makeNotifier({ store, adapter: { id: consumer, send (row, callback) { delivered.push({ id: row.id, clear: row.notification.clear === true }); callback(null, { accepted: true }); } },
+      selectCycle: producer.select, isCurrent: async () => true, allows: reader.allows, now: () => at, normalPolicy: 'realtime-cycle', requireIntentOrigin: true,
+      maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1 });
+    const pass = async () => { await producer.select(lab.A); await notifier.retry(lab.A); };
+    try {
+      clinical(50); await pass();
+      assert.deepEqual(delivered.map(row => row.clear), [false], 'urgent alarm delivered');
+      at += 1000; acks = [{ tenant: lab.A, group: 'default', level: 2, ackedAt: at, expiresAt: start + 3 * RETAIN_DAY }];
+      at += 1000; await pass();
+      assert.deepEqual(delivered.map(row => row.clear), [false, true], 'ACK clear delivered');
+      const clear = delivered[1].id;
+      // A quiet day and more: the same acknowledged condition, repeated on the heartbeat.
+      const outcomes = [];
+      for (const step of [RETAIN_DAY + 60000, 60000, 60000]) {
+        at += step;
+        try { await pass(); outcomes.push('ok'); } catch (error) { outcomes.push(error.message); }
+      }
+      const effects = (await lab.admin.query(`SELECT producer FROM "${lab.name}".tenant_notification_state WHERE tenant_id=$1`, [lab.A])).rows[0].producer.effects;
+      const rows = await lab.rows(), heads = await lab.heads();
+      return { delivered, clear, outcomes, effects, rows, heads };
+    } finally { producer.close(); await notifier.close(); }
+  }
+  const control = await scenario(withoutReferenceCheck());
+  lab.trace('retention-reference-control', { delivered: control.delivered.length, outcomes: control.outcomes, rows: control.rows.map(row => row.state) });
+  assert(control.delivered.length > 2 || control.outcomes.some(outcome => outcome !== 'ok'), 'control without the reference check must deliver twice or refuse');
+  const kept = await scenario(lab.store);
+  lab.trace('retention-reference-kept', { delivered: kept.delivered.length, outcomes: kept.outcomes, rows: kept.rows.map(row => [row.state, row.request_id === kept.clear]) });
+  assert.deepEqual(kept.outcomes, ['ok', 'ok', 'ok'], 'NOTIFICATION_RETENTION_NO_REQUEST_MISSING');
+  assert.equal(kept.delivered.length, 2, 'NOTIFICATION_RETENTION_NO_DOUBLE_DELIVERY');
+  assert.equal(kept.effects.length, 1); assert.equal(kept.effects[0].payload.clear, true, 'the clear is still a current producer effect');
+  assert.deepEqual(kept.rows.map(row => [row.request_id, row.state]), [[kept.clear, 'accepted']], 'NOTIFICATION_RETENTION_KEEPS_REFERENCED (the alarm request is retired)');
+  assert.deepEqual(kept.heads.map(head => head.request_id), [kept.clear]);
 });
 });

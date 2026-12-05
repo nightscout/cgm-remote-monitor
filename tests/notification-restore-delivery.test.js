@@ -38,7 +38,7 @@ describe('queued clinical alarm across a lifecycle generation change', function 
     // The new producer has a different clinical view, with no alarm. Its normal
     // stale-intent retirement must leave this committed delivery obligation.
     generation = '18';
-    const selected = await scope.withTenant(f.A, () => store.consume({tenant: f.A, consumer: input.consumer,
+    const selected = await scope.withTenant(f.A, () => store.consume({tenant: f.A, consumer: input.consumer, at: f.now(),
       transform: async () => ({ configIdentity: 'after', producer: {}, retireObsolete: true, intents: [] })}));
     assert.deepEqual(selected.preserved, [request.request_id]);
     assert.equal(f.snapshot().requests[0].state, 'pending');

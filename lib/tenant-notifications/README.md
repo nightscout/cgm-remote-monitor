@@ -24,10 +24,14 @@ before every dispatch/retry. A now-cleared or snoozed alarm is not retried.
 The store uses a separate operator-created namespace from clinical storage.
 `postgres-candidate.json` is an isolated append-only migration catalogue, not an
 edit to any installed migration. The application role requires USAGE on this
-namespace; SELECT/INSERT and UPDATE(request_id,blocked_until) on heads; and
-SELECT/INSERT and UPDATE(state,next_at,attempt,attempt_token,attempt_until,
-accepted_at,receipt,cleared_at) on requests; and SELECT on its schema_migrations
-ledger. Both data tables force tenant RLS and
+namespace; SELECT/INSERT/DELETE and UPDATE(request_id,blocked_until) on heads;
+and SELECT/INSERT/DELETE and UPDATE(state,next_at,attempt,attempt_token,
+attempt_until,accepted_at,receipt,cleared_at) on requests; and SELECT on its
+schema_migrations ledger. DELETE serves retention only: each producer consume
+transaction deletes up to 64 accepted or cancelled realtime requests older than
+24 h whose origin no current producer effect names, with the heads that point at
+them. A finished request a current effect still names is its dedup record and is
+kept at any age. Both data tables force tenant RLS and
 revoke PUBLIC privileges. No schema/clinical/credential/operator write authority
 is needed. Every store transaction consumes installed-schema readiness before its SQL effects:
 non-elevated role/membership, non-owner schema/table, no schema/database CREATE or
@@ -94,7 +98,7 @@ cannot cancel an arbitrary unresolved caller promise or driver query.
 
 Bounds are explicit admission/page/payload/inflight/attempt-wait limits, not SQL
 execution, wall-clock delivery, total retention or capacity guarantees. Queue
-retention, cadence, backlog and latency budgets remain unmeasured operational
+cadence, backlog and latency budgets remain unmeasured operational
 work. No production/default role enablement or M5 completion follows.
 
 Normal admission keys are not delivery-effect identity: actual simplealarms LOW

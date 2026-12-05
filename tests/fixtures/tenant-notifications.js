@@ -88,6 +88,16 @@ module.exports = function fixture () {
       if (sql.startsWith('UPDATE') && sql.includes('SET request_id=')) {
         const row = heads.find(headKey(v)); row.request_id = v[3]; row.blocked_until = v[4]; return { rows: [], rowCount: 1 };
       }
+      if (sql.includes('notification-retention')) {
+        const effects = states.find(row => row.tenant_id === v[0] && row.consumer === v[1])?.producer?.effects;
+        const named = new Set(Array.isArray(effects) ? effects.map(effect => effect?.origin) : []);
+        const doomed = requests.filter(row => row.tenant_id === v[0] && row.consumer === v[1] && ['accepted', 'cancelled'].includes(row.state) &&
+          row.created_at < v[2] && row.dedup_key.startsWith('realtime-cycle:') && !named.has(row.origin)).slice(0, v[3]);
+        const ids = new Set(doomed.map(row => row.request_id)), before = heads.length;
+        heads = heads.filter(row => !(row.tenant_id === v[0] && row.consumer === v[1] && ids.has(row.request_id)));
+        requests = requests.filter(row => !(row.tenant_id === v[0] && ids.has(row.request_id)));
+        return { rows: [{ requests: ids.size, heads: before - heads.length }] };
+      }
       if (sql.includes('notification-producer-active')) return {rows: requests.filter(row => row.tenant_id === v[0] && row.consumer === v[1] && ['pending','uncertain','attempting'].includes(row.state)).slice(0,v[2]).map(copy)};
       if (sql.startsWith('SELECT *') && sql.includes('state IN')) return { rows: requests.filter(row => row.tenant_id === v[0] && row.consumer === v[1] && row.dedup_key.startsWith(v[2].slice(0,-1)) &&
         ((['pending', 'uncertain'].includes(row.state) && row.next_at <= v[3]) || (row.state === 'attempting' && row.attempt_until <= v[3])))

@@ -51,8 +51,8 @@ module.exports = function consumersLab () {
     })) await lab.admin.query(sql);
     await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.outbox}" TO "${roles.outbox}"`);
     await lab.admin.query(`GRANT SELECT ON "${namespaces.outbox}".schema_migrations TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(request_id,blocked_until) ON "${namespaces.outbox}".tenant_notification_heads TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON "${namespaces.outbox}".tenant_notification_requests TO "${roles.outbox}"`);
+    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until) ON "${namespaces.outbox}".tenant_notification_heads TO "${roles.outbox}"`);
+    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON "${namespaces.outbox}".tenant_notification_requests TO "${roles.outbox}"`);
     await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(revision,config_identity,producer) ON "${namespaces.outbox}".tenant_notification_state TO "${roles.outbox}"`);
     await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.outbox}" TO "${roles.writer}"`);
     await lab.admin.query(`GRANT SELECT ON "${namespaces.outbox}".tenant_notification_state,"${namespaces.outbox}".schema_migrations TO "${roles.writer}"`);

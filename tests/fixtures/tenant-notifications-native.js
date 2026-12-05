@@ -30,8 +30,8 @@ module.exports = function nativeLab () {
     await lab.admin.query(`GRANT USAGE ON SCHEMA "${name}" TO "${lab.role}"`);
     // Discovery (C6(4), round 6): the outbox login's role-scoped read policy.
     for (const table of ['tenant_notification_requests', 'tenant_notification_state']) await lab.admin.query(`CREATE POLICY notification_discovery_read ON "${name}".${table} FOR SELECT TO "${lab.role}" USING (true)`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(request_id,blocked_until) ON "${name}".tenant_notification_heads TO "${lab.role}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON "${name}".tenant_notification_requests TO "${lab.role}"`);
+    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until) ON "${name}".tenant_notification_heads TO "${lab.role}"`);
+    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON "${name}".tenant_notification_requests TO "${lab.role}"`);
     await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(revision,config_identity,producer) ON "${name}".tenant_notification_state TO "${lab.role}"`);
     await lab.admin.query(`CREATE TABLE "${name}".forbidden_clinical (tenant_id uuid, value text)`);
     const url = new URL(uri); url.username = lab.role; url.password = password;
