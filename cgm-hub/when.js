@@ -66,9 +66,10 @@
     const t = e.target;
     if (!t.matches || !t.matches('input, textarea, select') || !t.closest('.sheet-card')) return;
     focused = t;
+    document.body.classList.add('typing');
     for (const ms of [50, 350, 700]) setTimeout(() => unhide(t), ms);
   });
-  document.addEventListener('focusout', () => { focused = null; });
+  document.addEventListener('focusout', () => { focused = null; setTimeout(() => { if (!focused) document.body.classList.remove('typing'); }, 150); });
   const onResize = () => { if (focused) setTimeout(() => unhide(focused), 60); };
   if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
   window.addEventListener('resize', onResize);

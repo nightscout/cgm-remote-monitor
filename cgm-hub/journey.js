@@ -246,6 +246,16 @@
     const ms = Object.values(J.meals).filter((m) => m.t >= a && m.t < b && m.slot === slot);
     return { n: ms.length, lowRate: ms.length ? ms.filter((m) => m.low).length / ms.length : 0, peak: median(ms.map((m) => m.peak1)) };
   }
+  // the full menu for one meal (used for "All boss quests")
+  function allBosses (slot) {
+    const Name = cap1(slot);
+    return [
+      { id: 'boss:prebolus:' + slot, icon: '⏱️', title: '15-min ' + Name + ' Pre-Bolus', boss: { type: 'peaks', slot }, experiment: 'For 7 days, take your ' + slot + ' insulin 15 minutes before you start eating. Have fast sugar handy in case you dip.' },
+      { id: 'boss:order:' + slot, icon: '🥦', title: 'Veggies & Protein First at ' + Name, boss: { type: 'peaks', slot }, experiment: 'For 7 days, eat the veggie or protein part of ' + slot + ' first and the carbs last.' },
+      { id: 'boss:firstbite:' + slot, icon: '🍽️', title: 'Dose at First Bite for ' + Name, boss: { type: 'lows', slot }, experiment: 'For 7 days, take your ' + slot + ' insulin as you take the first bite (not before). Keep fast sugar handy.' },
+      { id: 'boss:walk:' + slot, icon: '🚶', title: '10-min Walk After ' + Name, boss: { type: 'peaks', slot }, experiment: 'For 7 days, take a 10-minute walk within 30 minutes of finishing ' + slot + '.' },
+    ];
+  }
   function suggestions () {
     const now = Date.now(), out = [];
     for (const slot of ['breakfast', 'lunch', 'dinner']) {
@@ -269,28 +279,39 @@
   function renderBossPicker () {
     const card = $('boss-card'); if (!card) return;
     const ex = Gm.experiment;
-    card.hidden = !!(ex && !ex.finished);
-    if (card.hidden) return;
+    const running = !!(ex && !ex.finished);
+    card.hidden = false;
     card.textContent = '';
     const head = el('div', 'card-head'); head.appendChild(el('h2', null, '⚔️ Boss quests for you')); head.appendChild(el('span', 'muted small', '7 days · +250 XP'));
     card.appendChild(head);
+    if (running) card.appendChild(el('p', 'q-why', '🧪 You’re running “' + ex.title + '”. Starting one of these swaps it (XP you earned stays).'));
     const sug = suggestions();
-    if (!sug.length) {
-      card.appendChild(el('p', 'muted small', Object.keys(J.meals).length < 6 ? 'Log a few more meals with your CGM on (3+ per breakfast, lunch or dinner) and I’ll suggest a 7-day boss quest from your own numbers.' : 'Your meals look steady right now: no boss to fight! 🎉 You can still pick an experiment from a 💡 pattern on Trends.'));
-      const t = el('button', 'btn slim', 'Browse patterns in Trends'); t.type = 'button'; t.addEventListener('click', () => C.go('trends')); card.appendChild(t);
-      return;
-    }
-    card.appendChild(el('p', 'muted small', 'Picked from your last 2 weeks of meals. You’ll get a before vs after scoreboard: your baseline week against your experiment week.'));
-    for (const s of sug) {
-      const row = el('div', 'quest boss-sug');
-      row.appendChild(el('span', 'q-ic', s.icon));
-      const mid = el('div', 'grow'); mid.appendChild(el('div', 'q-text', s.title)); mid.appendChild(el('div', 'q-why', '📊 ' + s.why)); mid.appendChild(el('div', 'muted small', s.experiment));
-      row.appendChild(mid);
-      const b = el('button', 'btn slim primary', 'Start'); b.type = 'button';
+    const row = (s, why) => {
+      const r = el('div', 'quest boss-sug');
+      r.appendChild(el('span', 'q-ic', s.icon));
+      const mid = el('div', 'grow'); mid.appendChild(el('div', 'q-text', s.title)); if (why && s.why) mid.appendChild(el('div', 'q-why', '📊 ' + s.why)); mid.appendChild(el('div', 'muted small', s.experiment));
+      r.appendChild(mid);
+      const on = !!(ex && ex.id === s.id && !ex.finished);
+      const b = el('button', 'btn slim' + (on ? '' : ' primary'), on ? 'Running' : running ? 'Swap' : 'Start'); b.type = 'button'; b.disabled = on;
       b.addEventListener('click', () => { if (Gm.startExperiment(s)) scoreBoss(Gm.experiment, false); });
-      row.appendChild(b);
-      card.appendChild(row);
+      r.appendChild(b);
+      return r;
+    };
+    if (sug.length) {
+      card.appendChild(el('p', 'muted small', 'Picked from your last 2 weeks of meals. You’ll get a before vs after scoreboard: your baseline week against your experiment week.'));
+      for (const s of sug) card.appendChild(row(s, true));
+    } else {
+      card.appendChild(el('p', 'muted small', Object.keys(J.meals).length < 6 ? 'Log a few more meals with your CGM on (3+ per breakfast, lunch or dinner) and I’ll suggest one from your own numbers. Or pick any below.' : 'Your meals look steady right now: no boss is calling! 🎉 Pick any below if you’re curious.'));
     }
+    // every boss quest, any meal: always pickable
+    const all = el('details', 'boss-all'); all.open = !sug.length;
+    all.appendChild(el('summary', null, '📜 All boss quests'));
+    const seg = el('div', 'seg boss-slots'); let pickSlot = 'lunch';
+    const list = el('div');
+    const fill = () => { list.textContent = ''; for (const s of allBosses(pickSlot)) if (!sug.some((x) => x.id === s.id)) list.appendChild(row(s, false)); seg.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.slot === pickSlot)); };
+    for (const sl of ['breakfast', 'lunch', 'dinner']) { const b = el('button', null, cap1(sl)); b.type = 'button'; b.dataset.slot = sl; b.addEventListener('click', () => { pickSlot = sl; fill(); }); seg.appendChild(b); }
+    all.appendChild(seg); all.appendChild(list); fill();
+    card.appendChild(all);
     card.appendChild(el('p', 'muted small', '⚠️ Small, safe changes only. If anything feels off, stop and check with your care team.'));
   }
   // baseline week (7 days before) vs experiment week, for that meal

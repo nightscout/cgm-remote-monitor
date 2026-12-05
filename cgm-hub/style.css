@@ -1177,3 +1177,16 @@ button.cal-tip { color: var(--accent); cursor: pointer; }
 .quest.cozy .q-ic { filter: saturate(.8); }
 .pa-blanket { animation: none; }
 .lab-chips .chip { margin-left: 0; }
+
+/* typing in a sheet: no native search-field drawing, header and tab bar step aside so nothing covers the box */
+input[type=search], input[inputmode=search] { -webkit-appearance: none; appearance: none; }
+input[type=search]::-webkit-search-decoration, input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; }
+body.typing .sheet-card .sheet-head { position: static; }
+body.typing .tabbar { display: none; }
+.sheet-card { will-change: auto; }
+.exp-edit { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.boss-all { margin-top: 10px; }
+.boss-all summary { cursor: pointer; font-weight: 600; margin-bottom: 8px; }
+.boss-slots { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--card-2); border-radius: 12px; padding: 4px; margin-bottom: 4px; }
+.boss-slots button { background: transparent; border: 0; color: var(--text-2); font: inherit; font-size: .85rem; font-weight: 600; padding: 8px 0; border-radius: 9px; }
+.boss-slots button.on { background: var(--card); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,.25); }
