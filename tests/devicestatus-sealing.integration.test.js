@@ -856,7 +856,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
   }
   const deviceFilters = () => [...UNUSUAL.map(device => ({ device })), { device: { $in: UNUSUAL } }, { device: { $in: ['plain', null] } },
     { device: { $in: [] } }, { device: 7 }, { device: { $ne: 'plain' } }, { device: { $regex: '^with' } }, { device: { $nin: ['plain'] } },
-    { $or: [{ device: 'plain' }, { device: 'café' }] }, { device: 'absent-device' }];
+    { $or: [{ device: 'plain' }, { device: 'café' }] }, { device: 'absent-device' },
+    // An $or whose branches are not all prunable reads every day, its operands unused.
+    { $or: [{ device: 'plain' }, { isValid: false }] }, { $or: [{ device: { $ne: 'x' } }, { srvModified: { $gte: today - 31 * DAY } }] }];
   const v1 = fn => scope.withTenant(A, () => fn(ports.v1.reader));
   async function sameDeviceAnswers (whole) {
     const { selectRows } = require('../lib/storage/projection-memory-read');
@@ -872,6 +874,96 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
 
   it('keeps every match of a device filter when a day is skipped by its text: arrays, escaped and non-ASCII values, $in, $ne, regex', async function () {
     await sameDeviceAnswers(await unusualDevices());
+  });
+
+  // DS-PRUNE fix A: each sealed tenant-day keeps its members' devices (a
+  // string device, and the string elements of an array one). restriction()
+  // reads only the days that can hold a device eq/$in on strings, and a day
+  // whose devices is NULL (sealed before 0104_devicestatus_days_devices).
+  const daysRead = filter => sealedWork(() => v1(r => r.count(fromMongo(filter)))).then(({ work }) => work.bodies);
+  it('reads only the sealed days whose devices can match a device eq or $in on strings; NULL devices is read; $ne, regex, null and numbers read every day (fix A)', async function () {
+    const whole = await unusualDevices();
+    const stored = new Map((await admin.query('SELECT day::text AS day, devices FROM ' + ns + '.devicestatus_days ORDER BY day')).rows.map(r => [r.day, r.devices]));
+    const dayOf = k => iso(today - (10 + k) * DAY).slice(0, 10);
+    assert.deepEqual(stored.get(dayOf(0)), ['in/array', 'openaps://other', 'openaps://synthetic']);
+    assert.deepEqual(stored.get(dayOf(6)), ['', 'openaps://synthetic']);
+    assert.deepEqual(stored.get(iso(today - 30 * DAY).slice(0, 10)), []);
+    assert.deepEqual(stored.get(iso(today - 31 * DAY).slice(0, 10)), []);
+    const every = stored.size;
+    for (const device of UNUSUAL) assert.equal(await daysRead({ device }), 1, device);
+    assert.equal(await daysRead({ device: 'openaps://synthetic' }), UNUSUAL.length);
+    assert.equal(await daysRead({ device: { $in: ['plain', 'café'] } }), 2);
+    assert.equal(await daysRead({ device: 'absent-device' }), 0);
+    assert.equal(await daysRead({ device: { $in: [] } }), 0);
+    for (const filter of [{ device: { $in: ['plain', null] } }, { device: 7 }, { device: { $ne: 'plain' } }, { device: { $regex: '^with' } },
+      { device: { $nin: ['plain'] } }, { $or: [{ device: 'plain' }, { isValid: false }] }]) {
+      assert.equal(await daysRead(filter), every, JSON.stringify(filter));
+    }
+    await sameDeviceAnswers(whole);
+    // Mixed: two days as a round-6 seal left them (devices NULL) are read
+    // for every device filter; the others stay pruned.
+    await admin.query('UPDATE ' + ns + '.devicestatus_days SET devices = NULL WHERE day = ANY($1::date[])', [[dayOf(7), dayOf(4)]]);
+    assert.equal(await daysRead({ device: 'plain' }), 2);
+    assert.equal(await daysRead({ device: 'with/slash' }), 3);
+    assert.equal(await daysRead({ device: 'absent-device' }), 2);
+    await sameDeviceAnswers(whole);
+  });
+
+  it('answers the Glooko checkpoint load and save from the days that hold a checkpoint only (fix A)', async function () {
+    this.timeout(120000);
+    for (const placed of [[], [30, 10]]) {
+      const whole = await checkpointTenant(40, placed);
+      for (const [name, filter] of Object.entries(checkpointShapes)) {
+        const { result, work } = await checkpointPage(filter);
+        assert.deepEqual(result.map(d => String(d._id)), expectedPage(whole, filter), name + ' ' + placed);
+        // Red at the stopgap (e70d7da71): 10 statements and 40 days decompressed.
+        assert(work.statements <= 1 + 2 * placed.length && work.bodies === placed.length, name + ' ' + placed + ' ' + JSON.stringify(work));
+      }
+      const { result, work } = await sealedWork(() => v1(r => r.count(fromMongo(checkpointShapes.load))));
+      assert.equal(result, placed.length);
+      assert.equal(work.bodies, placed.length);
+    }
+  });
+
+  it('adds devices by forward migration to a round-6 database: its sealed days keep NULL and are read, and a rewrite or a new seal fills it', async function () {
+    const old = ns + '_r6', oldKeys = old + '_keys';
+    const released = require('../migrations/released/round6-baseline.json').catalogues['postgres-devicestatus-socket-order-v1.json'].map(m => m.name);
+    const prefix = { ...catalogue, migrations: catalogue.migrations.filter(m => released.includes(m.name)) };
+    assert.deepEqual(catalogue.migrations.map(m => m.name).filter(name => !released.includes(name)), ['0104_devicestatus_days_devices']);
+    const at = age => iso(today - age * DAY + 3600000);
+    const member = (age, device) => ({ _id: oid('r6-' + age + '-' + device), created_at: at(age), device, srvModified: today - age * DAY });
+    try {
+      await run('up', { namespace: oldKeys, direct: true, connectionString: uri, catalogue: keysCatalogue });
+      await run('up', { namespace: old, storageKeysNamespace: oldKeys, direct: true, connectionString: uri, catalogue: prefix });
+      // A day sealed as the round-6 code wrote it (no devices column).
+      const sealed = days.encode([member(20, CHECKPOINT), member(20, 'openaps://synthetic')].map((d, i) => ({ text: JSON.stringify(encodeDocument(d).doc), resend_order: i + 1 })));
+      await withTenant(admin, A, async () => {
+        await admin.query('SELECT ' + oldKeys + '.ensure_storage_tenant_key()');
+        await admin.query('INSERT INTO ' + old + '.devicestatus_days (tenant,day,body,ids,identifiers,max_srv_modified,min_srv_modified,count) VALUES ((SELECT ' +
+          oldKeys + '.storage_tenant_key()),$1::date,$2,$3::bytea[],$4::text[],$5,$6,$7)',
+        [at(20).slice(0, 10), sealed.body, sealed.ids, sealed.identifiers, sealed.maxSrvModified, sealed.minSrvModified, sealed.count]);
+      });
+      await run('up', { namespace: old, storageKeysNamespace: oldKeys, direct: true, connectionString: uri, catalogue });
+      const devices = async () => (await admin.query('SELECT day::text AS day, devices FROM ' + old + '.devicestatus_days ORDER BY day')).rows;
+      assert.deepEqual(await devices(), [{ day: at(20).slice(0, 10), devices: null }]);
+      const store = () => days.create({ connection: admin, namespace: old });
+      const load = () => withTenant(admin, A, () => store().candidates(fromMongo(checkpointShapes.load), { sort: { created_at: -1 }, limit: 100 }));
+      assert.deepEqual((await load()).map(m => String(m.doc._id)), [String(member(20, CHECKPOINT)._id)]);
+      // A new sealed day and a late arrival on the old one: both rows carry devices.
+      await withTenant(admin, A, async () => {
+        for (const d of [member(12, 'openaps://synthetic'), member(20, 'late')]) {
+          const row = encodeDocument(d);
+          await admin.query('INSERT INTO ' + old + '.devicestatus(tenant_id,id_kind,doc) VALUES ($1,$2,$3)', [A, row.id_kind, row.doc]);
+        }
+        await store().sealTenant();
+      });
+      assert.deepEqual(await devices(), [{ day: at(20).slice(0, 10), devices: ['late', CHECKPOINT, 'openaps://synthetic'] },
+        { day: at(12).slice(0, 10), devices: ['openaps://synthetic'] }]);
+      assert.deepEqual((await load()).map(m => String(m.doc._id)), [String(member(20, CHECKPOINT)._id)]);
+    } finally {
+      await admin.query('DROP SCHEMA IF EXISTS ' + old + ' CASCADE');
+      await admin.query('DROP SCHEMA IF EXISTS ' + oldKeys + ' CASCADE');
+    }
   });
 
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
