@@ -100,6 +100,13 @@
         "CREATE TRIGGER devicestatus_write INSTEAD OF INSERT OR UPDATE ON \"nightscout_migration_namespace\".devicestatus FOR EACH ROW EXECUTE FUNCTION \"nightscout_migration_namespace\".devicestatus_write()"
       ],
       "checksum": "165b6e40c871b23a34ee555e6a33eec899adeedeffa5a2ecd38eb5988b7ee9e6"
+    },
+    {
+      "name": "0104_devicestatus_days_devices",
+      "up": [
+        "ALTER TABLE \"nightscout_migration_namespace\".devicestatus_days ADD COLUMN devices text[] COLLATE \"C\""
+      ],
+      "checksum": "d91a23e4df94fe291746f361299bd70440b75aab635eed65e097f0d8670869ee"
     }
   ]
 }
