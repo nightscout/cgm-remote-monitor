@@ -48,12 +48,30 @@
   }).observe(sheet, { attributes: true, subtree: true, attributeFilter: ['hidden'] });
   sync();
 
-  // keep the focused box in view when the keyboard opens (the sticky sheet header was covering it)
-  sheet.addEventListener('focusin', (e) => {
+  // keep the focused box in view when the keyboard opens: the sticky sheet header was covering it.
+  // Android finishes resizing for the keyboard late, so re-check on every viewport resize too.
+  function unhide (t) {
+    if (!t || !t.isConnected || document.activeElement !== t) return;
+    const card = t.closest('.sheet-card'); if (!card) return;
+    const head = card.querySelector('.sheet-head');
+    const cr = card.getBoundingClientRect(), r = t.getBoundingClientRect();
+    const vv = window.visualViewport; const vb = vv ? vv.offsetTop + vv.height : window.innerHeight;
+    const top = Math.max(cr.top, head ? head.getBoundingClientRect().bottom : cr.top) + 8;
+    const bottom = Math.min(cr.bottom, vb) - 8;
+    if (r.top < top) card.scrollTop -= top - r.top;
+    else if (r.bottom > bottom) card.scrollTop += Math.min(r.bottom - bottom, r.top - top);
+  }
+  let focused = null;
+  document.addEventListener('focusin', (e) => {
     const t = e.target;
-    if (!t.matches || !t.matches('input, textarea, select')) return;
-    setTimeout(() => { try { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (x) { /* ignore */ } }, 350);
+    if (!t.matches || !t.matches('input, textarea, select') || !t.closest('.sheet-card')) return;
+    focused = t;
+    for (const ms of [50, 350, 700]) setTimeout(() => unhide(t), ms);
   });
+  document.addEventListener('focusout', () => { focused = null; });
+  const onResize = () => { if (focused) setTimeout(() => unhide(focused), 60); };
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
+  window.addEventListener('resize', onResize);
 
   window.CGMHubWhen = { sync };
 })();
