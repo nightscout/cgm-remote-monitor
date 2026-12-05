@@ -35,10 +35,10 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
   let admin, conn, previousMode, roleUri;
   const ports = {};
   function port (options = {}) {
-    const legacyPatterns = !!options.legacyPatterns;
-    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns, objectKeyed: true });
-    const hotWriter = createWrite({ connection: conn, table, legacyPatterns, objectKeyed: true });
-    const store = days.create({ connection: conn, namespace: ns, legacyPatterns });
+    const legacyPatterns = !!options.legacyPatterns, dottedDomain = options.dottedDomain;
+    const hotReader = createRead({ connection: conn, table, naturalOrder: true, legacyPatterns, dottedDomain, objectKeyed: true });
+    const hotWriter = createWrite({ connection: conn, table, legacyPatterns, dottedDomain, objectKeyed: true });
+    const store = days.create({ connection: conn, namespace: ns, legacyPatterns, dottedDomain });
     if (options.withoutKeyShare) store.keyShare = async () => {};
     const reader = days.unionReader({ hot: hotReader, store, connection: conn, table });
     return { reader, writer: days.unionWriter({ hot: hotWriter, reader, hotReader, store }), store };
@@ -80,6 +80,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const u = new URL(uri); u.username = role; u.password = password; roleUri = u.toString();
     conn = await connect({ connectionString: roleUri, max: 4 });
     ports.main = port();
+    // As the v1 route builds it (postgres-collection-intent, source v1/internal).
+    ports.v1 = port({ legacyPatterns: true, dottedDomain: 'devicestatus' });
   });
   beforeEach(async function () {
     await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days, ' + ns + '.tenant_seal_lock');
@@ -751,6 +753,125 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       assert.equal(work.kept, 0, JSON.stringify(filter) + ' kept sealed members');
       if (!Object.keys(filter).length) assert.equal(work.bodies, 0, 'a match-all count decoded ' + work.bodies + ' days');
     }
+  });
+
+  // DS-PRUNE (C1(5), C1(7)): nightscout-connect's Glooko checkpoint load and
+  // save send find[device]=nightscout-connect-glooko-sync with an epoch
+  // created_at bound and count=100 on every sync. A tenant's sealed days of
+  // ordinary statuses hold no such member. The answer stays exact; the work
+  // is sealed-read statements, days decompressed (bodies) and member lines
+  // parsed (parses).
+  const CHECKPOINT = 'nightscout-connect-glooko-sync', OWNER = 'a'.repeat(64), PER_DAY = 120;
+  async function checkpointTenant (depth, placed = []) {
+    await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days');
+    const docs = [];
+    for (let age = depth + 3; age > 3; age--) {
+      // More members per day than the page asks for, as a 5-minute loop holds (288).
+      for (let i = 0; i < PER_DAY; i++) {
+        const at = today - age * DAY + i * 600000;
+        docs.push({ _id: oid('p-' + age + '-' + i), created_at: iso(at), device: 'openaps://synthetic', srvModified: at + 1000 });
+      }
+      if (placed.includes(age)) {
+        const at = today - age * DAY + 5 * 3600000;
+        docs.push({ _id: oid('p-' + age + '-cp'), created_at: iso(at), device: CHECKPOINT, srvModified: at + 1000,
+          glookoSyncState: { version: 1, owner: OWNER, cursors: { synthetic: at } } });
+      }
+    }
+    docs.push({ _id: oid('p-hot'), created_at: iso(today + 1000), device: 'openaps://synthetic', srvModified: today + 2000 });
+    await withTenant(admin, A, () => admin.query('INSERT INTO ' + table + '(tenant_id,id_kind,doc) SELECT $1, $2, d FROM jsonb_array_elements($3::jsonb) d',
+      [A, 'objectid', JSON.stringify(docs.map(d => encodeDocument(d).doc))]));
+    await sealTenant(A);
+    return docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
+  }
+  async function sealedWork (fn) {
+    const zlib = require('node:zlib'), inflate = zlib.zstdDecompressSync, parse = JSON.parse, query = conn.query;
+    const work = { statements: 0, bodies: 0, parses: 0 };
+    zlib.zstdDecompressSync = (...args) => { work.bodies++; return inflate(...args); };
+    // Member lines only: a body's header line starts {"v":3,.
+    JSON.parse = (text, ...rest) => { if (typeof text === 'string' && !text.startsWith('{"v":3,')) work.parses++; return parse(text, ...rest); };
+    conn.query = function (sql, ...rest) { if (typeof sql === 'string' && /devicestatus-sealed-(read|count)/.test(sql)) work.statements++; return query.call(conn, sql, ...rest); };
+    try { return { result: await fn(), work }; } finally { zlib.zstdDecompressSync = inflate; JSON.parse = parse; conn.query = query; }
+  }
+  const epochBound = { $gte: '1970-01-01T00:00:00.000Z' };
+  const checkpointShapes = {
+    load: { device: CHECKPOINT, created_at: epochBound, isValid: { $ne: false } },
+    save: { device: CHECKPOINT, created_at: epochBound, 'glookoSyncState.owner': OWNER, isValid: { $ne: false } }
+  };
+  const checkpointPage = filter => sealedWork(() => scope.withTenant(A, () => ports.v1.reader.findFiltered(fromMongo(filter), { sort: { created_at: -1 }, limit: 100, ...raw })));
+  const expectedPage = (whole, filter) => require('../lib/storage/projection-memory-read')
+    .selectRows(whole, fromMongo(filter), { sort: { created_at: -1 }, limit: 100 }, true, 'devicestatus').map(r => String(r.doc._id));
+
+  it('answers the Glooko checkpoint load and save exactly from a batch of sealed days per statement, parsing only days that hold the device (stopgap C)', async function () {
+    const DEPTH = 40;
+    // Red at 8135e906d: a counts and a body statement per sealed day, and
+    // every member line parsed, for an empty answer.
+    // Two one-day steps (counts and body), then one statement per batch of days.
+    const bound = 4 + Math.ceil(DEPTH / 7);
+    this.timeout(120000);
+    for (const placed of [[], [30, 10]]) {
+      const whole = await checkpointTenant(DEPTH, placed);
+      for (const [name, filter] of Object.entries(checkpointShapes)) {
+        const { result, work } = await checkpointPage(filter);
+        assert.deepEqual(result.map(d => String(d._id)), expectedPage(whole, filter), name + ' ' + placed);
+        assert.equal(result.length, placed.length, name);
+        assert(work.statements <= bound, name + ' ' + placed + ' ran ' + work.statements + ' sealed statements, bound ' + bound);
+        assert(work.parses <= (PER_DAY + 1) * placed.length, name + ' ' + placed + ' parsed ' + work.parses + ' member lines');
+      }
+      const { result, work } = await sealedWork(() => scope.withTenant(A, () => ports.v1.reader.count(fromMongo(checkpointShapes.load))));
+      assert.equal(result, placed.length);
+      assert(work.parses <= (PER_DAY + 1) * placed.length, 'count parsed ' + work.parses + ' member lines');
+    }
+  });
+
+  it('keeps a report range whose bound falls at a day start to the days that fill it (stopgap C control)', async function () {
+    this.timeout(120000);
+    const whole = await checkpointTenant(40);
+    // The lab's 14-day report shape (count=10): the newest day it reaches holds no match.
+    const filter = { created_at: { $gte: iso(today - 20 * DAY), $lt: iso(today - 6 * DAY) } };
+    const { result, work } = await checkpointPage(filter);
+    assert.deepEqual(result.map(d => String(d._id)), expectedPage(whole, filter));
+    // As at 8135e906d: the empty bound day and the day before it. Red control:
+    // escalating to whole batches after one thin step decompressed 8 days.
+    assert(work.bodies <= 2 && work.statements <= 4, JSON.stringify(work));
+  });
+
+  // Each value below is in one sealed day only; every filter's page and count
+  // equal the whole-set selection, whether or not the text test applies to it.
+  const UNUSUAL = ['in/array', 'with/slash', 'with"quote', 'with\\backslash', 'café', 'tab\there', '', 'plain'];
+  async function unusualDevices () {
+    await admin.query('TRUNCATE ' + ns + '.devicestatus_rows, ' + ns + '.devicestatus_days');
+    const docs = [];
+    UNUSUAL.forEach((device, k) => {
+      for (let i = 0; i < 3; i++) {
+        const at = today - (10 + k) * DAY + i * 3600000;
+        docs.push({ _id: oid('u-' + k + '-' + i), created_at: iso(at), srvModified: at + 1000,
+          device: i ? 'openaps://synthetic' : k === 0 ? ['openaps://other', device] : device });
+      }
+    });
+    docs.push({ _id: oid('u-none'), created_at: iso(today - 30 * DAY), srvModified: today - 30 * DAY });
+    docs.push({ _id: oid('u-number'), created_at: iso(today - 31 * DAY), srvModified: today - 31 * DAY, device: 7 });
+    await insertHot(A, docs);
+    await sealTenant(A);
+    return docs.map(d => encodeDocument(JSON.parse(JSON.stringify(d))));
+  }
+  const deviceFilters = () => [...UNUSUAL.map(device => ({ device })), { device: { $in: UNUSUAL } }, { device: { $in: ['plain', null] } },
+    { device: { $in: [] } }, { device: 7 }, { device: { $ne: 'plain' } }, { device: { $regex: '^with' } }, { device: { $nin: ['plain'] } },
+    { $or: [{ device: 'plain' }, { device: 'café' }] }, { device: 'absent-device' }];
+  const v1 = fn => scope.withTenant(A, () => fn(ports.v1.reader));
+  async function sameDeviceAnswers (whole) {
+    const { selectRows } = require('../lib/storage/projection-memory-read');
+    for (const filter of deviceFilters()) {
+      const ast = fromMongo(filter);
+      for (const sort of [{ created_at: -1 }, { created_at: 1 }, { srvModified: -1 }]) {
+        const page = await v1(r => r.findFiltered(ast, { sort, limit: 100, ...raw }));
+        assert.deepEqual(page.map(d => String(d._id)), selectRows(whole, ast, { sort, limit: 100 }, true, 'devicestatus').map(r => String(r.doc._id)), JSON.stringify([filter, sort]));
+      }
+      assert.equal(await v1(r => r.count(ast)), selectRows(whole, ast, {}, true, 'devicestatus').length, 'count ' + JSON.stringify(filter));
+    }
+  }
+
+  it('keeps every match of a device filter when a day is skipped by its text: arrays, escaped and non-ASCII values, $in, $ne, regex', async function () {
+    await sameDeviceAnswers(await unusualDevices());
   });
 
   it('picks the earliest insertion for a first match in a sealed day, and the control shows why resend_order is kept', async function () {
