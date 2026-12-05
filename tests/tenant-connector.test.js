@@ -209,13 +209,13 @@ describe('vcpool tenant-side connector', function () {
   });
 
   describe('cycle', function () {
-    function fixture ({ slice = { eligible: true, includes: () => true }, states = {} } = {}) {
+    function fixture ({ slice = { eligible: true, includes: () => true }, states = {}, failures = [] } = {}) {
       const parsed = { ...config.parse(document(), env), tenants: tenants() };
       const runs = [], built = [];
       const fake = {
         create: options => {
           built.push(options.tenant);
-          return { tenant: options.tenant, run: async () => { runs.push(options.tenant); return { counts: { entries: 2, treatments: 1, devicestatus: 0, profiles: 0 }, alignTo: null }; } };
+          return { tenant: options.tenant, run: async () => { runs.push(options.tenant); if (failures.length) throw Object.assign(new Error(failures[0]), { code: failures.shift() }); return { counts: { entries: 2, treatments: 1, devicestatus: 0, profiles: 0 }, alignTo: null }; } };
         }
       };
       const member = { configured: { mode: 'standalone', members: 1, ordinal: 0, rule: null },
@@ -229,7 +229,8 @@ describe('vcpool tenant-side connector', function () {
       const r = runtime.create({ config: parsed, member, activity, decrypt, frame: fake, log: () => {}, now: () => t, random: () => 0 });
       // A tenant's first poll waits for its phase offset inside the poll interval: one cycle places it, one interval later it polls.
       const first = async () => { await r.cycle(); t += parsed.pollIntervalMs + 1; await r.cycle(); };
-      return { r: Object.assign(Object.create(r), { first }), runs, built, decrypted, policy };
+      const advance = async () => { t += parsed.retryMs * 2; };
+      return { r: Object.assign(Object.create(r), { first, advance }), runs, built, decrypted, policy };
     }
     it('polls an active and a paused tenant and never a suspended one', async function () {
       const { r, runs } = fixture({ states: { [A]: 'paused', [B]: 'suspended' } });
@@ -252,6 +253,22 @@ describe('vcpool tenant-side connector', function () {
       const view = await refused.r.inspect();
       assert.equal(view.member.eligible, false);
       assert.equal(view.member.reason, 'POOL_DUPLICATE_ORDINAL');
+    });
+    it('keeps the built connector after a transient failure and rebuilds after a secrets or source-setup failure', async function () {
+      const failures = ['CONNECTOR_SOURCE_FETCH_FAILED'];
+      const { r, built } = fixture({ states: { [A]: 'active', [B]: 'suspended' }, failures });
+      await r.first();
+      assert.equal((await r.inspect()).tenants[0].status, 'refused');
+      const after = built.length;
+      failures.push('CONNECTOR_WRITE_FAILED', 'CONNECTOR_GAP_FAILED');
+      for (let i = 0; i < 6; i += 1) { await r.cycle(); await r.advance(); }
+      assert.equal(built.length, after, 'a transient failure rebuilt the connector');
+      failures.push('SECRETS_UNAVAILABLE');
+      for (let i = 0; i < 3; i += 1) { await r.cycle(); await r.advance(); }
+      assert.equal(built.length, after + 1, 'a secrets failure keeps its rebuild');
+      failures.push('CONNECTOR_SOURCE_REFUSED');
+      for (let i = 0; i < 3; i += 1) { await r.cycle(); await r.advance(); }
+      assert.equal(built.length, after + 2, 'a source-setup refusal keeps its rebuild');
     });
     it('refuses an unprovisioned or unreadable activity state as not eligible', async function () {
       const { r, runs } = fixture({ states: { [A]: 'active' } });
