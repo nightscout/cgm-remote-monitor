@@ -60,6 +60,73 @@ describe('BF-233 realtime restart with actual Socket.IO clients', function () {
   });
 });
 
+// RT-HANDSHAKE (10k day-2, slice restart): the engine admits a request and the
+// namespace stage, a moment later, re-admits the same request and fails on a
+// changed state. socket.io-client destroys a socket on CONNECT_ERROR and
+// never retries it, so the display stayed dark until a page reload.
+describe('RT-HANDSHAKE namespace refusal after an admitted engine handshake', function () {
+  this.timeout(30000);
+  let mode;
+  beforeEach(() => { mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
+  afterEach(() => scope.setTenancyMode(mode));
+  // The engine stage admits; the namespace stage's first admission fails with
+  // `code`; every later admission (engine and namespace) succeeds.
+  async function scenario (code, transports = ['polling']) {
+    let calls = 0;
+    const fail = () => { throw Object.assign(new Error(code), { code }); };
+    const admission = { resolve: async () => { calls++; if (calls === 2) fail(); return A; } };
+    const frame = { tenant: A, identity: 'same', checkpoint: 1, rows: [], frame: { delta: false, lastUpdated: 1, sgvs: [] } };
+    const protocol = protocolFactory.create({ admission, readCurrent: async tenant => ({ tenant, identity: 'same', env }),
+      api: { executeSocketMutation: async () => ({ replyArgs: [] }),
+        authorizeSocket: async () => ({ permissions: { read: true, write: false, write_treatment: false, ack: false }, collections: [] }) },
+      runtime: () => ({ last: () => frame, wake () {}, refresh: async () => frame }), domains: ['entries'] });
+    const server = http.createServer();
+    const sockets = socketServer.attach(server, { protocol, admission, maxMessageBytes: 100000 });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    const agent = new http.Agent({ keepAlive: true }), errors = [];
+    // As lib/client/index.js:1165: polling, default reconnection, authorize on every connect.
+    const c = client('http://127.0.0.1:' + server.address().port, { transports, agent, reconnectionDelay: 200, reconnectionDelayMax: 1000 });
+    c.frames = 0; c.on('connect', () => c.emit('authorize', { secret: 'synthetic' }));
+    c.on('dataUpdate', () => { c.frames++; }); c.on('connect_error', error => errors.push(error.message));
+    const framed = await until(() => c.frames >= 1, 6000);
+    const result = { framed, errors, active: c.active, refusals: protocol.stats().handshakeRefusals, calls };
+    c.close(); protocol.close(); await sockets.close(); await new Promise(done => server.close(() => done())); agent.destroy();
+    return result;
+  }
+  for (const code of ['SOCKET_ADMISSION_UNAVAILABLE', 'REALTIME_OWNER_UNAVAILABLE', 'TENANT_REGISTRY_ADMISSION_STALE']) {
+    it('RT_HANDSHAKE_RETRY: a transient ' + code + ' at the namespace stage is retried by the stock client', async function () {
+      const result = await scenario(code);
+      assert.ok(result.framed, 'RT_HANDSHAKE_DARK the stock client never received a frame: ' + JSON.stringify(result));
+      assert.deepEqual(result.errors, [], 'no CONNECT_ERROR reaches the client for a transient refusal');
+      assert.equal(result.refusals['REALTIME_HANDSHAKE_RETRY:' + code], 1, JSON.stringify(result.refusals));
+    });
+  }
+  it('RT_HANDSHAKE_RETRY_WEBSOCKET: the same over websocket (the harness viewer\'s websocket-first setup)', async function () {
+    const result = await scenario('SOCKET_ADMISSION_UNAVAILABLE', ['websocket', 'polling']);
+    assert.ok(result.framed, 'RT_HANDSHAKE_DARK ' + JSON.stringify(result));
+    assert.deepEqual(result.errors, []);
+  });
+  it('RT_HANDSHAKE_DEFINITIVE (control): a definitive refusal at the namespace stage still ends the client', async function () {
+    const result = await scenario('SOCKET_ADMISSION_REFUSED');
+    assert.equal(result.framed, false);
+    assert.deepEqual(result.errors, ['REALTIME_HANDSHAKE_REFUSED']);
+    assert.equal(result.active, false, 'socket.io-client destroyed the socket');
+    assert.equal(result.refusals['REALTIME_HANDSHAKE_REFUSED:SOCKET_ADMISSION_REFUSED'], 1, JSON.stringify(result.refusals));
+  });
+  it('RT_HANDSHAKE_CLOSING: a closing protocol refuses a new socket as not ready (retried), not as a definitive refusal', async function () {
+    const protocol = protocolFactory.create({ admission: { resolve: async () => A }, readCurrent: async tenant => ({ tenant, identity: 'same', env }),
+      api: { executeSocketMutation: async () => ({ replyArgs: [] }), authorizeSocket: async () => ({}) },
+      runtime: () => ({ last: () => null, wake () {}, refresh: async () => null }), domains: ['entries'] });
+    protocol.close();
+    await assert.rejects(protocol.prepare({ request: { headers: { host: 'a.synthetic.test' }, socket: {} } }), { code: 'REALTIME_NOT_READY' });
+  });
+  it('RT_HANDSHAKE_CAUSE: the refusal log keeps a fixed namespace-stage cause and drops any other', function () {
+    assert.deepEqual(require('../lib/diagnostics/realtime-handshake').counts({ 'REALTIME_HANDSHAKE_RETRY:SOCKET_ADMISSION_UNAVAILABLE': 2,
+      'REALTIME_HANDSHAKE_REFUSED:SOCKET_ADMISSION_REFUSED': 1, 'REALTIME_HANDSHAKE_RETRY:synthetic-private-detail': 3 }),
+    { 'REALTIME_HANDSHAKE_RETRY:SOCKET_ADMISSION_UNAVAILABLE': 2, 'REALTIME_HANDSHAKE_REFUSED:SOCKET_ADMISSION_REFUSED': 1, REALTIME_HANDSHAKE_RETRY: 3 });
+  });
+});
+
 describe('realtime handshake refusal observations with native polling clients', function () {
   this.timeout(15000);
   const { logDisconnects } = require('../lib/server/serve/preview-realtime');
