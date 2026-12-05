@@ -179,5 +179,5 @@
   });
 
   C.hooks.render.push(() => { const p = document.querySelector('[data-logpanel="lowtreat"]'); if (p && !p.hidden) renderNow(); });
-  window.CGMHubLowTreat = { open, treats };
+  window.CGMHubLowTreat = { open, treats, recheck };
 })();

@@ -1133,3 +1133,47 @@ button.cal-tip { color: var(--accent); cursor: pointer; }
 .ex-why { margin: 6px 0 0; padding-left: 18px; font-size: .82rem; color: var(--text-2); }
 .ex-why li { margin: 3px 0; }
 .rp-note-msg { width: 100%; margin: 0; }
+
+/* ---------- 🗺️ Mastery Journey (journey.js) ---------- */
+.camp-wrap { margin: 4px 0 10px; }
+.camp-map { display: block; width: 100%; height: auto; border-radius: 16px; }
+.cm-node.cur circle { animation: cm-pulse 2s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes cm-pulse { 50% { transform: scale(1.1); } }
+.cm-pet { animation: cm-bob 2.4s ease-in-out infinite; }
+@keyframes cm-bob { 50% { transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .cm-node.cur circle, .cm-pet { animation: none; } }
+.jr-where { font-weight: 700; color: var(--muted); font-size: .9rem; }
+.jr-title { margin: 2px 0 4px; font-size: 1.05rem; }
+.jr-reward { background: var(--card-2); border-radius: 12px; padding: 8px 10px; margin: 8px 0 4px; }
+.jr-all { margin-top: 8px; }
+.jr-all summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+.jr-row { display: flex; justify-content: space-between; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.jr-row.locked { opacity: .55; }
+.camp-h { margin: 14px 0 8px; font-size: 1rem; }
+.camp-deco { position: absolute; right: 8%; bottom: 6%; font-size: 2rem; filter: drop-shadow(0 2px 2px rgba(0,0,0,.2)); }
+.pet-stage { position: relative; }
+.bar.boss { height: 10px; border-radius: 5px; }
+.bar.boss span { background: linear-gradient(90deg, #a98cff, #5cb8ff); }
+.boss-tbl { width: 100%; border-collapse: collapse; font-size: .9rem; margin: 8px 0; }
+.boss-tbl th, .boss-tbl td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.boss-tbl th { text-align: left; font-weight: 600; white-space: normal; }
+.boss-tbl tr:first-child td { color: var(--muted); font-size: .8rem; }
+.boss-tbl tr.muted td, .boss-tbl tr.muted th { color: var(--muted); font-size: .8rem; }
+.boss-sug .q-why { margin: 2px 0; }
+.lab-sw { background: var(--card-2); border-radius: 14px; padding: 10px; margin: 8px 0; }
+.lab-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 6px; }
+.lab-chips .chip { font-size: .85rem; }
+.lab-log summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: 6px; }
+.prep-row { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; }
+.prep-row .field { flex: 1 1 140px; margin: 0; }
+.prep-modal { max-height: 88vh; overflow-y: auto; }
+.prep-body h3 { margin: 12px 0 4px; font-size: .95rem; }
+.prep-body ul { margin: 0; padding-left: 18px; }
+.prep-btns { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.prep-ta { width: 100%; min-height: 160px; margin-top: 8px; }
+.spoon-card { display: flex; flex-direction: column; gap: 10px; }
+.spoon-card .check.spoon { align-items: flex-start; }
+.freeze-shop { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quest.cozy .q-ic { filter: saturate(.8); }
+.pa-blanket { animation: none; }
+.lab-chips .chip { margin-left: 0; }

@@ -44,7 +44,7 @@
     }
   }
   function eyes (mood) {
-    if (mood === 'sleepy') return `<path d="M72 104 Q80 110 88 104" stroke="#2b2133" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M112 104 Q120 110 128 104" stroke="#2b2133" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
+    if (mood === 'sleepy' || mood === 'cozy') return `<path d="M72 104 Q80 110 88 104" stroke="#2b2133" stroke-width="3.5" fill="none" stroke-linecap="round"/><path d="M112 104 Q120 110 128 104" stroke="#2b2133" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
     if (mood === 'party') return `<path d="M72 106 Q80 96 88 106" stroke="#2b2133" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M112 106 Q120 96 128 106" stroke="#2b2133" stroke-width="4" fill="none" stroke-linecap="round"/>`;
     return `<g class="pa-eyes"><ellipse cx="80" cy="102" rx="8" ry="9.5" fill="#2b2133"/><ellipse cx="120" cy="102" rx="8" ry="9.5" fill="#2b2133"/><circle cx="83" cy="98" r="3" fill="#fff"/><circle cx="123" cy="98" r="3" fill="#fff"/><circle cx="77.5" cy="106" r="1.4" fill="#fff"/><circle cx="117.5" cy="106" r="1.4" fill="#fff"/></g>`;
   }
@@ -79,7 +79,12 @@
     return `<ellipse cx="100" cy="186" rx="44" ry="7" fill="rgba(0,0,0,.18)"/><g class="pa-wobble"><ellipse cx="100" cy="122" rx="52" ry="64" fill="#fff6e4"/><circle cx="78" cy="88" r="9" fill="${s.c}" opacity=".7"/><circle cx="124" cy="78" r="6" fill="${s.c}" opacity=".7"/><circle cx="132" cy="140" r="11" fill="${s.c}" opacity=".7"/><circle cx="70" cy="150" r="7" fill="${s.c}" opacity=".7"/>${crack}${mood === 'sleepy' ? '<path d="M84 128 Q90 133 96 128 M104 128 Q110 133 116 128" stroke="#2b2133" stroke-width="3" fill="none" stroke-linecap="round"/>' : '<ellipse cx="90" cy="128" rx="4" ry="5" fill="#2b2133"/><ellipse cx="110" cy="128" rx="4" ry="5" fill="#2b2133"/>'}<ellipse cx="82" cy="138" rx="6" ry="3.5" fill="#ffb3c1" opacity=".7"/><ellipse cx="118" cy="138" rx="6" ry="3.5" fill="#ffb3c1" opacity=".7"/></g>`;
   }
 
+  // 🛋️ low-spoon day: tucked into a cosy patchwork blanket
+  const BLANKET = '<g class="pa-blanket"><path d="M38 152 Q100 126 162 152 L168 192 Q100 200 32 192 Z" fill="#f2b8c6"/><path d="M38 152 Q100 126 162 152" stroke="#e48aa3" stroke-width="5" fill="none" stroke-linecap="round"/>' +
+    '<path d="M70 140 L74 196 M100 134 L100 198 M130 140 L126 196" stroke="#fff" stroke-width="2.5" stroke-dasharray="5 5" opacity=".75"/><path d="M36 172 Q100 160 166 172" stroke="#fff" stroke-width="2.5" stroke-dasharray="5 5" opacity=".75" fill="none"/>' +
+    '<circle cx="86" cy="164" r="4" fill="#ffe08a"/><circle cx="116" cy="178" r="4" fill="#9fd3f5"/><circle cx="144" cy="164" r="4" fill="#b8e6a8"/><circle cx="56" cy="178" r="4" fill="#c9b6f5"/></g>';
   function moodBits (mood) {
+    if (mood === 'cozy') return '<g class="pa-zzz" fill="#c48aa0" font-weight="700" font-family="system-ui,sans-serif"><text x="150" y="60" font-size="18">z</text><text x="162" y="42" font-size="14">z</text></g><path class="pa-hearts" d="M30 66 c0 -5 7 -7 8 -2 c2 -5 8 -3 8 2 c0 5 -8 10 -8 10 c0 0 -8 -5 -8 -10z" fill="#ff8fab"/>';
     if (mood === 'sleepy') return '<g class="pa-zzz" fill="#9aa4c7" font-weight="700" font-family="system-ui,sans-serif"><text x="150" y="60" font-size="18">z</text><text x="162" y="42" font-size="14">z</text><text x="171" y="28" font-size="11">z</text></g>';
     if (mood === 'party') return '<g class="pa-confetti">' + [[30, 40, '#ff6b6b'], [170, 36, '#5cb8ff'], [24, 120, '#ffe066'], [178, 110, '#6bd98a'], [52, 20, '#a98cff'], [150, 18, '#ffb84d']].map(([x, y, c], i) => `<rect x="${x}" y="${y}" width="7" height="7" rx="1.5" fill="${c}" transform="rotate(${i * 30} ${x} ${y})"/>`).join('') + '</g>';
     if (mood === 'cheer') return '<g class="pa-hearts" fill="#ff6b8b"><path d="M34 70 c0 -6 8 -8 10 -2 c2 -6 10 -4 10 2 c0 6 -10 12 -10 12 c0 0 -10 -6 -10 -12z"/><path d="M152 52 c0 -5 7 -7 8 -2 c2 -5 8 -3 8 2 c0 5 -8 10 -8 10 c0 0 -8 -5 -8 -10z"/></g>';
@@ -117,7 +122,7 @@ ${eyes(mood)}
 ${s.nose ? '<ellipse cx="100" cy="113" rx="5" ry="3.6" fill="#2b2133"/>' : ''}${s.pinknose ? '<path d="M96 112 L104 112 L100 116 Z" fill="#f78fb3"/>' : ''}
 ${mouth(s, mood)}
 ${s.whisk ? '<path d="M54 112 L72 114 M54 120 L72 118 M146 112 L128 114 M146 120 L128 118" stroke="#6b5a4e" stroke-width="1.6" stroke-linecap="round" opacity=".7"/>' : ''}
-${item ? ITEM[item]() : ''}
+${mood === 'cozy' ? BLANKET : item ? ITEM[item]() : ''}
 </g></g>`;
     }
     return `<svg viewBox="0 0 200 200" class="pa pa-${esc(mood)}" role="img" aria-label="${esc(o.label || 'Your pet')}" style="color:${s.c}"><defs><radialGradient id="paGlow"><stop offset="0" stop-color="#ffe680" stop-opacity=".55"/><stop offset="1" stop-color="#ffe680" stop-opacity="0"/></radialGradient></defs>${moodBits(mood)}${inner}</svg>`;
