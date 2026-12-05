@@ -36,7 +36,8 @@
   const STAGES = [[1, 'Egg'], [2, 'Baby'], [5, 'Kid'], [10, 'Teen'], [16, 'Grown-up'], [25, 'Legend']];
   const levelFor = (xp) => { let L = 1; while (50 * (L + 1) * L <= xp) L++; return L; };
   const xpForLevel = (L) => 50 * L * (L - 1);
-  const stageFor = (L) => STAGES.filter(([l]) => L >= l).pop()[1];
+  // after hatching, Simon's stage comes from the 🗺️ journey (Kid → Scout → Explorer → Ranger → Master)
+  const stageFor = (L) => (L >= 2 && window.CGMHubJourney ? window.CGMHubJourney.stage() : STAGES.filter(([l]) => L >= l).pop()[1]);
 
   // ---------- data ----------
   let trsCache = { at: 0, list: [] };
@@ -99,7 +100,26 @@
     exsnack: { icon: '🥨', text: 'Have a snack after exercise', manual: true, insight: true },
     sleepside: { icon: '🛏️', text: 'Sleep on your non-sensor side tonight', manual: true, insight: true },
     routine: { icon: '🗓️', text: 'Eat at your usual weekday times today', manual: true, insight: true },
+    // 🛋️ low-spoon day micro-quests (zero pressure)
+    cozywater: { icon: '💧', text: 'Water break: a few sips count', manual: true, cozy: true },
+    cozybreath: { icon: '🌬️', text: 'Three slow breaths', manual: true, cozy: true },
+    cozymood: { icon: '🙂', text: 'Mood check-in (one tap)', auto: (d) => [d.mood ? 1 : 0, 1], cozy: true, action: ['Check in', () => window.CGMHubLogHub && window.CGMHubLogHub.openMood()] },
   };
+  const COZY_IDS = ['cozywater', 'cozybreath', 'cozymood'];
+  // a low-spoon day: you switched it on, or it switched on gently because the afternoon went quiet
+  function isCozy (k) {
+    G.spoon = G.spoon || {};
+    if (G.spoon[k] === true || G.spoon[k] === 'auto') return true;
+    if (G.spoon[k] === false || k !== todayKey() || C.S.cozyAuto === false) return false;
+    const now = new Date();
+    if (now.getHours() < 16 || !C.treatments.length) return false;
+    const noon = keyToTime(k) + 12 * HOUR;
+    const busy = C.treatments.some((t) => t.t >= noon) || ((G.quests[k] || {}).done || []).length;
+    if (busy) return false;
+    G.spoon[k] = 'auto'; save();
+    setTimeout(() => toast('🛋️ Quiet afternoon. Cozy mode is on: tiny quests only, your streak is safe.'), 400);
+    return true;
+  }
   // steps quest (Health Connect): goal = your recent average + 15%, rounded to 500
   function stepGoal () {
     const HL = window.CGMHubHealth;
@@ -116,13 +136,13 @@
   // nutrient quest: target comes from your own last-7-days averages (see pickNutrient)
   QUESTS.nutrient = {
     icon: '🥗', special: true,
-    text: (p) => (p ? (p.kind === 'max' ? `Keep ${p.label.toLowerCase()} under ${p.goal} ${p.unit} today` : `Get ${p.goal} ${p.unit} of ${p.label.toLowerCase()} today`) : 'Eat a balanced meal'),
+    text: (p) => (p ? (p.kind === 'max' ? `Keep ${p.label.toLowerCase()} under ${p.goal} ${p.unit} today` : `Get ${nutGoal(p)} ${p.unit} of ${p.label.toLowerCase()} today`) : 'Eat a balanced meal'),
     auto: (d, k) => {
       const p = (G.quests[k] || {}).nut;
       if (!p) return [0, 1];
       const v = (d.nut || {})[p.key] || 0;
       if (p.kind === 'max') { const late = k !== todayKey() || new Date().getHours() >= 20; return [late && d.meals >= 2 && v <= p.goal ? 1 : 0, 1]; }
-      return [Math.round(v * 10) / 10, p.goal];
+      return [Math.round(v * 100) / 100, nutGoal(p)];
     },
   };
   // which quest helps with which insight
@@ -143,7 +163,7 @@
     const { sum, days } = N.totalsOf(recent);
     if (days < 3) return null;
     const tg = N.targets();
-    const round = (v, unit) => (unit === 'g' ? Math.max(1, Math.round(v)) : unit === 'mg' ? Math.round(v / 10) * 10 : Math.round(v * 10) / 10);
+    const round = nutRound;
     let best = null;
     for (const n of N.NUTS) {
       if (n.kind !== 'min' || !tg[n.key] || sum[n.key] == null || n.key === 'vitD') continue; // vitamin D: hard to get from food, usually a supplement
@@ -151,7 +171,8 @@
       if (pct < 0.7 && (!best || pct < best.pct)) best = { n, avg, pct };
     }
     if (best) {
-      const goal = round(best.avg + (tg[best.n.key] - best.avg) / 2, best.n.unit);
+      // halfway to target, but never less than 25% of it (a zero average used to round down to a 0 mg goal)
+      const goal = Math.max(round(best.avg + (tg[best.n.key] - best.avg) / 2, best.n.unit), nutFloor(tg[best.n.key], best.n.unit));
       return { key: best.n.key, label: best.n.label, unit: best.n.unit, kind: 'min', goal, why: `🥗 You average ${round(best.avg, best.n.unit)} ${best.n.unit} ${best.n.label.toLowerCase()}/day (target ${tg[best.n.key]}). Halfway there is today’s goal.` };
     }
     for (const n of N.NUTS) {
@@ -160,6 +181,22 @@
       if (avg > tg[n.key] * 1.1) return { key: n.key, label: n.label, unit: n.unit, kind: 'max', goal: tg[n.key], why: `🥗 You average ${round(avg, n.unit)} ${n.unit} ${n.label.toLowerCase()}/day (limit ${tg[n.key]}). Checks itself after 8 PM.` };
     }
     return null;
+  }
+  // rounding that keeps small amounts (thiamine 1.1 mg, B12 2.4 µg) meaningful
+  function nutRound (v, unit) {
+    if (unit === 'g') return v >= 10 ? Math.round(v) : Math.max(1, Math.round(v * 10) / 10);
+    if (v >= 100) return Math.round(v / 10) * 10;
+    if (v >= 10) return Math.round(v);
+    if (v >= 1) return Math.round(v * 10) / 10;
+    return Math.round(v * 100) / 100;
+  }
+  const nutFloor = (target, unit) => { const f = target * 0.25; const r = nutRound(f, unit); return r >= f ? r : nutRound(f * 1.05 + 0.005, unit); };
+  // older saved quests could have a 0 goal: fix them on read
+  function nutGoal (p) {
+    if (!p) return 1;
+    if (p.goal > 0 || p.kind === 'max') return p.goal;
+    const tg = window.CGMHubNutrition ? window.CGMHubNutrition.targets()[p.key] : 0;
+    return tg ? nutFloor(tg, p.unit) : 1;
   }
   function hash (s) { let h = 2166136261; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return h >>> 0; }
   function questsFor (k) {
@@ -181,7 +218,7 @@
     // 2) fill with everyday quests: auto first, then a tap-to-finish one
     let nut = null;
     if (k === todayKey() && latestNutrient) { nut = latestNutrient; ids.push('nutrient'); why.nutrient = nut.why; }
-    const ok = (id) => !ids.includes(id) && !QUESTS[id].insight && !QUESTS[id].special && (!QUESTS[id].needs || QUESTS[id].needs());
+    const ok = (id) => !ids.includes(id) && !QUESTS[id].insight && !QUESTS[id].special && !QUESTS[id].cozy && (!QUESTS[id].needs || QUESTS[id].needs());
     const auto = Object.keys(QUESTS).filter((id) => !QUESTS[id].manual && ok(id));
     const manual = Object.keys(QUESTS).filter((id) => QUESTS[id].manual && ok(id));
     const hasManual = ids.some((id) => QUESTS[id].manual);
@@ -194,6 +231,7 @@
   }
   function questState (id, k, d) {
     const q = QUESTS[id];
+    if (q.cozy && q.manual) { const done = ((G.spoonDone || {})[k] || []).includes(id); return { done, prog: done ? 1 : 0, goal: 1 }; }
     if (q.manual) { const done = ((G.quests[k] || {}).done || []).includes(id); return { done, prog: done ? 1 : 0, goal: 1 }; }
     const [prog, goal] = q.auto(d, k);
     return { done: prog >= goal, prog: Math.min(prog, goal), goal };
@@ -229,7 +267,18 @@
   const openSheet = (name) => () => { C.go('log'); if (window.CGMHubLogHub) window.CGMHubLogHub.openSheet(name); };
   // each: base id, priority (lower = shown first), xp, icon, text, show(ctx) → truthy, optional check(ctx, rec) for auto-done
   const SIDE = [
-    { base: 'low', pri: 0, xp: 20, icon: '🧃', block: true, text: () => 'Treat the low: 15 g fast sugar, then recheck in 15 min', why: (c) => 'You’re at ' + C.fmtBG(c.cur.mg), show: (c) => c.cur && c.cur.mg < c.L },
+    // 🦸 Low Hero Recovery: land in 4.5–9.0 within 45 min, no rebound over 10.5 in the 2 h after
+    { base: 'lowhero', pri: 0, xp: 25, icon: '🦸', block: true, text: () => 'Low Hero: 15 g fast sugar, recheck in 15 min',
+      why: (c) => 'You’re at ' + C.fmtBG(c.cur.mg) + ' · bonus if you land in ' + C.fmtBG(81) + '–' + C.fmtBG(162) + ' with no rebound',
+      action: ['⏲️ 15-min timer', () => { if (window.CGMHubLowTreat && window.CGMHubLowTreat.recheck) window.CGMHubLowTreat.recheck().then((n) => toast(n ? '⏲️ Timer set in your Clock app' : '⏲️ I’ll remind you in 15 min')); }],
+      show: (c) => c.cur && c.cur.mg < 72,
+      check: (c, r) => {
+        if (c.now - r.t < 2 * HOUR) return false; // wait to see there's no rebound
+        const after = C.entries.filter((e) => e.t > r.t && e.t <= r.t + 2 * HOUR);
+        const landed = after.find((e) => e.t <= r.t + 45 * MIN && e.mg >= 81 && e.mg <= 162);
+        return after.length >= 12 && !!landed && !after.some((e) => e.mg > 189);
+      } },
+    { base: 'low', pri: 0, xp: 0, icon: '🧃', block: true, hidden: true, text: () => '', show: () => false },
     { base: 'bedsnack', pri: 1, xp: 15, icon: '🍪', text: () => 'Small bedtime snack: you’re on the lower side with insulin on board', show: (c) => c.hour >= 21 && c.cur && c.cur.mg >= c.L && c.cur.mg < 108 && c.ob.iob > 0.3 },
     { base: 'dropping', pri: 1, xp: 10, icon: '🍬', block: true, text: () => 'Dropping with insulin on board: keep a snack in reach', show: (c) => c.cur && c.cur.mg >= c.L && c.cur.mg < c.L + 45 && c.slope <= -1.5 && c.ob.iob > 0.5 },
     { base: 'nobolus', pri: 1, xp: 15, icon: '💉', block: true, text: () => 'Did you bolus for that meal? Log it', action: ['Log insulin', openSheet('rapid')],
@@ -259,8 +308,19 @@
       show: (c) => c.hour >= 12 && c.hour < 15 && !c.since(c.at(11), isMeal), check: (c) => c.since(c.at(11), isMeal) },
     { base: 'dinner', pri: 5, xp: 10, icon: '🍝', text: () => 'Log dinner (a guess is totally fine)', action: ['Log food', openSheet('food')],
       show: (c) => c.hour >= 18 && c.hour < 22 && !c.since(c.at(16), isMeal), check: (c) => c.since(c.at(16), isMeal) },
+    // 🛡️ Spike Buffer: rising past 10.0 → walk + water; +20 if it's trending down within 45 min (+10 for trying)
+    { base: 'spikebuf', pri: 2, xp: 20, icon: '🛡️', block: true, start: true, text: (c, r) => r && r.started ? 'Spike Buffer: tracking… (' + Math.max(0, Math.ceil(45 - (c.now - r.started.t) / MIN)) + ' min left)' : 'Spike Buffer: 10-minute walk + a glass of water',
+      why: (c) => c.cur ? 'At ' + C.fmtBG(c.cur.mg) + ' and rising · +20 if it turns down within 45 min' : '',
+      logs: [{ eventType: 'Exercise', duration: 10, notes: 'Spike Buffer walk (side quest)' }, { eventType: 'Water', water: 250, notes: 'Water (Spike Buffer)' }],
+      show: (c) => c.cur && c.cur.mg > 180 && c.cur.mg < 300 && c.slope > 0.3 && c.hour >= 7 && c.hour < 23,
+      check: (c, r) => {
+        if (!r.started) return false;
+        const down = C.entries.some((e) => e.t >= r.started.t + 10 * MIN && e.t <= r.started.t + 45 * MIN && e.mg <= r.started.mg - 9);
+        if (down) return 20;
+        return c.now - r.started.t > 50 * MIN ? 10 : false;
+      } },
     { base: 'walk_high', pri: 5, xp: 15, icon: '🚶', block: true, text: () => '10-minute walk to help bring it down', logs: { eventType: 'Exercise', duration: 10, notes: 'Walk to bring a high down (side quest)' },
-      show: (c) => c.cur && c.cur.mg > c.H && c.cur.mg < 250 && c.hour >= 8 && c.hour < 22 },
+      show: (c) => c.cur && c.cur.mg > c.H && c.cur.mg < 250 && c.hour >= 8 && c.hour < 22 && !(c.cur.mg > 180 && c.slope > 0.3) },
     { base: 'stroll', pri: 5, xp: 15, icon: '🚶', block: true, text: () => 'Post-meal stroll: 10 minutes', logs: { eventType: 'Exercise', duration: 10, notes: 'Walk after a meal (side quest)' },
       show: (c) => c.hour < 22 && !(c.cur && c.cur.mg > c.H) && c.trs.some((t) => isMeal(t) && c.now - t.t > 20 * MIN && c.now - t.t < 90 * MIN) },
     { base: 'ride', pri: 6, xp: 15, icon: '🌊', block: true, text: (c, r) => 'Ride the wave: stay in range one more hour' + (r ? ` (${Math.max(0, Math.ceil(60 - (c.now - r.t) / MIN))} min to go)` : ''),
@@ -320,6 +380,7 @@
       live.push({ id: d.base + (d.block ? '@' + block : ''), def: d, base: r && r.base != null ? r.base : undefined });
     }
     live.push(...multiSide(c));
+    for (const [id, r] of Object.entries(day.at)) if (r.started && day.done[id] == null && !live.some((q) => q.id === id)) live.push({ id, def: SIDE_BY[id.split(/[@:]/)[0]] });
     for (const q of live) if (!day.at[q.id]) day.at[q.id] = { t: c.now, base: q.base };
     // auto-finish (also ones offered earlier whose situation has passed)
     let total = Object.values(day.done).reduce((a, b) => a + b, 0);
@@ -329,16 +390,16 @@
       const d = SIDE_BY[id.split(/[@:]/)[0]];
       if (!d || !d.check) continue;
       let ok = false; try { ok = d.check(c, day.at[id]); } catch (e) { ok = false; }
-      if (ok) { const xp = Math.max(0, Math.min(d.xp, SIDE_XP_CAP - total)); day.done[id] = xp; total += xp; finished.push(d); }
+      if (ok) { const want = typeof ok === 'number' ? ok : d.xp; const xp = Math.max(0, Math.min(want, SIDE_XP_CAP - total)); day.done[id] = xp; total += xp; finished.push({ d, xp }); }
     }
-    if (finished.length) { toast('✨ Side quest done! +' + finished.reduce((a, d) => a + d.xp, 0) + ' XP'); }
+    if (finished.length) { toast((finished.some((f) => f.d.base === 'lowhero') ? '🦸 Low Hero! Clean recovery. ' : finished.some((f) => f.d.base === 'spikebuf') ? '🛡️ Spike Buffer done! ' : '✨ Side quest done! ') + '+' + finished.reduce((a, f) => a + f.xp, 0) + ' XP'); }
     // tidy old days
     for (const key of Object.keys(G.side)) if (keyToTime(key) < keyToTime(k) - 14 * DAY) { G.sideOld = (G.sideOld || 0) + Object.keys(G.side[key].done).length; delete G.side[key]; }
     save();
     const open = live.filter((q) => day.done[q.id] == null).map((q) => {
       const d = q.def, rec = day.at[q.id];
       return {
-        id: q.id, pri: d.pri, xp: d.xp, icon: q.icon || d.icon, auto: !!d.check, action: d.action, logs: q.logs || d.logs,
+        id: q.id, pri: d.pri, xp: d.xp, icon: q.icon || d.icon, auto: !!d.check && !d.start, start: d.start && !rec.started, tracking: !!rec.started, action: d.action, logs: q.logs || d.logs,
         text: q.text || d.text(c, rec), why: q.why || (d.why ? d.why(c) : ''),
       };
     }).sort((a, b) => a.pri - b.pri);
@@ -350,19 +411,32 @@
     const total = Object.values(day.done).reduce((a, b) => a + b, 0);
     day.done[q.id] = Math.max(0, Math.min(q.xp, SIDE_XP_CAP - total));
     save();
-    if (q.logs) C.apiPostTreatment(Object.assign({ created_at: new Date().toISOString(), enteredBy: 'CGM Hub' }, q.logs)).catch(() => { /* the quest still counts */ });
+    postLogs(q.logs);
+  }
+  function postLogs (logs) {
+    for (const l of [].concat(logs || [])) C.apiPostTreatment(Object.assign({ created_at: new Date().toISOString(), enteredBy: 'CGM Hub' }, l)).catch(() => { /* the quest still counts */ });
+  }
+  // a quest that starts now and checks itself later (Spike Buffer)
+  function startSide (q) {
+    const day = sideDay(todayKey());
+    const r = day.at[q.id] || (day.at[q.id] = { t: Date.now() });
+    const cur = C.entries[0];
+    r.started = { t: Date.now(), mg: cur ? cur.mg : null };
+    save();
+    postLogs(q.logs);
+    toast('🛡️ Go! I’ll watch your numbers for 45 min.');
   }
   function sideRow (q, compact) {
     const row = el('div', 'quest side' + (compact ? ' compact' : ''));
     row.appendChild(el('span', 'q-ic', q.icon));
     const mid = el('div', 'grow');
     mid.appendChild(el('div', 'q-text', q.text));
-    const sub = [q.why, '+' + q.xp + ' XP', q.auto ? 'checks itself' : ''].filter(Boolean).join(' · ');
+    const sub = [q.tracking ? '' : q.why, '+' + q.xp + ' XP', q.auto || q.tracking ? 'checks itself' : ''].filter(Boolean).join(' · ');
     mid.appendChild(el('div', 'muted small', sub));
     row.appendChild(mid);
     const btns = el('div', 'q-btns');
     if (q.action) { const a = el('button', 'btn slim', q.action[0]); a.type = 'button'; a.addEventListener('click', (e) => { e.stopPropagation(); q.action[1](); }); btns.appendChild(a); }
-    if (!q.auto) { const b = el('button', 'btn slim primary', 'Done'); b.type = 'button'; b.addEventListener('click', (e) => { e.stopPropagation(); finishSide(q); confetti(); render(); }); btns.appendChild(b); }
+    if (q.start) { const b = el('button', 'btn slim primary', 'Start'); b.type = 'button'; b.addEventListener('click', (e) => { e.stopPropagation(); startSide(q); render(); }); btns.appendChild(b); } else if (q.tracking) { /* checks itself */ } else if (!q.auto) { const b = el('button', 'btn slim primary', 'Done'); b.type = 'button'; b.addEventListener('click', (e) => { e.stopPropagation(); finishSide(q); confetti(); render(); }); btns.appendChild(b); }
     row.appendChild(btns);
     return row;
   }
@@ -452,7 +526,7 @@
     const d = {
       meals: meals.length, breakfast: meals.some((t) => new Date(t.t).getHours() < 11), doses: doses.length, meds: meds.length > 0, tir,
       waters: dayTrs.filter((t) => t.eventType === 'Water').length, exercise: dayTrs.some((t) => t.eventType === 'Exercise'),
-      logs: dayTrs.length, run3h: Math.floor(run3h), dinnerEarly: meals.some((t) => { const h = new Date(t.t).getHours(); return h >= 16 && h < 20; }),
+      logs: dayTrs.length, mood: dayTrs.some((t) => t.eventType === 'Mood'), run3h: Math.floor(run3h), dinnerEarly: meals.some((t) => { const h = new Date(t.t).getHours(); return h >= 16 && h < 20; }),
     };
     d.nut = {};
     for (const t of dayTrs) if (t.nutrients) for (const key in t.nutrients) d.nut[key] = (d.nut[key] || 0) + (Number(t.nutrients[key]) || 0);
@@ -461,17 +535,20 @@
       if (!ex || seenEx.has(ex.id + '|' + ex.start)) continue; // the current one is also in the past list once finished
       seenEx.add(ex.id + '|' + ex.start);
       if (ex.days && ex.days[k]) add('Experiment day: ' + ex.title, 40, '🧪');
-      if (ex.bonusDay === k) add('Experiment finished!', 150, '🏆');
+      if (ex.bonusDay === k) add(ex.boss ? 'Boss quest beaten! 🧪' : 'Experiment finished!', ex.boss ? 250 : 150, '🏆');
     }
-    const ids = questsFor(k);
+    const cozy = isCozy(k);
+    const ids = cozy ? COZY_IDS : questsFor(k);
     const states = ids.map((id) => questState(id, k, d));
     const nDone = states.filter((s) => s.done).length;
-    add(`Quests done: ${nDone}/3`, nDone * 30, '⚔️');
-    if (nDone === 3) add('All quests bonus', 30, '🏆');
+    add(cozy ? `Cozy quests: ${nDone}/3` : `Quests done: ${nDone}/3`, nDone * (cozy ? 15 : 30), cozy ? '🛋️' : '⚔️');
+    if (nDone === 3) add(cozy ? 'Gentle day, well done' : 'All quests bonus', cozy ? 15 : 30, '🏆');
+    // 🗺️ journey: chapter rewards, scientist XP, boss quests, care-team prep (journey.js)
+    if (window.CGMHubJourney) for (const a of window.CGMHubJourney.awardsFor(k)) add(a.label, a.xp, a.icon);
     { const sd = (G.side || {})[k]; const n = sd ? Object.keys(sd.done).length : 0; if (n) add(`Side quests ×${n}`, Object.values(sd.done).reduce((a, b) => a + b, 0), '✨'); }
 
     const xp = items.reduce((s, x) => s + x.xp, 0);
-    return { xp, items, d, logged: dayTrs.length > 0, tir, quests: ids.map((id, n) => ({ id, ...states[n] })), nDone };
+    return { xp, items, d, logged: dayTrs.length > 0, cozy, opened: used('open', k) > 0, tir, quests: ids.map((id, n) => ({ id, ...states[n] })), nDone };
   }
 
   // ---------- full game state ----------
@@ -501,21 +578,26 @@
       total += s.xp;
       // freeze finished days once their data is loaded (keeps old XP after entries scroll out of memory)
       const finished = keyToTime(k) + DAY + 3 * HOUR < Date.now();
-      if (finished && keyToTime(k) >= covered - DAY && (trsCache.ok || C.S.demo)) G.days[k] = { xp: s.xp, items: s.items, logged: s.logged, nDone: s.nDone, tir: s.tir, final: true };
+      if (finished && keyToTime(k) >= covered - DAY && (trsCache.ok || C.S.demo)) G.days[k] = { xp: s.xp, items: s.items, logged: s.logged, cozy: s.cozy, opened: s.opened, nDone: s.nDone, tir: s.tir, final: true };
     }
     // streak with freezes: earn 1 freeze per 7 streak days (max 2)
+    // + 🛋️ on a low-spoon day, just opening the app (or a basal / mood log) keeps the streak
+    // + ❄️ freezes you bought with XP are used after the earned ones
     let streak = 0, freezes = 0, best = 0, run7 = 0;
+    G.freezeUsed = G.freezeUsed || {};
     for (const k of days) {
       const s = res[k];
-      if (s.logged || k === today) {
-        if (s.logged) { streak++; run7++; if (run7 === 7) { freezes = Math.min(2, freezes + 1); run7 = 0; } }
-      } else if (freezes > 0) { freezes--; s.frozen = true; } else { streak = 0; run7 = 0; }
+      const kept = s.logged || (s.cozy && s.opened);
+      if (kept || k === today) {
+        if (kept) { streak++; run7++; if (run7 === 7) { freezes = Math.min(2, freezes + 1); run7 = 0; } }
+      } else if (freezes > 0) { freezes--; s.frozen = true; } else if (G.freezeUsed[k]) { s.frozen = true; } else if ((G.freezeBank || 0) > 0) { G.freezeBank--; G.freezeUsed[k] = true; s.frozen = true; } else { streak = 0; run7 = 0; }
       best = Math.max(best, streak);
     }
+    freezes += G.freezeBank || 0;
     G.bestStreak = Math.max(G.bestStreak || 0, best);
     { const tq = res[today] && res[today].quests && res[today].quests.find((q) => q.id === 'nutrient'); if (tq && tq.done) { G.nutDone = G.nutDone || {}; G.nutDone[today] = true; } }
     save();
-    return { total, days: res, today: res[today], streak, freezes, level: levelFor(total) };
+    return { total, wallet: Math.max(0, total - (G.spent || 0)), days: res, today: res[today], streak, freezes, level: levelFor(total) };
   }
 
   // ---------- badges ----------
@@ -576,6 +658,7 @@
   }
   function moodFor (s) {
     const cur = C.entries[0];
+    if (s.today && s.today.cozy) return ['cozy', s.today.nDone ? 'Snuggled in. You did the tiny things, and that’s plenty 💛' : 'Low-spoon day. I’ve got the blanket; you just do the tiny stuff. Your streak is safe 💛'];
     if (cur && Date.now() - cur.t < 15 * MIN && cur.mg < C.toMg(C.S.low)) return ['cheer', '❤️ You’ve got this. Fast sugar first, then we’ll wait it out together.'];
     const xp = s.today ? s.today.xp : 0;
     if (s.today && s.today.nDone === 3) return ['party', 'All quests done! I’m so proud of you! 🎉'];
@@ -650,12 +733,14 @@
       const t = el('div', 'tile'); t.appendChild(el('div', 't-label', ic + ' ' + l)); t.appendChild(el('div', 't-value', String(v))); st.appendChild(t);
     });
 
+    renderSpoon(s);
     renderExperiment();
+    if (window.CGMHubJourney) { try { window.CGMHubJourney.render(s); } catch (e) { console.error(e); } }
     // quests
     const ql = $('quest-list'); ql.textContent = '';
     for (const q of s.today.quests) {
       const def = QUESTS[q.id];
-      const row = el('div', 'quest' + (q.done ? ' done' : ''));
+      const row = el('div', 'quest' + (q.done ? ' done' : '') + (def.cozy ? ' cozy' : ''));
       row.appendChild(el('span', 'q-ic', q.done ? '✅' : def.icon));
       const mid = el('div', 'grow');
       const qp = (G.quests[todayKey()] || {}).nut;
@@ -665,13 +750,15 @@
       if (!def.manual) {
         const b = el('div', 'bar q'); const f = el('span'); f.style.width = (q.prog / q.goal) * 100 + '%'; b.appendChild(f); mid.appendChild(b);
         const un = q.id === 'nutrient' && qp ? ' ' + qp.unit : q.id === 'steps' ? ' steps' : (def.unit || '');
-        mid.appendChild(el('div', 'muted small', q.done ? 'Done! +30 XP' : q.id === 'nutrient' && qp && qp.kind === 'max' ? 'checks itself after 8 PM' : `${q.prog}${un} / ${q.goal}${un} · checks itself`));
-      } else mid.appendChild(el('div', 'muted small', q.done ? 'Done! +30 XP' : 'Tap “Done” when you’ve done it'));
+        mid.appendChild(el('div', 'muted small', q.done ? 'Done! +' + (def.cozy ? 15 : 30) + ' XP' : q.id === 'nutrient' && qp && qp.kind === 'max' ? 'checks itself after 8 PM' : `${q.prog}${un} / ${q.goal}${un} · checks itself`));
+      } else mid.appendChild(el('div', 'muted small', q.done ? 'Done! +' + (def.cozy ? 15 : 30) + ' XP' : 'Tap “Done” when you’ve done it'));
       row.appendChild(mid);
+      if (def.action && !q.done) { const a = el('button', 'btn slim', def.action[0]); a.type = 'button'; a.addEventListener('click', def.action[1]); row.appendChild(a); }
       if (def.manual && !q.done) {
         const btn = el('button', 'btn slim primary', 'Done'); btn.type = 'button';
         btn.addEventListener('click', async () => {
           const k = todayKey();
+          if (def.cozy) { G.spoonDone = G.spoonDone || {}; G.spoonDone[k] = (G.spoonDone[k] || []).concat([q.id]); save(); confetti(); render(); return; }
           G.quests[k].done = (G.quests[k].done || []).concat([q.id]); save();
           if (def.logs) { try { await C.apiPostTreatment(Object.assign({ created_at: new Date().toISOString(), enteredBy: 'CGM Hub' }, def.logs)); } catch (e) { /* the quest still counts */ } }
           confetti();
@@ -682,7 +769,8 @@
       ql.appendChild(row);
     }
     const k = todayKey();
-    $('quest-reroll').hidden = (G.rerolls[k] || 0) >= 1 || s.today.nDone > 0;
+    $('quest-reroll').hidden = (G.rerolls[k] || 0) >= 1 || s.today.nDone > 0 || s.today.cozy;
+    { const h = document.querySelector('#quest-list') && $('quest-list').parentNode.querySelector('h2'); if (h) h.textContent = s.today.cozy ? '🛋️ Cozy quests' : '⚔️ Today’s quests'; }
 
     // today's XP
     const xl = $('xp-list'); xl.textContent = '';
@@ -717,6 +805,32 @@
       b.appendChild(el('small', null, got ? 'Earned ' + new Date(keyToTime(G.badges[id])).toLocaleDateString([], { month: 'short', day: 'numeric' }) : how));
       bd.appendChild(b);
     }
+  }
+
+  // 🛋️ low-spoon toggle + ❄️ freeze shop (spending XP never lowers your level)
+  const FREEZE_COST = 300, BANK_MAX = 3;
+  function renderSpoon (s) {
+    const box = $('spoon-row'); if (!box) return;
+    box.textContent = '';
+    const k = todayKey();
+    const lab = el('label', 'check spoon');
+    const cb = el('input'); cb.type = 'checkbox'; cb.checked = !!s.today.cozy;
+    cb.addEventListener('change', () => { G.spoon = G.spoon || {}; G.spoon[k] = cb.checked; save(); render(); });
+    lab.appendChild(cb);
+    const tx = el('span'); tx.appendChild(el('b', null, '🛋️ Low-spoon day'));
+    tx.appendChild(el('small', 'muted', G.spoon && G.spoon[k] === 'auto' ? ' · switched on because the afternoon was quiet' : ' · tiny quests, streak safe with just a check-in'));
+    lab.appendChild(tx); box.appendChild(lab);
+    const shop = el('div', 'freeze-shop');
+    shop.appendChild(el('span', 'muted small', '💰 ' + s.wallet.toLocaleString() + ' spendable XP' + (G.freezeBank ? ' · ❄️ ' + G.freezeBank + ' bought' : '')));
+    const b = el('button', 'btn slim', '❄️ Buy a streak freeze · ' + FREEZE_COST + ' XP'); b.type = 'button';
+    b.disabled = s.wallet < FREEZE_COST || (G.freezeBank || 0) >= BANK_MAX;
+    if ((G.freezeBank || 0) >= BANK_MAX) b.textContent = '❄️ Freeze bank full (' + BANK_MAX + ')';
+    b.addEventListener('click', () => {
+      if (!confirm('Spend ' + FREEZE_COST + ' XP on a streak freeze? Your level stays the same.')) return;
+      G.spent = (G.spent || 0) + FREEZE_COST; G.freezeBank = (G.freezeBank || 0) + 1; save();
+      toast('❄️ Streak freeze bought!'); render();
+    });
+    shop.appendChild(b); box.appendChild(shop);
   }
 
   function renderPetPicker () {
@@ -785,6 +899,7 @@
     if (prev && (Object.keys(prev.days || {}).length || prev.tune)) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, prev, { finished: true })]);
     G.experiment = { id: ins.id, title: ins.title, icon: ins.icon, text: ins.experiment, start: todayKey(), days: {}, finished: false };
     if (ins.tune) G.experiment.tune = ins.tune;
+    if (ins.boss) G.experiment.boss = ins.boss;
     save();
     toast('🧪 Experiment started! Check in each day.');
     C.go('game');
@@ -800,7 +915,7 @@
     if (ex.success) ex.bonusDay = todayKey();
     G.pastExperiments = (G.pastExperiments || []).concat([ex]);
     save();
-    if (!ex.tune) measureResult(ex); // meal-tuner experiments compare before vs during themselves
+    if (ex.boss) { if (window.CGMHubJourney) window.CGMHubJourney.scoreBoss(ex, true); } else if (!ex.tune) measureResult(ex); // meal-tuner experiments compare before vs during themselves
   }
   // before (14 days before the start) vs during (the 7 experiment days), using the same pattern detector
   async function measureResult (ex) {
@@ -836,6 +951,12 @@
     card.appendChild(el('div', 'b', ex.icon + ' ' + ex.title));
     card.appendChild(el('p', null, ex.text));
     if (ex.tune && window.CGMHubTune) window.CGMHubTune.renderProgress(card, ex, () => { save(); render(); });
+    if (ex.boss) {
+      head.firstChild.textContent = '⚔️ Boss quest';
+      const idx0 = Math.min(expDayIndex(ex), EXP_DAYS);
+      const pb = el('div', 'bar boss'); const pf = el('span'); pf.style.width = Math.round(((ex.finished ? EXP_DAYS : idx0 - 1) / EXP_DAYS) * 100) + '%'; pb.appendChild(pf); card.appendChild(pb);
+      if (window.CGMHubJourney) window.CGMHubJourney.renderBoss(card, ex);
+    }
     const dots = el('div', 'exp-dots');
     const idx = expDayIndex(ex);
     for (let i = 1; i <= EXP_DAYS; i++) {
@@ -847,7 +968,7 @@
     card.appendChild(dots);
     const n = Object.keys(ex.days).length;
     if (!ex.finished) {
-      card.appendChild(el('div', 'muted small', `Day ${Math.min(idx, EXP_DAYS)} of ${EXP_DAYS} · ${n} done · do it on ${EXP_NEED} days for +150 XP (missing a day or two is fine)`));
+      card.appendChild(el('div', 'muted small', `Day ${Math.min(idx, EXP_DAYS)} of ${EXP_DAYS} · ${n} done · do it on ${EXP_NEED} days for +${ex.boss ? 250 : 150} XP${ex.boss ? ' and the 🧪 Scientist badge' : ''} (missing a day or two is fine)`));
       if (!ex.days[todayKey()]) {
         const b = el('button', 'btn primary', 'I did it today ✓ (+40 XP)'); b.type = 'button';
         b.addEventListener('click', () => { ex.days[todayKey()] = true; save(); confetti(); render(); });
@@ -855,15 +976,15 @@
       } else card.appendChild(el('p', 'small', '✅ Done for today. See you tomorrow!'));
     } else {
       card.appendChild(el('p', 'b', ex.success ? `🏆 Finished! You did it on ${n} of ${EXP_DAYS} days.` : `Finished: ${n} of ${EXP_DAYS} days. Want to try again?`));
-      if (ex.tune) { /* results above */ } else if (ex.result) {
+      if (ex.tune || ex.boss) { /* results above */ } else if (ex.result) {
         const r = ex.result;
         card.appendChild(el('p', null, `Before: ${r.before.hits} of ${r.before.elig} · During: ${r.during.hits} of ${r.during.elig}. ` + (r.better ? 'It happened less often. 🎉 Worth keeping up, and worth telling your care team.' : r.worse ? 'It happened more often this week. That’s useful to know too. Try a different experiment, or talk it over with your care team.' : 'About the same so far. One week is short; patterns can take longer to shift.')));
       } else card.appendChild(el('p', 'muted small', 'Working out before vs after…'));
-      const again = el('button', 'btn', 'Clear and pick a new one in Trends'); again.type = 'button';
-      again.addEventListener('click', () => { if (ex.tune && ex.tune.applied && window.CGMHubTune && !confirm('Keep the ' + ex.tune.slot + ' carb ratio change?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(ex); G.experiment = null; save(); C.go('trends'); });
+      const again = el('button', 'btn', ex.boss ? 'Clear and pick a new boss quest' : 'Clear and pick a new one in Trends'); again.type = 'button';
+      again.addEventListener('click', () => { if (ex.tune && ex.tune.applied && window.CGMHubTune && !confirm('Keep the ' + ex.tune.slot + ' carb ratio change?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(ex); G.experiment = null; save(); if (ex.boss) render(); else C.go('trends'); });
       card.appendChild(again);
     }
   }
 
-  window.CGMHubGame = { levelFor, xpForLevel, scoreDay, startExperiment, get experiment () { return G.experiment; }, get past () { return G.pastExperiments || []; }, get state () { return lastState; }, get side () { return G.on ? lastSide : null; } };
+  window.CGMHubGame = { levelFor, xpForLevel, scoreDay, startExperiment, toast, confetti, render: () => soon(), dayKey, keyToTime, todayKey, BADGES, used, isCozy, nutRound, nutFloor, save: () => save(), get G () { return G; }, ITEMS, get experiment () { return G.experiment; }, get past () { return G.pastExperiments || []; }, get state () { return lastState; }, get side () { return G.on ? lastSide : null; } };
 })();

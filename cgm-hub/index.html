@@ -469,12 +469,17 @@
         </div>
       </div>
       <div class="cycle-stats" id="game-streak"></div>
+      <div class="card spoon-card" id="spoon-row"></div>
+      <div class="card journey-card" id="journey-card"></div>
       <div class="card exp-card" id="exp-card" hidden></div>
+      <div class="card boss-card" id="boss-card" hidden></div>
+      <div class="card lab-card" id="lab-card"></div>
       <div class="card">
         <div class="card-head"><h2>⚔️ Today’s quests</h2><button class="link" id="quest-reroll" type="button">🎲 New quests</button></div>
         <div id="quest-list"></div>
-        <p class="muted small">+30 XP each, +30 bonus for all three. New quests every day. You can swap them once a day (before finishing any).</p>
+        <p class="muted small">+30 XP each, +30 bonus for all three. New quests every day. You can swap them once a day (before finishing any). On a 🛋️ low-spoon day they’re tiny ones instead (+15 each).</p>
       </div>
+      <div class="card prep-card" id="prep-card"></div>
       <div class="card">
         <div class="card-head"><h2>✨ Side quests</h2><span class="muted small" id="side-sum"></span></div>
         <p class="muted small">Little extras that fit right now. They change with your numbers and the time of day. Do any, skip any. Nothing breaks if you ignore them.</p>
@@ -491,15 +496,21 @@
             <li>⏱️ Each hour mostly in range: +2 · 🌤️ Good day (70%+): +25 · 🌟 Great day (85%+): +25 more</li>
             <li>😴 In range all night: +20</li>
             <li>🦸 Low back up within 30 min: +20 · 🧘 no rebound high after: +15</li>
+            <li>🦸 Low Hero side quest (land in 4.5–9.0, no rebound over 10.5): +25 · 🛡️ Spike Buffer walk + water: +20 if it turns down (+10 for trying)</li>
+            <li>🔬 Scientist XP: tag why a spike or dip happened +15 · 3-hour post-meal check +20</li>
+            <li>🗺️ Finish a journey chapter: +200 · ⚔️ beat a 7-day boss quest: +250 · 🩺 care team prep: +100</li>
             <li>👋 Daily check-in: +5 · ⚔️ quests: +30 each</li>
             <li>XP never goes down. Highs and lows never cost you anything.</li>
-            <li>🔥 Streak = days you logged something. Every 7 days earns a ❄️ freeze that covers a missed day.</li>
+            <li>🔥 Streak = days you logged something. Every 7 days earns a ❄️ freeze that covers a missed day. You can also buy one for 300 XP (your level never goes down).</li>
+            <li>🛋️ Low-spoon day: just opening the app (or logging basal or your mood) keeps the streak.</li>
           </ul>
         </details>
       </div>
       <div class="card">
         <h2>👗 Wardrobe</h2>
         <div class="wardrobe" id="wardrobe"></div>
+        <h3 class="camp-h">🏕️ Camp items</h3>
+        <div class="wardrobe" id="camp-items"></div>
       </div>
       <div class="card">
         <h2>🏅 Badges</h2>
@@ -936,6 +947,7 @@
   <script src="report.js"></script>
   <script src="calendar.js"></script>
   <script src="settings.js"></script>
+  <script src="journey.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
   <script src="when.js"></script>
