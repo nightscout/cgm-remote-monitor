@@ -1,5 +1,5 @@
 
-@import url('https://fonts.googleapis.com/css?family=Ubuntu:400,700');
+@import url('https://fonts.googleapis.com/css2?family=Lora:wght@400;500;600&family=Poppins:wght@300;400;500;600&display=swap');
 
 @font-face {
   font-family: 'nsicons';
@@ -87,15 +87,104 @@
 .plugicon-database:before { content: "\e901"; }
 .plugicon-notifies:before { content: "\e91a"; }
 
+/*
+  Shared palette: warm ivory surfaces, slate ink, a clay accent and muted
+  status colors, with a dark variant that follows the system setting.
+
+  The glucose status colors (ok / warn / urgent) were checked for
+  color-vision-deficiency separation against both chart surfaces; re-check
+  before changing them.
+*/
+:root {
+  color-scheme: light;
+  --ns-font-sans: 'Poppins', 'Helvetica Neue', Arial, sans-serif;
+  --ns-font-serif: 'Lora', Georgia, 'Times New Roman', serif;
+
+  --ns-bg: #faf9f5;
+  --ns-chart-bg: #f0eee6;
+  --ns-surface: #faf9f5;
+  --ns-surface-raised: #f0eee6;
+  --ns-surface-hover: #e8e6dc;
+  --ns-input-bg: #fff;
+  --ns-border: #dedcd1;
+  --ns-text: #3d3d3a;
+  --ns-text-strong: #141413;
+  --ns-text-muted: #73726c;
+  --ns-accent: #c6613f;
+  --ns-accent-hover: #b5532f;
+  --ns-accent-soft: rgba(217, 119, 87, 0.22);
+  --ns-on-accent: #fff;
+  --ns-radius: 10px;
+  --ns-shadow: 0 8px 28px rgba(20, 20, 19, 0.14);
+
+  /* the toolbar is slate in both modes */
+  --ns-bar-bg: #141413;
+  --ns-bar-text: #faf9f5;
+  --ns-bar-muted: #b0aea5;
+  --ns-bar-warn: #d69a2b;
+  --ns-bar-urgent: #e0564a;
+  --ns-bar-accent: #d97757;
+
+  /* glucose state */
+  --ns-ok: #2b9a6e;
+  --ns-warn: #b57b00;
+  --ns-urgent: #b03226;
+  --ns-on-warn: #141413;
+  --ns-on-urgent: #faf9f5;
+
+  /* chart marks */
+  --ns-insulin: #3e7cb8;
+  --ns-forecast: #7b74b8;
+  --ns-chart-ink: #141413;
+  --ns-chart-neutral: #87867f;
+  --ns-chart-line: #b0aea5;
+  --ns-chart-axis: #5e5d59;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ns-bg: #1f1e1d;
+    --ns-chart-bg: #262624;
+    --ns-surface: #262624;
+    --ns-surface-raised: #30302e;
+    --ns-surface-hover: #3d3d3a;
+    --ns-input-bg: #1f1e1d;
+    --ns-border: #3d3d3a;
+    --ns-text: #c2c0b6;
+    --ns-text-strong: #faf9f5;
+    --ns-text-muted: #9c9a92;
+    --ns-accent: #d97757;
+    --ns-accent-hover: #e08a6d;
+    --ns-on-accent: #141413;
+    --ns-shadow: 0 8px 28px rgba(0, 0, 0, 0.55);
+
+    --ns-ok: #3db488;
+    --ns-warn: #d69a2b;
+    --ns-urgent: #e0564a;
+    --ns-on-warn: #141413;
+    --ns-on-urgent: #141413;
+
+    --ns-insulin: #7594ea;
+    --ns-forecast: #a9a3e0;
+    --ns-chart-ink: #faf9f5;
+    --ns-chart-neutral: #9c9a92;
+    --ns-chart-line: #5e5d59;
+    --ns-chart-axis: #b0aea5;
+  }
+}
+
 html, body {
   margin: 0;
   padding: 0;
 }
 
 body {
-  font-family: 'Ubuntu', sans-serif;
-  background: #000;
-  color: #bdbdbd;
+  font-family: var(--ns-font-sans);
+  background: var(--ns-bg);
+  color: var(--ns-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 .container {
@@ -121,24 +210,24 @@ button {
 }
 
 a, a:visited, a:link {
-  color: #2196f3;
+  color: var(--ns-accent);
   text-decoration: none;
 }
 
 #container.announcing .customTitle {
-  color: orange;
+  color: var(--ns-bar-accent);
 }
 
 #container.alarming.urgent .customTitle {
-  color: red;
+  color: var(--ns-bar-urgent);
 }
 
 #container.alarming.warning .customTitle {
-  color: yellow;
+  color: var(--ns-bar-warn);
 }
 
 .primary {
-  font-family: 'Ubuntu', Verdana, Helvetica, Arial, sans-serif;
+  font-family: var(--ns-font-sans);
   vertical-align: middle;
   clear: both;
   white-space: nowrap;
@@ -151,16 +240,20 @@ a, a:visited, a:link {
   padding-right: 20px;
 }
 
+.bgButton {
+  color: var(--ns-text-muted);
+}
+
 .urgent .bgButton {
-  color: red;
+  color: var(--ns-urgent);
 }
 
 .warning .bgButton {
-  color: yellow;
+  color: var(--ns-warn);
 }
 
 .inrange .bgButton {
-  color: #4cff00;
+  color: var(--ns-ok);
 }
 
 .bgStatus .bgSpan {
@@ -168,8 +261,12 @@ a, a:visited, a:link {
 }
 
 .bgStatus .currentBG {
+  font-family: var(--ns-font-sans);
   font-size: 120px;
   line-height: 100px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+  font-variant-numeric: lining-nums tabular-nums;
   text-decoration: line-through;
   vertical-align: middle;
 }
@@ -210,54 +307,59 @@ a, a:visited, a:link {
 
 .pill {
   white-space: nowrap;
-  border-radius: 5px;
-  border: 2px solid #808080;
-  background: #808080;
+  border-radius: 0.4em;
+  border: 1px solid transparent;
+  background: var(--ns-surface-raised);
   display: inline-block;
   margin-bottom: 4px;
-  padding: 2px 0;
+  padding: 3px 0.2em;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 
 .pill:hover {
-  background: #989898;
+  background: var(--ns-surface-hover);
 }
 
 .pill em, .pill label {
-  padding: 2px 3px;
+  padding: 2px 0.15em;
   white-space: nowrap;
 }
 
 .pill em {
   font-style: normal;
-  font-weight: bold;
-  background: #000;
-  border-radius: 3px;
+  font-weight: 500;
+  color: var(--ns-text-strong);
 }
 
 .pill label {
-  color: #000;
+  color: var(--ns-text-muted);
 }
 
 .container .pill.warn em {
-  color: yellow;
+  color: var(--ns-warn);
 }
 
 .container .pill.urgent em {
-  color: red;
+  color: var(--ns-urgent);
 }
 
 .alarming-timeago .timeago.pill.warn {
-  border-color: yellow;
+  border-color: var(--ns-warn);
 }
 .alarming-timeago .timeago.pill.warn label {
-  background: yellow;
+  background: var(--ns-warn);
+  color: var(--ns-on-warn);
+  border-radius: 0.25em;
 }
 
 .alarming-timeago .timeago.pill.urgent {
-  border-color: red;
+  border-color: var(--ns-urgent);
 }
 .alarming-timeago .timeago.pill.urgent label {
-  background: red;
+  background: var(--ns-urgent);
+  color: var(--ns-on-urgent);
+  border-radius: 0.25em;
 }
 
 .bgStatus.current .currentBG {
@@ -269,8 +371,12 @@ a, a:visited, a:link {
 }
 
 .status {
-  color: #808080;
+  color: var(--ns-text-strong);
+  font-family: var(--ns-font-sans);
   font-size: 100px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  font-variant-numeric: lining-nums tabular-nums;
   white-space: normal;
 }
 .statusBox {
@@ -280,6 +386,9 @@ a, a:visited, a:link {
 .statusPills {
   font-size: 20px;
   line-height: 23px;
+  font-family: var(--ns-font-sans);
+  font-weight: 400;
+  letter-spacing: 0;
   margin-left: 5px;
 }
 
@@ -288,13 +397,7 @@ a, a:visited, a:link {
 }
 
 .statusPills .pill {
-  background: #808080;
-  border-color: #808080;
   margin-right: 5px;
-}
-
-.statusPills .pill em {
-  color: #bdbdbd;
 }
 
 #chartContainer {
@@ -303,12 +406,47 @@ a, a:visited, a:link {
   bottom: 0;
   height: auto;
   font-size: 20px;
-  background: #111;
+  background: var(--ns-chart-bg);
+  color: var(--ns-chart-axis);
+  border-radius: var(--ns-radius);
   display: block;
   position: absolute;
-  margin: 2px;
+  margin: 2px 8px;
   overflow: hidden;
 }
+
+/*
+  Chart palette. lib/client/chart.js, lib/client/renderer.js and the forecast
+  plugins write literal colors onto the SVG marks; they are mapped to the
+  palette here so the chart follows the light and dark variants.
+*/
+#chartContainer .open-top { stroke: var(--ns-chart-bg); }
+#chartContainer .domain { stroke: var(--ns-chart-line); }
+#chartContainer .tick line { stroke: var(--ns-chart-line); }
+
+#chartContainer [fill="white"] { fill: var(--ns-chart-ink); }
+#chartContainer [stroke="white"] { stroke: var(--ns-chart-ink); }
+#chartContainer .open-left, #chartContainer .open-right { stroke: var(--ns-chart-neutral); }
+#chartContainer [fill="grey"], #chartContainer [fill="lightgray"] { fill: var(--ns-chart-neutral); }
+#chartContainer [stroke="grey"], #chartContainer [stroke="#777"] { stroke: var(--ns-chart-line); }
+
+#chartContainer [fill="#4cff00"] { fill: var(--ns-ok); }
+#chartContainer [fill="yellow"] { fill: var(--ns-warn); }
+#chartContainer [fill="orange"] { fill: var(--ns-warn); }
+#chartContainer [fill="red"] { fill: var(--ns-urgent); }
+#chartContainer [stroke="#4cff00"] { stroke: var(--ns-ok); }
+#chartContainer [stroke="yellow"] { stroke: var(--ns-warn); }
+#chartContainer [stroke="orange"] { stroke: var(--ns-warn); }
+#chartContainer [stroke="red"] { stroke: var(--ns-urgent); }
+
+#chartContainer [fill="#0099ff"] { fill: var(--ns-insulin); }
+#chartContainer [stroke="#0099ff"] { stroke: var(--ns-insulin); }
+#chartContainer #hash g { stroke: var(--ns-insulin) !important; }
+#chartContainer [fill="cyan"] { fill: var(--ns-forecast); }
+#chartContainer [stroke="cyan"] { stroke: var(--ns-forecast); }
+
+/* treatment labels set their fill inline */
+#chartContainer #label { fill: var(--ns-chart-ink) !important; }
 
 #chartContainer svg {
   width: 100%;
@@ -319,8 +457,6 @@ a, a:visited, a:link {
 
 #silenceBtn, #viewMenu {
   z-index: 99;
-  border-radius: 5px;
-  border: 2px solid #bdbdbd;
 }
 
 #viewMenu {
@@ -340,8 +476,8 @@ a, a:visited, a:link {
 
 .bgButton {
   margin: 10px;
-  border: 2px solid #000;
-  border-radius: 5px;
+  border: 2px solid transparent;
+  border-radius: 16px;
   display: inline-block;
   width: 360px;
 }
@@ -352,14 +488,15 @@ a, a:visited, a:link {
 
 .pill.rawbg {
   display: inline-block;
-  border-radius: 2px;
-  border: 1px solid #808080;
+  border-radius: 4px;
+  border: 1px solid var(--ns-border);
   padding: 0;
+  overflow: hidden;
 }
 
 .pill.rawbg em {
-  color: white;
-  background-color: black;
+  color: var(--ns-bar-text);
+  background-color: var(--ns-bar-bg);
   display: block;
   font-size: 20px;
   border-radius: 0;
@@ -373,37 +510,36 @@ a, a:visited, a:link {
 }
 
 .alarming .bgButton {
-  border-color: #bdbdbd;
-  color: #000;
-  box-shadow: 2px 2px 0 #ddd;
+  cursor: pointer;
+  box-shadow: var(--ns-shadow);
 }
 
 .alarming.urgent .bgButton {
-  background-color: red;
+  background-color: var(--ns-urgent);
+  color: var(--ns-on-urgent);
 }
 
 .alarming.warning .bgButton {
-  background-color: yellow;
+  background-color: var(--ns-warn);
+  color: var(--ns-on-warn);
 }
 
 .alarming .bgButton:active {
-  border: 2px solid #bdbdbd;
+  border-color: var(--ns-text-strong);
   box-shadow: none;
-  -moz-box-shadow: none;
-  -webkit-box-shadow: none;
 }
 
 
 .button {
   text-align: center;
-  background: #ababab;
+  background: var(--ns-surface-hover);
   margin: 10px auto;
 }
 
 .tooltip {
   top: 0;
   left: 0;
-  color: #444;
+  color: #3d3d3a;
   position: absolute;
   text-align: left;
   padding: 4px;
@@ -415,6 +551,14 @@ a, a:visited, a:link {
   float: right;
   min-width: 150px;
   max-width: 400px;
+}
+
+/* the chart / pill tooltip; the toolbar's .tip tooltips are .tooltip.in */
+body > .tooltip:not(.in) {
+  padding: 8px 10px;
+  line-height: 18px;
+  border: 1px solid #dedcd1;
+  box-shadow: var(--ns-shadow);
 }
 
 .alarms {
@@ -429,7 +573,7 @@ a, a:visited, a:link {
   list-style: none;
   margin: 4px;
   padding: 0;
-  color: #808080;
+  color: var(--ns-text-muted);
   width: 40%;
   text-align: center;
 }
@@ -438,23 +582,27 @@ a, a:visited, a:link {
   display: inline-block;
   font-size: 18px;
   white-space: nowrap;
-  border-radius: 5px;
-  border: 2px solid #000;
+  min-width: 1.2em;
+  padding: 1px 0.3em;
+  border-radius: 0.4em;
+  border: 1px solid transparent;
   cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 
 .focus-range .selected {
-  border-color: #808080;
-  color: #000;
-  background: #808080;
+  border-color: var(--ns-text-strong);
+  color: var(--ns-bg);
+  background: var(--ns-text-strong);
 }
 
-.focus-range li:hover {
-  border-color: #808080;
+.focus-range li:hover:not(.selected) {
+  color: var(--ns-text-strong);
+  background: var(--ns-surface-raised);
 }
 
 .focus-range li:active {
-  background: #404040;
+  background: var(--ns-surface-raised);
 }
 
 .pill.hidden {
@@ -476,11 +624,11 @@ a, a:visited, a:link {
 
 .authentication-status {
   padding: 10px;
-  border-top: 1px solid #bdbdbd;
+  border-top: 1px solid var(--ns-border);
 }
 
 .authentication-status a {
-  color: #2196f3;
+  color: var(--ns-accent);
   text-decoration: underline;
 }
 

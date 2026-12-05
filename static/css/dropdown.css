@@ -1,10 +1,14 @@
 .dropdown-menu {
   font-size: 200%;
   margin: 0;
-  padding: 0;
+  padding: 4px;
   position: absolute;
   visibility: hidden;
   right: 8px;
+  background: var(--ns-bg, #faf9f5);
+  border: 1px solid var(--ns-border, #dedcd1);
+  border-radius: 12px;
+  box-shadow: var(--ns-shadow, 0 8px 28px rgba(20, 20, 19, 0.14));
 }
 
 .dropdown-menu li {
@@ -18,11 +22,12 @@
   text-decoration: none;
   white-space: nowrap;
   width: auto;
-  background: #BBBBBB;
-  color: #24313C;
-  padding: 2px 10px;
+  background: transparent;
+  color: var(--ns-text-strong, #141413);
+  padding: 4px 12px;
+  border-radius: 8px;
 }
 
-.dropdown-menu li a:hover {
-  background: #EEEEFF;
+.dropdown-menu li a:hover, .dropdown-menu li label:hover {
+  background: var(--ns-surface-hover, #e8e6dc);
 }

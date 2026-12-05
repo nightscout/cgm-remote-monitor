@@ -36,7 +36,7 @@
 
 .sortablequickpick {
   cursor: move;
-  background-color: #383838;
+  background-color: var(--ns-surface-raised, #383838);
   border-radius: 8px;
 }
 
@@ -45,9 +45,9 @@
 }
 
 .draggablefood {
-  background-color: gray;
+  background-color: var(--ns-surface-hover, gray);
   cursor: move;
-  border: 2px solid #000;
+  border: 2px solid var(--ns-border, #000);
 }
 
 /* jQuery UI's .ui-draggable-handle and .ui-sortable-handle set touch-action: none,
@@ -60,6 +60,6 @@
 }
 
 .fe_foodinsideqp {
-  background-color:gray;
+  background-color: var(--ns-surface-hover, gray);
   border: 2px solid;
 }

@@ -1,21 +1,73 @@
 #drawer button, #treatmentDrawer button, #boluscalcDrawer button{
-  font-size: 18px;
-  font-weight: bolder;
-  background-color: #ccc;
-  padding: 5px 10px;
-  border-radius: 5px;
-  border: 2px solid #aaa;
-  box-shadow: 2px 2px 0 #eee;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ns-on-accent);
+  background-color: var(--ns-accent);
+  padding: 8px 10px;
+  border-radius: var(--ns-radius);
+  border: 0;
+  cursor: pointer;
   width: 100%;
+  transition: background-color 0.15s ease;
+}
+
+#drawer button:hover, #treatmentDrawer button:hover, #boluscalcDrawer button:hover {
+  background-color: var(--ns-accent-hover);
+}
+
+#drawer button:active, #treatmentDrawer button:active, #boluscalcDrawer button:active {
+  background-color: var(--ns-accent-hover);
+  transform: translateY(1px);
+}
+
+#drawer button:focus-visible, #treatmentDrawer button:focus-visible, #boluscalcDrawer button:focus-visible {
+  outline: 2px solid var(--ns-text-strong);
+  outline-offset: 2px;
+}
+
+#drawer input, #drawer select, #drawer textarea,
+#treatmentDrawer input, #treatmentDrawer select, #treatmentDrawer textarea,
+#boluscalcDrawer input, #boluscalcDrawer select, #boluscalcDrawer textarea {
+  font-family: inherit;
+  accent-color: var(--ns-accent);
+}
+
+#drawer input:not([type=radio]):not([type=checkbox]), #drawer select, #drawer textarea,
+#treatmentDrawer input:not([type=radio]):not([type=checkbox]), #treatmentDrawer select, #treatmentDrawer textarea,
+#boluscalcDrawer input:not([type=radio]):not([type=checkbox]), #boluscalcDrawer select, #boluscalcDrawer textarea {
+  background-color: var(--ns-input-bg);
+  color: var(--ns-text-strong);
+  border: 1px solid var(--ns-border);
+  border-radius: 6px;
+  padding: 3px 4px;
+}
+
+#drawer input:focus, #drawer select:focus, #drawer textarea:focus,
+#treatmentDrawer input:focus, #treatmentDrawer select:focus, #treatmentDrawer textarea:focus,
+#boluscalcDrawer input:focus, #boluscalcDrawer select:focus, #boluscalcDrawer textarea:focus {
+  outline: none;
+  border-color: var(--ns-accent);
+}
+
+#drawer fieldset, #treatmentDrawer fieldset, #boluscalcDrawer fieldset {
+  border: 1px solid var(--ns-border);
+  border-radius: var(--ns-radius);
+}
+
+#drawer dt {
+  color: var(--ns-text-muted);
+  font-size: 0.85em;
+  margin-bottom: 3px;
 }
 
 #drawer {
-  background-color: #666;
-  border-left: 1px solid #999;
-  box-shadow: inset 4px 4px 5px 0 rgba(50, 50, 50, 0.75);
-  color: #eee;
+  background-color: var(--ns-surface);
+  border-left: 1px solid var(--ns-border);
+  box-shadow: var(--ns-shadow);
+  color: var(--ns-text);
   display: none;
-  font-size: 16px;
+  font-size: 14px;
   overflow-y: scroll;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -31,11 +83,22 @@
 }
 
 #drawer a, #treatmentDrawer a {
-  color: white;
+  color: var(--ns-text-strong);
 }
 
-input[type=number]:invalid {
+#drawer legend, #treatmentDrawer legend, #boluscalcDrawer legend {
+  font-family: var(--ns-font-serif);
+  font-weight: 500;
+  font-size: 1.2em;
+  padding: 0 6px;
+}
+
+input[type=number]:invalid,
+#treatmentDrawer input[type=number]:not([type=radio]):not([type=checkbox]):invalid,
+#boluscalcDrawer input[type=number]:not([type=radio]):not([type=checkbox]):invalid {
   background-color: #FFCCCC;
+  color: #000;
+  border-color: #e53935;
 }
 
 #drawer .actions {
@@ -50,12 +113,12 @@ input[type=number]:invalid {
 }
 
 #treatmentDrawer, #adminNotifiesDrawer {
-  background-color: #666;
-  border-left: 1px solid #999;
-  box-shadow: inset 4px 4px 5px 0 rgba(50, 50, 50, 0.75);
-  color: #eee;
+  background-color: var(--ns-surface);
+  border-left: 1px solid var(--ns-border);
+  box-shadow: var(--ns-shadow);
+  color: var(--ns-text);
   display: none;
-  font-size: 16px;
+  font-size: 14px;
   overflow-y: scroll;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
@@ -165,7 +228,7 @@ input[type=number]:invalid {
   margin: 10px;
 }
 #about a {
-  color: #fff;
+  color: var(--ns-text-strong);
   text-decoration: underline;
 }
 
@@ -209,7 +272,6 @@ h1, legend,
 #about .appName,
 #about .version {
   font-weight: bold;
-  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.5);
 }
 #about .appName {
   font-size: 1em;
@@ -220,21 +282,22 @@ h1, legend,
 }
 
 #toolbar {
-  text-shadow: 0 0 5px black;
   display: flex;
   height: 44px;
   margin: 0 0 10px;
   padding: 0 15px 0 40px;
   position: relative;
   align-items: center;
-  background: url("../images/logo2.png") no-repeat 3px center #333;
-  border-bottom: 1px solid #999;
+  background: url("../images/logo2.png") no-repeat 3px center var(--ns-bar-bg, #141413);
   justify-content: space-between;
 }
 
 #toolbar .customTitle {
-  color: #ccc;
-  font-size: 16px;
+  color: var(--ns-bar-text, #faf9f5);
+  font-family: var(--ns-font-serif, Georgia, serif);
+  font-size: 18px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
@@ -251,9 +314,14 @@ h1, legend,
   top: 50%;
   right: 10px;
   transform: translateY(-50%);
-  background: grey;
-  border: 2px solid #404040;
-  border-radius: 5px;
+  background: rgba(250, 249, 245, 0.12);
+  color: var(--ns-bar-text, #faf9f5);
+  border: 0;
+  border-radius: 8px;
+}
+
+#toolbar .button-close:hover {
+  background: rgba(250, 249, 245, 0.22);
 }
 
 #toolbar .button-close + #buttonbar {
@@ -261,20 +329,21 @@ h1, legend,
 }
 
 #buttonbar {
-  opacity: 0.75;
+  color: var(--ns-bar-muted, #b0aea5);
   vertical-align: middle;
 }
 
 #buttonbar a,
 #buttonbar i {
-  color: #ccc;
+  color: var(--ns-bar-muted, #b0aea5);
   font-size: 16px;
   height: 44px;
   line-height: 44px;
+  transition: color 0.15s ease;
 }
 
 #buttonbar .selected {
-  color: red;
+  color: var(--ns-bar-urgent, #e0564a);
 }
 
 #buttonbar a {
@@ -289,12 +358,12 @@ h1, legend,
 
 #buttonbar a:hover,
 #buttonbar a:hover i {
-  color: #fff;
+  color: var(--ns-bar-text, #faf9f5);
 }
 
 #buttonbar a:active,
 #buttonbar a:active i {
-  color: #808080;
+  color: var(--ns-bar-accent, #d97757);
 }
 
 #notification {
@@ -308,34 +377,33 @@ h1, legend,
   overflow: hidden;
 }
 #notification {
-  opacity: 0.75;
   top: 4px;
   z-index: 99;
 }
-#notification.info a {
-  background: #00f;
-  color: #fff;
-}
-#notification.warn a {
-  background: #cc0;
-  color: #000;
-}
-#notification.success a {
-  background: #090;
-  color: #fff;
-}
-#notification.urgent a {
-  background: #c00;
-  color: #fff;
-}
 #notification a {
-  background: #c00;
-  border-radius: 5px;
+  background: #b03226;
+  border-radius: var(--ns-radius);
   color: #fff;
   display: block;
   height: 20px;
   padding: 0.5em;
   text-decoration: none;
+}
+#notification.info a {
+  background: #3e7cb8;
+  color: #fff;
+}
+#notification.warn a {
+  background: #d69a2b;
+  color: #141413;
+}
+#notification.success a {
+  background: #2b9a6e;
+  color: #fff;
+}
+#notification.urgent a {
+  background: #b03226;
+  color: #fff;
 }
 #notification span {
   margin-right: 0.25em;
@@ -347,7 +415,7 @@ h1, legend,
 }
 
 .experiments a {
-  color: #fff;
+  color: var(--ns-text-strong);
   font-size: 1.5em;
 }
 
@@ -367,10 +435,21 @@ ul.navigation {
 
 .navigation a {
   text-decoration: none;
-  background-color: #808080;
+  background-color: var(--ns-surface-raised);
+  border-radius: var(--ns-radius);
   display: block;
-  padding: 5px;
-  margin: 10px 0;
+  padding: 8px 10px;
+  margin: 8px 0;
+  transition: background-color 0.15s ease;
+}
+
+.navigation li.multilink {
+  gap: 3px;
+}
+
+.navigation li.multilink a {
+  padding: 8px 5px;
+  align-items: center;
 }
 
 .navigation a.multilink {
@@ -380,16 +459,16 @@ ul.navigation {
 }
 
 .navigation a:hover {
-  background-color: #989898;
+  background-color: var(--ns-surface-hover);
 }
 
 #boluscalcDrawer {
-    background-color: #666;
-    border-left: 1px solid #999;
-    box-shadow: inset 4px 4px 5px 0 rgba(50, 50, 50, 0.75);
-    color: #eee;
+    background-color: var(--ns-surface);
+    border-left: 1px solid var(--ns-border);
+    box-shadow: var(--ns-shadow);
+    color: var(--ns-text);
     display: none;
-    font-size: 16px;
+    font-size: 14px;
     overflow-y: scroll;
     overflow-x: hidden;
     -webkit-overflow-scrolling: touch;
@@ -402,23 +481,23 @@ ul.navigation {
 }
 
 #boluscalcDrawer a {
-  color: white;
+  color: var(--ns-text-strong);
   font-size: 12px;
 }
 
 #boluscalcDrawer .insulincalculation {
-    background: gray;
+    background: var(--ns-surface-hover);
 }
 
 #boluscalcDrawer .insulintotalcalculation {
-    background: Sienna;
+    background: var(--ns-accent-soft);
 }
 
 #boluscalcDrawer .border_bottom td {
-  border-bottom:1pt solid #eee;
+  border-bottom: 1px solid var(--ns-border);
 }
 
 #boluscalcDrawer .foodinput {
-   background: #505050;
+   background: var(--ns-surface-raised);
    margin: 10px;
 }

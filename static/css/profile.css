@@ -19,5 +19,6 @@
 }
 
 .pe_stored_profile {
-  background-color: #222;
+  background-color: var(--ns-surface-raised, #222);
+  border-radius: 10px;
 }

@@ -9,7 +9,7 @@
 }
 
 #admin_placeholder fieldset {
-  background-color: #383838;
+  background-color: var(--ns-surface-raised, #383838);
   border-radius: 8px;
 }
 
