@@ -43,9 +43,12 @@
     const cur = snapshot(), prev = C.S.changeSnap;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (!prev || prev.units !== cur.units) { C.S.changeSnap = cur; C.saveSettings(); return; } // first run, or mmol ↔ mg/dL
-    const diffs = Object.keys(KINDS).filter((k) => k !== 'other' && !same(prev[k], cur[k]));
+    let diffs = Object.keys(KINDS).filter((k) => k !== 'other' && !same(prev[k], cur[k]));
     if (!diffs.length) return;
     checking = true;
+    // the app and the web version each keep their own snapshot: don't log a change the other one already logged
+    try { const hist = await list(true); diffs = diffs.filter((k) => { const last = hist.find((x) => x.what === k); return !(last && valKey(last.raw.toVal, last.to) === valKey(cur[k], describe(k, cur[k]))); }); } catch (e) { /* offline: fall through */ }
+    if (!diffs.length) { C.S.changeSnap = cur; C.saveSettings(); checking = false; return; }
     const note = C.S.changeNote || ''; // e.g. "Meal tuner experiment"
     try {
       for (const k of diffs) {
@@ -56,6 +59,12 @@
     } catch (e) { /* offline: try again next time */ } finally { checking = false; }
   }
 
+  // what a setting was changed TO, comparable between the form (window text) and the automatic log (full schedule)
+  function valKey (val, txt) {
+    if (Array.isArray(val)) return JSON.stringify(val.map((x) => [x.t, Math.round(Number(x.v) * 100) / 100]));
+    if (val != null && val !== '' && isFinite(Number(val))) return String(Math.round(Number(val) * 100) / 100);
+    return String(txt || '');
+  }
   // ---------- reading the history ----------
   let cache = null;
   async function list (force) {
@@ -63,9 +72,12 @@
     if (cache && !force && Date.now() - cache.at < 5 * MIN) return cache.list;
     const raw = await C.apiGet('/api/v1/treatments.json', { 'find[eventType]': TYPE, count: '300' });
     const out = raw.map((d) => ({ _id: d._id, t: Date.parse(d.created_at), what: KINDS[d.what] ? d.what : 'other', from: d.from || '', to: d.to || '', notes: d.notes || '', note: d.note || '', reasons: Array.isArray(d.reasons) ? d.reasons : [], win: d.window || '', checkAt: Number(d.checkAt) || 0, auto: !!d.auto, raw: d }))
-      .filter((x) => isFinite(x.t)).sort((a, b) => b.t - a.t);
-    cache = { at: Date.now(), list: out };
-    return out;
+      .filter((x) => isFinite(x.t)).sort((a, b) => a.t - b.t);
+    // drop automatic duplicates (same setting, same new value as the change before it: logged twice by two devices)
+    const lastTo = {};
+    const clean = out.filter((x) => { const k = valKey(x.raw.toVal, x.to); const dup = x.auto && x.what !== 'other' && lastTo[x.what] === k; if (!dup) lastTo[x.what] = k; return !dup; }).reverse();
+    cache = { at: Date.now(), list: clean };
+    return clean;
   }
 
   // ---------- Settings: the history card ----------
@@ -219,8 +231,8 @@
     card.hidden = !due;
     if (!due) return;
     card.textContent = '';
-    const days = Math.round((Date.now() - due.t) / DAY);
-    card.appendChild(el('div', 'b', '🔍 ' + days + ' days since you changed your ' + KINDS[due.what][1].toLowerCase().replace(/ \(.*\)/, '') + (due.win && due.win !== 'all day' ? ' (' + due.win + ')' : '')));
+    const days = Math.max(1, Math.round((Date.now() - due.t) / DAY));
+    card.appendChild(el('div', 'b', '🔍 ' + days + ' day' + (days === 1 ? '' : 's') + ' since you changed your ' + KINDS[due.what][1].toLowerCase().replace(/ \(.*\)/, '') + (due.win && due.win !== 'all day' ? ' (' + due.win + ')' : '')));
     card.appendChild(el('p', 'muted small', due.from + ' → ' + due.to + (due.reasons.length ? ' · because: ' + due.reasons.join(', ') : '') + '. Did it help?'));
     const row = el('div', 'tune-btns');
     const see = el('button', 'btn primary slim', 'See before vs after'); see.type = 'button';
