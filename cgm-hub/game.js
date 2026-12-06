@@ -896,7 +896,7 @@
     const prev = G.experiment;
     // a ratio change from the previous meal experiment: keep it (it helped) or put it back
     if (prev && prev.tune && prev.tune.applied && window.CGMHubTune && !confirm('Keep the ' + prev.tune.slot + ' carb ratio change from your last experiment?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(prev);
-    if (prev && (Object.keys(prev.days || {}).length || prev.tune)) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, prev, { finished: true })]);
+    if (prev && !prev.finished && (Object.keys(prev.days || {}).length || prev.tune)) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, prev, { finished: true })]);
     G.experiment = { id: ins.id, title: ins.title, icon: ins.icon, text: ins.experiment, start: todayKey(), days: {}, finished: false };
     if (ins.tune) G.experiment.tune = ins.tune;
     if (ins.boss) G.experiment.boss = ins.boss;
@@ -938,6 +938,14 @@
       render();
     } catch (e) { /* result is optional */ }
   }
+  function stopExperiment (ex) {
+    if (!confirm('Stop “' + ex.title + '” and remove it? XP you already earned stays.')) return;
+    if (ex.tune && ex.tune.applied && window.CGMHubTune && !confirm('Keep the ' + ex.tune.slot + ' carb ratio change from this experiment?\n\nOK = keep it · Cancel = put it back')) window.CGMHubTune.undo(ex);
+    if (Object.keys(ex.days || {}).length) G.pastExperiments = (G.pastExperiments || []).concat([Object.assign({}, ex, { finished: true, success: false, removed: true })]);
+    G.experiment = null; save();
+    toast('🗑️ Experiment removed. Pick a new one any time.');
+    render();
+  }
   function renderExperiment () {
     const card = $('exp-card');
     if (!card) return;
@@ -974,6 +982,14 @@
         b.addEventListener('click', () => { ex.days[todayKey()] = true; save(); confetti(); render(); });
         card.appendChild(b);
       } else card.appendChild(el('p', 'small', '✅ Done for today. See you tomorrow!'));
+      // change or remove (XP you already earned stays)
+      const row = el('div', 'exp-edit');
+      const swap = el('button', 'btn slim', '🔁 Change'); swap.type = 'button';
+      swap.addEventListener('click', () => { const bc = $('boss-card'); if (bc && !bc.hidden) bc.scrollIntoView({ behavior: 'smooth', block: 'start' }); else C.go('trends'); });
+      const stop = el('button', 'btn slim', '🗑️ Stop & remove'); stop.type = 'button';
+      stop.addEventListener('click', () => stopExperiment(ex));
+      row.appendChild(swap); row.appendChild(stop);
+      card.appendChild(row);
     } else {
       card.appendChild(el('p', 'b', ex.success ? `🏆 Finished! You did it on ${n} of ${EXP_DAYS} days.` : `Finished: ${n} of ${EXP_DAYS} days. Want to try again?`));
       if (ex.tune || ex.boss) { /* results above */ } else if (ex.result) {
