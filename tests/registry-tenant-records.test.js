@@ -1,11 +1,13 @@
 'use strict';
 
+// The registry record is a role's bounded per-tenant home (registry-tenants.js).
+// These are the record behaviours the retired api-tenant-registry-cache test
+// held that do not depend on the removed api tenant LRU (STATELESS-API-PORTS).
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), Module = require('node:module');
 const http = require('node:http'), { PassThrough } = require('node:stream');
 const express = require('express');
 const { createTenantApp } = require('../lib/server/tenant-app');
-const createCache = require('../lib/server/serve/api-tenant-cache').create;
 const rules = require('../lib/tenant-registry/rules');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const request = host => ({ rawHeaders: ['Host', host] });
@@ -35,13 +37,9 @@ function tenantApp ({ resolver, verifyCredential = async () => null, prepareTena
     subjectPolicy: { read: unavailable, replace: unavailable }, dataRouter });
 }
 
-// The api's registry view as preview-api.js composes it (decision
-// deployment-signing-secret): the shared service LRU, a binding, the Vault
-// provider for the tenant's one `data` key, and no registry token keys (the
-// api verifies no `ns-access+jwt` data token; only the owner role reads
-// management keys). Per-tenant metadata pinned through a request is therefore
-// the binding, the environment and the data-key provider.
-async function fixture ({ cache = createCache({ capacity: 1, concurrency: 2, pendingLimit: 2, waitMs: 1000 }), pin = true, options = {} } = {}) {
+// The api's registry view as preview-api.js composes it: a binding and the
+// Vault provider for the tenant's one `data` key, bounded by maxTenants.
+async function fixture ({ maxTenants = 1, pin = true, options = {} } = {}) {
   const rows = new Map(); let revision = 1, underlying;
   for (const tenant of [A, B]) rows.set(tenant, { tenant, state: 'active', signingVersion: 1, keys: [] });
   const store = { revision: async () => String(revision), lookup: async host => {
@@ -66,11 +64,10 @@ async function fixture ({ cache = createCache({ capacity: 1, concurrency: 2, pen
     assert.notEqual(changed, source, 'pin-removal control must apply'); source = changed;
   }
   loaded._compile(source, filename);
-  const view = await loaded.exports.create({ settings: { namespace: 'synthetic_registry', maxTenants: 10000, refreshMs: 1000 },
-    connectionString: 'synthetic', binding: { principal: 'api', consumer: 'data' }, vault: {},
-    environment: tenant => ({ tenant }), cache, ...options });
-  return { view, cache, update: async (tenant, changes) => { rows.set(tenant, { ...rows.get(tenant), ...changes }); revision++; await underlying.poll(); },
-    close: async () => { await view.close(); await cache.close(); } };
+  const view = await loaded.exports.create({ settings: { namespace: 'synthetic_registry', maxTenants, refreshMs: 1000 },
+    connectionString: 'synthetic', binding: { principal: 'api', consumer: 'data' }, vault: {}, ...options });
+  return { view, update: async (tenant, changes) => { rows.set(tenant, { ...rows.get(tenant), ...changes }); revision++; await underlying.poll(); },
+    close: () => view.close() };
 }
 
 async function pinnedCriterion (pin = true) {
@@ -79,35 +76,32 @@ async function pinnedCriterion (pin = true) {
   try {
     pending = f.view.resolver.runRequest(request('one.example.test'), async () => {
       const record = f.view.record(A);
-      const service = await f.cache.load(record, () => ({ tenant: A }));
+      record.kept = 'a'; // per-tenant state a role keeps on the record
       entered.resolve(); await release.promise;
       assert.equal(f.view.bindings.get(A)?.tenant, A, 'IN_FLIGHT_REGISTRY_BINDING_MUST_SURVIVE_EVICTION');
-      assert.equal(f.view.environments.get(A).tenant, A);
       assert.equal(f.view.providers.get(A).encryptionKey, rules.vaultKey(A, 'data'));
-      assert.equal(f.view.record(A), record);
-      assert.equal(record.service, service);
-      assert.equal(f.view.bindings.has(B), true, 'other retained tenant remains addressable');
+      assert.equal(f.view.record(A), record); assert.equal(record.kept, 'a');
     });
     await entered.promise;
     await f.view.resolver.runRequest(request('two.example.test'), async () => {
       assert.equal(f.view.bindings.get(B).tenant, B);
-      assert.equal(f.view.environments.get(B).tenant, B);
+      assert.equal(f.view.record(B).kept, undefined, 'request B must not see state kept for A');
       assert.equal(f.view.bindings.get(A), undefined, 'request B must not borrow request A pin');
     });
-    assert.equal(f.cache.stats().entries, 1); assert.equal(f.cache.peek(A), undefined);
+    assert.equal(f.view.stats().materialized, 1); assert.equal(f.view.record(A), undefined, 'B must actually evict A');
     release.resolve(); await pending;
   } finally { release.resolve(); await pending?.catch(() => {}); await f.close(); }
 }
 
-describe('API registry metadata shares the service LRU', function () {
-  it('pins current request metadata and service while another tenant evicts its record', () => pinnedCriterion());
+describe('registry tenant records: bounded, pinned per request', function () {
+  it('pins the current request record while another tenant evicts it', () => pinnedCriterion());
 
   it('control: omitting request pinning loses the evicted binding, restored request pin passes', async function () {
     await assert.rejects(pinnedCriterion(false), /IN_FLIGHT_REGISTRY_BINDING_MUST_SURVIVE_EVICTION/);
     await pinnedCriterion();
   });
 
-  it('uses the selected shared capacity for metadata and registry resolver caches', async function () {
+  it('bounds records and the resolver caches by maxTenants', async function () {
     const f = await fixture();
     try {
       for (const host of ['one.example.test', 'two.example.test']) await f.view.resolver.resolve(request(host));
@@ -116,36 +110,31 @@ describe('API registry metadata shares the service LRU', function () {
     } finally { await f.close(); }
   });
 
-  it('coalesces concurrent first registry requests into one service record and build', async function () {
-    const f = await fixture(), gate = deferred(); let builds = 0;
-    try {
-      const pending = Array.from({ length: 8 }, () => f.view.resolver.runRequest(request('one.example.test'), async () => {
-        const record = f.view.record(A);
-        return f.cache.load(record, async () => { builds++; await gate.promise; return { tenant: A }; });
-      }));
-      await new Promise(setImmediate); gate.resolve();
-      const services = await Promise.all(pending);
-      assert.equal(builds, 1, 'CONCURRENT_REGISTRY_MISS_MUST_BUILD_ONCE');
-      for (const service of services) assert.equal(service, services[0]);
-    } finally { gate.resolve(); await f.close(); }
-  });
-
-  it('replaces a service record when a registry revision changes its metadata', async function () {
-    const f = await fixture();
+  it('replaces a record, and the state kept on it, when a registry revision changes its entry', async function () {
+    const f = await fixture({ maxTenants: 2 });
     try {
       await f.view.prepare(A); const original = f.view.record(A), originalProvider = f.view.providers.get(A);
-      await f.cache.load(original, () => ({ version: 1 }));
-      // The signing version stays in the registry (revocation and rotation of
-      // the derived keys); a new entry rebuilds the record and its provider.
+      original.kept = 1;
+      await f.view.prepare(A); assert.equal(f.view.record(A), original, 'an unchanged entry keeps its record');
       await f.update(A, { signingVersion: 2 }); await f.view.prepare(A);
       const current = f.view.record(A);
-      assert.notEqual(current, original, 'REGISTRY_REVISION_MUST_REPLACE_RECORD'); assert.equal(current.service, undefined);
+      assert.notEqual(current, original, 'REGISTRY_REVISION_MUST_REPLACE_RECORD'); assert.equal(current.kept, undefined);
       assert.equal(current.registry.entry.signingVersion, 2);
       assert.notEqual(f.view.providers.get(A), originalProvider);
-      assert.equal(f.view.providers.get(A).encryptionKey, rules.vaultKey(A, 'data'));
-      assert.equal(original.service.version, 1, 'old in-flight object remains usable');
-      await f.cache.load(current, () => ({ version: 2 }));
-      assert.equal(current.service.version, 2);
+    } finally { await f.close(); }
+  });
+
+  it('forget drops one record and forgetAll every record; a pinned request keeps its own', async function () {
+    const f = await fixture({ maxTenants: 2 });
+    try {
+      await f.view.prepare(A); await f.view.prepare(B);
+      await f.view.run(A, record => {
+        f.view.forget(A);
+        assert.equal(f.view.record(A), record); assert.equal(f.view.stats().materialized, 1);
+      });
+      assert.equal(f.view.record(A), undefined); assert.ok(f.view.record(B));
+      f.view.forgetAll(); assert.equal(f.view.stats().materialized, 0);
+      await f.view.prepare(A); assert.equal(f.view.bindings.get(A).tenant, A, 'a forgotten tenant is re-read, not refused');
     } finally { await f.close(); }
   });
 
@@ -198,8 +187,7 @@ describe('API registry metadata shares the service LRU', function () {
     const router = express.Router();
     const respond = (req, res) => {
       const tenant = req.tenantContext.tenant;
-      res.json({ tenant, binding: f.view.bindings.get(tenant)?.tenant, environment: f.view.environments.get(tenant)?.tenant,
-        provider: f.view.providers.get(tenant)?.encryptionKey, body: req.body });
+      res.json({ tenant, binding: f.view.bindings.get(tenant)?.tenant, provider: f.view.providers.get(tenant)?.encryptionKey, body: req.body });
     };
     router.post('/entries', respond); router.get('/entries', respond);
     const app = tenantApp({ resolver: f.view.resolver, dataRouter: router,
@@ -214,9 +202,9 @@ describe('API registry metadata shares the service LRU', function () {
       await preparing.promise; await new Promise(setImmediate);
       const second = await httpRequest(app, { host: 'two.example.test' }).result;
       assert.equal(second.status, 200); assert.equal(second.body.binding, B);
-      assert.equal(f.cache.peek(A), undefined, 'second request must actually evict the first tenant');
+      assert.equal(f.view.record(A), undefined, 'second request must actually evict the first tenant');
       first.send();
-      assert.deepEqual(await first.result, { status: 200, body: { tenant: A, binding: A, environment: A,
+      assert.deepEqual(await first.result, { status: 200, body: { tenant: A, binding: A,
         provider: rules.vaultKey(A, 'data'), body: { marker: 'synthetic-a' } } });
     } finally { first?.send(); await first?.result.catch(() => {}); await f.close(); }
   });

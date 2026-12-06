@@ -142,6 +142,23 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean label keys held per tenant
     assert.equal(view.labels.size, 1, 'LABEL_MAP_MUST_STAY_BOUNDED');
   });
 
+  // The api's reader holds no tenant: `home` returns the bound tenant's registry record.
+  it('with a home reader each tenant keeps its own map, and a commit remembers only into the map it read', function () {
+    const homes = { a: {}, b: {} }; let bound = 'a';
+    const map = labelKeys.create({ generation: () => generation, home: () => { if (!bound) throw new Error('UNBOUND_SYNTHETIC'); return homes[bound]; } });
+    const a = map.view(); map.remember(a, new Map([['x', 1]]));
+    bound = 'b';
+    const b = map.view();
+    assert.notEqual(a, b); assert.equal(b.labels.size, 0, 'TENANT_B_MUST_NOT_READ_TENANT_A_KEYS'); assert.equal(b.tenantKey, false);
+    map.remember(a, new Map([['y', 2]])); // tenant a's commit lands while b is bound
+    assert.equal(homes.a.labelKeys.labels.get('y'), 2); assert.equal(b.labels.has('y'), false, 'A_COMMIT_REMEMBERS_ONLY_INTO_ITS_OWN_MAP');
+    homes.a = {}; // the record was dropped and read again: the old view is no longer its map
+    map.remember(a, new Map([['z', 3]]));
+    bound = 'a'; assert.equal(map.view().labels.size, 0, 'A_DROPPED_RECORD_STARTS_EMPTY');
+    bound = undefined; assert.equal(map.view(), null, 'NO_TENANT_HOME_ASKS_THE_DATABASE');
+    bound = 'c'; assert.equal(map.view(), null);
+  });
+
   describe('restore: a stale cached key is never written', function () {
     // A restore re-issues the tenant's label keys and moves its lifecycle generation. The synthetic
     // restore: erase the dictionary, shift the key sequence, move the generation, as lifecycle does.
@@ -167,9 +184,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean label keys held per tenant
     });
     it('control: with the generation check removed a stale key is written (red), then the check is restored', async function () {
       const file = require.resolve('../lib/storage/lean-label-keys'), source = fs.readFileSync(file, 'utf8');
-      const needle = 'if (!held || held.generation !== current) held ='; assert(source.includes(needle));
+      const needle = 'if (!kept.labelKeys || kept.labelKeys.generation !== current) kept.labelKeys ='; assert(source.includes(needle));
       const module = { exports: {} };
-      vm.runInThisContext('(function(require,module,exports){' + source.replace(needle, 'if (!held) held =') + '\n})', { filename: file })(createRequire(file), module, module.exports);
+      vm.runInThisContext('(function(require,module,exports){' + source.replace(needle, 'if (!kept.labelKeys) kept.labelKeys =') + '\n})', { filename: file })(createRequire(file), module, module.exports);
       generation = '10';
       await assert.rejects(scenario(module.exports.create({ generation: () => generation })), error => { console.log('      red because: ' + String(error.message).split('\n')[0].slice(0, 160)); return true; });
       generation = '20';

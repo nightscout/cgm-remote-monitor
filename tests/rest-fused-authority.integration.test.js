@@ -130,9 +130,8 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     activity = await require('../lib/tenant-activity/postgres').create({connection:f.lower,namespace:f.ns.control,capability:'reader'});
     gate = require('../lib/tenant-activity/serving').createServingGate(require('../lib/tenant-activity/eligibility').create({read:activity.read}));
     admission = require('../lib/server/serve/api-admission')(f.lower,gate);
-    const environment = require('../lib/server/tenant-app/environment');
     graph = await require('../lib/server/serve/preview-domains')({ config: { domains: DOMAINS, legacyEnabled: true, contextEnabled: true,
-      bindings: new Map([[f.A, {}], [f.B, {}]]), environments: new Map([f.A, f.B].map(t => [t, environment()])),
+      bindings: new Map([[f.A, {}], [f.B, {}]]),
       namespaces: { ...Object.fromEntries(DOMAINS.map(d => [d, f.ns[d]])), storageKeys: f.ns.storageKeys } }, connection: require('../lib/storage/postgres-write-clock')(admission.writes, f.ns.clock), exchange: async () => null });
   });
   after(async () => {

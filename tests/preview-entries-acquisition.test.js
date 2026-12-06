@@ -7,7 +7,6 @@ const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = requ
 const express = require('express'), request = require('supertest'), shiro = require('shiro-trie');
 const scope = require('../lib/storage/tenant-scope');
 const authentication = require('../lib/api3/tenant-authentication');
-const environment = require('../lib/server/tenant-app/environment');
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
@@ -76,11 +75,10 @@ async function fixture (mutate, populated = false, interleaved = false) {
     }
   };
   const graph = await implementation(mutate, graphs, contexts, completed)({ config: { domains, legacyEnabled: true, contextEnabled: true,
-    bindings: new Map([[A, {}], [B, {}]]), environments: new Map([A, B].map(t => [t, environment()])),
+    bindings: new Map([[A, {}], [B, {}]]),
     namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'synthetic_keys' } }, connection, exchange: async () => null });
-  // Measure hot requests after explicitly constructing the two selected wrappers.
-  // Cold service construction is measured by the LRU suite.
-  for (const tenant of [A, B]) (await graph.prepareTenant(tenant)).legacy();
+  // The wrappers are built once for the process; a tenant has nothing to construct.
+  for (const tenant of [A, B]) await graph.prepareTenant(tenant);
   sql.length = 0; graphs.length = 0; capturing = true;
   const app = express();
   app.use((req, res, next) => scope.withTenant(req.header('x-test-tenant') || A, () => {
@@ -219,9 +217,9 @@ describe('ordinary entries acquire only the state their shipping handler consume
       assert.equal(f.completed.length, tenants.length, 'all shared dispatch completions observed');
       privateCriterion(f);
       const broken = await fixture(s => {
-        const original = 'const ctx = { storagePorts: service.storagePorts, purifier: purifier({}, {}) };';
+        const original = 'const ctx = { storagePorts, purifier: purifier({}, {}) };';
         const changed = s.replace(original,
-          'const ctx = service.presentationState.rawRequestContext || (service.presentationState.rawRequestContext = { storagePorts: service.storagePorts, purifier: purifier({}, {}) });');
+          'const ctx = legacyRoutes.rawRequestContext || (legacyRoutes.rawRequestContext = { storagePorts, purifier: purifier({}, {}) });');
         assert.notEqual(changed, s, 'request-state isolation mutation landed'); return changed;
       }, true);
       for (let i = 0; i < 2; i++) await request(broken.app).get('/api/v1/entries/sgv.json?count=1').set('Accept', 'application/json').expect(200);

@@ -11,7 +11,6 @@ const express = require('express'), request = require('supertest');
 const scope = require('../lib/storage/tenant-scope');
 const connect = require('../lib/storage/postgres-connection');
 const preview = require('../lib/server/serve/preview-domains');
-const environment = require('../lib/server/tenant-app/environment');
 const { run } = require('../lib/migrations/postgres');
 const dataAccess = require('../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../lib/server/tenant-app');
@@ -100,7 +99,7 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
     };
     authority = await require('../lib/tenant-authorization/postgres')({ connectionString: uri.toString(), namespace: auth, connection });
     const previewOptions = { config: { domains, legacyEnabled: true, contextEnabled: true, bindings: new Map([[A, {}], [B, {}]]),
-      environments: new Map([A, B].map(t => [t, environment()])), namespaces: { ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: keys } },
+      namespaces: { ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: keys } },
     connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null };
     const graph = await preview(previewOptions);
     const file = require.resolve('../lib/server/serve/preview-domains');

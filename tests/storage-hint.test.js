@@ -38,6 +38,21 @@ function realtime ({ module = factory, operationWindow } = {}) {
 }
 const hint = (tenant, generation, events) => ({ kind: hints.KIND, tenant, generation, events });
 
+describe('spike S2: the api hint sender on a process bus', function () {
+  let prior; beforeEach(() => { prior = scope.getTenancyMode(); scope.setTenancyMode('multi'); }); afterEach(() => scope.setTenancyMode(prior));
+  it('names the tenant bound when the event fires, never a captured one, and sends nothing with no tenant bound', async function () {
+    const sent = [], bus = new EventEmitter();
+    const sender = hints.sender({ deliver: async h => { sent.push(h); }, currentGeneration: tenant => tenant === A ? 1 : 2 });
+    sender.attach(bus);
+    const create = identifier => bus.emit('storage-socket-create', { colName: 'food', doc: { identifier } });
+    scope.withTenant(A, () => create('a1')); scope.withTenant(B, () => create('b1')); scope.withTenant(A, () => create('a2'));
+    create('unbound');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(sent.map(h => [h.tenant, h.generation, h.events[0].doc.identifier]), [[A, '1', 'a1'], [B, '2', 'b1'], [A, '1', 'a2']]);
+    assert.deepEqual(sender.stats(), { sent: 3, skipped: 1, failed: 0 });
+  });
+});
+
 describe('spike S2: /storage from the api post-commit hint (realtime side)', function () {
   it('delivers create/update/delete in the single-tenant wire shape, by collection, tenant-isolated, live from subscribe', async function () {
     const w = windowFor(new Map([[A, 1], [B, 1]])), r = realtime({ operationWindow: w });
@@ -129,7 +144,7 @@ const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORAGE_HINT_PG_TEST=1 with a disposable NS_TEST_POSTGRES_ADMIN_URI')('spike S2: api write paths to /storage (PostgreSQL)', function () {
   this.timeout(60000);
   const express = require('express'), shiro = require('shiro-trie'), { Client } = require('pg');
-  const authentication = require('../lib/api3/tenant-authentication'), environment = require('../lib/server/tenant-app/environment');
+  const authentication = require('../lib/api3/tenant-authentication');
   const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'], ns = 's2_' + process.pid;
   const namespaces = () => ({ ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: ns + '_keys' });
   const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: ns + '_keys' } : {};
@@ -176,7 +191,7 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
       return deliver ? deliver(h, r) : r.protocol.storageHint(h);
     } });
     const graph = await previewModule({ config: { domains, legacyEnabled: true, namespaces: namespaces(),
-      bindings: new Map([[A, {}], [B, {}]]), environments: new Map([[A, environment()], [B, environment()]]) },
+      bindings: new Map([[A, {}], [B, {}]]) },
     connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null, storageHint: sender });
     const app = express(); app.use(express.json());
     app.use((req, res, next) => { const tenant = req.headers['x-test-tenant']; req.tenantContext = { tenant }; const rights = shiro.new(); rights.add('*'); authentication.bind(req, { shiros: [rights] }); req.tenantAuthenticate = async () => authentication.bind(req, { shiros: [rights] }); scope.withTenant(tenant, () => w.run(tenant, next)); });
@@ -272,7 +287,7 @@ optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORA
     }
   });
   it('RED/restored control: with the api hint removed, a /storage subscriber receives nothing', async function () {
-    const broken = control('../lib/server/serve/preview-domains', 'if (storageHint) storageHint.attach(bus, tenant);', '');
+    const broken = control('../lib/server/serve/preview-domains', 'if (storageHint) storageHint.attach(bus);', '');
     await assert.rejects((async () => { const s = await stack({ previewModule: broken }), { a } = await v3Lifecycle(s); assert.equal(a.sent.length, 7, 'V3_STORAGE_EVENTS_REQUIRED'); })(), /V3_STORAGE_EVENTS_REQUIRED/);
     const s = await stack(), { a } = await v3Lifecycle(s); assert.equal(a.sent.length, 7);
   });

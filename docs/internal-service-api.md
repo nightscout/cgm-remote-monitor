@@ -477,21 +477,17 @@ Single-tenant MongoDB keeps its existing in-process clock.
 
 
 The API serves a cold tenant inline after reading its admin-recorded floor result.
-Tenant service records and registry metadata share one LRU capacity. Eviction
-releases cache references; in-flight requests retain their selected record and
-ports. No tenant roster is warmed at boot, recovery or peer authorization.
+The API builds its storage ports, APIv3 Collections and legacy route graph once
+for the process, at start. None holds a tenant: each storage call takes its
+tenant from the request's tenant scope, and a call with no tenant bound is
+refused (`TENANT_SCOPE_UNBOUND`) before any SQL. Per tenant the API keeps only
+the registry record, bounded by the registry's `maxTenants`, with that tenant's
+label keys and last display environment on it. No tenant roster is warmed at
+boot, recovery or peer authorization.
 `NS_TENANT_READINESS=all` adds no API warmup requirement; evaluator and realtime
 keep their existing readiness behavior.
 
-| Environment variable | Default | Meaning |
-|---|---|---|
-| `NS_POOL_API_TENANT_CACHE_MAX` | registry `maxTenants`, or 10000 | Retained tenant records; this limits cache size, not the tenant population. |
-| `NS_POOL_API_TENANT_BUILD_CONCURRENCY` | 4 | Simultaneous service builds. |
-| `NS_POOL_API_TENANT_BUILD_QUEUE` | 64 | Builds allowed to wait; zero refuses excess immediately. |
-| `NS_POOL_API_TENANT_BUILD_WAIT_MS` | 1000 | Longest wait for a build slot. |
-
-A full or expired build queue returns `503 API_TENANT_BUILD_OVERLOADED` with
-`Retry-After`; it has no storage effect. A missing, failed or stale admin floor
+A missing, failed or stale admin floor
 result returns `503 TENANT_FLOOR_VERIFICATION_REQUIRED`. Provisioning, migration
 verification and restore certify insertion/history floors and root completeness
 through admin. Ordinary platform verification checks role structure independently

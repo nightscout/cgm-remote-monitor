@@ -2,22 +2,23 @@
 
 // covers: lib/server/serve/preview-domains.js, lib/server/tenant-app/environment.js
 
-// Clinical equivalence of per-tenant domain construction (decision
-// readiness-serve-then-warm). Each tenant's domains are now built by its own warm
-// instead of before the listener opens. For five tenants with different
-// settings, the constructed environment, v1/v2/v3 app settings (feature
-// enablement), collections and storage ports must equal the golden fingerprint
-// captured from the construction at 540d3998 (base code plus a read-only
-// describeTenant accessor; tests/fixtures/preview-domains-equivalence.golden.json).
-// The unset display theme now follows the adopted shipping Modern default
-// (bfe46155b); only those four display values changed. Saved choices and the
-// complete clinical/settings/storage fingerprint remain asserted.
-// Every tenant environment now also carries predictionsMaxSize 288, the
+// Clinical equivalence of the api's domain construction. The api builds one
+// environment, one set of storage ports, one set of v3 Collections and one
+// legacy wrapper graph for the process (STATELESS-API-PORTS); a tenant's display
+// settings are read per request and never enter this construction. The
+// constructed environment, v1/v2/v3 app settings (feature enablement),
+// collections and storage ports must equal the golden fingerprint of the
+// per-tenant construction at 540d3998 for a tenant with no settings of its own
+// (tests/fixtures/preview-domains-equivalence.golden.json). The four golden rows
+// for tenants with settings in a static tenant list were removed with that
+// list: a configuration naming tenants is refused (decision tenant-registry).
+// The unset display theme follows the adopted shipping Modern default
+// (bfe46155b), and the environment carries predictionsMaxSize 288, the
 // single-site default cap (tests/predictions-max-size-parity.test.js).
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const { createRequire } = require('node:module');
-const { fingerprints, TENANTS } = require('./fixtures/preview-domains-equivalence');
+const { fingerprint } = require('./fixtures/preview-domains-equivalence');
 const golden = require('./fixtures/preview-domains-equivalence.golden.json');
 
 function loadMutated (mutate) {
@@ -32,27 +33,17 @@ const quiet = async fn => {
   try { return await fn(); } finally { console.info = info; console.log = log; }
 };
 
-describe('per-tenant domain construction is clinically equivalent (decision readiness-serve-then-warm)', function () {
-  it('builds each tenant\'s environment and feature enablement exactly as before', async function () {
-    const actual = await quiet(() => fingerprints(require('../lib/server/serve/preview-domains')));
-    assert.deepEqual(Object.keys(actual), TENANTS.map(([tenant]) => tenant));
-    for (const [tenant] of TENANTS) assert.deepEqual(actual[tenant], golden[tenant], tenant);
-    assert.equal(new Set(Object.values(actual).map(row => JSON.stringify(row.env))).size, TENANTS.length, 'the fixture tenants differ');
+describe('the api domain construction is clinically equivalent (decision readiness-serve-then-warm)', function () {
+  it('builds the process environment and feature enablement exactly as before', async function () {
+    assert.deepEqual(await quiet(() => fingerprint(require('../lib/server/serve/preview-domains'))), golden);
   });
-  it('selected demand ports and request frames preserve the complete clinical construction fingerprint', async function () {
-    const create = require('../lib/server/serve/preview-domains');
-    const actual = await quiet(() => fingerprints(options => create({ ...options,
-      config: options.config })));
-    assert.deepEqual(actual, golden);
-  });
-  it('control: a construction that gives every tenant the first tenant\'s environment is caught', async function () {
-    const mutated = loadMutated(s => s.replace('const env = config.environments.get(tenant);', 'const env = config.environments.get([...config.bindings.keys()][0]);'));
-    const actual = await quiet(() => fingerprints(mutated));
-    assert.notDeepEqual(actual[TENANTS[2][0]], golden[TENANTS[2][0]]);
-    assert.deepEqual(await quiet(() => fingerprints(require('../lib/server/serve/preview-domains'))), golden, 'restored tenant construction matches every fingerprint field');
+  it('control: a construction from other settings is caught', async function () {
+    const mutated = loadMutated(s => s.replace('const env = environment({});', "const env = environment({ settings: { units: 'mmol' } });"));
+    assert.notDeepEqual(await quiet(() => fingerprint(mutated)), golden);
+    assert.deepEqual(await quiet(() => fingerprint(require('../lib/server/serve/preview-domains'))), golden, 'the restored construction matches every fingerprint field');
   });
   it('control: a construction that drops the per-domain collection names is caught', async function () {
     const mutated = loadMutated(s => s.replace("env[logical + '_collection'] = logical;", ''));
-    await assert.rejects(quiet(() => fingerprints(mutated)).then(actual => assert.deepEqual(actual, golden)));
+    await assert.rejects(quiet(() => fingerprint(mutated)).then(actual => assert.deepEqual(actual, golden)));
   });
 });

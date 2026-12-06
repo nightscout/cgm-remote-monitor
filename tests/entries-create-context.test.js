@@ -7,7 +7,6 @@ const express = require('express');
 const shiro = require('shiro-trie');
 const scope = require('../lib/storage/tenant-scope');
 const authentication = require('../lib/api3/tenant-authentication');
-const environment = require('../lib/server/tenant-app/environment');
 const preview = require('../lib/server/serve/preview-domains');
 const writeClock = require('../lib/storage/postgres-write-clock');
 const A = '11111111-1111-4111-8111-111111111111';
@@ -60,8 +59,7 @@ async function fixture ({ loseScope = false, uncertain = false } = {}) {
     }
   };
   const graph = await preview({ config: { domains, legacyEnabled: true,
-    namespaces: { ...Object.fromEntries(domains.map(domain => [domain, 'test_' + domain])), storageKeys: 'test_storage_keys' }, bindings: new Map([[A, {}], [B, {}]]),
-    environments: new Map([A, B].map(tenant => [tenant, environment()])) },
+    namespaces: { ...Object.fromEntries(domains.map(domain => [domain, 'test_' + domain])), storageKeys: 'test_storage_keys' }, bindings: new Map([[A, {}], [B, {}]]) },
   connection: writeClock(connection, 'test_clock'), exchange: async () => null });
   recording = true;
   const app = express();

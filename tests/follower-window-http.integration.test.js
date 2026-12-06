@@ -8,13 +8,12 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
 const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express'), request = require('supertest'), shiro = require('shiro-trie');
 const scope = require('../lib/storage/tenant-scope');
 const connect = require('../lib/storage/postgres-connection');
-const preview = require('../lib/server/serve/preview-domains');
+const previewWith = require('./fixtures/preview-domains-environment');
 const postgresDomains = require('../lib/server/serve/postgres-domains');
 const environment = require('../lib/server/tenant-app/environment');
 const snapshot = require('../lib/server/tenant-app/snapshot');
@@ -58,9 +57,9 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     const local = require('./fixtures/local-data-credentials').memory();
     const roots = Object.fromEntries(TENANTS.map(t => [t, crypto.randomBytes(24).toString('hex')]));
     // Two days of device status: the window ends after every sealed day (72 h hot horizon).
-    const tenantEnvironment = () => environment({ extendedSettings: { devicestatus: { days: 2 } } });
-    const environments = new Map(TENANTS.map(t => [t, tenantEnvironment()]));
-    let mode, admin, connection, authority, mongo, app, control, reference, emptyReference, versions;
+    // The api's one storage environment (fixtures/preview-domains-environment.js).
+    const storageEnvironment = settings => build => { const env = build({ extendedSettings: { devicestatus: { days: 2 } } }); Object.assign(env.settings, settings); return env; };
+    let mode, admin, connection, authority, mongo, app, control, denormalized, reference, emptyReference, versions;
     let seen = [];
     let now;
     const iso = offset => new Date(now + offset).toISOString();
@@ -70,7 +69,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     beforeEach(() => { now = Date.now(); });
 
     function referenceApp (suffix) {
-      const env = tenantEnvironment();
+      const env = storageEnvironment()(environment);
       env.treatments_collection = name + suffix + '_treatments';
       env.devicestatus_collection = name + suffix + '_devicestatus';
       const db = mongo.db();
@@ -118,11 +117,11 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     };
 
     // The page, the whole-window read and MongoDB give one answer.
-    async function same (path, { tenant = A, headers, status, tieOrder = true } = {}) {
+    async function same (path, { tenant = A, headers, status, tieOrder = true, targets = { app, control } } = {}) {
       const expected = await call(tenant === EMPTY ? emptyReference.server : reference.server, tenant, path, headers);
-      const whole = await call(control, tenant, path, headers);
+      const whole = await call(targets.control, tenant, path, headers);
       seen = [];
-      const actual = await call(app, tenant, path, headers);
+      const actual = await call(targets.app, tenant, path, headers);
       const statements = seen.slice();
       if (status !== undefined) assert.equal(actual.status, status, path);
       assert.equal(actual.status, whole.status, 'status as the whole-window read ' + path);
@@ -190,7 +189,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         mongodb: (await mongo.db().admin().serverInfo()).version };
       console.log('FOLLOWER_WINDOW_SERVERS ' + JSON.stringify(versions));
       const config = { domains, legacyEnabled: true, contextEnabled: true, socketForwarding: {},
-        bindings: new Map(TENANTS.map(t => [t, {}])), environments, namespaces };
+        bindings: new Map(TENANTS.map(t => [t, {}])), namespaces };
       const catalogues = postgresDomains.cataloguesFor(config);
       await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
       const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: keys } : {};
@@ -225,15 +224,12 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       };
       authority = await require('../lib/tenant-authorization/postgres')({ connectionString: login.toString(), namespace: auth, connection });
       const options = { config, connection: require('../lib/storage/postgres-write-clock')(connection, name + '_clock'), exchange: async () => null };
-      const graph = await preview(options);
       // Control: the same graph without the page, so the cache reads its whole window.
-      const file = require.resolve('../lib/server/serve/preview-domains');
-      const source = fs.readFileSync(file, 'utf8');
-      const disabled = source.replace(': rawCache ? windowPage(rawCache, query) : undefined;', ': undefined;');
-      assert.notEqual(disabled, source, 'the control removes the page');
-      const output = { exports: {} };
-      vm.runInThisContext('(function(require,module,exports){' + disabled + '\n})', { filename: file })(createRequire(file), output, output.exports);
-      const wholeGraph = await output.exports(options);
+      const whole = source => source.replace(': rawCache ? windowPage(rawCache, query) : undefined;', ': undefined;');
+      const graph = await previewWith(storageEnvironment())(options), wholeGraph = await previewWith(storageEnvironment(), whole)(options);
+      // The same pair for a deployment that de-normalizes dates (a frozen environment is not switched in place).
+      const denormal = { deNormalizeDates: true };
+      const denormalGraph = await previewWith(storageEnvironment(denormal))(options), denormalWhole = await previewWith(storageEnvironment(denormal), whole)(options);
       const access = dataAccess({ authority, readConnection: connection, secrets: local.verifier,
         verifierContext: async tenant => ({ tenant, principal: 'verifier', consumer: 'api' }), collections: domains, legacyCollections: domains });
       const unavailable = async () => { throw new Error('owner service outside fixture'); };
@@ -245,6 +241,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         operationWindow: { run: async (tenant, fn) => scope.withTenant(tenant, fn) } });
       app = tenantApp(graph.legacyRouter);
       control = tenantApp(wholeGraph.legacyRouter);
+      denormalized = { app: tenantApp(denormalGraph.legacyRouter), control: tenantApp(denormalWhole.legacyRouter) };
       reference = referenceApp('_a');
       emptyReference = referenceApp('_empty');
       for (const collection of Object.values(reference.collections)) await collection.createIndex({ created_at: 1 });
@@ -390,13 +387,12 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           const { actual } = await same(path + '?count=2', { headers: { 'If-Modified-Since': since.toUTCString() } });
           if (logical === 'treatments') assert.equal(actual.status, since.getTime() >= newest.getTime() - 999 ? 304 : 200);
         }
-        const targets = [environments.get(A), reference.env];
-        targets.forEach(env => { env.settings.deNormalizeDates = true; });
+        reference.env.settings.deNormalizeDates = true;
         try {
-          const { actual } = await same(path + '?count=3', { status: 200 });
+          const { actual } = await same(path + '?count=3', { status: 200, targets: denormalized });
           assert.equal(actual.body[0].created_at, new Date(now - 20 * MIN + 120 * MIN).toISOString().replace('Z', '+02:00'));
           assert.equal(Object.hasOwn(actual.body[0], 'utcOffset'), false);
-        } finally { targets.forEach(env => { env.settings.deNormalizeDates = false; }); }
+        } finally { reference.env.settings.deNormalizeDates = false; }
       });
     }
 
@@ -433,7 +429,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
       // A window that starts before the newest day sealing may have closed is not paged.
       const port = require('../lib/server/tenant-app/devicestatus')({ connection, source: 'v1/internal', table: name + '_devicestatus.devicestatus',
-        catalogue: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'), bus: new EventEmitter(), env: environments.get(A) });
+        catalogue: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'), bus: new EventEmitter(), env: storageEnvironment()(environment) });
       const read = from => scope.withTenant(A, () => connection.withTenant(A, () => port.storage.readFollowerWindow({ from, to: iso(0), count: 3 })));
       assert.equal(await read(new Date(cutoff - 1).toISOString()), null);
       assert.equal((await read(new Date(cutoff).toISOString())).docs.length, 3);

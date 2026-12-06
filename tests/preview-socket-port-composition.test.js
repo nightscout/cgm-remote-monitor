@@ -55,7 +55,7 @@ async function withOrderPort (fn) {
 const env = () => ({ extendedSettings: {}, enable: [], settings: {}, serverSettings: {} });
 async function preview (conn, socketForwarding = true) {
   return require('../lib/server/serve/preview-domains')({ connection: conn, config: {
-    domains: names, bindings: new Map([[A, {}]]), environments: new Map([[A, env()]]),
+    domains: names, bindings: new Map([[A, {}]]),
     namespaces: { ...Object.fromEntries(names.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' },
     readinessConnectionString: 'postgres://synthetic-source-only', socketForwarding,
     legacyEnabled: false, contextEnabled: false

@@ -15,7 +15,9 @@ const connect = require('../lib/storage/postgres-connection');
 const catalogue = require('../lib/server/tenant-app/domain-catalogue');
 const postgresDomains = require('../lib/server/serve/postgres-domains');
 const environment = require('../lib/server/tenant-app/environment');
-const previewDomains = require('../lib/server/serve/preview-domains');
+// The derived reads are compared with a single site that enables the same plugins: the api's one
+// storage environment carries them here (fixtures/preview-domains-environment.js).
+const previewDomains = require('./fixtures/preview-domains-environment')(build => build({ settings }));
 const dataAccess = require('../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../lib/server/tenant-app');
 const authorityFor = require('../lib/tenant-authorization/postgres');
@@ -94,8 +96,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       // The api's DATA verifier (one-way verifiers, decision deployment-signing-secret).
       worker.secrets = local.verifier;
       const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false, namespaces,
-        bindings: new Map([[A, {}], [B, {}]]),
-        environments: new Map([[A, environment({ settings })], [B, environment({ settings })]]) };
+        bindings: new Map([[A, {}], [B, {}]]) };
       const domains = await previewDomains({ config, connection: worker.connection });
       const unused = async () => { throw new Error('unused management service'); };
       worker.server = createTenantApp({

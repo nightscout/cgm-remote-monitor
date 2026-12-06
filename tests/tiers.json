@@ -396,6 +396,7 @@
         "tests/rest-entries-read-transaction.test.js",
         "tests/rest-entries-joined-authority.test.js",
         "tests/tenant-api-lazy-construction.test.js",
+        "tests/registry-tenant-records.test.js",
         "tests/postgres-held-owner-readoption.test.js",
         "tests/tenant-request-resolution.test.js",
         "tests/evaluator-maintained-config.test.js",
@@ -709,7 +710,7 @@
         "tests/pgstream-assigned-worker.integration.test.js",
         "tests/trusted-policy-check.integration.test.js",
         "tests/tenant-api-write-cost.integration.test.js",
-        "tests/api-tenant-lru.integration.test.js",
+        "tests/stateless-api-ports.integration.test.js",
         "tests/legacy-move-comparator.integration.test.js",
         "tests/tenant-archive.test.js",
         "tests/tenant-archive.integration.test.js"

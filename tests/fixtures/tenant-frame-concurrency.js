@@ -10,8 +10,7 @@ const crudHTTP = require('./entries-crud-http');
 const { run } = require('../../lib/migrations/postgres');
 const catalogue = require('../../lib/server/tenant-app/domain-catalogue');
 const postgresDomains = require('../../lib/server/serve/postgres-domains');
-const environment = require('../../lib/server/tenant-app/environment');
-const previewDomains = require('../../lib/server/serve/preview-domains');
+const previewDomains = require('./preview-domains-environment')(build => build({ settings: { enable: ['bgnow', 'direction'] } }));
 const dataAccess = require('../../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../../lib/server/tenant-app');
 const { oid } = require('../support/object-id');
@@ -40,8 +39,7 @@ module.exports = function tenantFrameConcurrency () {
         role, catalogue: catalogueOf(logical), ...bound(logical) });
     }
     const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false, namespaces: { ...namespaces, storageKeys: base.storageKeys },
-      bindings: new Map([[base.A, {}], [base.B, {}]]), environments: new Map([base.A, base.B].map(tenant =>
-        [tenant, environment({ settings: { enable: ['bgnow', 'direction'] } })])) };
+      bindings: new Map([[base.A, {}], [base.B, {}]]) };
     const worker = base.workers[0];
     const domains = await previewDomains({ config, connection: worker.connection });
     const unused = async () => { throw new Error('unused fixture management service'); };

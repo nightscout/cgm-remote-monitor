@@ -3,7 +3,6 @@
 // No PostgreSQL/Vault/browser/provider or clinical-materialization acceptance.
 const assert = require('node:assert/strict'), fs = require('node:fs'), vm = require('node:vm'), Module = require('node:module');
 const express = require('express'), request = require('supertest'), shiro = require('shiro-trie');
-const environment = require('../lib/server/tenant-app/environment');
 const authentication = require('../lib/api3/tenant-authentication'), scope = require('../lib/storage/tenant-scope');
 const A = '11111111-1111-4111-8111-111111111111';
 function clientGate (status) {
@@ -26,7 +25,7 @@ async function statusApp (servingState, display = false) {
     if (booted) clinicalReads++; return { rows: [] }; // actual entry-port restore allowed only during construction
   } };
   const graph = await require('../lib/server/serve/preview-domains')({ config: { domains: ['entries'], legacyEnabled: false, contextEnabled: true,
-    bindings: new Map([[A, {}]]), environments: new Map([[A, environment()]]), namespaces: { entries: 'source_entries', storageKeys: 'source_keys' } }, connection,
+    bindings: new Map([[A, {}]]), namespaces: { entries: 'source_entries', storageKeys: 'source_keys' } }, connection,
   exchange: async () => null, servingState, displaySettings: display ? { read: async tenant => { assert.equal(tenant, A); presentationReads++;
     return { effective: { DISPLAY_UNITS: { value: 'mmol' }, SHOW_SECONDS: { value: true } } }; } } : undefined });
   booted = true;

@@ -152,10 +152,9 @@ describe('private current-authority and raw entries read transaction', function 
     const f = await fixture();
     try {
       const preview = require('../lib/server/serve/preview-domains');
-      const environment = require('../lib/server/tenant-app/environment');
       const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
       const graph = await preview({ config: { domains, legacyEnabled: true, contextEnabled: true,
-        bindings: new Map([[A, {}], [B, {}]]), environments: new Map([[A, environment()], [B, environment()]]),
+        bindings: new Map([[A, {}], [B, {}]]),
         namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'source_keys' } }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };
       const app = require('../lib/server/tenant-app').createTenantApp({
@@ -182,10 +181,9 @@ describe('private current-authority and raw entries read transaction', function 
     const f = await fixture();
     try {
       const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
-      const environment = require('../lib/server/tenant-app/environment');
       const graph = await require('../lib/server/serve/preview-domains')({ config: {
         domains, legacyEnabled: true, contextEnabled: true,
-        bindings: new Map([[A, {}]]), environments: new Map([[A, environment()]]),
+        bindings: new Map([[A, {}]]),
         namespaces: { ...Object.fromEntries(domains.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' }
       }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };

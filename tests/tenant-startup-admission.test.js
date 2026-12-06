@@ -133,7 +133,7 @@ describe('independent tenant startup admission (source protocol)', function () {
       '../../secrets/postgres': { createPostgresSecrets: async () => resource({ store: { get: async () => ({}) } }) },
       '../../secrets/component': { createSecrets: () => ({}) },
       './role-readiness': require('./fixtures/role-readiness')(),
-      './preview-domains': async () => ({ prepareTenant: async tenant => reads.push(['build', tenant]), invalidateTenant: tenant => reads.push(['invalidate', tenant]), invalidateAll () {}, data: () => {}, safeRoutes: {} }),
+      './preview-domains': async () => ({ prepareTenant: async tenant => reads.push(['build', tenant]), data: () => {}, safeRoutes: {} }),
       '../tenant-app/local-exchange': () => () => {}, '../../secrets/legacy-verifiers': { create: () => ({ verifyLegacyCredential: async () => null }) }, '../../tenant-authorization/legacy-data-token': { create: () => ({ verify () {}, issue () {} }) }, '../tenant-app/data-access': () => () => {},
       '../tenant-app': { createTenantApp: input => { calls.http = input.prepareTenant; return (req, res, next) => next(); } },
       '../realtime/private-api': { boot: async input => { calls.socket = input.prepareTenant; return { close: async () => {} }; } }
@@ -149,8 +149,9 @@ describe('independent tenant startup admission (source protocol)', function () {
       assert.deepEqual(reads.map(row => row[0]), ['build']);
       // No per-tenant platform gate (decision platform-verification-removal).
       assert.equal(calls.socket, undefined, 'SOCKET_PATH_HAS_NO_TENANT_FLOOR_GATE');
+      // The api holds no tenant service to drop (STATELESS-API-PORTS): invalidation builds nothing.
       await role.invalidateTenant(A);
-      assert.deepEqual(reads.slice(-1).map(row => row[0]), ['invalidate']);
+      assert.deepEqual(reads.map(row => row[0]), ['build'], 'INVALIDATION_MUST_NOT_BUILD');
     } finally { if (role) await role.close(); await f.window.close(); }
   }
   it('evaluator ignores all-tenant warmup and admits only addressed work within its tenant window', async function () {

@@ -255,10 +255,9 @@ async function create (ctx) {
     const exchange = req('./lib/server/tenant-app/local-exchange')({ credentials: dataCredentials, authority,
       verifierContext, store: legacy, codec, signing, audit: persistence.audit });
     const environment = req('./lib/server/tenant-app/environment');
-    const environments = new Map(config.tenants.map(tenant => [tenant, environment()]));
     const bindings = new Map(config.tenants.map(tenant => [tenant, verifierContext(tenant)]));
     const domains = await req('./lib/server/serve/preview-domains')({
-      config: { domains: DOMAIN_NAMES, namespaces: ns, bindings, environments, legacyEnabled: true,
+      config: { domains: DOMAIN_NAMES, namespaces: ns, bindings, legacyEnabled: true,
         contextEnabled: true, socketForwarding: false }, connection, exchange,
       displaySettings: services.settingsReader, servingState: { read: () => 'loaded' } });
     const replay = req('./lib/storage/postgres-durable-replay')({ connection, domains: clinicalTables,
