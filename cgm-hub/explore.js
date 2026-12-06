@@ -159,7 +159,7 @@
   }
 
   // ---------- honest verdicts (verdicts.js): lows count, clean events only, per time-of-day block ----------
-  function smartVerdict (list, type, label) {
+  function smartVerdict (list, type, label, foot) {
     const V = window.CGMHubVerdicts;
     const box = el('div', 'ex-smart');
     const ask = C.S.selfAdjust ? '' : ' Talk it over with your care team before changing it.';
@@ -170,7 +170,7 @@
     const excluded = [];
     for (const b of show) {
       const v = b.verdict;
-      const head = (label ? label + ' · ' : '') + (b.label ? b.label : '');
+      const head = [label, b.label].filter(Boolean).join(' · ');
       const icon = v.cls === 'ok' ? '✅ ' : v.cls === 'warn' ? '⚠️ ' : v.cls === 'tip' ? '⏱️ ' : 'ℹ️ ';
       box.appendChild(el('p', 'ex-verdict ' + (v.cls === 'none' ? '' : v.cls === 'tip' ? 'warn' : v.cls), icon + (head ? head + ': ' : '') + v.text + (v.cls === 'warn' && !/Not enough|Early hint/.test(v.text) ? ask : '')));
       if (type === 'meal' && b.wider && b.wider.lows) {
@@ -192,7 +192,7 @@
       for (const r of excluded.sort((a, b) => b.e.t - a.e.t)) ul.appendChild(el('li', null, new Date(r.e.t).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ' ' + C.clockTime(r.e.t) + ': ' + r.why.join('; ') + (r.o.lowInterrupted ? ' · ⬇️ went to ' + C.fmtBG(r.o.nadir) : '')));
       det.appendChild(ul); box.appendChild(det);
     }
-    box.appendChild(el('p', 'muted small', 'Lows count: a meal or correction that dips to ' + C.fmtBG(V.T.nearLow) + ' or needs sugar is never dropped. “Fits” needs 3+ clean events (no extra insulin, nothing still working' + (type === 'meal' ? ', starting ' + C.fmtBG(V.T.icrLo) + '–' + C.fmtBG(V.T.icrHi) : '') + ').'));
+    if (foot !== false) box.appendChild(el('p', 'muted small', 'Lows count: a meal or correction that dips to ' + C.fmtBG(V.T.nearLow) + ' or needs sugar is never dropped. “Fits” needs 3+ clean events (no extra insulin, nothing still working' + (type === 'meal' ? ', starting ' + C.fmtBG(V.T.icrLo) + '–' + C.fmtBG(V.T.icrHi) : '') + ').'));
     return box;
   }
 
@@ -232,7 +232,7 @@
     let all = [];
     try { if (window.CGMHubChanges) all = await window.CGMHubChanges.list(); } catch (e) { /* none */ }
     CHANGES = all;
-    const changes = all.filter((c) => c.t >= a);
+    const changes = all.filter((c) => c.t >= a || String(c.t) === st.split); // keep the one you're comparing, even if it's older than the window
     const ev = events(d.series, d.trs);
     for (const e of ev) {
       e.raw = pts(d.series, e.t - 15 * MIN, e.t + 4 * HOUR);
@@ -352,7 +352,7 @@
     else row('Events', [String(list.length)]);
     row('Starting at', sums.map(([, , s]) => (s.pre != null ? C.fmtBG(s.pre) : '–')));
     for (const h of HOURS) row(h + ' h later', sums.map(([, , s]) => (s.nAt[h] ? signed(s.d[h]) + (s.nAt[h] < s.n ? ' (' + s.nAt[h] + ')' : '') : '–')));
-    row('Went low', sums.map(([, , s]) => Math.round(s.low * 100) + '%'));
+    row('Went low', sums.map(([, l, s]) => (l.length ? Math.round(s.low * 100) + '%' : '–')));
     const M = mode();
     if (M.type !== 'corr') row(M.type === 'treat' ? 'Carbs' : 'Carbs · insulin', sums.map(([, , s]) => (s.carbs != null ? Math.round(s.carbs) + ' g' : '–') + (M.type !== 'treat' ? ' · ' + (s.units != null ? Math.round(s.units * 10) / 10 + ' u' : '–') : '')));
     if (M.type === 'corr') {
@@ -368,7 +368,7 @@
       // the ICR check looks at every meal in the same filters (any start), so lows can't hide
       const wide = M.type === 'meal' ? filter(d.ev, Object.assign({}, st.f, { kind: ['meal', 'mealcorr'], start: [] })) : list;
       const wg = split ? [['Before', wide.filter((e) => e.t < split)], ['After', wide.filter((e) => e.t >= split)]] : [['', wide]];
-      for (const [n, l] of wg) res.appendChild(smartVerdict(l, M.type, n));
+      wg.forEach(([n, l], i) => res.appendChild(smartVerdict(l, M.type, n, i === wg.length - 1)));
     } else for (const [n, , s] of sums) { const v = verdict(s); if (v.text) res.appendChild(el('p', 'ex-verdict ' + v.cls, (n ? n + ': ' : '') + v.text)); }
     // chart
     const ch = el('div', 'ex-chart-box');
