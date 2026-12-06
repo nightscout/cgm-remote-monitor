@@ -15,7 +15,9 @@ const intent = require('../lib/storage/write-intent');
 
 describe('API3 entries create actual Mongo HTTP reference', function () {
   let mongo, db, app, col, grants, events, name, env;
-  const document = () => ({ identifier: 'packet-synthetic-entry', date: 1793664000000,
+  // Inside the 30-day prune window whenever the suite runs (a fixed date aged out of it).
+  const entryDate = Math.floor((Date.now() - 24 * 3600 * 1000) / 60000) * 60000;
+  const document = () => ({ identifier: 'packet-synthetic-entry', date: entryDate,
     utcOffset: 0, app: 'synthetic-packet', type: 'sgv', sgv: 123 });
 
   before(async function () {

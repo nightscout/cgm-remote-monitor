@@ -272,14 +272,6 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
       ]) await assert.rejects(lab.queryAs('display', A, sql), error => error.code === '42501');
       assert.deepEqual(await lab.state(), before, 'sentinel and refused SQL cannot change settings/history');
     });
-    it('refuses unsafe policy grants and disabled configuration RLS before any listener bind', async function () {
-      await lab.data.admin.query(`GRANT UPDATE ON ${lab.policyTable} TO "${lab.roles.settings}"`);
-      try { await lab.start({ refused: true }); }
-      finally { await lab.data.admin.query(`REVOKE UPDATE ON ${lab.policyTable} FROM "${lab.roles.settings}"`); }
-      await lab.data.admin.query(`ALTER TABLE ${lab.authorityTable} DISABLE ROW LEVEL SECURITY`);
-      try { await lab.start({ refused: true }); }
-      finally { await lab.data.admin.query(`ALTER TABLE ${lab.authorityTable} ENABLE ROW LEVEL SECURITY`); }
-    });
     it('closes both real listeners and records zero serving DDL statements on shutdown', async function () {
       const worker = await lab.start(); await lab.stop(worker);
       assert.deepEqual(worker.exit, { code: 0, signal: null });

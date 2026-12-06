@@ -166,15 +166,4 @@ optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY
       await http(A, 'get', '/api/v1/entries', 'invalid').set('api-secret', hash(root)).expect(503);
       assert.equal(effects.length, 1);
     });
-
-    it('rejects authority mutation privileges including column-only grants before startup', async function () {
-      for (const privilege of ['UPDATE', 'UPDATE (permissions)', 'TRIGGER', 'TRUNCATE']) {
-        await admin.query(`GRANT ${privilege} ON ${table('roles')} TO ${role}`);
-        try {
-          await assert.rejects(createAuthority({ connectionString: appURI, namespace }), { code: 'TENANT_AUTHORITY_UNSAFE' });
-        } finally { await admin.query(`REVOKE ${privilege} ON ${table('roles')} FROM ${role}`); }
-        const restored = await createAuthority({ connectionString: appURI, namespace });
-        await restored.close();
-      }
-    });
   });

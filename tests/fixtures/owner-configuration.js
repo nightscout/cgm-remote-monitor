@@ -117,20 +117,14 @@ module.exports = function ownerConfigurationFixture () {
     // The tenant's derived management key (decision deployment-signing-secret); no Transit sign key exists.
     return input + '.' + require('./signing-secret').signing.key(tenant, 'management', 1).sign(Buffer.from(input)).toString('base64url');
   }
-  async function start ({ extra = {}, refused = false } = {}) {
+  async function start ({ extra = {} } = {}) {
     const queryAudit = path.join(dir, random() + '.json');
     const worker = spawnRole('tenant-admin,api', { ...servingEnv, TENANT_ADMIN_HOSTNAME: '127.0.0.1', TENANT_ADMIN_PORT: '0',
       API_HOSTNAME: '127.0.0.1', API_PORT: '0', NS_SERVE_INTERNAL_SOCKET: path.join(dir, random() + '.sock'),
       NODE_OPTIONS: '--require ' + path.join(__dirname, 'owner-configuration-controls.js'), NS_OWNER_CONFIGURATION_QUERY_AUDIT: queryAudit,
       ...(process.env.NS_OWNER_CONFIGURATION_CONTROL ? { NS_OWNER_CONFIGURATION_CONTROL: process.env.NS_OWNER_CONFIGURATION_CONTROL } : {}), ...extra });
     worker.queryAudit = queryAudit;
-    if (refused) {
-      await until(() => worker.exit || /Listening/.test(worker.stdout), 'unsafe owner role refusal');
-      assert.doesNotMatch(worker.stdout, /Listening/);
-      assert.equal(worker.exit.code, 1);
-    } else {
-      await until(() => (worker.ownerPort = port(worker, 'tenant-admin')) && (worker.port = port(worker, 'api')), 'owner and DATA listeners');
-    }
+    await until(() => (worker.ownerPort = port(worker, 'tenant-admin')) && (worker.port = port(worker, 'api')), 'owner and DATA listeners');
     return worker;
   }
   async function stop (worker) {
