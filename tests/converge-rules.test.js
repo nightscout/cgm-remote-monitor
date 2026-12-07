@@ -95,13 +95,17 @@ describe('converge rules: a failed write is answered and not announced (BF-255, 
     events.should.eql([]);
   });
 
-  it('BF-256: a treatment whose pre-bolus record failed is not announced as a pair', async function () {
+  it('BF-256: a treatment whose pre-bolus record failed announces only the stored treatment (BF-256)', async function () {
     failing = self.env.treatments_collection;
     letThrough = 1;
     var res = await request(self.app).post('/api/treatments/').set('api-secret', known)
       .send({ eventType: 'Meal Bolus', created_at: '2021-08-09T10:12:00.000Z', carbs: 10, preBolus: 15, notes: 'converge-rules' });
     res.status.should.equal(500);
-    events.filter(function (e) { return e.name === 'data-update'; }).should.eql([]);
+    var updates = events.filter(function (e) { return e.name === 'data-update'; });
+    updates.length.should.equal(1);
+    updates[0].arg.changes.length.should.equal(1);
+    updates[0].arg.changes[0].created_at.should.equal('2021-08-09T10:12:00.000Z'); // the treatment, not its pre-bolus record (+15 min)
+    events.filter(function (e) { return e.name === 'data-received'; }).length.should.equal(1);
   });
 
   it('BF-256: a treatment PUT whose storage failed is not announced', async function () {

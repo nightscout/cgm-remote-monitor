@@ -942,6 +942,27 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       for (const visible of await Promise.all(workers[0].visible)) assert.equal(visible[0].carbs, 43);
     });
 
+    it('BF-256: a pre-bolus record that failed leaves the stored treatment announced alone, and the error replied', async function () {
+      await seed([]);
+      const connection = workers[0].connection;
+      const original = connection.transaction;
+      let calls = 0;
+      connection.transaction = fn => (++calls === 1 ? original(fn) : Promise.reject(new Error('synthetic pre-bolus failure')));
+      let res;
+      try {
+        res = await http('post', '/api/v2/treatments').send(submitted({ identifier: 'main-stored', preBolus: 15, carbs: 30 }));
+      } finally { connection.transaction = original; }
+      assert.equal(res.status, 500);
+      const stored = await rows();
+      assert.equal(stored.length, 1);
+      assert.equal(stored[0].identifier, 'main-stored');
+      const named = workers[0].events.filter(e => e.tenant === A);
+      const updates = named.filter(e => e.event === 'data-update');
+      assert.equal(updates.length, 1);
+      assert.deepEqual(updates[0].value.changes.map(c => c.identifier), ['main-stored']);
+      assert.equal(named.filter(e => e.event === 'data-received').length, 1);
+    });
+
     it('maps only submitted nonrepresentability and known outages, preserving internal faults as 500', async function () {
       const before = await rows();
       for (const version of [1, 2, 3]) {
