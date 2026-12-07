@@ -4,8 +4,17 @@
   "webDir": "www",
   "server": {
     "url": "https://hdixon67.github.io/cgm-remote-monitor/",
-    "allowNavigation": ["hdixon67.github.io"],
+    "allowNavigation": [
+      "hdixon67.github.io"
+    ],
     "errorPath": "index.html"
   },
-  "android": { "allowMixedContent": false }
+  "android": {
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "disable"
+    }
+  }
 }

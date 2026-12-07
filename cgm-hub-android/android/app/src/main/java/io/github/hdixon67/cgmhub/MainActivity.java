@@ -29,6 +29,8 @@ public class MainActivity extends BridgeActivity {
      * Android 15+ draws apps edge to edge, so the page slid under the clock / battery bar.
      * Give the web page margins equal to the status bar, navigation bar, notch and keyboard,
      * and colour the bars to match the app (dark or light, following the phone).
+     * Capacitor's own SystemBars inset handling is turned off in capacitor.config.json:
+     * it also padded the screen by the keyboard height, so the keyboard space was counted twice.
      */
     private void keepContentClearOfSystemBars() {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
