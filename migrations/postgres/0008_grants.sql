@@ -85,6 +85,12 @@ GRANT SELECT, INSERT ON nightscout.tenant_subject_admin_audit TO nightscout_api;
 GRANT SELECT, UPDATE (last_stamp, last_delete_stamp) ON nightscout.tenant_write_clock TO nightscout_api;
 GRANT SELECT, DELETE, INSERT (tenant, object_id, identifier, srv_modified, srv_created, utc_offset, entered_by, event_type, insulin, carbs, duration, rate, absolute, created_ms, flags, extras), UPDATE (identifier, srv_modified, srv_created, utc_offset, entered_by, event_type, insulin, carbs, duration, rate, absolute, created_ms, flags, extras) ON nightscout.treatments_rows TO nightscout_api;
 
+-- Human sessions (ENABLE oidc): lib/human-session/postgres.js; was granted by the deploy's identity-provider installer.
+GRANT SELECT ON nightscout.human_identities TO nightscout_api;
+GRANT SELECT, INSERT, UPDATE ON nightscout.human_sessions TO nightscout_api;
+GRANT SELECT, INSERT ON nightscout.human_access_tokens TO nightscout_api;
+GRANT SELECT, INSERT ON nightscout.human_logout_events TO nightscout_api;
+
 -- nightscout_realtime
 GRANT EXECUTE ON FUNCTION nightscout.tenant_lifecycle_backend_birth() TO nightscout_realtime;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_realtime;
@@ -186,6 +192,15 @@ GRANT SELECT ON nightscout.tenant_registry_keys TO nightscout_tenant_admin;
 GRANT SELECT, INSERT, UPDATE ON nightscout.tenant_settings TO nightscout_tenant_admin;
 GRANT SELECT, INSERT ON nightscout.tenant_settings_history TO nightscout_tenant_admin;
 GRANT SELECT, INSERT ON nightscout.tenant_subject_admin_audit TO nightscout_tenant_admin;
+
+-- Human sessions (ENABLE oidc): lib/human-session/postgres.js; was granted by the deploy's identity-provider installer.
+GRANT SELECT ON nightscout.human_identities TO nightscout_tenant_admin;
+GRANT SELECT, INSERT, UPDATE ON nightscout.human_sessions TO nightscout_tenant_admin;
+GRANT SELECT, INSERT ON nightscout.human_access_tokens TO nightscout_tenant_admin;
+GRANT SELECT, INSERT ON nightscout.human_logout_events TO nightscout_tenant_admin;
+-- Owner activity (pause/resume, when configured): lib/tenant-activity/postgres.js.
+GRANT SELECT, UPDATE (version, paused) ON nightscout.tenant_activity TO nightscout_tenant_admin;
+GRANT INSERT ON nightscout.tenant_activity_audit TO nightscout_tenant_admin;
 
 -- nightscout_admin
 GRANT EXECUTE ON FUNCTION nightscout.management_session_authority(target_tenant uuid, target_subject text, target_consumer text) TO nightscout_admin;
