@@ -209,6 +209,33 @@ function unnamed (timeline) {
   });
 }
 
+// CHANGED EXPECTATION (converge rules, maintainer ruling 2026-12-07; BF-256, BF-257): a write
+// that failed is not announced (no data-update, no data-received), and a failed
+// device-status write hands its callback the error, not its message text, and logs
+// nothing of its own. db3b9e4e announced the unsaved write and answered the message.
+// Everything else (every driver call, the commit events, the reply otherwise) is still db3b9e4e's.
+// `ref` is the reference run, `now` the module now; `ref` is changed to what the ruling expects.
+const CONVERGED = new Set(['a batch whose bulk write fails', 'one document whose write fails', 'save whose write fails'
+  , 'any other insert error fails the batch', 'a failed read fails the batch'
+  , 'a changing re-send without update permission: nothing written, refused'
+  , 'an insert failure is logged and answered', 'a failed read fails the create']);
+function converge (name, ref, now) {
+  if (!CONVERGED.has(name)) return ref;
+  ref.timeline = ref.timeline.filter(e => e[0] !== 'data-update' && e[0] !== 'data-received');
+  if (typeof ref.out.callback[0] === 'string') {
+    // the error itself, and no log line of the module's own
+    assert.equal(typeof now.out.callback[0], 'object', name);
+    assert(String(now.out.callback[0].error).includes(ref.out.callback[0]), name);
+    ref.out.callback[0] = now.out.callback[0];
+    ref.out.rejected = now.out.rejected;
+    ref.timeline = ref.timeline.filter(e => e[0] !== 'console.log');
+  }
+  // a failed single write answers no stored item
+  if (ref.out.callback[0] && Array.isArray(ref.out.callback[1]) && Array.isArray(now.out.callback[1])
+    && now.out.callback[1].length === 0) ref.out.callback[1] = [ ];
+  return ref;
+}
+
 // The reference and the module now over the same inputs, the module's
 // release-2 calls unwrapped as same() does, for the cases with their own
 // comparison.
@@ -225,7 +252,7 @@ async function same (name, makeBefore, makeAfter, envExtra, cfg, act) {
   const after = release2(await observe(makeAfter, envExtra, cfg, act));
   const resolved = after.resolved;
   delete after.resolved;
-  assert.deepEqual(after, Object.assign({ }, before, { timeline: unnamed(before.timeline) }), name);
+  assert.deepEqual(after, converge(name, Object.assign({ }, before, { timeline: unnamed(before.timeline) }), after), name);
   after.resolved = resolved;
   return after;
 }
@@ -333,7 +360,7 @@ describe('write(intent): treatments from API v1 and in-process callers (equal to
         now.calls = now.calls.filter((call, index) => index !== first);
       }
       assert.equal(unmerge(now.calls, was.calls).merged, 0, name + ': nothing merged');
-      assert.deepEqual(now, was, name);
+      assert.deepEqual(now, converge(name, was, now), name);
     });
   }
 
