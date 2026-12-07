@@ -1,17 +1,30 @@
 # Profile and food collection ports
 
-`profile.js` and `food.js` export trusted Collection options factories:
+`profile.js` and `food.js` export storage port factories (the interface is
+described in `lib/storage/ports.js`):
 
 ```js
 factory({ connection, table, bus, env, source: 'v3' })
+// -> { storage, intentFactory, validate(doc, op), classify(err, { read }) }
 ```
 
-For legacy wrappers construct a separate port with `source: 'v1/internal'`,
-return it from `ctx.storagePorts.resolve({ logical, source })`, and construct
-the shipping `lib/server/profile` or `lib/server/food` wrapper. No raw driver
-handle is exposed by an injected wrapper. Use the existing API parent with
-the explicit domain subset, and API2's compatibility-only inherited mount.
-API3 consumes the factory's options through the existing `Collection`.
+The multitenant composition root (`lib/server/serve/preview-domains.js`) builds
+one port per collection and source and hands them out as
+`ctx.storagePorts.resolve({ logical, source })`, with the PostgreSQL write
+rules as `ctx.storagePorts.rules`. For the legacy wrappers it constructs a
+separate port with `source: 'v1/internal'` and the shipping
+`lib/server/profile` or `lib/server/food` wrapper over it. No raw driver handle
+exists behind a PostgreSQL port. Use the existing API parent with the explicit
+domain subset, and API2's compatibility-only inherited mount. API3 consumes the
+port through the existing `Collection`.
+
+`validate` refuses a document the storage cannot represent, and every write
+through the port's step validates its documents first. `classify` answers a
+failure as data: a submitted nonrepresentable document is 400, a recognized
+backend outage is 503 with its code and `Retry-After`, and on the API v1 port
+any other failure is 500 without its text (a refused profile query is left to
+the route). API v3 keeps its own 500 for a failure the port does not
+recognise. `lib/api/shared/storage-failure.js` writes the reply.
 
 Apply the reviewed `migrations/candidates/postgres-profile-v1.json` and
 `postgres-food-v1.json` catalogues through the operator migration runner, each
@@ -25,9 +38,7 @@ Legacy profile ordering/pruning remains `startDate DESC, _id DESC` with the
 shipping mixed-type comparisons. API3 uses its distinct `created_at`
 fallback. Food's legacy unbounded lists use insertion order, including after
 edits; quickpick ordering/filtering remains in the shipping wrapper.
-Unknown representable JSON is stored without a field registry. Submitted
-nonrepresentable documents are 400, recognized backend outages are 503,
-and internal failures remain 500. The shared write intent owns the complete
+Unknown representable JSON is stored without a field registry. The shared write intent owns the complete
 transaction and announces its intent event only after commit.
 
 `tests/tenant-rest-profile-food.integration.test.js` runs the actual legacy
