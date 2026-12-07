@@ -284,3 +284,37 @@ describe('Executed test-file accounting', function () {
     reporter.done(0, failures => assert(failures > 0));
   });
 });
+
+describe('Opt-in needs, title filter and stdin list in test-tiers', function () {
+  this.timeout(30000);
+  const root = path.resolve(__dirname, '..');
+  const cli = (args, input) => spawnSync(process.execPath, [path.join(root, 'scripts', 'test-tiers.js'), ...args], {cwd: root, encoding: 'utf8', input, timeout: 25000});
+  const listed = result => result.stdout.split('\n').filter(line => /^tests\//.test(line));
+
+  it('selects an opt-in suite when every service it shares is named, and always one that shares none', function () {
+    const run = needs => listed(cli(['run', 'integration,measurement', '--needs', needs, '--list']));
+    const rows = new Map(tiers.needsRows().map(row => [row.file, row]));
+    const postgresOnly = run('postgres'), all = run('postgres,mongo,vault');
+    assert.equal(all.length, rows.size, 'every row is selected when all three services are named');
+    assert(postgresOnly.length > 0 && postgresOnly.length < all.length);
+    for (const file of all) assert.equal(postgresOnly.includes(file), rows.get(file).shared.every(s => s === 'postgres'), file);
+    assert(postgresOnly.includes('tests/forward-migrations.integration.test.js'), 'a suite that starts its own containers needs no service');
+  });
+  it('refuses an unknown service and an empty stdin list', function () {
+    assert.equal(cli(['run', 'integration', '--needs', 'redis', '--list']).status, 2);
+    const empty = cli(['run', 'unit', '-'], '');
+    assert.equal(empty.status, 2);
+    assert.match(empty.stderr, /file list on stdin is empty/);
+  });
+  it('reads the file list from stdin and narrows it with --only', function () {
+    const result = cli(['run', 'integration', '--needs', 'postgres,mongo,vault', '--list', '-'], 'tests/tenant-archive.integration.test.js\ntests/role-readiness.integration.test.js\n');
+    assert.deepEqual(listed(result), ['tests/tenant-archive.integration.test.js', 'tests/role-readiness.integration.test.js']);
+    assert.deepEqual(listed(cli(['run', 'integration', '--needs', 'postgres,mongo,vault', '--list', '--only', 'role-readiness'])), ['tests/role-readiness.integration.test.js']);
+  });
+  it('passes --grep to mocha in a tier run and an opt-in run, and drops first/last in the opt-in run', function () {
+    assert(tiers.command('unit', ['tests/bus.test.js'], true, undefined, '@shape').slice(1)[0].join(' ').includes('--grep @shape'));
+    const args = tiers.optInArgs('integration', ['tests/role-readiness.integration.test.js'], 'x');
+    assert.deepEqual(args.slice(-3), ['--grep', 'x', './tests/role-readiness.integration.test.js']);
+    for (const f of tiers.MAP.tiers.integration.first.concat(tiers.MAP.tiers.integration.last)) assert(!args.includes('./' + f));
+  });
+});

@@ -7,12 +7,19 @@
 // file, scripts/test-select.js groups the files it selects by it, and
 // `check` keeps the map, the test files and the source they cover in step.
 //
-//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [files...]
+//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [--grep <text>] [--needs <services>] [files... | -]
 //   node scripts/test-tiers.js list [tier]
 //   node scripts/test-tiers.js check
 //
-// `run` with no files runs the whole tier. --ci uses tests/ci.test.env;
-// otherwise TEST_ENV_FILE, then ./my.test.env, then tests/ci.test.env.
+// `run` with no files runs the whole tier; `-` reads the file list from stdin
+// (`test-select.js affected | test-tiers.js run integration -`). --ci uses
+// tests/ci.test.env; otherwise TEST_ENV_FILE, then ./my.test.env, then
+// tests/ci.test.env. --grep passes a test-title filter to mocha.
+//
+// --needs postgres,mongo,vault runs the opt-in suites of the named tiers
+// (`needs` in tests/tiers.json) against disposable services of those kinds:
+// see scripts/test-needs.js. It also takes --only <text> (path contains text,
+// repeatable), --list and --record <file>.
 // TEST_SHUFFLE_SEED=<integer> runs each tier's files in a seeded random order
 // (its first and last files stay in place); the seed is printed for replay.
 
@@ -39,6 +46,12 @@ function globToRegExp (glob) {
     }
   }
   return new RegExp('^' + re + '$');
+}
+
+// The opt-in suites: tests/tiers.json `needs`, file -> { flags, shared, own,
+// vaultEnv, gate, note }, in file order.
+function needsRows () {
+  return Object.entries(MAP.needs || {}).map(([file, row]) => ({ file, flags: {}, shared: [], own: [], ...row }));
 }
 
 const TEST_FILE = globToRegExp(MAP.testFiles);
@@ -125,7 +138,7 @@ function withEnv (file, args) {
   return [bin('env-cmd'), ['-f', file, bin('mocha')].concat(args)];
 }
 
-function command (name, files, ci, seed) {
+function command (name, files, ci, seed, grep) {
   const tier = MAP.tiers[name];
   // A tier's first and last files run around any subset of it; they may
   // belong to another tier (the database safety check and clean-up).
@@ -137,9 +150,21 @@ function command (name, files, ci, seed) {
   (tier.require || []).forEach(r => args.push('--require', r));
   if (tier.exit) args.push('--exit');
   if (tier.parallel) args.push('--parallel', '--jobs', String(tier.parallel));
+  if (grep) args.push('--grep', grep);
   const ordered = first.concat(body, last).map(f => './' + f);
   if (tier.env) return withEnv(envFile(ci), args.concat(ordered));
   return [bin('mocha'), args.concat(ordered)];
+}
+
+// Mocha arguments for an opt-in run: the tier's settings without its first and
+// last files, which guard a database the operator owns.
+function optInArgs (name, files, grep) {
+  const tier = MAP.tiers[name];
+  const args = ['--fail-zero', '--reporter', './scripts/execution-reporter.js', '--timeout', String(tier.timeout)];
+  (tier.require || []).forEach(r => args.push('--require', r));
+  if (tier.exit) args.push('--exit');
+  if (grep) args.push('--grep', grep);
+  return args.concat(files.map(f => './' + f));
 }
 
 function isolatedConfig (argv) {
@@ -286,7 +311,7 @@ function validateTiers (names) {
 
 // Runs each named tier in map order; with files, only those files (plus the
 // tier's first and last files). Returns the first non-zero exit status.
-function run (names, files, ci) {
+function run (names, files, ci, grep) {
   if (!validateTiers(names)) return 2;
   let seed, all;
   try {
@@ -320,7 +345,7 @@ function run (names, files, ci) {
   TIER_NAMES.filter(name => names.includes(name)).forEach(name => {
     const members = (files ? files : all).filter(f => tierOf(f) === name);
     if (!members.length) return;
-    const cmd = command(name, members, ci, seed);
+    const cmd = command(name, members, ci, seed, grep);
     console.error('# ' + name + ': ' + members.length + ' test files' +
       (seed === undefined ? '' : ', shuffled; replay with TEST_SHUFFLE_SEED=' + seed));
     const result = spawnSync(cmd[0], cmd[1], { cwd: ROOT, stdio: 'inherit' });
@@ -391,7 +416,29 @@ function check () {
 }
 
 module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run,
-  isolatedConfig, databaseUrl, isolatedMocha };
+  isolatedConfig, databaseUrl, isolatedMocha, needsRows, optInArgs };
+
+// Options that take a value; --ci and --list are switches.
+const VALUED = ['--grep', '--needs', '--only', '--record'];
+
+function parseRun (argv) {
+  const options = { ci: false, list: false, grep: null, needs: null, only: [], record: null, rest: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--ci') options.ci = true;
+    else if (arg === '--list') options.list = true;
+    else if (VALUED.includes(arg)) {
+      if (i + 1 >= argv.length) throw new Error(arg + ' needs a value');
+      const value = argv[++i];
+      if (arg === '--only') options.only.push(value);
+      else if (arg === '--needs') options.needs = new Set(value.split(',').filter(Boolean));
+      else options[arg.slice(2)] = arg === '--record' ? path.resolve(value) : value;
+    } else options.rest.push(arg);
+  }
+  return options;
+}
+
+const relative = f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/');
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -399,8 +446,23 @@ if (require.main === module) {
   const ci = argv.includes('--ci');
   const rest = argv.filter(a => a !== '--ci');
   if (cmd === 'run' && rest.length) {
-    const files = rest.length > 1 ? rest.slice(1).map(f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/')) : null;
-    process.exit(run(rest[0].split(','), files, ci));
+    let options;
+    try { options = parseRun(argv); } catch (error) { console.error('# ' + error.message); process.exit(2); }
+    const [tierList, ...given] = options.rest;
+    if (!tierList) { console.error('# run needs a tier'); process.exit(2); }
+    const names = tierList.split(',');
+    const listed = given.length === 1 && given[0] === '-'
+      ? fs.readFileSync(0, 'utf8').split('\n').map(f => f.trim()).filter(Boolean)
+      : given;
+    if (given.length === 1 && given[0] === '-' && !listed.length) { console.error('# the file list on stdin is empty; nothing to run'); process.exit(2); }
+    const files = listed.length ? listed.map(relative) : null;
+    if (options.needs) {
+      if (!validateTiers(names)) process.exit(2);
+      require('./test-needs').runNeeds({ names, needs: options.needs, only: options.only, files, grep: options.grep,
+        list: options.list, record: options.record }).then(status => { process.exitCode = status; }, error => { console.error('# ' + error.stack); process.exitCode = 2; });
+    } else {
+      process.exit(run(names, files, options.ci, options.grep));
+    }
   } else if (cmd === 'isolated' && rest.length) {
     let options;
     try { options = isolatedConfig(rest.slice(1)); } catch (error) { console.error('# ' + error.message); process.exit(2); }
@@ -411,7 +473,7 @@ if (require.main === module) {
   } else if (cmd === 'check') {
     process.exit(check());
   } else {
-    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [files...] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
+    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [--grep text] [--needs services [--only text] [--list] [--record file]] [files... | -] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
     process.exit(2);
   }
 }
