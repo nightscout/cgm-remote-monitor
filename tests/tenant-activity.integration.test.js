@@ -26,10 +26,10 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
     before(async function () {
       prior = scope.getTenancyMode(); scope.setTenancyMode('multi');
       await lab.open();
-      // The reader is a login in the api group role; the owner and operator writers are logins in the
-      // operator group role, the one holder of the activity update (migrations/postgres/0008_grants.sql).
+      // The reader is a login in the api group role, the owner a login in tenant-admin (UPDATE (version, paused)
+      // only) and the operator a login in the operator group role (migrations/postgres/0008_grants.sql).
       urls.reader = await lab.db.login('api');
-      urls.owner = await lab.db.login('operator'); urls.operator = await lab.db.login('operator'); urls.ceremony = await lab.db.login('operator');
+      urls.owner = await lab.db.login('tenant_admin'); urls.operator = await lab.db.login('operator'); urls.ceremony = await lab.db.login('operator');
       for (const kind of ['reader', 'owner', 'operator']) stores[kind] = await activityStore.create({ connectionString: urls[kind], capability: kind,
         ...(kind === 'reader' ? {} : { pending: lab.pendingBinding }) });
     });
