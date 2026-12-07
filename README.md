@@ -919,3 +919,7 @@ License
 
     You should have received a copy of the GNU Affero General Public License
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+## Related MCP server
+
+- [FDA Drug and Device Recalls OpenFDA MCP](https://mcpstamp.com/free-servers/fda-drug-device-recalls-openfda-mcp/) gives AI agents zero-key access to FDA medical device recall notices and FAERS safety reports.
