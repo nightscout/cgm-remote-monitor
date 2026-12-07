@@ -13,9 +13,14 @@ npm run test:multitenant -- --only subject-admin --only vault   # paths containi
 npm run test:multitenant -- --record run.json  # also write the run record (ids, counts, status)
 ```
 
-`scripts/test-multitenant.js` holds the inventory as data and refuses to run
+`npm run test:multitenant` is `node scripts/test-tiers.js run integration,measurement
+--needs postgres,mongo,vault`; `scripts/test-multitenant.js` is an alias for it. Each
+suite's needs (flags, the services the command provides, the containers the suite starts
+itself) are the `needs` object in `tests/tiers.json`. `--needs postgres` selects the suites that
+share nothing but PostgreSQL (and those that start their own containers); `--grep <text>`
+filters by test title and `-` reads the file list from stdin. The command refuses to run
 when a test file calls `optInSuite` with an `NS_` flag or reads
-`NS_TEST_POSTGRES_ADMIN_URI` without being listed, so a new opt-in suite is
+`NS_TEST_POSTGRES_ADMIN_URI` without being listed in `needs`, so a new opt-in suite is
 added there and in the table below.
 
 ## What the command does
