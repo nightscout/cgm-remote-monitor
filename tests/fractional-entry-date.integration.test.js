@@ -62,13 +62,15 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       // mode) keys v1 on sysTime + type and merges; the multitenant path keys
       // on (date, type) (resend-match-declared-typed-key, a recorded
       // difference: the brief's second sysTime edge), so the nudged date is a
-      // second reading. Both apps here run bound to a tenant (the MongoDB
-      // reference too), so both store two.
+      // second reading. The MongoDB reference app runs the single-site rules
+      // (its storage port, chosen at startup, not the request's tenant), so it
+      // merges the nudged entry into the first and keeps one; the multitenant
+      // app stores two.
       const nudged = FRACTION + 0.001;
       assert.notEqual(nudged, FRACTION);
       await both('post', '/api/v1/entries', [kit(nudged)], 200);
       assert.deepEqual((await stored()).map(doc => doc.date).sort(), [FRACTION, nudged]);
-      assert.deepEqual((await singleStored()).map(doc => doc.date).sort(), [FRACTION, nudged]);
+      assert.deepEqual((await singleStored()).map(doc => doc.date), [nudged]);
     });
 
     it('filters and sorts fractional and integral neighbours numerically', async function () {

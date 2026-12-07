@@ -172,6 +172,7 @@ module.exports = function frameAcquisition () {
       assert.equal(backend, 'mongo');
       ctx.store = { db: { stats: () => db.stats(), admin: () => db.admin() },
         collection: n => db.collection(n), ensureIndexes () {} };
+      require('./storage-ports')(ctx, env);
     }
     for (const logical of DOMAINS) {
       env[logical + '_collection'] = name + '_' + (tenant === A ? 'a' : 'b') + '_' + logical;

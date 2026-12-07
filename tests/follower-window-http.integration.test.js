@@ -77,6 +77,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         ddata: require('../lib/data/ddata')(), purifier: require('../lib/server/purifier')({}, {}),
         authorization: require('../lib/server/tenant-app/legacy-authorization')(),
         wares: require('../lib/middleware')(env) };
+      require('./fixtures/storage-ports')(ctx, env);
       ctx.cache = require('../lib/server/cache')(env, ctx);
       ctx.treatments = require('../lib/server/treatments')(env, ctx);
       ctx.devicestatus = require('../lib/server/devicestatus')(env, ctx);

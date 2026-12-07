@@ -52,6 +52,12 @@ const docker = args => execFileSync('docker', args, {
 }).trim();
 
 // Shipping-only synthetic source fixture; this is test choreography, not an importer.
+// What API v3 setup hands a Collection over MongoDB: the entries port and the backend's rules.
+function mongoV3Port (ctx, env, physical) {
+  const ports = require('../lib/storage/ports').mongo({ ctx, env });
+  return Object.assign({ }, ports.resolve({ logical: 'entries', source: 'v3', physical }), { rules: ports.rules });
+}
+
 async function shippingCredentialSource (root, displayName) {
   const enclave = require('../lib/server/enclave')();
   enclave.setApiKey(root);
@@ -64,10 +70,10 @@ async function shippingCredentialSource (root, displayName) {
     { name: 'viewer', permissions: ['api:entries:read'] },
     { name: 'uploader', permissions: ['api:entries:create'] }
   ];
-  const ctx = {
+  const ctx = require('./fixtures/storage-ports')({
     store: { collection: () => ({}) }, settings: {}, moment: require('moment'),
     language: { translate: value => value }
-  };
+  });
   const storage = require('../lib/authorization/storage')({
     authentication_collections_prefix: 'auth_', enclave
   }, ctx);
@@ -503,10 +509,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           for (const event of ['storage-intent-committed', 'storage-socket-create', 'storage-socket-update', 'data-received']) {
             bus.on(event, value => mongoEvents.push({ event, value }));
           }
+          const referenceCtx = { store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
+            bus, purifier: purifier({}, {}) };
           new Api3Collection({
-            ctx: { store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
-              bus, purifier: purifier({}, {}) },
-            env, app, colName: 'entries', storageColName: name,
+            ctx: referenceCtx, ...mongoV3Port(referenceCtx, env, name),
+            env, app, colName: 'entries',
             dedupFallbackFields: ['date', 'type'], fallbackDateField: 'date'
           }).mapRoutes();
           // History dates are server-owned: PostgreSQL stamps them from the
@@ -759,10 +766,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           for (const event of ['storage-intent-committed', 'storage-socket-create', 'storage-socket-update', 'data-received']) {
             bus.on(event, () => referenceEvents.push(event));
           }
+          const raceCtx = { store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
+            bus, purifier: purifier({}, {}) };
           const collection = new Api3Collection({
-            ctx: { store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
-              bus, purifier: purifier({}, {}) },
-            env: {}, app, colName: 'entries', storageColName: name
+            ctx: raceCtx, ...mongoV3Port(raceCtx, {}, name),
+            env: {}, app, colName: 'entries'
           });
           collection.mapRoutes();
           function synchronize (storages) {

@@ -31,7 +31,7 @@ async function shippingSite (root, docs, roles) {
   const enclave = require('../lib/server/enclave')();
   enclave.setApiKey(root);
   enclave.setJWTKey(crypto.randomBytes(32).toString('hex'));
-  const ctx = { store: { collection: () => ({}) }, settings: {}, moment: require('moment'), language: { translate: value => value } };
+  const ctx = require('./fixtures/storage-ports')({ store: { collection: () => ({}) }, settings: {}, moment: require('moment'), language: { translate: value => value } });
   const storage = require('../lib/authorization/storage')({ authentication_collections_prefix: 'auth_', enclave }, ctx);
   storage.listRoles = (_options, callback) => callback(null, roles);
   storage.listSubjects = (_options, callback) => callback(null, docs.map(doc => ({ ...doc })));
