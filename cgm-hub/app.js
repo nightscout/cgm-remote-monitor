@@ -441,16 +441,27 @@
   }
 
   // ---------- rendering: home ----------
+  let lastAlert = null; // what the red/amber banner is about, for its bottom sheet
+  function renderGreeting () {
+    const d = new Date();
+    $('hh-date').textContent = d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
+    $('hh-hello').textContent = 'Welcome' + (S.name ? ' ' + S.name : '') + '!';
+  }
   function renderHero () {
+    renderGreeting();
     const cur = entries[0];
     document.querySelectorAll('.unit-label').forEach((e) => { e.textContent = unitLabel(); });
-    const pill = $('bg-status');
+    const card = $('bg-status');
     const banner = $('forecast-banner');
-    banner.hidden = true;
+    const say = (cls, text, info) => {
+      banner.hidden = false; banner.className = 'alert-banner ' + cls;
+      $('forecast-text').textContent = text; lastAlert = info;
+    };
+    banner.hidden = true; lastAlert = null;
     if (!cur) {
       $('bg-now').textContent = '--'; $('bg-arrow').textContent = '';
-      $('bg-delta').textContent = ''; $('bg-age').textContent = 'No readings yet';
-      pill.className = 'status-pill stale'; $('bg-status-text').textContent = 'No data';
+      $('bg-delta').textContent = ''; $('bg-age').textContent = 'no readings yet';
+      card.className = 'bg-card stale'; $('bg-status-text').textContent = 'No data';
       return;
     }
     const ageMs = Date.now() - cur.t;
@@ -459,32 +470,23 @@
     $('bg-arrow').textContent = ARROWS[cur.dir] || '';
     const d = deltaMg();
     $('bg-delta').textContent = d == null ? '' : fmtDelta(d);
-    $('bg-age').textContent = (ageMs < MIN ? 'Just now' : durText(ageMs) + ' ago') + (S.demo ? ' · demo data' : '');
+    $('bg-age').textContent = (ageMs < MIN ? 'just now' : durText(ageMs) + ' ago') + (S.demo ? ' · demo' : '');
     const st = stale ? 'stale' : statusOf(cur.mg);
-    pill.className = 'status-pill ' + st;
+    card.className = 'bg-card ' + st;
     $('bg-status-text').textContent = { low: 'Low', in: 'In range', high: 'High', stale: 'Old reading' }[st];
 
-    if (stale) {
-      banner.hidden = false; banner.className = 'alert-banner high';
-      banner.textContent = '⏱️ No new reading for ' + durText(ageMs) + '. Check your sensor and the Libre bridge.';
-      return;
-    }
+    if (stale) { say('stale', 'No new reading for ' + durText(ageMs), { kind: 'stale', ageMs }); return; }
     const fc = forecast();
     const lo = toMg(S.low), hi = toMg(S.high);
-    if (cur.mg >= lo) {
-      const hit = fc.find((p) => p.mg < lo);
-      if (hit) {
-        banner.hidden = false; banner.className = 'alert-banner';
-        banner.textContent = '↘ Could go low in ~' + Math.max(1, Math.round((hit.t - Date.now()) / MIN)) + ' min' + (forecastKind === 'smart' ? ' (forecast with insulin & carbs)' : ' (trend forecast)');
-        return;
-      }
+    if (cur.mg < lo) { say('', 'You’re low now: treat it', { kind: 'lownow', cur, fc }); return; }
+    const hitLo = fc.find((p) => p.mg < lo);
+    if (hitLo) {
+      say('', 'Could go low in ~' + Math.max(1, Math.round((hitLo.t - Date.now()) / MIN)) + ' min', { kind: 'low', hit: hitLo, cur, fc, smart: forecastKind === 'smart' });
+      return;
     }
     if (cur.mg <= hi) {
-      const hit = fc.find((p) => p.mg > hi);
-      if (hit) {
-        banner.hidden = false; banner.className = 'alert-banner high';
-        banner.textContent = '↗ Could go high in ~' + Math.max(1, Math.round((hit.t - Date.now()) / MIN)) + ' min' + (forecastKind === 'smart' ? ' (forecast with insulin & carbs)' : ' (trend forecast)');
-      }
+      const hitHi = fc.find((p) => p.mg > hi);
+      if (hitHi) say('high', 'Could go high in ~' + Math.max(1, Math.round((hitHi.t - Date.now()) / MIN)) + ' min', { kind: 'high', hit: hitHi, cur, fc, smart: forecastKind === 'smart' });
     }
   }
 
@@ -523,27 +525,31 @@
     const ob = onBoard();
     $('iob').textContent = ob.iob.toFixed(1);
     $('cob').textContent = String(Math.round(ob.cob));
+    $('ob-sum-ins').textContent = ob.iob.toFixed(1) + 'u';
+    $('ob-sum-carb').textContent = Math.round(ob.cob) + 'g';
     const insGiven = ob.items.reduce((s, x) => s + (x.iob > 0 ? x.t.insulin : 0), 0);
     const carbGiven = ob.items.reduce((s, x) => s + (x.cob > 0 ? x.t.carbs : 0), 0);
     $('iob-bar').style.width = (insGiven ? Math.min(100, (ob.iob / insGiven) * 100) : 0) + '%';
     $('cob-bar').style.width = (carbGiven ? Math.min(100, (ob.cob / carbGiven) * 100) : 0) + '%';
-    $('iob-left').textContent = ob.iob > 0.05 ? durText(ob.insLeftMs) + ' left' : 'None active';
-    $('cob-left').textContent = ob.cob > 0.5 ? durText(ob.carbLeftMs) + ' left' : 'None active';
+    $('iob-left').textContent = ob.iob > 0.05 ? durText(ob.insLeftMs) + ' left' : 'None on board';
+    $('cob-left').textContent = ob.cob > 0.5 ? durText(ob.carbLeftMs) + ' left' : 'None on board';
 
     const ul = $('ob-list');
     ul.textContent = '';
     if (!ob.items.length) { ul.appendChild(el('li', 'empty', 'Nothing active right now.')); return; }
     for (const it of ob.items) {
-      const li = el('li');
-      li.appendChild(iconFor(it.t));
-      const mid = el('div', 'grow');
-      mid.appendChild(el('div', 'title', treatmentLabel(it.t)));
-      mid.appendChild(el('div', 'muted small', clockTime(it.t.t)));
-      li.appendChild(mid);
-      const right = el('div', 'right');
-      if (it.t.insulin && it.iob > 0) right.appendChild(el('div', null, `${it.iob.toFixed(1)}u of ${r1(it.t.insulin)}u`));
-      if (it.t.carbs && it.cob > 0) right.appendChild(el('div', null, `${Math.round(it.cob)}g of ${Math.round(it.t.carbs)}g`));
-      li.appendChild(right);
+      const li = el('li', 'ob-row');
+      li.appendChild(el('div', 'title', treatmentLabel(it.t)));
+      const line = el('div', 'ob-line');
+      if (it.t.insulin && it.iob > 0) {
+        line.appendChild(el('span', null, '💉 ' + clockTime(it.t.t) + ' '));
+        line.appendChild(el('span', 'amt-ins', `${it.iob.toFixed(1)} of ${r1(it.t.insulin)}u`));
+      }
+      if (it.t.carbs && it.cob > 0) {
+        line.appendChild(el('span', null, '🍽️ ' + clockTime(it.t.t) + ' '));
+        line.appendChild(el('span', 'amt-carb', `${Math.round(it.cob)}g of ${Math.round(it.t.carbs)}g`));
+      }
+      li.appendChild(line);
       ul.appendChild(tappable(li, it.t));
     }
   }
@@ -594,24 +600,69 @@
   }
 
   // ---------- rendering: chart ----------
+  // Readings as a line coloured by range, the forecast as hollow dots, and each log as a bubble
+  // with a tail showing how long it keeps working (insulin action, carb absorption, long-acting day).
   let chartGeom = null;
+  let chartEvents = [];
+  function eventSpans (t0, t1) {
+    const dia = Number(S.dia) || 4, carbsHr = Number(S.carbsHr) || 30;
+    const out = [];
+    const meds = [];
+    for (const t of treatments.slice().sort((a, b) => a.t - b.t)) {
+      if (t.kind === 'med') { if (t.t >= t0 && t.t <= t1) meds.push(t); continue; }
+      for (const [kind, icon, label] of badgesFor(t)) {
+        const end = kind === 'basal' ? t.t + DAY
+          : kind === 'ins' ? t.t + dia * HOUR
+            : t.t + (20 + t.carbs / (carbsHr / 60)) * MIN;
+        if (end < t0 || t.t > t1) continue;
+        out.push({ kind, icon, label, t, start: t.t, end });
+      }
+    }
+    // meds taken together (within 30 min) share one bubble
+    for (const m of meds) {
+      const g = out.find((e) => e.kind === 'med' && m.t - e.start <= 30 * MIN);
+      if (g) { g.group.push(m); g.label = '×' + g.group.length; } else out.push({ kind: 'med', icon: '💊', label: '', t: m, group: [m], start: m.t, end: m.t });
+    }
+    return out.sort((a, b) => a.start - b.start);
+  }
   function renderChart () {
     const svg = $('chart');
-    const W = svg.clientWidth || 340, H = 240;
-    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
-    svg.textContent = '';
-    const padL = 6, padR = 34, padT = 22, padB = 22;
+    const W = svg.clientWidth || 340;
     const now = Date.now();
-    const fcPts = forecast();
+    const fc = forecast();
     const t0 = now - rangeH * HOUR, t1 = now + (forecastKind === 'smart' ? 60 : 30) * MIN;
-    const pts = entries.filter((e) => e.t >= t0).slice().reverse();
-    const fc = fcPts;
-    const maxMg = Math.max(toMg(mmol() ? 15 : 270), ...pts.map((p) => p.mg), ...fc.map((p) => p.mg)) + 10;
-    const minMg = mmol() ? 2 * MGDL_PER_MMOL : 40;
+    const padL = 6, padR = 30;
     const x = (t) => padL + ((t - t0) / (t1 - t0)) * (W - padL - padR);
-    const y = (mg) => padT + (1 - (Math.min(maxMg, Math.max(minMg, mg)) - minMg) / (maxMg - minMg)) * (H - padT - padB);
+    const evs = eventSpans(t0, t1);
 
-    // target band + gridlines
+    // give each bubble a lane so neither it nor its tail overlaps another
+    const LANE = 22, MAXLANES = 4;
+    const top = [], bottom = [];
+    const lanesEnd = { top: [], bottom: [] };
+    for (const e of evs) {
+      const fs = 10, w = 13 + 10 + String(e.label).length * fs * 0.62 + (e.label ? 0 : -4);
+      e.w = w; e.cx = Math.max(padL, x(e.start));
+      const tailEnd = Math.max(e.cx + w, x(Math.min(e.end, t1)));
+      const side = e.kind === 'basal' ? 'bottom' : 'top';
+      const ends = lanesEnd[side];
+      let lane = ends.findIndex((end) => e.cx > end + 4);
+      if (lane < 0) lane = ends.length < MAXLANES ? ends.length : ends.indexOf(Math.min(...ends));
+      ends[lane] = tailEnd;
+      e.lane = lane; e.side = side; e.tailEnd = tailEnd;
+      (side === 'top' ? top : bottom).push(e);
+    }
+    const nTop = lanesEnd.top.length, nBot = lanesEnd.bottom.length;
+    const padT = 8 + nTop * LANE, plotH = 170, padB = 22 + nBot * LANE;
+    const H = padT + plotH + padB;
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    svg.style.height = H + 'px';
+    svg.textContent = '';
+
+    const pts = entries.filter((e) => e.t >= t0).slice().reverse();
+    const maxMg = Math.max(toMg(mmol() ? 13 : 234), ...pts.map((p) => p.mg), ...fc.map((p) => p.mg)) + 10;
+    const minMg = mmol() ? 2 * MGDL_PER_MMOL : 40;
+    const y = (mg) => padT + (1 - (Math.min(maxMg, Math.max(minMg, mg)) - minMg) / (maxMg - minMg)) * plotH;
+
     const lo = toMg(S.low), hi = toMg(S.high);
     svg.appendChild(sv('rect', { class: 'band', x: padL, y: y(hi), width: W - padL - padR, height: y(lo) - y(hi) }));
     const ticks = mmol() ? [3, 6, 9, 12, 15, 18, 21] : [54, 108, 162, 216, 270, 324, 378];
@@ -619,44 +670,65 @@
       const mg = mmol() ? tv * MGDL_PER_MMOL : tv;
       if (mg < minMg || mg > maxMg) continue;
       svg.appendChild(sv('line', { class: 'grid', x1: padL, x2: W - padR, y1: y(mg), y2: y(mg) }));
-      svg.appendChild(sv('text', { class: 'axis-text', x: W - padR + 4, y: y(mg) + 4 }, String(tv)));
+      svg.appendChild(sv('text', { class: 'axis-text', x: W - padR + 6, y: y(mg) + 4 }, String(tv)));
     }
     svg.appendChild(sv('line', { class: 'lim-low', x1: padL, x2: W - padR, y1: y(lo), y2: y(lo) }));
     svg.appendChild(sv('line', { class: 'lim-high', x1: padL, x2: W - padR, y1: y(hi), y2: y(hi) }));
 
-    // hour labels
-    const stepH = rangeH <= 3 ? 1 : rangeH <= 6 ? 1 : rangeH <= 12 ? 3 : 6;
+    const stepH = rangeH <= 6 ? 1 : rangeH <= 12 ? 3 : 6;
     const first = new Date(t0); first.setMinutes(0, 0, 0);
-    for (let t = first.getTime() + HOUR; t < now; t += HOUR) {
+    for (let t = first.getTime() + HOUR; t < t1; t += HOUR) {
       const h = new Date(t).getHours();
-      if (h % stepH || x(t) < padL + 16 || x(t) > W - padR - 16) continue;
+      if (h % stepH || x(t) < padL + 14 || x(t) > W - padR - 10) continue;
       svg.appendChild(sv('text', { class: 'axis-text', x: x(t), y: H - 6, 'text-anchor': 'middle' },
         new Date(t).toLocaleTimeString([], { hour: 'numeric' })));
     }
-    svg.appendChild(sv('line', { class: 'now', x1: x(now), x2: x(now), y1: padT - 6, y2: H - padB }));
+    svg.appendChild(sv('line', { class: 'now', x1: x(now), x2: x(now), y1: padT, y2: padT + plotH }));
 
-    // readings
-    const r = rangeH <= 6 ? 2.6 : rangeH <= 12 ? 2 : 1.6;
-    const g = sv('g', {});
-    for (const p of pts) g.appendChild(sv('circle', { class: 'pt-' + statusOf(p.mg), cx: x(p.t), cy: y(p.mg), r }));
-    for (const p of fc) g.appendChild(sv('circle', { class: 'pt-fc', cx: x(p.t), cy: y(p.mg), r: 2.6 }));
+    // readings: a line, coloured by range, broken where the sensor had a gap
+    const g = sv('g', { class: 'trace' });
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i];
+      if (b.t - a.t > 16 * MIN) continue;
+      g.appendChild(sv('line', { class: 'seg-' + statusOf(b.mg), x1: x(a.t), y1: y(a.mg), x2: x(b.t), y2: y(b.mg) }));
+    }
+    if (pts.length === 1 || (pts.length && (pts.length < 2 || pts[pts.length - 1].t - pts[pts.length - 2].t > 16 * MIN))) {
+      const p = pts[pts.length - 1]; g.appendChild(sv('circle', { class: 'pt-' + statusOf(p.mg), cx: x(p.t), cy: y(p.mg), r: 2.6 }));
+    }
+    for (const p of fc) g.appendChild(sv('circle', { class: 'pt-fc', cx: x(p.t), cy: y(p.mg), r: 2.4 }));
     svg.appendChild(g);
 
-    // treatments along the top edge, as icon badges
-    drawBadges(svg, treatments, x, (t) => t.t >= t0 && t.t <= now);
-    for (const t of treatments) {
-      if (t.kind !== 'med' || t.t < t0 || t.t > now) continue;
-      svg.appendChild(sv('circle', { class: 'tr-med', cx: x(t.t), cy: H - padB - 9, r: 8 }));
-      const tx = sv('text', { class: 'tr-text', x: x(t.t), y: H - padB - 9 }, '💊');
-      tx.setAttribute('font-size', '9');
-      svg.appendChild(tx);
-    }
-    chartGeom = { x, y, pts, fc, W, H, padT, padB };
-    svg.setAttribute('aria-label', `Glucose chart, last ${rangeH} hours, ${pts.length} readings`);
+    // bubbles + tails
+    chartEvents = evs;
+    evs.forEach((e, i) => {
+      const cy = e.side === 'top' ? 8 + e.lane * LANE + 9 : padT + plotH + 4 + e.lane * LANE + 9;
+      const grp = sv('g', { class: 'ev ev-' + e.kind, 'data-i': i, role: 'button', tabindex: '0' });
+      grp.setAttribute('aria-label', ({ ins: 'Insulin', basal: 'Long-acting', carb: 'Food', treat: 'Low treat', med: 'Meds' })[e.kind] + ' ' + e.label + ' at ' + clockTime(e.start));
+      if (e.tailEnd > e.cx + e.w + 2) {
+        const x2 = e.tailEnd;
+        grp.appendChild(sv('line', { class: 'ev-tail', x1: e.cx + e.w - 2, x2, y1: cy, y2: cy }));
+        if (e.end > t1) grp.appendChild(sv('path', { class: 'ev-cap', d: `M${x2 - 6} ${cy - 5} L${x2} ${cy} L${x2 - 6} ${cy + 5}` }));
+        else grp.appendChild(sv('line', { class: 'ev-tail', x1: x2, x2, y1: cy - 5, y2: cy + 5 }));
+      }
+      grp.appendChild(sv('rect', { class: 'ev-pill', x: e.cx, y: cy - 9, width: e.w, height: 18, rx: 9 }));
+      grp.appendChild(sv('text', { class: 'trb-ic', x: e.cx + 3 + 6.5, y: cy, 'font-size': 11 }, e.icon));
+      if (e.label) grp.appendChild(sv('text', { class: 'ev-t', x: e.cx + 18, y: cy, 'font-size': 10 }, e.label));
+      svg.appendChild(grp);
+    });
+    chartGeom = { x, y, pts, fc, W, H, padT, padB: H - padT - plotH };
+    svg.setAttribute('aria-label', `Glucose chart, last ${rangeH} hours, ${pts.length} readings, ${evs.length} logs`);
+  }
+  function chartTap (ev) {
+    const g = ev.target.closest && ev.target.closest('.ev');
+    if (!g) return false;
+    const e = chartEvents[Number(g.dataset.i)];
+    if (e && window.CGMHubHomeSheets) window.CGMHubHomeSheets.event(e);
+    return true;
   }
 
   function chartHover (ev) {
     if (!chartGeom || !chartGeom.pts.length) return;
+    if (ev.target.closest && ev.target.closest('.ev')) return;
     const svg = $('chart');
     const rect = svg.getBoundingClientRect();
     const px = ((ev.clientX - rect.left) / rect.width) * chartGeom.W;
@@ -1016,7 +1088,26 @@
     wrap.addEventListener('pointermove', chartHover);
     wrap.addEventListener('pointerdown', chartHover);
     wrap.addEventListener('pointerleave', chartLeave);
-    $('forecast-banner').addEventListener('click', () => go('calc'));
+    $('forecast-banner').addEventListener('click', () => { if (window.CGMHubHomeSheets) window.CGMHubHomeSheets.alert(lastAlert); else go('calc'); });
+    $('chart').addEventListener('click', chartTap);
+    $('chart').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && chartTap(e)) e.preventDefault(); });
+    $('chart-info').addEventListener('click', () => { if (window.CGMHubHomeSheets) window.CGMHubHomeSheets.legend(); });
+    $('hh-hello').addEventListener('click', () => {
+      const n = window.prompt('What should the greeting call you? (leave empty for none)', S.name || '');
+      if (n == null) return;
+      S.name = n.trim().slice(0, 30); saveSettings(); renderGreeting();
+    });
+    const obOpen = (open) => {
+      $('ob-card').classList.toggle('closed', !open);
+      $('ob-toggle').setAttribute('aria-expanded', String(open));
+      $('ob-body').hidden = !open;
+    };
+    try { obOpen(localStorage.getItem('cgmhub.obClosed') !== '1'); } catch (e) { obOpen(true); }
+    $('ob-toggle').addEventListener('click', () => {
+      const open = $('ob-body').hidden;
+      obOpen(open);
+      try { localStorage.setItem('cgmhub.obClosed', open ? '0' : '1'); } catch (e) { /* ignore */ }
+    });
 
     $('calc-bg').addEventListener('input', () => { calcBgTouched = true; renderCalc(); });
     $('calc-carbs').addEventListener('input', renderCalc);
@@ -1102,7 +1193,7 @@
   // internal API for features.js
   window.CGMHubCore = {
     get S () { return S; }, get entries () { return entries; }, get treatments () { return treatments; }, get periods () { return periods; },
-    hooks, onBoard: (t) => onBoard(t), calcFor, drawBadges, trBadge, badgesFor, ARROWS, apiGet, apiUrl, apiPostTreatment, apiPutTreatment, apiDeleteTreatment, tappable, refresh, saveSettings, go, showMsg, normEntries, normTreatments, isBasal, stats,
+    hooks, onBoard: (t) => onBoard(t), calcFor, valueNow, getSched, get lastAlert () { return lastAlert; }, drawBadges, trBadge, badgesFor, ARROWS, apiGet, apiUrl, apiPostTreatment, apiPutTreatment, apiDeleteTreatment, tappable, refresh, saveSettings, go, showMsg, normEntries, normTreatments, isBasal, stats,
     $, el, sv, fmtBG, toMg, fromMg, mmol, unitLabel, clockTime, durText, toLocalInput, statusOf, treatmentLabel, iconFor,
     MIN, HOUR, DAY, MGDL_PER_MMOL,
   };
