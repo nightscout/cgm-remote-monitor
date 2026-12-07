@@ -11,7 +11,7 @@
 //   memory(): verifier state held in this process, for labs that do not
 //     exercise the legacy PostgreSQL store.
 //   postgres.seed(): writes the same verifier state and the data public key
-//     into a migrated legacy credential namespace, as provisioning does, for
+//     into the baseline's legacy credential tables, as provisioning does, for
 //     labs that read it through lib/secrets/legacy-postgres.js
 //     (localVerification: true).
 const crypto = require('node:crypto');
@@ -68,12 +68,12 @@ function memory ({ realm = REALM, now, signing = signer() } = {}) {
   };
 }
 
-// Writes verifier state and the data signing public key into a legacy credential
-// namespace (the shape provisioning writes). The config and subject rows must
+// Writes verifier state and the data signing public key into the legacy credential
+// tables (the shape provisioning writes). The config and subject rows must
 // already exist (tenant, root reference, token prefixes); this fills the
 // verifier columns and inserts legacy_data_keys.
-async function seed (admin, { namespace, tenant, root, subjects, signing, rootVersion = 1 }) {
-  const ns = '"' + namespace + '"';
+async function seed (admin, { tenant, root, subjects, signing, rootVersion = 1 }) {
+  const ns = 'nightscout';
   const prepared = legacyVerifiers.prepare(Buffer.from(root), subjects);
   await admin.query(`UPDATE ${ns}.legacy_credential_config SET root_verifiers=$2, verifier_root_reference_id=root_reference_id, root_version=$3 WHERE tenant_id=$1`,
     [tenant, prepared.rootVerifiers, rootVersion]);

@@ -35,7 +35,6 @@ const { execFileSync } = require('node:child_process');
 const { randomUUID, randomBytes, createHash } = require('node:crypto');
 const scope = require('../lib/storage/tenant-scope');
 const { createLab, enabled } = require('./fixtures/tenant-registry-lab');
-const sources = require('../lib/tenant-connector/postgres-sources');
 const connectorSubject = require('../lib/tenant-connector/connector-subject');
 const { optInSuite } = require('./support/opt-in');
 
@@ -48,7 +47,7 @@ const close = s => new Promise(resolve => { s.closeAllConnections(); s.close(res
 optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER_TEST=1')('connector subject for every provisioned tenant (actual PostgreSQL and Vault)', function () {
   this.timeout(120000);
   const A = randomUUID();
-  let lab, provisioning, previous, ns, view, reader, root, upstream, tenantApi, logins = 0, writes = [], reads = [], restore = [], TLS;
+  let lab, provisioning, previous, view, root, upstream, tenantApi, logins = 0, writes = [], reads = [], restore = [], TLS;
 
   before(async function () {
     previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
@@ -94,24 +93,17 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal((await provisioning.writeEnvironment(A, 'delivery', { CONNECT_SOURCE: 'dexcomshare', CONNECT_SHARE_ACCOUNT_NAME: 'synthetic-share-account',
       CONNECT_SHARE_PASSWORD: 'synthetic-share-password', CONNECT_SHARE_SERVER: HOST + ':' + upstream.address().port })).outcome, 'applied');
 
-    ns = { settings: lab.namespaces.settings, registry: lab.namespaces.registry, secrets: lab.namespaces.secrets, control: lab.namespaces.control };
-    const name = 'lf_reader_' + lab.id, password = randomBytes(16).toString('hex');
-    await lab.admin.query(`CREATE ROLE "${name}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    reader = name;
-    const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = name; url.password = password;
-    for (const sql of sources.grants({ namespaces: ns, reader: name })) await lab.admin.query(sql);
     // vcpool's Vault token: decrypt on the data keys of this lab's mount, nothing else.
     const policy = lab.mount + '_lf_vcpool';
     await lab.vaultRequest('sys/policies/acl/' + policy, { policy: 'path "' + lab.mount + '/decrypt/*" { capabilities = ["update"] }' });
     const vcpoolToken = (await lab.vaultRequest('auth/token/create', { policies: [policy], no_default_policy: true, ttl: '1h' })).auth.client_token;
-    view = await require('../lib/tenant-connector/registry-view').open({ config: { maxTenants: 100, maxSources: 100, registry: { namespace: ns.registry, refreshMs: 60000 },
-      definitions: { connectionString: url.toString(), namespaces: ns }, registryVault: { ...lab.vault, getToken: async () => vcpoolToken } }, schedule: () => null, cancel: () => {} });
+    view = await require('../lib/tenant-connector/registry-view').open({ config: { maxTenants: 100, maxSources: 100, registry: { refreshMs: 60000 },
+      definitions: { connectionString: lab.urls.vcpool }, registryVault: { ...lab.vault, getToken: async () => vcpoolToken } }, schedule: () => null, cancel: () => {} });
   });
   after(async function () {
     if (view) await view.close();
     if (provisioning) await provisioning.close().catch(() => {});
     if (lab) {
-      if (reader) { await lab.admin.query(`DROP OWNED BY "${reader}"`).catch(() => {}); await lab.admin.query(`DROP ROLE "${reader}"`).catch(() => {}); }
       await lab.close();
     }
     for (const s of [upstream, tenantApi]) if (s) await close(s);
@@ -125,7 +117,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       store: { insert: async () => { throw new Error('read only'); },
         get: async (tenant, id) => {
           reads.push(id);
-          const row = (await lab.admin.query(`SELECT tenant_id, id, format, ciphertext FROM "${ns.secrets}".secret_records WHERE tenant_id=$1 AND id=$2`, [tenant, id])).rows[0];
+          const row = (await lab.admin.query(`SELECT tenant_id, id, format, ciphertext FROM nightscout.secret_records WHERE tenant_id=$1 AND id=$2`, [tenant, id])).rows[0];
           return row && { tenant: row.tenant_id, id: row.id, format: row.format, ciphertext: row.ciphertext };
         } },
       providerFor: async tenant => view.authority(tenant).provider,
@@ -160,14 +152,14 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       assert.ok(writes.every(row => row.apiSecret === presented), 'every write presents the connector subject token');
       assert.notEqual(presented, createHash('sha1').update(root).digest('hex'));
       // The api finds the subject by the presented credential's fingerprints (legacy-verifiers selectorFor).
-      const verifiers = (await lab.admin.query(`SELECT verifiers FROM "${lab.namespaces.legacy}".legacy_credential_subjects WHERE tenant_id=$1 AND subject_id='nightscout-connect-writer'`, [A])).rows[0].verifiers;
+      const verifiers = (await lab.admin.query(`SELECT verifiers FROM nightscout.legacy_credential_subjects WHERE tenant_id=$1 AND subject_id='nightscout-connect-writer'`, [A])).rows[0].verifiers;
       const { fingerprints } = require('../lib/secrets/legacy-verifiers').selectorFor({ apiSecret: presented });
       assert.ok(fingerprints.some(value => verifiers.includes(value)), 'the presented credential matches the connector subject');
       assert.equal(reads.includes('root'), false, 'the root record is never read');
       assert.ok(reads.includes('connector-writer'));
-      const subjects = (await lab.admin.query(`SELECT s.subject_id, s.display_name, l.role_name, r.permissions FROM "${lab.namespaces.authorization}".tenant_authorization_subjects s
-        JOIN "${lab.namespaces.authorization}".tenant_authorization_subject_roles l USING (tenant_id, subject_id)
-        JOIN "${lab.namespaces.authorization}".tenant_authorization_roles r ON r.tenant_id = l.tenant_id AND r.name = l.role_name WHERE s.tenant_id = $1`, [A])).rows;
+      const subjects = (await lab.admin.query(`SELECT s.subject_id, s.display_name, l.role_name, r.permissions FROM nightscout.tenant_authorization_subjects s
+        JOIN nightscout.tenant_authorization_subject_roles l USING (tenant_id, subject_id)
+        JOIN nightscout.tenant_authorization_roles r ON r.tenant_id = l.tenant_id AND r.name = l.role_name WHERE s.tenant_id = $1`, [A])).rows;
       assert.deepEqual(subjects, [{ subject_id: 'nightscout-connect-writer', display_name: 'nightscout-connect-writer', role_name: 'connector-writer', permissions: ['api:*:read', 'api:*:create'] }]);
     } finally { await rt.close(); }
   });

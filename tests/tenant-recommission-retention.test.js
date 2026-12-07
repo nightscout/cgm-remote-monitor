@@ -6,19 +6,15 @@ const path = require('node:path');
 const Module = require('node:module');
 const retention = require('../lib/tenant-lifecycle/key-retention');
 const artifacts = require('../lib/tenant-lifecycle/artifact');
-const { validateCatalogue } = require('../lib/migrations/catalogue');
-const candidate = require('../lib/tenant-lifecycle/postgres-candidate.json');
 const A = '11111111-1111-4111-8111-111111111111', requestId = '22222222-2222-4222-8222-222222222222';
 const keys = [{ mount: 'transit', name: 'synthetic-data' }, { mount: 'transit', name: 'synthetic-signing' }];
 const artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 100,
-  keyNames: keys, catalogues: [{ kind: 'secrets', namespace: 'synthetic_secrets', ledger: [], tables: [{ table: 'secret_records', columns: [{ name: 'tenant_id', type: 'uuid' }], rows: [] }] }] });
-const options = { tenant: A, requestId, artifact, ledgerNamespace: 'synthetic_control', now: () => 200 };
+  keyNames: keys, ledger: [], tables: [{ table: 'secret_records', columns: [{ name: 'tenant_id', type: 'uuid' }], rows: [] }] });
+const options = { tenant: A, requestId, artifact, now: () => 200 };
 function fixture (change = {}) {
   const calls = [];
   const query = async (sql, values) => {
     calls.push({ sql, values });
-    if (sql.includes('schema_migrations')) return { rows: validateCatalogue(candidate).map(({ name, checksum }) => ({ name, checksum })) };
-    if (sql.includes('reviewed-relation-inventory')) return { rows: ['schema_migrations', ...retention.LEDGER_TABLES].map(name => ({ name, kind: 'r', partition: false, inherited: false })) };
     if (sql.includes('recommission-retention')) {
       assert.deepEqual(values, [A, requestId]);
       for (const term of ["c.phase='executed'", 'a.deletion_request_id=r.request_id AND a.suspended', 'r.artifact_digest=k.artifact_digest', 'FOR UPDATE OF k,r,c,a']) assert(sql.includes(term));
@@ -30,13 +26,13 @@ function fixture (change = {}) {
   return { connection: { query }, calls };
 }
 function create (implementation = retention, inventory = keys) {
-  return implementation.createKeyRetention({ keyInventory: async () => inventory, namespaceOf: (map, kind) => map[kind], timestamp: now => now(), catalogue: [] });
+  return implementation.createKeyRetention({ keyInventory: async () => inventory, timestamp: now => now() });
 }
 describe('exact deletion artifact retained-key admission', function () {
   it('requires the current suspended deletion request and exact retained artifact/key references', async function () {
     const f = fixture(); const admitted = await create().admitRecommission(f.connection, options);
-    assert.deepEqual(admitted, { ledger: 'synthetic_control', at: 200, requestIds: [requestId], artifactDigest: artifact.digest });
-    assert(Object.isFrozen(admitted)); assert(Object.isFrozen(admitted.requestIds)); assert.equal(f.calls.length, 3);
+    assert.deepEqual(admitted, { at: 200, requestIds: [requestId], artifactDigest: artifact.digest });
+    assert(Object.isFrozen(admitted)); assert(Object.isFrozen(admitted.requestIds)); assert.equal(f.calls.length, 1);
     assert(f.calls.every(({ sql }) => !/^(INSERT|UPDATE|DELETE)/.test(sql)));
   });
   it('refuses absent, incomplete, expired, destroyed, changed and already staged authority', async function () {

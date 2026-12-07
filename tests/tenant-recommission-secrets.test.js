@@ -28,30 +28,27 @@ function fixture () {
   const key = crypto.randomBytes(32), returned = [], calls = [];
   const material = verifiers.prepare(Buffer.from(ROOT), [{ subjectId: 'subject_a', tokenPrefix: 'prefix' }]);
   const rows = {
-    'secrets.secret_records': ['root', 'connector', 'empty'].map(id => ({ tenant_id: A, id, format: 1,
+    'secret_records': ['root', 'connector', 'empty'].map(id => ({ tenant_id: A, id, format: 1,
       ciphertext: encrypt(key, { tenant: A, id, data: Buffer.from(id === 'root' ? ROOT : id === 'empty' ? '' : 'synthetic-other-secret').toString('base64') }) })),
-    'legacy.legacy_credential_config': [{ tenant_id: A, root_reference_id: 'root', verifier_root_reference_id: 'root', root_version: 7, root_verifiers: [...material.rootVerifiers] }],
-    'legacy.legacy_credential_subjects': [{ tenant_id: A, subject_id: 'subject_a', token_prefix: 'prefix', verifier_token_prefix: 'prefix', credential_version: 9, verifiers: [...material.subjects[0].verifiers] }]
+    'legacy_credential_config': [{ tenant_id: A, root_reference_id: 'root', verifier_root_reference_id: 'root', root_version: 7, root_verifiers: [...material.rootVerifiers] }],
+    'legacy_credential_subjects': [{ tenant_id: A, subject_id: 'subject_a', token_prefix: 'prefix', verifier_token_prefix: 'prefix', credential_version: 9, verifiers: [...material.subjects[0].verifiers] }]
   };
   const provider = { async decrypt (ciphertext) { calls.push(ciphertext); const bytes = decrypt(key, ciphertext); returned.push(bytes); return bytes; } };
   return { rows, provider, returned, calls,
     rewrite (id, change) {
-      const row = rows['secrets.secret_records'].find(record => record.id === id);
+      const row = rows['secret_records'].find(record => record.id === id);
       const bytes = decrypt(key, row.ciphertext);
       try { row.ciphertext = encrypt(key, typeof change === 'function' ? change(JSON.parse(bytes.toString('utf8'))) : change); }
       finally { bytes.fill(0); }
     } };
 }
 function capture (rows) {
-  const kinds = new Map();
-  for (const [key, values] of Object.entries(rows)) {
-    const [kind, table] = key.split('.'); if (!kinds.has(kind)) kinds.set(kind, []);
+  const tables = Object.entries(rows).map(([table, values]) => {
     const names = [...new Set(['tenant_id', ...values.flatMap(row => Object.keys(row))])];
     const columns = names.map(name => ({ name, type: name === 'tenant_id' ? 'uuid' : name === 'format' ? 'integer' : 'text' }));
-    kinds.get(kind).push({ table, columns, rows: clone(values), secrets: key === 'secrets.secret_records' });
-  }
-  return artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 3000,
-    catalogues: [...kinds].map(([kind, tables]) => ({ kind, namespace: 'synthetic_' + kind, ledger: [], tables })) });
+    return { table, columns, rows: clone(values), secrets: table === 'secret_records' };
+  });
+  return artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 3000, ledger: [], tables });
 }
 const args = f => ({ artifact: capture(f.rows), tenant: A, provider: f.provider });
 const zeroed = f => f.returned.every(bytes => bytes.every(byte => byte === 0));
@@ -94,17 +91,17 @@ describe('recommission captured secrets preflight (cryptographic provider double
 
   it('refuses rehashed omission/duplication of root records and missing preparation or mismatched reference metadata', async function () {
     for (const change of [
-      rows => { delete rows['secrets.secret_records']; }, rows => { rows['secrets.secret_records'] = []; },
-      rows => { rows['secrets.secret_records'] = rows['secrets.secret_records'].filter(record => record.id !== 'root'); },
-      rows => { rows['secrets.secret_records'].push(clone(rows['secrets.secret_records'][0])); },
-      rows => { delete rows['legacy.legacy_credential_config']; }, rows => { rows['legacy.legacy_credential_config'] = []; },
-      rows => { rows['legacy.legacy_credential_config'][0].root_reference_id = 'missing'; },
-      rows => { rows['legacy.legacy_credential_config'][0].root_verifiers = null; },
-      rows => { rows['legacy.legacy_credential_config'][0].verifier_root_reference_id = 'another'; },
-      rows => { delete rows['legacy.legacy_credential_subjects']; },
-      rows => { rows['legacy.legacy_credential_subjects'][0].verifiers = null; },
-      rows => { rows['legacy.legacy_credential_subjects'][0].verifier_token_prefix = 'stale'; },
-      rows => { rows['legacy.legacy_credential_subjects'].push(clone(rows['legacy.legacy_credential_subjects'][0])); }
+      rows => { delete rows['secret_records']; }, rows => { rows['secret_records'] = []; },
+      rows => { rows['secret_records'] = rows['secret_records'].filter(record => record.id !== 'root'); },
+      rows => { rows['secret_records'].push(clone(rows['secret_records'][0])); },
+      rows => { delete rows['legacy_credential_config']; }, rows => { rows['legacy_credential_config'] = []; },
+      rows => { rows['legacy_credential_config'][0].root_reference_id = 'missing'; },
+      rows => { rows['legacy_credential_config'][0].root_verifiers = null; },
+      rows => { rows['legacy_credential_config'][0].verifier_root_reference_id = 'another'; },
+      rows => { delete rows['legacy_credential_subjects']; },
+      rows => { rows['legacy_credential_subjects'][0].verifiers = null; },
+      rows => { rows['legacy_credential_subjects'][0].verifier_token_prefix = 'stale'; },
+      rows => { rows['legacy_credential_subjects'].push(clone(rows['legacy_credential_subjects'][0])); }
     ]) {
       const f = fixture(); change(f.rows);
       await assert.rejects(helper.verify(args(f)), error => error.code.startsWith(PREFIX));
@@ -113,7 +110,7 @@ describe('recommission captured secrets preflight (cryptographic provider double
   });
 
   it('accepts explicitly prepared zero-subject metadata without inventing a subject credential', async function () {
-    const f = fixture(); f.rows['legacy.legacy_credential_subjects'] = [];
+    const f = fixture(); f.rows['legacy_credential_subjects'] = [];
     assert.deepEqual(await helper.verify(args(f)), { verified: true }); assert.equal(f.calls.length, 3); assert(zeroed(f));
   });
 
@@ -138,14 +135,14 @@ describe('recommission captured secrets preflight (cryptographic provider double
       await assert.rejects(helper.verify(args(f)), { code: PREFIX + 'RECORD_INVALID' });
       assert(zeroed(f));
     }
-    const f = fixture(); f.rows['secrets.secret_records'][0].format = '1';
+    const f = fixture(); f.rows['secret_records'][0].format = '1';
     await assert.rejects(helper.verify(args(f)), { code: PREFIX + 'RECORD_INVALID' }); assert.equal(f.calls.length, 0);
   });
 
   it('refuses valid decrypted roots that do not reproduce captured root or subject preparations and wipes the decoded root on failure', async function () {
     for (const change of [
-      f => { f.rows['legacy.legacy_credential_config'][0].root_verifiers[0] = 'f'.repeat(64); },
-      f => { f.rows['legacy.legacy_credential_subjects'][0].verifiers[0] = 'f'.repeat(64); },
+      f => { f.rows['legacy_credential_config'][0].root_verifiers[0] = 'f'.repeat(64); },
+      f => { f.rows['legacy_credential_subjects'][0].verifiers[0] = 'f'.repeat(64); },
       f => { f.rewrite('root', value => ({ ...value, data: Buffer.from('different-valid-synthetic-root').toString('base64') })); },
       f => { f.rewrite('root', value => ({ ...value, data: Buffer.from('short').toString('base64') })); }
     ]) {
@@ -172,7 +169,7 @@ describe('recommission captured secrets preflight (cryptographic provider double
   it('owns relevant metadata before asynchronous provider work instead of observing later artifact mutations', async function () {
     const f = fixture(), input = args(f), original = f.provider.decrypt;
     f.provider.decrypt = async ciphertext => {
-      input.artifact.tables['legacy.legacy_credential_subjects'][0].verifiers = null;
+      input.artifact.tables['legacy_credential_subjects'][0].verifiers = null;
       return original(ciphertext);
     };
     assert.deepEqual(await helper.verify(input), { verified: true }); assert(zeroed(f));
@@ -188,7 +185,7 @@ describe('recommission captured secrets preflight (cryptographic provider double
 
   it('control: omitted prepared-verifier comparison accepts mismatched recovered credentials; restored source refuses', async function () {
     const broken = altered('if (!isDeepStrictEqual(prepared.rootVerifiers, config.root_verifiers) ||\n              prepared.subjects.some((subject, index) => !isDeepStrictEqual(subject.verifiers, subjects[index].verifiers))) throw null;', '');
-    const f = fixture(); f.rows['legacy.legacy_credential_config'][0].root_verifiers[0] = 'f'.repeat(64);
+    const f = fixture(); f.rows['legacy_credential_config'][0].root_verifiers[0] = 'f'.repeat(64);
     await assert.rejects(assert.rejects(broken.verify(args(f))), /Missing expected rejection/);
     assert(zeroed(f));
     await assert.rejects(helper.verify(args(f)), { code: PREFIX + 'VERIFIER_MISMATCH' }); assert(zeroed(f));

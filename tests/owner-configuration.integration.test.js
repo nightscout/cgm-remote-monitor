@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const { optInSuite } = require('./support/opt-in');
 const createFixture = require('./fixtures/owner-configuration');
 const endpoint = '/api/v1/tenant/settings';
+const ENTRIES = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
 
 // Distinct native suite: existing owner-preview/R70 nine-case capture is not
 // changed. Every case below is UNMEASURED until this explicit opt-in is granted.
@@ -73,7 +74,7 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
     it('retires a transferred owner’s issued session for settings and preserves the neighbor', async function () {
       const currentOwner = { principal: lab.SUBJECT, consumer: lab.consumer };
       const successor = { principal: 'successor', consumer: lab.consumer };
-      await lab.data.admin.query(`INSERT INTO ${lab.namespaces.authorization}.tenant_authorization_subjects(tenant_id,subject_id) VALUES ($1,$2)`, [A, successor.principal]);
+      await lab.data.admin.query(`INSERT INTO nightscout.tenant_authorization_subjects(tenant_id,subject_id) VALUES ($1,$2)`, [A, successor.principal]);
       try {
         assert.equal((await lab.ownership.transferOwner({ tenant: A, from: currentOwner, to: successor, expectedOwners: [currentOwner] })).outcome, 'applied');
         assert.equal((await owner(right, A, 'GET', undefined, await lab.token(A))).status, 403);
@@ -96,7 +97,7 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
     });
 
     it('requires first-class configure for GET despite data wildcard and subject can_update', async function () {
-      const explicitSubject = (await lab.data.admin.query(`SELECT can_update FROM ${lab.namespaces.authorization}.tenant_owner_actors
+      const explicitSubject = (await lab.data.admin.query(`SELECT can_update FROM nightscout.tenant_owner_actors
         WHERE tenant_id=$1 AND principal=$2 AND consumer=$3`, [A, lab.SUBJECT, lab.consumer])).rows[0];
       assert.equal(explicitSubject.can_update, true);
       await lab.configure(A, true, false);
@@ -201,7 +202,7 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
     });
     it('display reader outage refuses presentation but preserves authorized raw uploads and exact SGV/date', async function () {
       assert.equal((await owner(left, A, 'PUT', { expectedVersion: 1, values: { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true } })).status, 200);
-      await lab.data.admin.query(`REVOKE SELECT ON ${lab.policyTable} FROM "${lab.roles.display}"`);
+      await lab.data.admin.query(`REVOKE SELECT ON ${lab.policyTable} FROM nightscout_api`);
       try {
         const refused = await status(right, A); assert.equal(refused.status, 503);
         assert.deepEqual(refused.body, { error: 'AUTHORITY_UNAVAILABLE' }, 'display SQL details must not escape');
@@ -209,18 +210,18 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
         const upload = await lab.data.http(right, A, 'POST', '/api/v1/entries.json', credential,
           [{ type: 'sgv', sgv: 147, date: now, dateString: new Date(now).toISOString(), identifier: 'owner-config-raw-' + now }]);
         assert.equal(upload.status, 200, JSON.stringify(upload.body));
-        const stored = (await lab.data.admin.query(`SELECT doc FROM ${lab.namespaces.entries}.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2`,
+        const stored = (await lab.data.admin.query(`SELECT doc FROM ${ENTRIES} WHERE tenant_id=$1 AND doc->>'identifier'=$2`,
           [A, 'owner-config-raw-' + now])).rows;
         assert.equal(stored.length, 1); assert.equal(stored[0].doc.sgv, 147); assert.equal(stored[0].doc.date, now);
         const exchange = await lab.data.exchange(right, A); assert.equal(exchange.status, 200);
-      } finally { await lab.data.admin.query(`GRANT SELECT ON ${lab.policyTable} TO "${lab.roles.display}"`); }
+      } finally { await lab.data.admin.query(`GRANT SELECT ON ${lab.policyTable} TO nightscout_api`); }
       assert.equal((await status(right, A)).status, 200);
     });
     it('cold boots DATA with missing policy access or unavailable display role while raw upload/exchange and lazy recovery remain independent', async function () {
       assert.equal((await owner(left, A, 'PUT', { expectedVersion: 1, values: { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true } })).status, 200);
       const scenarios = [
-        { name: 'missing-read', disable: `REVOKE SELECT ON ${lab.policyTable} FROM "${lab.roles.display}"`,
-          restore: `GRANT SELECT ON ${lab.policyTable} TO "${lab.roles.display}"` },
+        { name: 'missing-read', disable: `REVOKE SELECT ON ${lab.policyTable} FROM nightscout_api`,
+          restore: `GRANT SELECT ON ${lab.policyTable} TO nightscout_api` },
         { name: 'unavailable', disable: `ALTER ROLE "${lab.roles.display}" NOLOGIN`,
           restore: `ALTER ROLE "${lab.roles.display}" LOGIN` }
       ];
@@ -233,7 +234,7 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
           const upload = await lab.data.http(worker, A, 'POST', '/api/v1/entries.json', await lab.data.localToken(A),
             [{ type: 'sgv', sgv: 167, date: now, dateString: new Date(now).toISOString(), identifier }]);
           assert.equal(upload.status, 200, scenario.name + ': cold display validation must not block authorized raw upload');
-          const stored = (await lab.data.admin.query(`SELECT doc FROM ${lab.namespaces.entries}.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2`, [A, identifier])).rows;
+          const stored = (await lab.data.admin.query(`SELECT doc FROM ${ENTRIES} WHERE tenant_id=$1 AND doc->>'identifier'=$2`, [A, identifier])).rows;
           assert.equal(stored.length, 1); assert.equal(stored[0].doc.sgv, 167); assert.equal(stored[0].doc.date, now);
           assert.equal((await lab.data.exchange(worker, A)).status, 200, scenario.name + ': exchange must not initialize display reader');
           assert.equal((await status(worker, A)).status, 503, scenario.name + ': presentation lazily refuses display dependency');

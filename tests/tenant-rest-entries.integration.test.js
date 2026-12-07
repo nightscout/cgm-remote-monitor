@@ -75,8 +75,8 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         ['external-label-1', 'synthetic'], ['external-label-0', 'synthetic']
       ]);
       const physical = await lab.admin.query("SELECT encode(r.object_id,'hex') AS id,r.identifier,l.value FROM " +
-        lab.name + '.entries_rows r JOIN ' + lab.name + '_keys.storage_labels l ON l.label_key=r.device JOIN ' +
-        lab.name + '_keys.storage_tenant_keys t ON t.tenant_key=r.tenant WHERE t.tenant_id=$1 ORDER BY r.identifier', [lab.A]);
+        'nightscout.entries_rows r JOIN nightscout.storage_labels l ON l.label_key=r.device JOIN ' +
+        'nightscout.storage_tenant_keys t ON t.tenant_key=r.tenant WHERE t.tenant_id=$1 ORDER BY r.identifier', [lab.A]);
       assert.deepEqual(physical.rows, ids.map((id, index) =>
         ({ id: id.toHexString(), identifier: 'external-label-' + index, value: 'synthetic' })));
     });
@@ -85,19 +85,19 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       const { explain } = require('./fixtures/lean-clinical-plan');
       const { withTenant } = require('./fixtures/tenant-insertion-grants');
       const connection = lab.workers[0].connection;
-      const keys = require('../lib/storage/lean-storage-keys').functions(lab.name + '_keys');
+      const keys = require('../lib/storage/lean-storage-keys').functions();
       await lab.seed([]);
       for (const [first, last] of [[1, 597], [-1151, 0]]) {
         for (const tenant of [lab.A, lab.B]) await withTenant(lab.admin, tenant, async () => {
           const binding = await lab.admin.query('SELECT ' + keys.ensureTenantKey + '() AS tenant, ' +
             keys.internLabel + "('type','sgv') AS type");
           const { tenant: id, type } = binding.rows[0];
-          await lab.admin.query('INSERT INTO ' + lab.name +
+          await lab.admin.query('INSERT INTO nightscout' +
             ".entries_rows (tenant, object_id, identifier, date, type, srv_modified) SELECT $1, " +
             "decode(lpad(to_hex(i), 24, '0'), 'hex'), 'sample-' || i, $2::bigint+i, $3, $2::bigint+i " +
             'FROM generate_series($4::int,$5::int) i', [id, BASE, type, first, last]);
         });
-        await lab.admin.query('ANALYZE ' + lab.name + '.entries_rows');
+        await lab.admin.query('ANALYZE nightscout.entries_rows');
         const history = await explain(connection, lab.A, 'entries', () =>
           lab.http('get', '/entries/history/' + (BASE + 580) + '?limit=10&fields=identifier').expect(200));
         assert.deepEqual(history.reply.body.result.map(d => d.identifier), Array.from({ length: 10 }, (_, i) => 'sample-' + (581 + i)));

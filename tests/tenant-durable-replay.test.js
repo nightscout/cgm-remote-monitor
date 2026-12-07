@@ -4,7 +4,6 @@
 const assert = require('node:assert/strict');
 const replay = require('../lib/storage/postgres-durable-replay');
 const scope = require('../lib/storage/tenant-scope');
-const { validateCatalogue } = require('../lib/migrations/catalogue');
 const A = '11111111-1111-4111-8111-111111111111';
 
 describe('dormant durable replay source protocol', function () {
@@ -84,11 +83,10 @@ describe('dormant durable replay source protocol', function () {
         return { rowCount: 1 };
       }
     };
-    const options = { connection, checkpointTable: 'replay_test.tenant_consumer_checkpoint',
-      clockTable: 'clock_test.tenant_write_clock', domains: { entries: 'entries_test.entries' },
+    const options = { connection, domains: ['profile'],
       consumer: 'evaluator', projectionVersion: 'v1', pageSize: 1, maxRows: 10, ...overrides };
     const consumer = replay(options);
-    const row = (id, kind, modified, value, valid = true) => ({ domain: 'entries', id_kind: kind, stamp: modified,
+    const row = (id, kind, modified, value, valid = true) => ({ domain: 'profile', id_kind: kind, stamp: modified,
       doc: { _id: id, srvModified: modified, sgv: value, isValid: valid } });
     return { consumer, connection, options, calls, row,
       provision (projection = null, checkpoint = 0, digest = consumer.digest) {
@@ -130,7 +128,7 @@ describe('dormant durable replay source protocol', function () {
   it('requires declared snapshot capability and explicit caller-selected bounds', function () {
     assert.throws(() => replay({ connection: { query () {}, transaction () {} } }), /snapshotTransaction/);
     assert.throws(() => fixture({ maxRows: undefined }), /pageSize and maxRows/);
-    assert.throws(() => fixture({ checkpointTable: 'public.checkpoints' }), /non-system/);
+    assert.throws(() => fixture({ domains: ['Profile'] }), /replay domains/);
   });
 
   it('refuses unbound and missing operator provisioning before replay', async function () {
@@ -241,7 +239,7 @@ describe('dormant durable replay source protocol', function () {
   it('replaces full current identities without floor movement and includes unstamped typed current state', async function () {
     const f = fixture(); f.provision();
     const id = '0123456789abcdef01234567';
-    const activity = { domain: 'entries', id_kind: 'objectid', stamp: null, doc: { _id: id, sgv: 222 } };
+    const activity = { domain: 'profile', id_kind: 'objectid', stamp: null, doc: { _id: id, sgv: 222 } };
     f.setSource([f.row(id, 'string', 1, 111), activity], 1);
     const first = await f.reconcile();
     assert.equal(first.rows.length, 2);
@@ -319,7 +317,7 @@ describe('dormant durable replay source protocol', function () {
     const reconcile = () => scope.withTenant(A, () => f.consumer.reconcile({ maxRows: 10, maxBytes: 10000, signature: true }));
     const readBacks = () => f.calls.filter(call => call.sql && call.sql.startsWith('SELECT projection')).length;
     const updates = () => f.calls.filter(call => call.sql && call.sql.startsWith('UPDATE')).length;
-    const unstamped = { domain: 'entries', id_kind: 'string', stamp: null, doc: { _id: 'unstamped', sgv: 222 } };
+    const unstamped = { domain: 'profile', id_kind: 'string', stamp: null, doc: { _id: 'unstamped', sgv: 222 } };
     f.setSource([f.row('one', 'string', 1, 111), unstamped], 1);
     const first = await reconcile();
     assert.equal(first.changed, true); assert.equal(readBacks(), 1); assert.equal(updates(), 1);
@@ -351,15 +349,5 @@ describe('dormant durable replay source protocol', function () {
     await assert.rejects(r(), /synthetic/);
     assert.equal(g.calls.filter(call => call.sql && call.sql.startsWith('SELECT projection')).length, h + 1,
       'EV_COST_E_ROLLBACK after a failed commit the next reconcile reads and compares');
-  });
-
-  it('validates the append-only forced-RLS candidate and never grants clinical writes', function () {
-    const catalogue = require('../migrations/candidates/postgres-consumer-checkpoint-v1.json');
-    assert.equal(validateCatalogue(catalogue).length, 1);
-    const sql = catalogue.migrations[0].up.join('\n');
-    assert.match(sql, /FORCE ROW LEVEL SECURITY/);
-    assert.match(sql, /WITH CHECK/);
-    assert.match(sql, /REVOKE ALL/);
-    assert.doesNotMatch(sql, /GRANT/);
   });
 });

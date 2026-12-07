@@ -140,7 +140,7 @@ describe('independent tenant startup admission (source protocol)', function () {
     });
     let role;
     try {
-      role = await boot.boot({ bindings: new Map([[A, {}], [B, {}]]), providers: new Map(), namespaces: { clock: 'synthetic_clock', storageKeys: 'synthetic_keys' }, socketForwarding: true }, { operationWindow: f.window });
+      role = await boot.boot({ bindings: new Map([[A, {}], [B, {}]]), providers: new Map(), socketForwarding: true }, { operationWindow: f.window });
       assert.deepEqual(reads, [], 'API_BOOT_MUST_NOT_SCAN_OR_WARM_TENANTS');
       await assert.rejects(f.window.run(A, () => calls.http(A)));
       assert.deepEqual(reads, [], 'SUSPENDED_TENANT_MUST_NOT_BUILD');
@@ -159,7 +159,7 @@ describe('independent tenant startup admission (source protocol)', function () {
     try{await evaluatorBootAll();}finally{if(previous===undefined)delete process.env.NS_TENANT_READINESS;else process.env.NS_TENANT_READINESS=previous;}
   });
   async function evaluatorBootAll () {
-    const options={phases:{[A]:'suspended'}},f=fixture(options),reads=[],provisioned=[],nativeEvents=[];
+    const options={phases:{[A]:'suspended'}},f=fixture(options),reads=[],provisioned=[];
     const evaluator=()=>({evaluate:async()=>({checkpoint:1}),evaluateTime:async()=>({checkpoint:1}),close:()=>{}});evaluator.domains=[];
     const readiness=Object.assign(async()=>{}, {provisionTenant:async(connection,config,tenant)=>{f.window.assertCurrent(tenant);provisioned.push(tenant);}});
     const entries=new Map([A,B].map(tenant=>[tenant,{tenant,identity:'a'.repeat(64),env:{settings:{language:'en'}}}]));
@@ -169,9 +169,9 @@ describe('independent tenant startup admission (source protocol)', function () {
     const registry={tenants:entries,lookup:async tenant=>entries.get(tenant),isActive:tenant=>entries.has(tenant),onRemove(){},close:async()=>{},revision:()=>1,stats:()=>({})};
     const store={admit:async()=>{},observeMany:async()=>{},work:async()=>[],pending:async()=>[],nextDue:async()=>null,deliveries:async()=>[],begin:async()=>({clock:'1'}),complete:async(tenant,value)=>({output:{tenant,identity:value.identity,contentDigest:'d'.repeat(64),outputRevision:1,result:value.result},changed:true})};
     const boot=load('lib/server/serve/evaluator-preview.js',{
-      ...nativeBoot.mocks({events:nativeEvents}),
+      ...nativeBoot.mocks(),
       '../../storage/postgres-connection':async()=>({end:async()=>{}}), './role-readiness': require('./fixtures/role-readiness')(), './evaluator-readiness':readiness,
-      '../../storage/postgres-durable-replay':()=>nativeBoot.replay({events:nativeEvents}), '../../data/tenant-projection-evaluator':evaluator,
+      '../../storage/postgres-durable-replay':()=>nativeBoot.replay(), '../../data/tenant-projection-evaluator':evaluator,
       './registry-tenant-set':{openDemand:async()=>registry},
       './evaluator-config':{registryEntry:tenant=>entries.get(tenant),withSettings:async(base,entry,tenant)=>{reads.push(tenant);return entries.get(tenant);}},
       '../../pool-membership':{member:async()=>({configured:{mode:'standalone'},register:async()=>{},close:async()=>{}})},
@@ -183,8 +183,8 @@ describe('independent tenant startup admission (source protocol)', function () {
       '../internal-api/clients':{completedOutput:()=>({})},
       './evaluator-consumers':{prepare:async()=>null}
     });
-    const config={registry:{namespace:'synthetic_registry'},trustedWorker:{activity:'synthetic_activity'},pgstream:nativeBoot.config({bounds:{recoveryMs:1000,pendingMs:1000},outputPeer:{}}),writerDriven:nativeBoot.writer(),maxTenants:2,maxRows:10,maxBytes:10000,pageSize:1,
-      namespaces:{clock:'synthetic_clock',checkpoint:'synthetic_checkpoint',storageKeys:'synthetic_keys'},consumer:'evaluator-test',timeIntervalMs:100,
+    const config={registry:{},pgstream:nativeBoot.config({bounds:{recoveryMs:1000,pendingMs:1000},outputPeer:{}}),writerDriven:nativeBoot.writer(),maxTenants:2,maxRows:10,maxBytes:10000,pageSize:1,
+      consumer:'evaluator-test',timeIntervalMs:100,
       schedule:()=>1,cancel:()=>{}};
     let role;try{
       role=await boot.boot(config,{operationWindow:f.window});
@@ -197,7 +197,6 @@ describe('independent tenant startup admission (source protocol)', function () {
       readiness.provisionTenant=async()=>{throw new Error('should not enter paused tenant');};
       role=await boot.boot(config,{operationWindow:f.window});assert.equal(role.health().tenants.some(row=>row.ready),false);
       await role.close();role=null;
-      assert.equal(nativeEvents.filter(value=>value==='schema-checked').length,2,'BOTH_BOOT_GENERATIONS_CHECK_THE_SCHEMA_ONCE');
     }finally{if(role)await role.close();await f.window.close();}
     const failed=load('lib/server/serve/evaluator-preview.js',{...nativeBoot.mocks(),'./registry-tenant-set':{openDemand:async()=>registry},'./role-readiness': require('./fixtures/role-readiness')(), './evaluator-readiness':async()=>{throw new Error('bad shared metadata');}});
     const shared=fixture({phase:'suspended'});

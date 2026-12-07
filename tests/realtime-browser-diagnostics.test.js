@@ -48,7 +48,7 @@ describe('bounded browser stage diagnostics fixture', function () {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'rt-browser-diag-')); fs.chmodSync(directory, 0o700);
     const origin = 'http://' + hosts[0] + ':12345', config = { browserResolverHosts: hosts, browserRuntime: runtime, syntheticMgdl: 123,
       uiFixture: true, browserHost: hosts[0], browserCredentialEnv: 'TOKEN', timeoutMs: 5000,
-      entriesNamespace: 'synthetic_entries', tenant: '11111111-1111-4111-8111-111111111111', alarmSocketPath: '/synthetic/alarm', maxMessageBytes: 10000 };
+      tenant: '11111111-1111-4111-8111-111111111111', alarmSocketPath: '/synthetic/alarm', maxMessageBytes: 10000 };
     const configPath = path.join(directory, 'config.json'); fs.writeFileSync(configPath, JSON.stringify(config));
     const failure = Object.assign(new Error('page.waitForFunction token=' + marker), { name: 'TimeoutError' });
     let waits = 0, closed = false, detached = false;
@@ -67,7 +67,7 @@ describe('bounded browser stage diagnostics fixture', function () {
     const off = page.off; page.off = function (...args) { detached = true; return off.apply(this, args); };
     const hooks = { validateFixtureHosts: value => assert.deepEqual(value, hosts), launchNamedFixtureBrowser: async () => {}, getFixtureRuntime: () => runtime,
       mochaHooks: { afterAll: async () => { closed = true; } } };
-    const roles = { config, owned: { entriesNamespace: config.entriesNamespace, tenant: config.tenant }, ingress: { port: 12345, redirectRefusals: [] }, close: async () => {
+    const roles = { config, owned: { tenant: config.tenant }, ingress: { port: 12345, redirectRefusals: [] }, close: async () => {
       const raw = JSON.parse(fs.readFileSync(path.join(directory, 'actual-browser-diagnostics.json')));
       if (stage === 'success') { assert.equal(raw.status, 'complete'); assert.equal(raw.stages.at(-1).stage, 'urgent-ui'); }
       else { assert.equal(raw.stages.at(-1).stage, stage); assert.equal(raw.stages.at(-1).edge, 'error', 'BROWSER_STAGE_FAILURE_PERSISTED');

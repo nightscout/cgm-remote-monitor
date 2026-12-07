@@ -26,10 +26,7 @@ function connection () {
         assert.equal(values[2], floor, 'CLOCK_UPDATE_MUST_COMPARE_ITS_LOCKED_FLOOR');
         floor = values[0]; return { rows: [], rowCount: 1 };
       }
-      // Sealed device-status days (devicestatus-days storageKeys) find the installation's
-      // storage-key namespace in the catalog when the port was not given it.
-      if (sql.includes('pg_constraint') && sql.includes('storage_tenant_keys')) return { rows: [{ nspname: 'source_keys' }] };
-      if (sql.includes('FROM "source_keys".storage_tenant_keys t LEFT JOIN')) return { rows: [{ tenant_key: 1, label_key: null, kind: null, value: null }] };
+      if (sql.includes('nightscout.storage_tenant_keys t LEFT JOIN')) return { rows: [{ tenant_key: 1, label_key: null, kind: null, value: null }] };
       // The lean storage keys: the tenant key and label allocation, then the packed-row insert.
       if (sql.startsWith('WITH binding')) {
         const labels = JSON.parse(values[0]);
@@ -47,7 +44,7 @@ function connection () {
 }
 async function withOrderPort (fn) {
   const migration = require('../lib/migrations/postgres'), old = migration.run, checks = [];
-  migration.run = async (action, options) => { checks.push({ action, options }); if (checks.refuse === options.namespace) throw new Error('SOURCE_ORDER_REFUSED'); };
+  migration.run = async (action, options) => { checks.push({ action, options }); };
   delete require.cache[require.resolve('../lib/server/tenant-socket-order-port')];
   try { return await fn(require('../lib/server/tenant-socket-order-port'), checks); }
   finally { migration.run = old; delete require.cache[require.resolve('../lib/server/tenant-socket-order-port')]; }
@@ -56,7 +53,6 @@ const env = () => ({ extendedSettings: {}, enable: [], settings: {}, serverSetti
 async function preview (conn, socketForwarding = true) {
   return require('../lib/server/serve/preview-domains')({ connection: conn, config: {
     domains: names, bindings: new Map([[A, {}]]),
-    namespaces: { ...Object.fromEntries(names.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' },
     readinessConnectionString: 'postgres://synthetic-source-only', socketForwarding,
     legacyEnabled: false, contextEnabled: false
   } });
@@ -87,10 +83,10 @@ describe('actual preview six-domain trusted socket port composition', function (
   it('characterizes raw T/D/activity steps versus wrapper entries/profile/food without weakening resolver', async function () {
     await withOrderPort(async (ordered, checks) => {
       for (const logical of names) {
-        const conn = connection(), lean = ['entries', 'treatments'].includes(logical) ? { catalogue: require('../lib/storage/lean-storage-keys').domainCatalogue(logical), lean: { domain: logical, namespace: 'source_' + logical, storageKeysNamespace: 'source_keys' } } : {};
-        const options = { connection: conn, table: 'source_' + logical + '.' + logical, logical, bus: new EventEmitter(), env: env(), source: 'socket', ...lean };
+        const conn = connection(), lean = ['entries', 'treatments'].includes(logical) ? { lean: { domain: logical } } : {};
+        const options = { connection: conn, table: logical, logical, bus: new EventEmitter(), env: env(), source: 'socket', ...lean };
         const port = ['treatments', 'devicestatus', 'profile'].includes(logical)
-          ? await ordered({ ...options, namespace: 'source_' + logical, readinessConnectionString: 'postgres://synthetic-source-only' })
+          ? await ordered(options)
           : logical === 'activity' ? require('../lib/storage/postgres-collection-intent')(options) : domains.get(logical).factory(options);
         assert.equal(typeof port.storage.findFiltered, 'function');
         const raw = ['treatments', 'devicestatus', 'activity'].includes(logical);
@@ -153,7 +149,6 @@ describe('actual preview six-domain trusted socket port composition', function (
       const conn=connection(),graph=await preview(conn,true),execute=require('../lib/server/tenant-socket-write-executor').createExecutor({contextForOperation:graph.socketContextFor});
       await assert.rejects(execute({...operation('treatments'),actor:{tenant:'foreign'}}), /SOCKET_FORWARD_MESSAGE_REFUSED/);
       assert.equal(conn.events.includes('INSERT'),false,'FOREIGN_SOCKET_CONTEXT_MUST_NOT_WRITE');
-      checks.refuse='source_treatments';
       const reply=await execute(operation('treatments'));assert.equal(String(reply[0][0]._id),idOf('treatments'));
       assert.equal(checks.length,0,'ADMIN_VERIFICATION_IS_NOT_A_SOCKET_CONSTRUCTOR');assert.equal(conn.events.at(-1),'COMMIT');
     }); } finally {scope.setTenancyMode(old);}

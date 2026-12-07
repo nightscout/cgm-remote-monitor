@@ -16,15 +16,13 @@ function observe (file) {
 }
 // The maintained worker has no file-backed tenant settings or static roster.
 function evaluatorConfig () {
-  return { version: 1, postgres: { connectionEnv: 'EVAL_PG', namespaces: Object.fromEntries(
-    ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'clock', 'checkpoint', 'storageKeys'].map(name => [name, 'hot_' + name])) },
+  return { version: 1, postgres: { connectionEnv: 'EVAL_PG' },
     consumer: 'evaluator-hot', pageSize: 1, maxRows: 10, maxBytes: 10000, maxTenants: 2, timeIntervalMs: 200,
-    registry: { namespace: 'hot_registry', refreshMs: 500 },
-    tenantSettings: { connectionEnv: 'SETTINGS_PG', namespaces: { settings: 'hot_settings', operatorPolicy: 'hot_policy' } },
-    activity: { connectionEnv: 'ACTIVITY_PG', namespace: 'hot_control' },
-    trustedWorker: { activity: 'hot_control', clock: 'hot_clock', settings: 'hot_settings', operatorPolicy: 'hot_policy' },
+    registry: { refreshMs: 500 },
+    tenantSettings: { connectionEnv: 'SETTINGS_PG' },
+    activity: { connectionEnv: 'ACTIVITY_PG' },
     pgstream: { bounds: { stepMs: 5000, recoveryMs: 30000, pendingMs: 30000 } },
-    writerDriven: { sweepMs: 5000, lifecycleNamespace: 'hot_control' } };
+    writerDriven: { sweepMs: 5000 } };
 }
 function isolatedModule (relative, overrides = {}, mutate = source => source) {
   const filename = require.resolve(relative), original = require('node:module').createRequire(filename), output = { exports: {} };
@@ -41,7 +39,7 @@ describe('evaluator registry boot reads current settings, never a configuration 
   async function registryCurrent (mutate = source => source, inspect = () => {}) {
     const scope = require('../lib/storage/tenant-scope'), previous = scope.getTenancyMode();
     fs.writeFileSync(file, '{}'); const observed = observe(file);
-    const nativeEvents=[],counts = { reads: 0, factories: 0, refreshes: 0, closes: 0, legacy: 0, finite: 0 }; let reached = false, assertionsReached = false;
+    const counts = { reads: 0, factories: 0, refreshes: 0, closes: 0, legacy: 0, finite: 0 }; let reached = false, assertionsReached = false;
     const settingsOf = isolatedModule('../lib/server/serve/evaluator-config', { '../../tenant-settings/effective-postgres': async () => {
       counts.finite++; throw new Error('finite settings fallback must not execute');
     } });
@@ -49,10 +47,10 @@ describe('evaluator registry boot reads current settings, never a configuration 
     const keys = tenants.keys.bind(tenants); let testingCurrent = false;
     tenants.keys = () => { if (testingCurrent) { enumerations++; throw new Error('registry roster read on current path'); } return keys(); };
     const boot = isolatedModule('../lib/server/serve/evaluator-preview', {
-      ...nativeBoot.mocks({events:nativeEvents}),
+      ...nativeBoot.mocks(),
       './evaluator-config': settingsOf,
       '../../storage/postgres-connection': async () => ({ end: async () => {} }),
-      '../../storage/postgres-durable-replay':()=>nativeBoot.replay({events:nativeEvents}),
+      '../../storage/postgres-durable-replay':()=>nativeBoot.replay(),
       '../../pool-membership': { member: async () => ({ register: async () => {}, close: async () => {}, configured: { leaseMs: 1000 } }) },
       './evaluator-pool': { create: () => ({ start () {}, refresh: async () => {}, close () {}, admits: () => true }) },
       '../../trusted-worker/postgres': { create: () => { counts.factories++; return { scan: async () => [],
@@ -72,14 +70,13 @@ describe('evaluator registry boot reads current settings, never a configuration 
     }, mutate);
     // Actual boot must replace this poison callback; neither it nor finite
     // settings fallback can satisfy this owned-reader composition discriminator.
-    const config = { ...evaluatorConfig(), pgstream:nativeBoot.config(evaluatorConfig().pgstream), namespaces: evaluatorConfig().postgres.namespaces, registry: { namespace: 'synthetic_registry' }, maxTenants: 10, tenants: new Map(), tenantSettings: {},
+    const config = { ...evaluatorConfig(), pgstream:nativeBoot.config(evaluatorConfig().pgstream), registry: { refreshMs: 500 }, maxTenants: 10, tenants: new Map(), tenantSettings: {},
       readCurrent: async () => { counts.legacy++; throw new Error('legacy callback must not execute in registry mode'); } };
     try {
       await assert.rejects(boot.boot(config, { operationWindow: {} }), /readiness or initialization refused/);
       assert.equal(reached, true); assert.equal(counts.reads, 200); assert.equal(assertionsReached, true);
       assert.equal(observed.reads, 0); assert.equal(enumerations, 0);
       assert.deepEqual(counts, { reads: 200, factories: 1, refreshes: 0, closes: 1, legacy: 0, finite: 0 });
-      assert.equal(nativeEvents.filter(value=>value==='schema-checked').length,1,'REGISTRY_FOCUSED_EXIT_AFTER_ONE_SCHEMA_CHECK');
     } finally {
       try { inspect({ ...counts, reached, assertionsReached }); }
       finally { observed.restore(); scope.setTenancyMode(previous); }

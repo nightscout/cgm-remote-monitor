@@ -183,17 +183,14 @@ function candidate (lab) {
   // reset deletes the tenant's hot and sealed rows. The admin login bypasses
   // row security, so every reset names the tenant itself.
   side.open = async function () {
-    const { layout } = require('../lib/server/serve/deployment-settings');
-    const ns = layout({ NS_PG_PREFIX: lab.platform.prefix,
-      NS_STORAGE_KEYS_NAMESPACE: lab.environment().NS_STORAGE_KEYS_NAMESPACE }).namespaces;
-    const key = require('../lib/storage/lean-storage-keys').functions(ns.storageKeys).tenantKey + '()';
-    physical.devicestatus = [`DELETE FROM ${ns.devicestatus}.devicestatus_rows WHERE tenant = ${key}`,
-      `DELETE FROM ${ns.devicestatus}.devicestatus_days WHERE tenant = ${key}`];
-    physical.profile = [`DELETE FROM ${ns.profile}.profile WHERE tenant_id = $1`];
+    const key = require('../lib/storage/lean-storage-keys').functions().tenantKey + '()';
+    physical.devicestatus = [`DELETE FROM nightscout.devicestatus_rows WHERE tenant = ${key}`,
+      `DELETE FROM nightscout.devicestatus_days WHERE tenant = ${key}`];
+    physical.profile = [`DELETE FROM nightscout.profile WHERE tenant_id = $1`];
     for (const logical of LOGICALS) {
-      tables[logical] = ns[logical] + '.' + logical;
+      tables[logical] = 'nightscout.' + logical;
       ordered[logical] = (await lab.admin.query(`SELECT 1 FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2
-        AND column_name = 'resend_order'`, [ns[logical], logical])).rowCount === 1;
+        AND column_name = 'resend_order'`, ['nightscout', logical])).rowCount === 1;
     }
     side.ordered = { ...ordered };
   };
@@ -330,10 +327,8 @@ optInSuite(process.env.NS_V1_RESEND_PARITY_TEST === '1' && !!TREE && !!MONGO,
     const ARMS = ['candidateDefault'];
     before(async function () {
       await lab.setup();
-      const { layout } = require('../lib/server/serve/deployment-settings');
-      const ns = layout({ NS_PG_PREFIX: lab.platform.prefix }).namespaces;
       const permissions = LOGICALS.flatMap(logical => ['read', 'create', 'update', 'delete'].map(action => 'api:' + logical + ':' + action));
-      await lab.admin.query(`UPDATE ${ns.authorization}.tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2 AND name='viewer'`,
+      await lab.admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2 AND name='viewer'`,
         [permissions, lab.tenants[0]]);
       report.postgres = (await lab.admin.query('SHOW server_version')).rows[0].server_version;
       for (const [name, side] of Object.entries({

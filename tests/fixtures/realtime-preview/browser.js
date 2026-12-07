@@ -21,7 +21,6 @@ module.exports = async function browserConsumer (input) {
     assert(config.browserResolverHosts.includes(config.browserHost), 'root named alias admission must select this actual browser origin');
     const token = input.env[config.browserCredentialEnv]; assert(token);
     const { Client } = require('pg'), admin = new Client({ connectionString: input.env.NS_TEST_POSTGRES_ADMIN_URI });
-    assert.match(config.entriesNamespace, /^[a-z][a-z0-9_]{0,62}$/); assert.equal(roles.owned.entriesNamespace, config.entriesNamespace);
     assert.equal(roles.owned.tenant, config.tenant);
     try {
       await admin.connect();
@@ -34,7 +33,7 @@ module.exports = async function browserConsumer (input) {
           const initial = await page.evaluate(() => ({ main: new URL(window.Nightscout.client.socket.io.uri).origin,
             alarm: new URL(window.Nightscout.client.alarmSocket.io.uri).origin, count: window.Nightscout.client.ddata.sgvs.length }));
           assert(initial.main.startsWith(origin) && initial.alarm.startsWith(origin), 'BROWSER_SAME_ORIGIN unchanged sockets must not use a separate RT port');
-          await admin.query('DELETE FROM "' + config.entriesNamespace + '".entries WHERE tenant_id=$1', [config.tenant]);
+          await admin.query('DELETE FROM nightscout.entries_rows WHERE tenant=(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1)', [config.tenant]);
           await diagnostics.wait('empty-sgvs', page, () => page.waitForFunction(() => window.Nightscout.client.ddata.sgvs.length === 0, null, { timeout: config.timeoutMs }));
           await page.evaluate(() => {
             window.__rtObservedAlarmEvents = [];

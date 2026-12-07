@@ -7,38 +7,23 @@ const request = require('supertest');
 const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
 const crudHTTP = require('./entries-crud-http');
-const { run } = require('../../lib/migrations/postgres');
+const layout = require('../../lib/storage/lean-clinical-layout');
 const catalogue = require('../../lib/server/tenant-app/domain-catalogue');
-const postgresDomains = require('../../lib/server/serve/postgres-domains');
 const previewDomains = require('./preview-domains-environment')(build => build({ settings: { enable: ['bgnow', 'direction'] } }));
 const dataAccess = require('../../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../../lib/server/tenant-app');
 const { oid } = require('../support/object-id');
 const { upsertLean } = require('./lean-seed');
-const keys = require('../../lib/storage/lean-storage-keys');
 
 module.exports = function tenantFrameConcurrency () {
   const base = crudHTTP();
-  const namespaces = Object.fromEntries(catalogue.names.map(logical => [logical,
-    logical === 'entries' ? base.name : base.name + '_' + logical]));
-  // Entries and treatments are lean (C3(3)); sealed device status binds the same storage keys.
-  const leanOf = logical => ({ domain: logical, namespace: namespaces[logical], storageKeysNamespace: base.storageKeys });
-  const catalogueOf = logical => ['entries', 'treatments'].includes(logical) ? keys.domainCatalogue(logical) : postgresDomains.get(logical).catalogue;
-  const bound = logical => ['entries', 'treatments', 'devicestatus'].includes(logical) ? { storageKeysNamespace: base.storageKeys } : {};
+  const leanOf = logical => ({ domain: logical });
   const physical = logical => ['entries', 'treatments'].includes(logical) ? logical + '_rows' : logical;
-  const role = base.name + '_app';
   let server, writer;
-  const fixture = { base, namespaces, role, A: base.A, B: base.B };
+  const fixture = { base, A: base.A, B: base.B };
   fixture.open = async () => {
     await base.open();
-    for (const logical of catalogue.names.filter(name => name !== 'entries')) {
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: namespaces[logical], catalogue: catalogueOf(logical), ...bound(logical) });
-      await base.admin.query(`GRANT USAGE ON SCHEMA ${namespaces[logical]} TO ${role}`);
-      await require('./tenant-insertion-grants').grant(base.admin, { namespace: namespaces[logical], domain: logical,
-        role, catalogue: catalogueOf(logical), ...bound(logical) });
-    }
-    const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false, namespaces: { ...namespaces, storageKeys: base.storageKeys },
+    const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false,
       bindings: new Map([[base.A, {}], [base.B, {}]]) };
     const worker = base.workers[0];
     const domains = await previewDomains({ config, connection: worker.connection });
@@ -48,23 +33,22 @@ module.exports = function tenantFrameConcurrency () {
         { host: 'one.example.test', tenant: base.A }, { host: 'two.example.test', tenant: base.B }] }),
       verifyCredential: unused, authorizeRequest: unused,
       tenantSettings: { read: unused, replace: unused, rollback: unused },
-      subjectPolicy: { read: unused, replace: unused },
       dataAccess: dataAccess({ secrets: worker.secrets, authority: worker.authority,
         verifierContext: async tenant => ({ tenant, principal: 'verifier', consumer: 'api' }),
         collections: domains.v3Names, legacyCollections: domains.legacyNames, derivedReads: true }),
       dataRouter: domains.data, legacyRouter: domains.legacyRouter
     }).listen(0, '127.0.0.1');
     await once(server, 'listening');
-    writer = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
+    writer = new Client({ connectionString: base.db.url });
     await writer.connect();
   };
   fixture.http = (path = '/api/v2/ddata/at', tenant = base.A) => request(server).get(path)
     .set('Host', tenant === base.A ? 'one.example.test' : 'two.example.test')
     .set('api-secret', base.credentials[tenant === base.A ? 0 : 1]).timeout({ response: 10000, deadline: 15000 });
   fixture.rows = async (logical, tenant = base.A) =>
-    (await base.admin.query(`SELECT doc FROM ${namespaces[logical]}.${logical} WHERE tenant_id=$1 ORDER BY "_id"`, [tenant])).rows.map(row => row.doc);
+    (await base.admin.query(`SELECT doc FROM ${['entries', 'treatments'].includes(logical) ? '(' + layout.logicalProjection({ domain: logical }) + ') AS ' + logical : 'nightscout.' + logical} WHERE tenant_id=$1 ORDER BY "_id"`, [tenant])).rows.map(row => row.doc);
   fixture.seed = async () => {
-    for (const logical of catalogue.names) await base.admin.query(`DELETE FROM ${namespaces[logical]}.${physical(logical)}`);
+    for (const logical of catalogue.names) await base.admin.query(`DELETE FROM nightscout.${physical(logical)}`);
     const at = Date.now() - 1000;
     const connection = base.workers[0].connection;
     for (const tenant of [base.A, base.B]) {
@@ -85,9 +69,9 @@ module.exports = function tenantFrameConcurrency () {
     try {
       await writer.query("SELECT set_config('app.current_tenant_id',$1,true)", [base.A]);
       for (const [logical, column, value] of [['entries', 'sgv', 111], ['treatments', 'carbs', 30]]) {
-        await writer.query(`UPDATE ${namespaces[logical]}.${logical}_rows SET ${column}=$1,
+        await writer.query(`UPDATE nightscout.${logical}_rows SET ${column}=$1,
           extras=jsonb_set(coalesce(extras,'{}'),'{frameGeneration}','1'::jsonb)
-          WHERE tenant=(SELECT tenant_key FROM ${base.storageKeys}.storage_tenant_keys WHERE tenant_id=$2)`, [value, base.A]);
+          WHERE tenant=(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$2)`, [value, base.A]);
       }
       await writer.query('COMMIT');
     } catch (error) { await writer.query('ROLLBACK'); throw error; }
@@ -104,7 +88,7 @@ module.exports = function tenantFrameConcurrency () {
     connection.query = async function observedQuery (text, values) {
       // The lean reads project typed columns plus the extras bag (no `doc` column).
       const logical = typeof text === 'string' && text.startsWith('SELECT id_kind, lean_object_id') && ['entries', 'treatments'].find(name =>
-        text.includes('FROM "' + namespaces[name] + '".' + name + '_rows'));
+        text.includes('FROM nightscout.' + name + '_rows'));
       if (logical === 'treatments' && !released) { held++; await blocked; }
       try {
         const result = await original.call(this, text, values);
@@ -129,12 +113,13 @@ module.exports = function tenantFrameConcurrency () {
     };
   };
   fixture.failRead = async kind => {
-    if (kind === 'privilege') await base.admin.query(`REVOKE SELECT ON ${namespaces.treatments}.treatments_rows FROM ${role}`);
-    else await base.admin.query(`ALTER TABLE ${namespaces.treatments}.treatments_rows RENAME TO treatments_rows_hidden`);
+    // Table privileges and names live in the suite's own database: the group role is not changed for any other suite.
+    if (kind === 'privilege') await base.admin.query('REVOKE SELECT ON nightscout.treatments_rows FROM nightscout_api');
+    else await base.admin.query('ALTER TABLE nightscout.treatments_rows RENAME TO treatments_rows_hidden');
   };
   fixture.restoreRead = async kind => {
-    if (kind === 'privilege') await base.admin.query(`GRANT SELECT ON ${namespaces.treatments}.treatments_rows TO ${role}`);
-    else await base.admin.query(`ALTER TABLE ${namespaces.treatments}.treatments_rows_hidden RENAME TO treatments_rows`);
+    if (kind === 'privilege') await base.admin.query('GRANT SELECT ON nightscout.treatments_rows TO nightscout_api');
+    else await base.admin.query('ALTER TABLE nightscout.treatments_rows_hidden RENAME TO treatments_rows');
   };
   fixture.egressGuard = () => {
     const original = net.Socket.prototype.connect;
@@ -156,9 +141,6 @@ module.exports = function tenantFrameConcurrency () {
   fixture.close = async () => {
     if (server) await new Promise(resolve => server.close(resolve));
     if (writer) await writer.end();
-    for (const logical of catalogue.names.filter(name => name !== 'entries')) {
-      await base.admin.query(`DROP SCHEMA IF EXISTS ${namespaces[logical]} CASCADE`);
-    }
     await base.close();
   };
   return fixture;

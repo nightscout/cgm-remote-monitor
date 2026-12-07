@@ -7,7 +7,7 @@ const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
 const request = require('supertest');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const connect = require('../lib/storage/postgres-connection');
 const scope = require('../lib/storage/tenant-scope');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
@@ -33,10 +33,6 @@ const constructors = {
 };
 // Device status is sealed (C1(8), C3(3)): the unsealed layout is deleted.
 const sealed = true;
-const catalogues = {
-  devicestatus: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'),
-  activity: require('../migrations/candidates/postgres-activity-v1.json')
-};
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const SUBJECT = '000000000000000000000001';
@@ -63,19 +59,13 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
   'tenant device/activity actual shipping HTTP differential', function () {
     this.timeout(60000);
     const name = 'device_' + random();
-    const auth = name + '_auth';
-    const secretNamespace = name + '_secrets';
-    const role = name + '_app';
-    const schemas = Object.fromEntries(domains.map(domain => [domain, name + '_' + domain]));
-    const tables = Object.fromEntries(domains.map(domain => [domain, schemas[domain] + '.' + domain]));
-    // Device-status tenant days (0103) key sealed days by the installation's storage keys.
-    const keys = name + '_keys';
+    const tables = { devicestatus: 'nightscout.devicestatus', activity: 'nightscout.activity' };
     const roots = [random(), random()];
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
     const local = require('./fixtures/local-data-credentials').memory();
     const contexts = new Map();
     const mongoEvents = [], pgEvents = [];
-    let admin, mongo, connection, authority, server, oracle, mode, appURI, secrets;
+    let db, admin, mongo, connection, authority, server, oracle, mode, appURI, secrets;
     let mongoContext, mongoCollections;
 
     function bus (events, tenant) {
@@ -104,7 +94,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
 
     async function start ({ max = 1, pool = {} } = {}) {
       connection = await connect({ connectionString: appURI, max, ...pool });
-      authority = await createAuthority({ connectionString: appURI, namespace: auth });
+      authority = await createAuthority({ connectionString: appURI });
       const data = express.Router();
       const legacyRouter = express.Router();
       data.use((req, res, next) => scope.withTenant(req.tenantContext.tenant, next));
@@ -117,7 +107,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         ctx.deviceEnv = env;
         const ports = new Map();
         for (const logical of domains) {
-          ports.set(logical, factories[logical]({ connection: writeClock.clocked(connection, name + '_clock'), table: tables[logical], catalogue: catalogues[logical], env, bus: ctx.bus, source: 'v1/internal' }));
+          ports.set(logical, factories[logical]({ connection: writeClock.clocked(connection), env, bus: ctx.bus, source: 'v1/internal' }));
         }
         ctx.storagePorts = { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
         for (const domain of domains) ctx[domain] = constructors[domain](env, ctx);
@@ -132,7 +122,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         for (const key of ['API3_SECURITY_ENABLE', 'API3_DEDUP_FALLBACK_ENABLED', 'API3_CREATED_AT_FALLBACK_ENABLED', 'API3_MAX_LIMIT']) {
           v3.set(key, defaults[key]);
         }
-        const options = factories.devicestatus({ connection: writeClock.clocked(connection, name + '_clock'), table: tables.devicestatus, catalogue: catalogues.devicestatus, env, bus: ctx.bus });
+        const options = factories.devicestatus({ connection: writeClock.clocked(connection), env, bus: ctx.bus });
         const col = new Collection({ ctx, env, app: v3, colName: 'devicestatus',
           fallbackGetDate: doc => new Date(doc.created_at), fallbackDateField: 'created_at',
           dedupFallbackFields: ['created_at', 'device'], ...options });
@@ -176,31 +166,31 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
     async function rows (domain, tenant = A) {
       // Sealed device status keeps its hot rows keyed by the storage-key map (not the logical view).
       const hot = domain === 'devicestatus'
-        ? (await admin.query(`SELECT 'objectid' AS id_kind, r.doc FROM "${schemas[domain]}".devicestatus_rows r
-          JOIN "${keys}".storage_tenant_keys k ON k.tenant_key = r.tenant WHERE k.tenant_id=$1`, [tenant])).rows
-        : (await admin.query(`SELECT id_kind, doc FROM "${schemas[domain]}".${domain}
+        ? (await admin.query(`SELECT 'objectid' AS id_kind, r.doc FROM nightscout.devicestatus_rows r
+          JOIN nightscout.storage_tenant_keys k ON k.tenant_key = r.tenant WHERE k.tenant_id=$1`, [tenant])).rows
+        : (await admin.query(`SELECT id_kind, doc FROM nightscout.${domain}
           WHERE tenant_id=$1 ORDER BY "_id", id_kind`, [tenant])).rows;
       if (!sealed || domain !== 'devicestatus') return hot.map(row => row.doc);
       // Sealed tenant-days are not SQL-visible rows: decode them and merge.
       const days = await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
-        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).candidates(null));
+        require('../lib/storage/devicestatus-days').create({ connection: admin }).candidates(null));
       const key = row => [String(row.doc._id), row.id_kind];
       return [...hot, ...days].sort((a, b) => { const [x, i] = key(a), [y, j] = key(b); return x < y ? -1 : x > y ? 1 : i < j ? -1 : i > j ? 1 : 0; })
         .map(row => row.doc);
     }
     async function grants (permissions) {
-      await admin.query(`UPDATE "${auth}".tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`, [permissions, A]);
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`, [permissions, A]);
       if (mongo) await mongo.db().collection(name + '_oracle_roles').updateOne({ name: 'writer' }, { $set: { permissions } });
     }
     async function seed (domain, given) {
       // Sealed device status takes ObjectId identities (C1(8)): a named document keeps a stable one.
       const docs = domain === 'devicestatus' ? given.map(doc => typeof doc._id === 'string' ? { ...doc, _id: require('./support/object-id').toObjectId(doc._id) } : doc) : given;
-      await admin.query(`DELETE FROM "${schemas[domain]}".${domain}`);
-      if (sealed && domain === 'devicestatus') await admin.query(`DELETE FROM "${schemas[domain]}".devicestatus_days`);
+      await admin.query(domain === 'devicestatus' ? 'DELETE FROM nightscout.devicestatus_rows' : 'DELETE FROM nightscout.activity');
+      if (sealed && domain === 'devicestatus') await admin.query('DELETE FROM nightscout.devicestatus_days');
       await mongoCollections[domain].deleteMany({});
       for (const tenant of [A, B]) for (const doc of docs) {
         const row = encodeDocument({ ...doc, ...(tenant === B ? { tenantMarker: 'two' } : {}) });
-        const insert = () => admin.query(`INSERT INTO "${schemas[domain]}".${domain} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
+        const insert = () => admin.query(`INSERT INTO nightscout.${domain} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
           [tenant, row.id_kind, row.doc]);
         if (sealed && domain === 'devicestatus') await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, insert);
         else await insert();
@@ -228,46 +218,14 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
-      await admin.connect();
-      if (sealed) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      for (const domain of domains) {
-        await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-          namespace: schemas[domain], catalogue: catalogues[domain], ...(sealed && domain === 'devicestatus' ? { storageKeysNamespace: keys } : {}) });
-      }
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: secretNamespace, catalogue: require('../lib/secrets/postgres-candidate.json') });
-      const password = random();
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-      for (const domain of domains) {
-        await admin.query(`GRANT USAGE ON SCHEMA "${schemas[domain]}" TO "${role}"`);
-        await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON "${schemas[domain]}".${domain} TO "${role}"`);
-        // A windowed created_at column calls it; migration 0001 revokes it from PUBLIC.
-        if (domain === 'devicestatus') {
-          if (sealed) await require('./fixtures/tenant-insertion-grants').grant(admin, {
-            namespace: schemas.devicestatus, domain, role, catalogue: catalogues.devicestatus, storageKeysNamespace: keys
-          });
-          await admin.query(`GRANT EXECUTE ON FUNCTION "${schemas[domain]}".window_time_text(jsonb) TO "${role}"`);
-        }
-      }
-      await admin.query(`GRANT USAGE ON SCHEMA "${auth}" TO "${role}"`);
-      await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
-      await admin.query(`GRANT USAGE ON SCHEMA "${secretNamespace}" TO "${role}"`);
-      await admin.query(`GRANT SELECT, INSERT ON "${secretNamespace}".secret_records TO "${role}"`);
-      await admin.query(`GRANT INSERT ON "${secretNamespace}".secret_audit TO "${role}"`);
-      const uri = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-      uri.username = role; uri.password = password; appURI = uri.toString();
-      await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: name + '_clock', role, tenants: [A, B] });
+      db = await baseline.open(); admin = db.admin; appURI = await db.login('api');
+      await writeClock.provision(admin, { tenants: [A, B] });
       for (const tenant of [A, B]) {
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_subjects
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
           (tenant_id,subject_id,display_name) VALUES ($1,$2,'Current Exact Name')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_roles VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_subject_roles VALUES ($1,$2,'writer')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,$2,'writer')`, [tenant, SUBJECT]);
       }
       // The api's DATA verifier: one-way verifiers prepared from each root
       // (decision deployment-signing-secret); no Vault on DATA.
@@ -316,7 +274,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
     beforeEach(async function () {
       for (const domain of domains) await seed(domain, []);
       await grants(GRANTS);
-      await admin.query(`UPDATE "${auth}".tenant_authorization_subjects SET display_name='Current Exact Name'`);
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name='Current Exact Name'`);
       await mongo.db().collection(name + '_oracle_subjects').updateOne({ _id: new ObjectId(SUBJECT) },
         { $set: { name: 'Current Exact Name' } });
       for (const ctx of contexts.values()) {
@@ -336,11 +294,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
           for (const kind of ['roles', 'subjects']) await mongo.db().collection(name + '_oracle_' + kind).drop();
           await mongo.close();
         }
-        if (admin) {
-          for (const namespace of [...Object.values(schemas), auth, secretNamespace, name + '_clock', keys]) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          await admin.end();
-        }
+        if (db) await db.close();
       } finally {
         if (mode !== undefined) scope.setTenancyMode(mode);
       }
@@ -563,8 +517,8 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       for (const url of routes) before.push((await same('get', url)).body);
       // The seal job's tenant step: one verified row per old tenant-day.
       const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
-      const sealedDays = async () => (await admin.query('SELECT day::text AS day, count FROM "'+schemas.devicestatus+'".devicestatus_days ORDER BY tenant, day')).rows;
+        require('../lib/storage/devicestatus-days').create({ connection: admin }).sealTenant());
+      const sealedDays = async () => (await admin.query('SELECT day::text AS day, count FROM nightscout.devicestatus_days ORDER BY tenant, day')).rows;
       assert.equal(await seal(),docs.length);
       assert.deepEqual(await sealedDays(), [{ day, count: docs.length }]);
       for (const [i,url] of routes.entries()) assert.deepEqual((await same('get',url)).body,before[i]);
@@ -594,7 +548,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       const statuses = n => Array.from({ length: n }, (_, i) => ({ _id: new ObjectId((n - i).toString(16).padStart(24, '0')),
         created_at: new Date(at + i * 60000).toISOString(), device: 'synthetic', srvCreated: at + i, srvModified: at + i }));
       const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+        require('../lib/storage/devicestatus-days').create({ connection: admin }).sealTenant());
       const older = '/api/v1/devicestatus/?find[created_at][$lte]=2020-01-04';
       const left = async () => (await http('get', '/api/v1/devicestatus.json?count=2000&find[created_at][$gte]=2019-12-31')).body;
       await seed('devicestatus', statuses(12));
@@ -638,7 +592,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       ];
       await seed('devicestatus', docs);
       const seal = () => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-        require('../lib/storage/devicestatus-days').create({ connection: admin, namespace: schemas.devicestatus }).sealTenant());
+        require('../lib/storage/devicestatus-days').create({ connection: admin }).sealTenant());
       assert.equal(await seal(), 7);
       const paths = [];
       for (const sort of ['', 'sort=created_at&', 'sort$desc=created_at&', 'sort$desc=srvModified&']) {
@@ -806,14 +760,14 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
 
     it('refuses a devicestatus upload whose statement misses the api deadline with 503 STORAGE_TIMEOUT and writes nothing', async function () {
       await stop(); await start({ pool: { ...DATA_CONNECTION } });
-      const holder = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
+      const holder = new Client({ connectionString: db.url });
       await holder.connect();
       const doc = { created_at: CREATED, device: 'rig', app: 'synthetic' };
       try {
         // A competing transaction holds the tenant's write clock row past the
         // 1 s query deadline (and a queued ROLLBACK's own deadline).
         await holder.query('BEGIN');
-        await holder.query(`SELECT 1 FROM "${name}_clock".tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [A]);
+        await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [A]);
         for (const [path, body] of [['/api/v1/devicestatus', doc], ['/api/v3/devicestatus', { ...doc, identifier: 'deadline-v3' }]]) {
           const started = Date.now();
           const reply = await http('post', path).send(body);
@@ -850,11 +804,11 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       for (let i = 0; i < n; i += 2000) {
         const part = docs.slice(i, i + 2000);
         await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () => admin.query(
-          `INSERT INTO "${schemas.devicestatus}".devicestatus (tenant_id, id_kind, doc)
+          `INSERT INTO nightscout.devicestatus (tenant_id, id_kind, doc)
            SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS row(kind, doc)`,
           [A, part.map(row => row.id_kind), part.map(row => JSON.stringify(row.doc))]));
       }
-      await admin.query(`VACUUM ANALYZE "${schemas.devicestatus}".devicestatus`);
+      await admin.query(`VACUUM ANALYZE nightscout.devicestatus_rows`);
       // The api's connection options with a tenth of its 1 s query deadline.
       // Unbounded, the read detoasts every row the tenant holds: about 290 ms
       // on an idle workstation (measured, PostgreSQL 16.15), 503 here. Bounded
@@ -913,10 +867,10 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         await http('post', `/api/v${version}/devicestatus`).send({ device: 'rig' }).expect(401);
       }
       await grants(GRANTS);
-      await admin.query(`UPDATE "${auth}".tenant_authorization_subjects SET display_name='Renamed Exact Name' WHERE tenant_id=$1`, [A]);
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name='Renamed Exact Name' WHERE tenant_id=$1`, [A]);
       await http('patch', '/api/v3/devicestatus/device-record').send({ extension: true }).expect(200);
       assert.equal((await rows('devicestatus'))[0].modifiedBy, 'Renamed Exact Name');
-      await admin.query(`UPDATE "${auth}".tenant_authorization_subjects SET display_name=NULL WHERE tenant_id=$1`, [A]);
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name=NULL WHERE tenant_id=$1`, [A]);
       await http('patch', '/api/v3/devicestatus/device-record').send({ extension: false }).expect(401);
       for (const version of [1, 2]) for (const domain of domains) {
         await http('post', `/api/v${version}/${domain}`).send({ device: 'rig' }).expect(401);
@@ -938,21 +892,21 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       await unbound.connect();
       try {
         for (const domain of domains) {
-          const physical = sealed && domain === 'devicestatus' ? [tables[domain]+'_rows', schemas[domain]+'.devicestatus_days'] : [tables[domain]];
+          const physical = sealed && domain === 'devicestatus' ? ['nightscout.devicestatus_rows', 'nightscout.devicestatus_days'] : [tables[domain]];
           for (const name of physical) {
             const state = await admin.query('SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid=$1::regclass', [name]);
             assert.deepEqual(state.rows[0], {relrowsecurity:true, relforcerowsecurity:true});
           }
-          assert.equal((await unbound.query(`SELECT count(*)::int AS n FROM "${schemas[domain]}".${domain}`)).rows[0].n, 0);
+          assert.equal((await unbound.query(`SELECT count(*)::int AS n FROM nightscout.${domain}`)).rows[0].n, 0);
           await connection.withTenant(A, async () => {
-            assert.equal((await connection.query(`SELECT count(*)::int AS n FROM "${schemas[domain]}".${domain}`)).rows[0].n, 1);
+            assert.equal((await connection.query(`SELECT count(*)::int AS n FROM nightscout.${domain}`)).rows[0].n, 1);
           });
           // Sealed device status (R5-ISO, classification A): the view's INSTEAD OF trigger ignores a named
           // tenant_id and stores the row under the bound tenant (the physical tenant column defaults to the
           // binding; FORCE RLS WITH CHECK backs it). A write naming B while bound to A lands in A; with no
           // binding it is refused 42501.
           if (domain === 'devicestatus') {
-            const view = `"${schemas[domain]}".${domain}`, misnamed = new ObjectId().toHexString();
+            const view = `nightscout.${domain}`, misnamed = new ObjectId().toHexString();
             const row = encodeDocument({ _id: new ObjectId(misnamed), created_at: CREATED, device: 'misnamed-tenant' });
             const insert = client => client.query(`INSERT INTO ${view} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`, [B, row.id_kind, row.doc]);
             await connection.withTenant(A, () => insert(connection));
@@ -966,7 +920,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
             continue;
           }
           await assert.rejects(connection.withTenant(A, () =>
-            connection.query(`INSERT INTO "${schemas[domain]}".${domain} (tenant_id,id_kind,doc) VALUES ($1,'string',$2)`,
+            connection.query(`INSERT INTO nightscout.${domain} (tenant_id,id_kind,doc) VALUES ($1,'string',$2)`,
               [B, { _id: 'forbidden-tenant-write', created_at: CREATED }])), { code: '42501' });
         }
       } finally { await unbound.end(); }

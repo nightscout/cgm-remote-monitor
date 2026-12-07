@@ -4,9 +4,9 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), Module = require('node:module');
 const source = require('../lib/tenant-lifecycle/deletion-maintenance');
-const profile = require('../lib/tenant-lifecycle/native-selection').create({ namespace: 'synthetic_checkpoint', lifecycleNamespace: 'synthetic_control', consumer: 'evaluator-synthetic' });
+const profile = require('../lib/tenant-lifecycle/native-selection').create({ consumer: 'evaluator-synthetic' });
 const A = '11111111-1111-4111-8111-111111111111';
-const options = { tenant: A, ledgerNamespace: 'synthetic_control', artifact: { digest: 'a'.repeat(64) }, maintenanceClaim: 'recording-claim' };
+const options = { tenant: A, artifact: { digest: 'a'.repeat(64) }, maintenanceClaim: 'recording-claim' };
 function recording () {
   const trace = [], filename = require.resolve('../lib/tenant-lifecycle/deletion-maintenance'), compiled = new Module(filename, module);
   compiled.filename = filename; compiled.paths = Module._nodeModulePaths(path.dirname(filename)); const original = compiled.require.bind(compiled);
@@ -27,10 +27,9 @@ describe('selected deletion real maintenance composition', function () {
     assert.equal(queried, false);
   });
   it('checks held lifetime before the generation read and again after it', async function () {
-    const f = recording(), notificationBindings = [{ namespace: 'synthetic_outbox_a', consumer: 'same_route' }, { namespace: 'synthetic_outbox_b', consumer: 'same_route' }];
+    const f = recording(), notificationBindings = [{ consumer: 'route_a' }, { consumer: 'route_b' }];
     await f.module.create({ nativeSelection: profile, notificationBindings }).beforeExecution(f.connection, options);
     assert.deepEqual(f.trace, ['held', 'generation', 'held']);
-    assert.throws(() => source.create({ nativeSelection: profile, notificationBindings: [notificationBindings[0], notificationBindings[0]] }), { code: 'LIFECYCLE_DELETION_BINDING_MISMATCH' });
   });
   it('makes omission of real claim checks red, then restores refusal before SQL', async function () {
     const filename = require.resolve('../lib/tenant-lifecycle/deletion-maintenance'), text = fs.readFileSync(filename, 'utf8');

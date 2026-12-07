@@ -93,8 +93,7 @@ describe('nightscout multitenant: roles (PLAT-SERVE)', function () {
   it('refuses evaluator without explicit preview configuration before any storage boot', function () {
     const result = cli(['multitenant', 'evaluator']);
     assert.equal(result.status, 78);
-    // The first refusal is the missing storage keys namespace (DEPLOYMENT_STORAGE_KEYS_REQUIRED).
-    assert.match(result.stderr, /NS_STORAGE_KEYS_NAMESPACE is required/);
+    assert.match(result.stderr, /invalid explicit evaluator preview configuration/);
   });
 
   it('refuses headless tenant-admin without explicit preview configuration before any storage boot', function () {
@@ -107,7 +106,7 @@ describe('nightscout multitenant: roles (PLAT-SERVE)', function () {
   it('refuses api without explicit preview configuration before single-tenant bootstrap', function () {
     const result = cli(['multitenant', 'api']);
     assert.equal(result.status, 78);
-    assert.match(result.stderr, /NS_STORAGE_KEYS_NAMESPACE is required/);
+    assert.match(result.stderr, /NS_VAULT_ADDR is required/);
     assert.doesNotMatch(result.stdout + result.stderr, /API_SECRET|Mongo|Listening/);
   });
 

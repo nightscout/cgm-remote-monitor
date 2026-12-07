@@ -2,9 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
 const { once } = require('node:events');
-const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
 const request = require('supertest');
 const connect = require('../lib/storage/postgres-connection');
@@ -15,30 +13,23 @@ const { createTenantApp } = require('../lib/server/tenant-app');
 const entriesLab = require('./fixtures/tenant-entries-lab');
 const writeClock = require('./fixtures/native-write-clock');
 const { run } = require('../lib/migrations/postgres');
-// Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
-const keysCatalogue = require('../lib/storage/lean-storage-keys');
-const catalogue = keysCatalogue.domainCatalogue('entries');
+const { files } = require('../lib/migrations/postgres-check');
+const baseline = require('./support/postgres-baseline');
+const migrations = files();
 const { oid, hex } = require('./support/object-id');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const tenants = [A, B];
-const docker = args => execFileSync('docker', args, {
-  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 20000
-}).trim();
 
-optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKER_TEST=1')(
-  'M3 tenant entries HTTP lab (disposable PostgreSQL Docker)', function () {
+optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TENANT_HTTP_DOCKER_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')(
+  'M3 tenant entries HTTP lab (disposable PostgreSQL)', function () {
     this.timeout(60000);
-    const name = 'ns-tenant-http-' + randomBytes(8).toString('hex');
-    const namespace = 'tenant_http';
-    const table = namespace + '.entries';
-    const keys = 'tenant_http_keys';
-    const lean = { domain: 'entries', namespace, storageKeysNamespace: keys };
-    const role = 'tenant_http_app';
+    const table = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
+    const lean = { domain: 'entries' };
     const credentials = new Map(tenants.map(tenant => [randomBytes(24).toString('hex'), tenant]));
-    let owned = false, admin, connection, server, migration, appURL, mode;
+    let db, admin, connection, server, migration, appURL, mode;
     let revoked = false, authorityUnavailable = false;
     let readinessChecks = 0;
     const ownerUnavailable = async () => { throw new Error('owner services not installed in entries lab'); };
@@ -57,8 +48,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
            (action.method === 'POST' && action.path === '/entries') ||
            (action.method === 'PATCH' && /^\/entries\/[^/]+$/.test(action.path)));
       },
-      tenantSettings: { read: ownerUnavailable, replace: ownerUnavailable, rollback: ownerUnavailable },
-      subjectPolicy: { read: ownerUnavailable, replace: ownerUnavailable }
+      tenantSettings: { read: ownerUnavailable, replace: ownerUnavailable, rollback: ownerUnavailable }
     };
 
     async function stopHTTP () {
@@ -69,18 +59,17 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       }
     }
 
-    async function startHTTP (namespaceOverride = namespace) {
-      const readiness = { ...migration, namespace: namespaceOverride };
-      if (!(await run('check', readiness)).current) {
+    async function startHTTP (target = migration) {
+      if (!(await run('check', target)).current) {
         throw new Error('tenant entries schema is not current');
       }
       const app = createTenantApp({
         ...options,
         dataRouter: entriesLab({
-          connection, table: namespaceOverride + '.entries', lean: { ...lean, namespace: namespaceOverride },
+          connection, lean,
           async checkReady () {
             readinessChecks++;
-            return (await run('check', readiness)).current;
+            return (await run('check', migration)).current;
           }
         })
       });
@@ -99,49 +88,19 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
 
     async function persisted () {
       const result = await admin.query(
-        'SELECT tenant_id, id_kind, doc FROM "' + namespace + '".entries ORDER BY tenant_id, "_id"');
+        'SELECT tenant_id, id_kind, doc FROM ' + table + ' ORDER BY tenant_id, "_id"');
       return result.rows;
     }
 
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      const password = randomBytes(24).toString('hex');
-      execFileSync('docker', ['run', '--rm', '--name', name, '-d', '-p', '127.0.0.1::5432',
-        '-e', 'POSTGRES_USER=operator', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=tenant_http', 'postgres:16'],
-      { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
-      owned = true;
-      const port = docker(['port', name, '5432/tcp']).split(':').pop();
-      const connectionString = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/tenant_http';
-      const deadline = Date.now() + 20000;
-      for (;;) {
-        assert.equal(docker(['inspect', '--format', '{{.State.Running}}', name]), 'true');
-        try {
-          docker(['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator', '-d', 'tenant_http']);
-          break;
-        } catch (error) {
-          if (![1, 2].includes(error.status) || Date.now() >= deadline) throw error;
-          await delay(100);
-        }
-      }
-      admin = new Client({ connectionString });
-      await admin.connect();
-      await run('up', { direct: true, connectionString, namespace: keys, catalogue: keysCatalogue.catalogue });
-      migration = { direct: true, connectionString, namespace, catalogue, storageKeysNamespace: keys };
-      assert.deepEqual((await run('up', migration)).done, catalogue.migrations.map(row => row.name));
-      const appPassword = randomBytes(24).toString('hex');
-      // Fixture-only role grants, following the migration integration harness.
-      // All entries DDL comes from the reviewed candidate via the real runner.
-      await admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD \'' + appPassword + '\'');
-      await admin.query('GRANT USAGE ON SCHEMA "' + namespace + '" TO "' + role + '"');
-      await admin.query('GRANT USAGE ON SCHEMA "' + keys + '" TO "' + role + '"');
-      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace, domain: 'entries', role, catalogue, storageKeysNamespace: keys });
-      await writeClock.provision(admin, { connectionString, namespace: namespace + '_clock', role, tenants });
-      const url = new URL(connectionString);
-      url.username = role;
-      url.password = appPassword;
-      appURL = url.toString();
-      connection = writeClock.clocked(await connect({ connectionString: appURL, max: 1 }), namespace + '_clock');
+      db = await baseline.open();
+      admin = db.admin;
+      migration = { direct: true, connectionString: db.url };
+      await writeClock.provision(admin, { tenants });
+      appURL = await db.login('api');
+      connection = writeClock.clocked(await connect({ connectionString: appURL, max: 1 }));
       await startHTTP();
       // Verify the exact test listener is responsive, not merely allocated.
       await http(A, 'get', '/api/v3/entries/not-present').expect(404);
@@ -150,8 +109,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
     beforeEach(async function () {
       revoked = false;
       authorityUnavailable = false;
-      await admin.query('DELETE FROM "' + namespace + '".entries_rows');
-      const writer = entriesWrite({ connection, table, lean });
+      await admin.query('DELETE FROM nightscout.entries_rows');
+      const writer = entriesWrite({ connection, lean });
       for (const [tenant, sgv] of [[A, 100], [B, 200]]) {
         await connection.withTenant(tenant, async () => {
           // A lean (date, type) pair is held once, so each record has its own date.
@@ -174,10 +133,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         try {
           if (connection) await connection.end();
         } finally {
-          try { if (admin) await admin.end(); } finally {
-            try { if (owned) docker(['rm', '-f', '-v', name]); } finally {
-              if (mode !== undefined) scope.setTenancyMode(mode);
-            }
+          try { if (db) await db.close(); } finally {
+            if (mode !== undefined) scope.setTenancyMode(mode);
           }
         }
       }
@@ -205,7 +162,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
           assert.equal(state.read_only, 'on', 'PUBLIC_GET_MUST_BE_READ_ONLY');
           assert.equal(state.isolation, 'repeatable read');
           await assert.rejects(connection.withSavepoint(() => connection.query(
-            'UPDATE "' + namespace + '".entries_rows SET sgv=sgv WHERE false')), { code: '25006' });
+            'UPDATE nightscout.entries_rows SET sgv=sgv WHERE false')), { code: '25006' });
           return fn();
         });
       };
@@ -215,7 +172,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         assert.equal(entered, 1, 'PUBLIC_GET_MUST_ENTER_READ_ONLY_PORT_ONCE');
       } finally { connection.readOnlyTransaction = readOnly; }
 
-      const reader = require('../lib/storage/postgres-entries-read')({ connection, table, lean });
+      const reader = require('../lib/storage/postgres-entries-read')({ connection, lean });
       const { and } = require('../lib/storage/filter');
       await scope.withTenant(A, () => connection.readOnlyTransaction(async () => {
         assert.equal(await reader.count(and()), 2);
@@ -223,21 +180,21 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       await connection.withTenant(A, async () => {
         assert.equal((await reader.findOne('shared-entry'))[0].sgv, 100);
         assert.equal((await connection.query("SELECT current_setting('transaction_read_only') AS read_only")).rows[0].read_only, 'off');
-        await connection.query(`UPDATE "${namespace}".entries_rows SET sgv=111 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]);
+        await connection.query(`UPDATE nightscout.entries_rows SET sgv=111 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]);
       });
       assert.equal((await http(A).expect(200)).body.result.sgv, 111);
       assert.equal((await http(B).expect(200)).body.result.sgv, 200);
     });
 
     it('keeps an imported snapshot when the entries reader joins it', async function () {
-      const reader = require('../lib/storage/postgres-entries-read')({ connection, table, lean });
-      const correction = new Client(admin.connectionParameters);
+      const reader = require('../lib/storage/postgres-entries-read')({ connection, lean });
+      const correction = new Client({ connectionString: db.url });
       await correction.connect();
       await admin.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
       try {
         const snapshot = (await admin.query('SELECT pg_export_snapshot() AS name')).rows[0].name;
         await require('./fixtures/tenant-insertion-grants').withTenant(correction, A, () =>
-          correction.query(`UPDATE "${namespace}".entries_rows SET sgv=112 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]));
+          correction.query(`UPDATE nightscout.entries_rows SET sgv=112 WHERE object_id=decode($1,'hex')`, [hex('shared-id')]));
         const before = await scope.withTenant(A, () => connection.importedSnapshotTransaction(snapshot,
           () => reader.findOne('shared-entry')));
         assert.equal(before[0].sgv, 100, 'ENTRIES_READ_MUST_KEEP_IMPORTED_SNAPSHOT');
@@ -276,7 +233,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       assert.notEqual(uploads[0].doc._id, uploads[1].doc._id);
       await stopHTTP();
       await connection.end();
-      connection = writeClock.clocked(await connect({ connectionString: appURL, max: 1 }), namespace + '_clock');
+      connection = writeClock.clocked(await connect({ connectionString: appURL, max: 1 }));
       await startHTTP();
       for (const [tenant, sgv] of [[B, 234], [A, 123]]) {
         assert.equal((await http(tenant, 'get', '/api/v3/entries/same-upload').expect(200)).body.result.sgv, sgv);
@@ -329,9 +286,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
       const before = await persisted();
       await stopHTTP();
       try {
-        await assert.rejects(startHTTP('tenant_http_absent'), /schema is stale|checksum drift/);
+        await assert.rejects(startHTTP({ direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI }), /schema is stale|checksum drift/);
         assert.equal(server, null, 'the listener must not bind before schema readiness');
-        assert.equal((await admin.query("SELECT to_regnamespace('tenant_http_absent') AS schema")).rows[0].schema, null);
       } finally {
         await startHTTP();
       }
@@ -341,8 +297,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
     it('refuses requests and startup on a stale migration ledger, then recovers without writes', async function () {
       await http(A).expect(200);
       const before = await persisted();
-      await admin.query('UPDATE "' + namespace + '".schema_migrations SET checksum = $1 WHERE name = $2',
-        ['0'.repeat(64), catalogue.migrations[0].name]);
+      await admin.query('UPDATE nightscout.schema_migrations SET checksum = $1 WHERE name = $2',
+        ['0'.repeat(64), migrations[0].name]);
       try {
         for (const tenant of tenants) {
           for (const method of ['get', 'patch', 'post']) {
@@ -356,8 +312,8 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         await assert.rejects(startHTTP(), /schema is stale|checksum drift/);
         assert.equal(server, null, 'the listener must not bind with a stale migration ledger');
       } finally {
-        await admin.query('UPDATE "' + namespace + '".schema_migrations SET checksum = $1 WHERE name = $2',
-          [catalogue.migrations[0].checksum, catalogue.migrations[0].name]);
+        await admin.query('UPDATE nightscout.schema_migrations SET checksum = $1 WHERE name = $2',
+          [migrations[0].checksum, migrations[0].name]);
       }
       await startHTTP();
       await http(A).expect(200);
@@ -366,10 +322,10 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
 
     it('refuses a pending required migration even when the entries table still exists', async function () {
       const before = await persisted();
-      const removed = await admin.query('DELETE FROM "' + namespace + '".schema_migrations WHERE name = $1 RETURNING *',
-        [catalogue.migrations.at(-1).name]);
+      const removed = await admin.query('DELETE FROM nightscout.schema_migrations WHERE name = $1 RETURNING *',
+        [migrations.at(-1).name]);
       try {
-        assert.deepEqual((await run('status', migration)).pending, [catalogue.migrations.at(-1).name]);
+        assert.deepEqual((await run('status', migration)).pending, [migrations.at(-1).name]);
         await http(A).expect(503);
         await http(B, 'patch').send({ sgv: 999 }).expect(503);
         await http(A, 'post', '/api/v3/entries').send({
@@ -381,7 +337,7 @@ optInSuite(process.env.NS_TENANT_HTTP_DOCKER_TEST === '1', 'NS_TENANT_HTTP_DOCKE
         assert.equal(server, null, 'the listener must not bind with a pending required migration');
       } finally {
         const row = removed.rows[0];
-        await admin.query('INSERT INTO "' + namespace + '".schema_migrations (name, checksum, applied_at) VALUES ($1, $2, $3)',
+        await admin.query('INSERT INTO nightscout.schema_migrations (name, checksum, applied_at) VALUES ($1, $2, $3)',
           [row.name, row.checksum, row.applied_at]);
       }
       await startHTTP();

@@ -185,17 +185,9 @@ function legacyMoveCompareLab ({ singleEnv = {} } = {}) {
   }
 
   async function resetMultitenant () {
-    const { layout } = require('../../lib/server/serve/deployment-settings');
-    const namespaces = layout({ NS_PG_PREFIX: mt.platform ? mt.platform.prefix : 'preview' }).namespaces;
-    const exists = async name => (await mt.admin.query('SELECT to_regclass($1) AS t', [name])).rows[0].t !== null;
-    for (const domain of ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity']) {
-      // Lean entries and treatments keep their rows behind a read view;
-      // device status is an updatable view with its day seals.
-      const rows = namespaces[domain] + '.' + domain + '_rows';
-      await mt.admin.query('DELETE FROM ' + (await exists(rows) ? rows : namespaces[domain] + '.' + domain));
-      if (domain === 'devicestatus' && await exists(namespaces.devicestatus + '.devicestatus_days')) {
-        await mt.admin.query('DELETE FROM ' + namespaces.devicestatus + '.devicestatus_days');
-      }
+    // Lean entries, treatments and device status keep their rows in *_rows tables (device status also has day seals).
+    for (const table of ['entries_rows', 'treatments_rows', 'devicestatus_rows', 'devicestatus_days', 'profile', 'food', 'activity']) {
+      await mt.admin.query('DELETE FROM nightscout.' + table);
     }
   }
 
@@ -213,7 +205,7 @@ function legacyMoveCompareLab ({ singleEnv = {} } = {}) {
     Object.assign(values, served.thresholds);
     const written = change(values);
     require('../../lib/tenant-settings/catalogue').normalize(written);
-    await mt.admin.query('UPDATE preview_display_settings.tenant_settings SET version=version+1, values=$2 WHERE tenant_id=$1',
+    await mt.admin.query('UPDATE nightscout.tenant_settings SET version=version+1, values=$2 WHERE tenant_id=$1',
       [mt.tenants[0], written]);
     const want = JSON.stringify([...written.enable].sort()) + written.bgHigh;
     const deadline = Date.now() + 20000;

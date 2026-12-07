@@ -9,12 +9,8 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawn } = require('node:child_process');
 const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/tenant-authorization/postgres-candidate.json');
-const lifecycleCatalogue = require('../lib/tenant-lifecycle/postgres-candidate.json');
-const { phaseGrants } = require('../lib/tenant-lifecycle/tenant-phase');
+const baseline = require('./support/postgres-baseline');
 const createStore = require('../lib/tenant-ownership/postgres');
 const { createOwnershipOperations } = require('../lib/tenant-ownership/component');
 const service = require('../lib/tenant-ownership/service');
@@ -25,24 +21,19 @@ const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
-const NS = 'own_auth', CONTROL = 'own_control';
-const t = name => NS + '.' + name;
-const c = name => CONTROL + '.' + name;
+const t = name => 'nightscout.' + name;
+const c = name => 'nightscout.' + name;
 const KEYS = { [A]: '810001', [B]: '810002' };
-// postgres:16, pinned by digest. Override only with another digest.
-const IMAGE = process.env.NS_TENANT_OWNERSHIP_PG_IMAGE || 'postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97';
 const CONSUMER = 'tenant-admin';
 const ref = principal => ({ principal, consumer: CONSUMER });
 const OPERATOR = { principal: 'synthetic_operator', consumer: 'operator_plane' };
 const CEILING = ['api:*:read', 'api:entries:create'];
-const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
   'NS_TENANT_OWNERSHIP_DOCKER_TEST=1')('operator-assisted tenant ownership (disposable PostgreSQL, private service)', function () {
   this.timeout(60000);
-  const container = 'ns-own-' + crypto.randomBytes(6).toString('hex');
-  let owned = false, previousMode, admin, adminURI, operatorURI, store, socketDir;
+  let lab, previousMode, admin, adminURI, store, socketDir;
   const opened = [];
   const operatorFor = tenants => createOwnershipOperations({ store, authorizeOperator: service.tenantSetAuthority({ ...OPERATOR, tenants }) });
 
@@ -73,37 +64,9 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
     scope.setTenancyMode('multi');
     socketDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-own-'));
     fs.chmodSync(socketDir, 0o700);
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--name', container, '--label', 'nightscout.test=tenant-ownership', '-d', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_USER=operator',
-      '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=ownership', IMAGE],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = true;
-    // Reaper: removes the container if this process dies before `after` runs.
-    spawn('sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 2; done; docker rm -f -v "$2" >/dev/null 2>&1', 'reaper', String(process.pid), container],
-      { detached: true, stdio: 'ignore' }).unref();
-    const port = docker(['port', container, '5432/tcp']).split(':').pop();
-    adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/ownership';
-    const deadline = Date.now() + 20000;
-    let ready = false;
-    while (!ready && Date.now() < deadline) {
-      try { docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator']); admin = new Client({ connectionString: adminURI }); await admin.connect(); ready = true; }
-      catch { admin = null; await sleep(200); }
-    }
-    assert.ok(ready, 'disposable PostgreSQL ready');
-    await run('up', { direct: true, connectionString: adminURI, namespace: NS, catalogue });
-    assert.equal((await run('check', { direct: true, connectionString: adminURI, namespace: NS, catalogue })).current, true);
-    const rolePassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ownership_operator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${rolePassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA ${NS} TO ownership_operator`);
-    await admin.query(`GRANT SELECT, UPDATE (owner_fence) ON ${t('tenant_authorization_config')}, ${t('tenant_owner_policy')} TO ownership_operator`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE (active, can_update, delegable) ON ${t('tenant_owner_actors')} TO ownership_operator`);
-    await admin.query(`GRANT SELECT ON ${t('tenant_authorization_subjects')} TO ownership_operator`);
-    await admin.query(`GRANT INSERT ON ${t('tenant_subject_admin_audit')} TO ownership_operator`);
-    await admin.query(`CREATE SCHEMA ${CONTROL}`);
-    await run('up', { direct: true, connectionString: adminURI, namespace: CONTROL, catalogue: lifecycleCatalogue });
-    for (const sql of phaseGrants({ namespace: CONTROL, role: 'ownership_operator' })) await admin.query(sql);
-    const url = new URL(adminURI); url.username = 'ownership_operator'; url.password = rolePassword; operatorURI = url.toString();
-    store = await createStore({ connectionString: operatorURI, namespace: NS, lifecycleNamespace: CONTROL });
+    lab = await baseline.open();
+    admin = lab.admin; adminURI = lab.url;
+    store = await createStore({ connectionString: await lab.login('admin') });
   });
 
   beforeEach(async function () {
@@ -124,10 +87,9 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
     try {
       for (const listener of opened) await listener.close();
       if (store) await store.close();
-      if (admin) await admin.end();
+      if (lab) await lab.close();
     } finally {
       scope.setTenancyMode(previousMode);
-      if (owned) docker(['rm', '-f', '-v', container]);
       if (socketDir) fs.rmSync(socketDir, { recursive: true, force: true });
     }
   });
@@ -242,7 +204,7 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
     const notOwner = await ops.transfer(OPERATOR, { tenant: A, from: ref('s_owner1'), to: ref('s_new2'), expectedOwners: [ref('s_new')] });
     assert.equal(notOwner.code, 'OWNERSHIP_NOT_OWNER');
     // The owner plane's own current-authority read (owner-policy.js) sees the change.
-    const policy = createOwnerPolicy({ namespace: NS, catalogue: ['*'] });
+    const policy = createOwnerPolicy({ catalogue: ['*'] });
     const check = async principal => {
       await admin.query('BEGIN');
       try { await policy.authorizePermissions(admin, { tenant: A, principal, consumer: CONSUMER }, []); return true; }

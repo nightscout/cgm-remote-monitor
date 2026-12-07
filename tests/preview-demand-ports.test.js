@@ -24,7 +24,7 @@ function request(app,tenant,url){
 }
 async function graphFor(transform,extra={}){
  const calls=[],factory=load(calls,transform);
- const config={domains,bindings:new Map([[A,{}],[B,{}]]),namespaces:{...Object.fromEntries(domains.map(n=>[n,'synthetic_'+n])),storageKeys:'synthetic_storage_keys'},legacyEnabled:true,contextEnabled:true,...extra};
+ const config={domains,bindings:new Map([[A,{}],[B,{}]]),legacyEnabled:true,contextEnabled:true,...extra};
  const connection={withTenant:(tenant,fn)=>scope.withTenant(tenant,fn),transaction:fn=>fn(),withSavepoint:fn=>fn(),async query(sql){await Promise.resolve();if(sql.includes("current_setting('server_version')"))return{rows:[{version:'protocol'}]};if(sql.startsWith('SELECT'))return{rows:[]};throw Error('UNEXPECTED_PROTOCOL_SQL');}};
  return {calls,graph:await factory({config,connection,exchange:async()=>null})};
 }

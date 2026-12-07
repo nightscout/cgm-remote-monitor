@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const { optInSuite } = require('./support/opt-in');
 const createFixture = require('./fixtures/multitenant-preview-replicas');
 const rules = require('../lib/tenant-registry/rules');
+const MOUNT = require('../lib/server/serve/deployment-settings').MOUNT;
 
 optInSuite(process.env.NS_ROLE_VAULT_TOKEN_SCOPE_DOCKER_TEST === '1',
   'NS_ROLE_VAULT_TOKEN_SCOPE_DOCKER_TEST=1')('api role Vault token scope in registry mode (owned PostgreSQL/Vault)', function () {
@@ -40,33 +41,33 @@ optInSuite(process.env.NS_ROLE_VAULT_TOKEN_SCOPE_DOCKER_TEST === '1',
       // derived data key: it needs no Vault call, only a serving worker.
       assert.equal((await fixture.exchange(worker, tenant)).status, 200, 'legacy exchange serves the tenant');
       const key = rules.vaultKey(tenant, 'data');
-      const { ciphertext } = (await fixture.operatorVault('preview_transit/encrypt/' + key, { plaintext: input })).data;
-      assert.equal(await status('preview_transit/decrypt/' + key, { ciphertext }), 200, 'decrypt with the tenant data key');
+      const { ciphertext } = (await fixture.operatorVault(MOUNT + '/encrypt/' + key, { plaintext: input })).data;
+      assert.equal(await status(MOUNT + '/decrypt/' + key, { ciphertext }), 200, 'decrypt with the tenant data key');
     }
   });
 
   it('RTS_PURPOSE: the role token cannot use another operation or a key outside the data prefix', async function () {
     for (const tenant of [A, B]) {
       const data = rules.vaultKey(tenant, 'data');
-      assert.equal(await status('preview_transit/encrypt/' + data, { plaintext: input }), 403, 'data encryption');
-      assert.equal(await status('preview_transit/hmac/' + data, { input }), 403, 'HMAC with the data key');
-      assert.equal(await status('preview_transit/sign/' + data, { input }), 403, 'sign with the data key');
-      assert.equal(await status('preview_transit/verify/' + data, { input, signature: 'vault:v1:AAAA' }), 403, 'verify with the data key');
+      assert.equal(await status(MOUNT + '/encrypt/' + data, { plaintext: input }), 403, 'data encryption');
+      assert.equal(await status(MOUNT + '/hmac/' + data, { input }), 403, 'HMAC with the data key');
+      assert.equal(await status(MOUNT + '/sign/' + data, { input }), 403, 'sign with the data key');
+      assert.equal(await status(MOUNT + '/verify/' + data, { input, signature: 'vault:v1:AAAA' }), 403, 'verify with the data key');
       // A name outside the `tenant-data-` prefix (here the retired signing key's
       // name, which no longer exists) is unreachable for every operation.
       const outside = 'tenant-signing-' + tenant;
       for (const [operation, body] of [['decrypt', { ciphertext: 'vault:v1:AAAA' }], ['sign', { input }], ['hmac', { input }], ['verify', { input, signature: 'vault:v1:AAAA' }]]) {
-        assert.equal(await status('preview_transit/' + operation + '/' + outside, body), 403, operation + ' outside the data prefix');
+        assert.equal(await status(MOUNT + '/' + operation + '/' + outside, body), 403, operation + ' outside the data prefix');
       }
     }
   });
 
   it('RTS_MANAGEMENT: the role token cannot read, create, rotate or configure keys, or read the mount table', async function () {
     const key = rules.vaultKey(A, 'data');
-    assert.equal(await status('preview_transit/keys/' + key), 403, 'read key');
-    assert.equal(await status('preview_transit/keys/' + key + '/rotate', {}), 403, 'rotate key');
-    assert.equal(await status('preview_transit/keys/tenant-data-planted', { type: 'aes256-gcm96' }), 403, 'create key');
-    assert.equal(await status('preview_transit/keys/' + key + '/config', { deletion_allowed: true }), 403, 'configure key');
+    assert.equal(await status(MOUNT + '/keys/' + key), 403, 'read key');
+    assert.equal(await status(MOUNT + '/keys/' + key + '/rotate', {}), 403, 'rotate key');
+    assert.equal(await status(MOUNT + '/keys/tenant-data-planted', { type: 'aes256-gcm96' }), 403, 'create key');
+    assert.equal(await status(MOUNT + '/keys/' + key + '/config', { deletion_allowed: true }), 403, 'configure key');
     assert.equal(await status('sys/mounts'), 403, 'mount table');
   });
 

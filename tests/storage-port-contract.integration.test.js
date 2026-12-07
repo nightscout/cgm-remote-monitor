@@ -1,18 +1,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { execFileSync } = require('node:child_process');
-const { randomBytes, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const path = require('node:path');
-const { setTimeout: delay } = require('node:timers/promises');
 const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const MongoCollection = require('../lib/api3/storage/mongoCollection');
 const entriesRead = require('../lib/storage/postgres-entries-read');
 const entriesWrite = require('../lib/storage/postgres-entries-write');
-const entriesIntent = require('../lib/storage/postgres-entries-intent');
 const collectionIntent = require('../lib/storage/postgres-collection-intent');
 const connect = require('../lib/storage/postgres-connection');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
@@ -21,13 +16,13 @@ const scope = require('../lib/storage/tenant-scope');
 const intentStep = require('../lib/storage/write-intent');
 const { optInSuite } = require('./support/opt-in');
 const writeClock = require('./fixtures/native-write-clock');
+const baseline = require('./support/postgres-baseline');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const HEX = '65a1b2c3d4e5f60718293a4b';
 const raw = { options: { normalize: false } };
 const ordered = { ...raw, sort: { order: 1 } };
-const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8', timeout: 30000 }).trim();
 const unsupported = error => error.unsupported === true;
 
 function documents () {
@@ -43,61 +38,27 @@ function documents () {
   ];
 }
 
-async function ready (operation) {
-  const deadline = Date.now() + 30000;
-  let last;
-  while (Date.now() < deadline) {
-    try { return await operation(); } catch (error) { last = error; await delay(100); }
-  }
-  throw last;
-}
-
 optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
-  'NS_STORAGE_PORT_CONTRACT_DOCKER_TEST=1 with Docker')('actual storage port contract', function () {
+  'NS_STORAGE_PORT_CONTRACT_DOCKER_TEST=1 with the shared PostgreSQL and MongoDB')('actual storage port contract', function () {
   this.timeout(90000);
-  const name = 'ns_port_test_' + randomUUID().replace(/-/g, '');
-  const containers = [name + '_pg', name + '_mongo'];
-  const ownedContainers = [];
-  const role = name + '_app';
-  const table = name + '.entries';
-  let admin, connection, clock, mongo, db, mode, pgURI;
+  // A document-layout table of the baseline: the contract is generic (identity kinds, filters, projections).
+  const table = 'food';
+  let lab, admin, connection, clock, mongo, db, mode;
   const ports = {};
 
   before(async function () {
     mode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const password = randomBytes(24).toString('hex');
-    docker('run', '--detach', '--rm', '--name', containers[0], '--publish', '127.0.0.1::5432',
-      '--env', 'POSTGRES_PASSWORD=' + password, '--env', 'POSTGRES_DB=' + name, process.env.NS_MULTITENANT_POSTGRES_IMAGE || 'postgres:16');
-    ownedContainers.push(containers[0]);
-    docker('run', '--detach', '--rm', '--name', containers[1], '--publish', '127.0.0.1::27017', '--ulimit', 'nofile=64000:64000', process.env.NS_MULTITENANT_MONGO_IMAGE || 'mongo:8.0');
-    ownedContainers.push(containers[1]);
-    const pgPort = docker('port', containers[0], '5432/tcp').split(':').pop();
-    const mongoPort = docker('port', containers[1], '27017/tcp').split(':').pop();
-    const url = new URL('postgresql://127.0.0.1:' + pgPort + '/' + name);
-    url.username = 'postgres';
-    url.password = password;
-    pgURI = url.toString();
-    admin = await ready(async function () {
-      const client = new Client({ connectionString: pgURI, connectionTimeoutMillis: 500 });
-      try { await client.connect(); return client; } catch (error) { await client.end(); throw error; }
-    });
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`CREATE SCHEMA "${name}"`);
-    await admin.query(`SET search_path TO "${name}"`);
-    await admin.query(fs.readFileSync(path.join(__dirname, 'fixtures/postgres/entries-identity-kinds.sql'), 'utf8'));
-    await admin.query(`GRANT USAGE ON SCHEMA "${name}" TO "${role}"`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON "${name}".entries TO "${role}"`);
-    await writeClock.provision(admin, { connectionString: pgURI, namespace: name + '_clock', role, tenants: [A, B] });
-    url.username = role;
-    connection = await connect({ connectionString: url.toString(), max: 2 });
-    clock = writeClock.clocked(connection, name + '_clock');
-    mongo = new MongoClient('mongodb://127.0.0.1:' + mongoPort, { serverSelectionTimeoutMS: 500 });
-    await ready(() => mongo.connect());
-    db = mongo.db(name);
+    lab = await baseline.open(); admin = lab.admin;
+    for (const tenant of [A, B]) await admin.query('INSERT INTO nightscout.tenant_write_clock (tenant_id, last_stamp) VALUES ($1, $2)', [tenant, Date.now()]);
+    connection = await connect({ connectionString: await lab.login('api'), max: 2 });
+    clock = writeClock.clocked(connection);
+    mongo = new MongoClient(process.env.CUSTOMCONNSTR_mongo, { serverSelectionTimeoutMS: 5000 });
+    await mongo.connect();
+    db = mongo.db('ns_port_test_' + randomUUID().replace(/-/g, ''));
     ports.pg = { read: entriesRead({ connection, table }), write: entriesWrite({ connection, table }),
       run: fn => connection.withTenant(A, fn) };
-    const preview = collectionIntent({ connection, table, logical: 'entries' }).storage;
+    const preview = collectionIntent({ connection, logical: 'food' }).storage;
     ports['pg-preview'] = { read: preview, write: preview, run: fn => connection.withTenant(A, fn) };
     const storage = new MongoCollection({ store: { collection: n => db.collection(n), db }, bus: new EventEmitter() },
       { writeValidation: 'off' }, 'entries_a', 'entries', []);
@@ -108,11 +69,11 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
   });
 
   beforeEach(async function () {
-    await admin.query(`DELETE FROM "${name}".entries`);
+    await admin.query('DELETE FROM nightscout.' + table);
     for (const tenant of [A, B]) {
       for (const doc of documents()) {
         const row = encodeDocument(tenant === A ? doc : { ...doc, owner: 'tenant-b' });
-        await admin.query(`INSERT INTO "${name}".entries (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
+        await admin.query(`INSERT INTO nightscout.${table} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
           [tenant, row.id_kind, row.doc]);
       }
     }
@@ -129,13 +90,8 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
     const failures = [];
     for (const close of [async () => { if (mongo) { try { if (db) await db.dropDatabase(); } finally { await mongo.close(); } } },
       async () => { if (connection) await connection.end(); },
-      async () => { if (admin) { try { await admin.query(`DROP SCHEMA IF EXISTS "${name}_clock" CASCADE`); } finally { await admin.end(); } } }]) {
+      async () => { if (lab) await lab.close(); }]) {
       try { await close(); } catch (error) { failures.push(error); }
-    }
-    for (const container of ownedContainers) {
-      try { docker('rm', '--force', '--volumes', container); } catch (error) {
-        if (!String(error.stderr).includes('No such container')) failures.push(error);
-      }
     }
     if (mode !== undefined) scope.setTenancyMode(mode);
     if (failures.length) throw new globalThis.AggregateError(failures, 'storage-port cleanup failed');
@@ -265,11 +221,9 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
     const b = await connection.withTenant(B, () => reader.findFiltered(and(), raw));
     assert.equal(b.length, documents().length);
     assert.ok(b.every(doc => doc.owner === 'tenant-b'));
-    const unbound = new Client({ connectionString: (() => {
-      const url = new URL(pgURI); url.username = role; return url.toString();
-    })() });
+    const unbound = new Client({ connectionString: await lab.login('api') });
     await unbound.connect();
-    try { assert.equal((await unbound.query(`SELECT * FROM "${name}".entries`)).rowCount, 0); }
+    try { assert.equal((await unbound.query(`SELECT * FROM nightscout.food`)).rowCount, 0); }
     finally { await unbound.end(); }
   });
 
@@ -349,12 +303,10 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
   });
 
   it('preserves backend/internal failures separately from unsupported representation', async function () {
-    const missingTable = entriesRead({ connection, table: name + '.missing_table' });
+    const missingTable = entriesRead({ connection, table: 'missing_table' });
     await assert.rejects(ports.pg.run(() => missingTable.findFiltered(and(), raw)), error =>
       error.code === '42P01' && error.unsupported !== true);
-    const url = new URL(pgURI);
-    url.username = role;
-    const closed = await connect({ connectionString: url.toString() });
+    const closed = await connect({ connectionString: await lab.login('api') });
     await closed.end();
     await assert.rejects(scope.withTenant(A, () => entriesRead({ connection: closed, table }).findFiltered(and(), raw)), error =>
       /pool after calling end/.test(error.message) && error.unsupported !== true);
@@ -364,8 +316,8 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
     it(backend + ' emits one logical result event for create/resend/no-op/delete with typed records', async function () {
       const bus = new EventEmitter(), events = [];
       bus.on(intentStep.INTENT_EVENT, event => events.push(event));
-      const step = backend === 'pg' ? entriesIntent({ connection: clock, table, bus })
-        : intentStep.forCollectionIntent(ports.mongo.write, 'entries', 'v3', { bus });
+      const step = backend === 'pg' ? collectionIntent({ connection: clock, logical: 'food', bus })
+        : intentStep.forCollectionIntent(ports.mongo.write, 'food', 'v3', { bus });
       const run = backend === 'pg' ? fn => scope.withTenant(A, fn)
         : fn => writeClock.referenceClock(A, () => scope.withTenant(A, fn));
       const write = intent => run(() => step.write(intent));
@@ -384,7 +336,7 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
         [{ inserted: 1 }, { replaced: 1 }, { unchanged: 1 }, { deleted: 3 }]);
       assert.equal(events[3].records.length, 3);
       assert.equal(events[3].records.filter(record => record._id instanceof ObjectId).length, 1);
-      assert.ok(events.every(event => event.collection === 'entries' && event.source === 'v3' && !event.collapsed));
+      assert.ok(events.every(event => event.collection === 'food' && event.source === 'v3' && !event.collapsed));
       assert.ok(events.every(event => Object.isFrozen(event) && Object.isFrozen(event.records)));
     });
   }
@@ -392,13 +344,13 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
   it('publishes the PG logical event after commit and none after a failed commit boundary', async function () {
     const bus = new EventEmitter(), observed = [];
     bus.on(intentStep.INTENT_EVENT, event => observed.push({ event,
-      visible: admin.query(`SELECT doc FROM "${name}".entries WHERE tenant_id = $1 AND "_id" = 'committed'`, [A]) }));
-    const step = entriesIntent({ connection: clock, table, bus });
+      visible: admin.query(`SELECT doc FROM nightscout.food WHERE tenant_id = $1 AND "_id" = 'committed'`, [A]) }));
+    const step = collectionIntent({ connection: clock, logical: 'food', bus });
     await scope.withTenant(A, () => step.write({ op: 'create', docs: [{ _id: 'committed', value: false }] }));
     assert.equal(observed.length, 1);
     assert.equal((await observed[0].visible).rows[0].doc.value, false);
-    const failed = entriesIntent({ connection: writeClock.clocked({ ...connection,
-      transaction: fn => connection.transaction(async function () { await fn(); throw new Error('synthetic commit failure'); }) }, name + '_clock'), table, bus });
+    const failed = collectionIntent({ logical: 'food', connection: writeClock.clocked({ ...connection,
+      transaction: fn => connection.transaction(async function () { await fn(); throw new Error('synthetic commit failure'); }) }), bus });
     await assert.rejects(scope.withTenant(A, () => failed.write({ op: 'create', docs: [{ _id: 'rolled-back' }] })), /synthetic commit failure/);
     assert.equal(observed.length, 1);
     assert.deepEqual(await ports.pg.run(() => ports.pg.read.findOne('rolled-back')), []);
@@ -407,9 +359,7 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
   });
 
   const intentFactories = [
-    ['entries-v3', options => entriesIntent(options)],
-    ['collection-v3', options => collectionIntent({ ...options, logical: 'entries' })],
-    ['collection-legacy', options => collectionIntent({ ...options, logical: 'entries', source: 'v1/internal' })]
+    ['collection-v3', options => collectionIntent({ ...options, logical: 'food' })]
   ];
   for (const [adapter, create] of intentFactories) {
     it(adapter + ' shared identifying read preserves identifier then ObjectId then string priority', async function () {
@@ -445,12 +395,12 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
       const failed = create({ connection: writeClock.clocked({ ...connection,
         transaction: fn => connection.transaction(async function () {
           const result = await fn();
-          const inside = await connection.query(`SELECT doc FROM "${name}".entries WHERE doc->>'identifier' = 'rollback-common'`);
+          const inside = await connection.query(`SELECT doc FROM nightscout.food WHERE doc->>'identifier' = 'rollback-common'`);
           assert.equal(inside.rows.length, 1, 'the control must reach a real mutation before forced failure');
           mutated = true;
           assert.equal(result.items[0].outcome, 'inserted');
           throw new Error('synthetic common commit failure');
-        }) }, name + '_clock'), table, bus });
+        }) }), bus });
       await assert.rejects(scope.withTenant(A, () => failed.write({ op: 'create',
         docs: [{ _id: 'rollback-common', identifier: 'rollback-common', value: false, dateString: '2026-11-05T00:00:00.000+01:00' }] })), /synthetic common commit failure/);
       assert.equal(mutated, true);
@@ -463,9 +413,9 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
       const bus = new EventEmitter(), observed = [];
       let transactions = 0;
       const step = create({ connection: writeClock.clocked({ ...connection,
-        transaction (fn) { transactions++; return connection.transaction(fn); } }, name + '_clock'), table, bus });
+        transaction (fn) { transactions++; return connection.transaction(fn); } }), bus });
       bus.on(intentStep.INTENT_EVENT, event => observed.push({ event,
-        visible: admin.query(`SELECT doc FROM "${name}".entries WHERE tenant_id = $1 AND doc->>'identifier' = 'success-common'`, [A]) }));
+        visible: admin.query(`SELECT doc FROM nightscout.food WHERE tenant_id = $1 AND doc->>'identifier' = 'success-common'`, [A]) }));
       const written = await scope.withTenant(A, () => step.write({ op: 'create',
         docs: [{ _id: 'success-common', identifier: 'success-common', value: false, dateString: '2026-11-05T00:00:00.000+01:00' }] }));
       assert.equal(written.items[0].outcome, 'inserted');
@@ -487,7 +437,7 @@ optInSuite(process.env.NS_STORAGE_PORT_CONTRACT_DOCKER_TEST === '1',
       }
       assert.equal(transactions, 1, 'settle must not manufacture transaction ownership');
       assert.equal(observed.length, 3);
-      assert.ok(observed.every(value => value.event.collection === 'entries' &&
+      assert.ok(observed.every(value => value.event.collection === 'food' &&
         value.event.source === (adapter === 'collection-legacy' ? 'v1/internal' : 'v3')));
       bus.on(intentStep.INTENT_EVENT, () => { throw new Error('synthetic observer failure'); });
       assert.doesNotThrow(() => scope.withTenant(A, () => step.settle({ op: 'create' },

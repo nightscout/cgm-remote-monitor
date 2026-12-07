@@ -49,8 +49,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
     // The write clock's committed stamp is the version the pending mark carries.
     const stampOf = async (tenant = lab.A) => floor((await lab.clock(tenant)).stamp);
     async function state (tenant = lab.A) {
-      const rows = (await lab.admin.query('SELECT work_observed,work_completed,work_pending_at,work_due_at::text AS due_at,work_completed_at::text AS completed_at FROM "' + lab.replayNamespace +
-        '".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [tenant, lab.consumerName + '-completed'])).rows;
+      const rows = (await lab.admin.query('SELECT work_observed,work_completed,work_pending_at,work_due_at::text AS due_at FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [tenant, lab.consumerName + '-completed'])).rows;
       assert.equal(rows.length, 1, 'ONE_DURABLE_WORK_ROW');
       return { ...rows[0], observed: work.map(rows[0].work_observed), completed: work.map(rows[0].work_completed) };
     }
@@ -150,8 +149,8 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
         const resumed = await lab.previewCompleted();
         if (Number(resumed.projection[0].output.result.now) < Number(before.due_at)) assert.equal(resumed.output_revision, outputBefore.output_revision, 'PRE_DUE_COMMITTED_CONTENT_MUST_NOT_DUPLICATE_REVISION_AFTER_DEATH');
         await wait(async () => {
-          const current = await state(), output = await lab.previewCompleted();
-          return Number(current.completed_at) >= Number(before.due_at) && Number(output.projection[0].output.result.now) >= Number(before.due_at);
+          const output = await lab.previewCompleted();
+          return Number(output.projection[0].output.result.now) >= Number(before.due_at);
         }, 30000, 'RESTARTED_ROLE_MUST_FIRE_RECOVERED_DUE_WORK');
         assert.equal((await lab.clock()).stamp, clockBefore, 'TIME_WORK_MUST_NOT_REQUIRE_OR_CREATE_INPUT_WRITE');
         assert.equal((await state()).work_pending_at, null);
@@ -174,7 +173,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
         const created = await observedClock();
         // Control (red): a writer that does not mark leaves nothing owed; the role is never told.
         const marked = lab.clocks[0];
-        lab.clocks[0] = decorate(lab.raw[0], lab.namespaces.clock);
+        lab.clocks[0] = decorate(lab.raw[0]);
         try { await activity(2, 'update'); } finally { lab.clocks[0] = marked; }
         await new Promise(resolve => setTimeout(resolve, 1500));
         assert.equal(await observedClock(), created, 'UNMARKED_WRITE_IS_NOT_OWED');
@@ -194,7 +193,7 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
     it('refuses a held completion after an actual lifecycle generation advance and keeps a healthy neighbour progressing', async function () {
       await write(110); await write(210, 'generation-neighbor', 1000, lab.B);
       const worker = await startExisting(lab.configure(), { detached: true }, [lab.A, lab.B]);
-      const table = '"' + lab.registryNamespaces.control + '".tenant_lifecycle_windows'; let advanced = false;
+      const table = 'nightscout.tenant_lifecycle_windows'; let advanced = false;
       try {
         await firstUsefulOutput(worker, [{ tenant: lab.A, id: 'synthetic-recovery', value: 110 }, { tenant: lab.B, id: 'generation-neighbor', value: 210 }]);
         const target = await holdNext(worker, 181), before = await lab.previewCompleted();

@@ -38,8 +38,8 @@ describe('selected ACK and producer share durable state admission', function () 
       if (sql.startsWith('INSERT')) attemptedWrites++;
       return a.db.query(sql, values);
     }};
-    const admit = admission({namespace:'notification_test',consumer,alarmNamespace:'alarm_protocol',maxRows:20,maxBytes:100000,maxPayloadBytes:10000});
-    const writer = makeWriter({connection,namespace:'alarm_protocol',authorizeInTransaction:async () => true,
+    const admit = admission({consumer,maxRows:20,maxBytes:100000,maxPayloadBytes:10000});
+    const writer = makeWriter({connection,authorizeInTransaction:async () => true,
       admitAckInTransaction: args => admit({...args,configIdentity:'config-current'})});
     a.now = at + 100;
     const ignored = await writer.ack(a.operation(1,'default',1800000));

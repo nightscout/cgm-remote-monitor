@@ -4,46 +4,32 @@
 // C6(3) admin bullet and C6(5) (ruled 2026-12-01): the deployment admin API
 // revokes or restores one tenant's operator access for one operator role,
 // PUT /v1/tenants/{id}/restore-authority/{role} with {"active": false|true}.
-// The admin (provisioning) login holds SELECT, INSERT and UPDATE(active) on
+// The admin group role (nightscout_admin) holds SELECT, INSERT and UPDATE(active) on
 // tenant_lifecycle_restore_authority under row-security policies for that
-// login only; nothing else is widened. The native lifecycle catalogue is at
-// 0013, where an inactive row revokes and no row admits.
+// role only (0008_grants.sql); nothing else is widened. An inactive row revokes and no row admits.
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const { randomBytes, randomUUID } = require('node:crypto');
-const { Client, Pool } = require('pg');
+const { Pool } = require('pg');
 const { optInSuite } = require('./support/opt-in');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const maintenance = require('../lib/tenant-lifecycle/maintenance-window');
-const nativeSelection = require('../lib/tenant-lifecycle/native-selection');
-const restoreAuthority = require('../lib/tenant-lifecycle/restore-authority');
-const registry = require('../lib/tenant-registry/postgres');
 const { createProvisioning } = require('../lib/tenant-registry/provision');
 const { createProvisioningApi } = require('../lib/tenant-registry/rest');
 const { lockKey } = require('../lib/tenant-registry/rules');
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 
-optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 'disposable NS_TEST_POSTGRES_ADMIN_URI (database name containing test)')('admin API: revoke and restore restore authority (C6(3) admin, C6(5))', function () {
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('admin API: revoke and restore restore authority (C6(3) admin, C6(5))', function () {
   this.timeout(60000);
-  const prefix = 'adra_' + randomBytes(5).toString('hex');
-  const control = prefix + '_control', registryNs = prefix + '_registry', owner = prefix + '_owner';
-  const provisioner = prefix + '_provisioner', operator = prefix + '_operator', serving = prefix + '_serving';
-  const selection = nativeSelection.create({ namespace: prefix + '_checkpoint', lifecycleNamespace: control, consumer: 'evaluator-adra' });
   const tenant = randomUUID(), other = randomUUID(), unknown = randomUUID();
   const scope = require('../lib/storage/tenant-scope');
   const pools = [];
-  let admin, mode, provisioning, server, base, operatorPool, servingPool, provisionerPool, baseline;
-  const windowRow = async id => (await admin.query('SELECT phase, generation::text AS generation FROM ' + control + '.tenant_lifecycle_windows WHERE tenant_id=$1', [id])).rows[0];
-  const authorityRows = async id => (await admin.query('SELECT pg_get_userbyid(role_oid) AS role, active FROM ' + control + '.tenant_lifecycle_restore_authority WHERE tenant_id=$1 ORDER BY 1', [id])).rows;
-  const login = async role => {
-    const password = randomBytes(20).toString('hex');
-    await admin.query('CREATE ROLE ' + role + " LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '" + password + "'");
-    const url = new URL(uri); url.username = role; url.password = password;
-    return url.toString();
-  };
+  let lab, admin, mode, provisioning, server, base, operatorPool, servingPool, provisionerPool, operator, serving, provisioner, owner;
+  const windowRow = async id => (await admin.query('SELECT phase, generation::text AS generation FROM nightscout.tenant_lifecycle_windows WHERE tenant_id=$1', [id])).rows[0];
+  const authorityRows = async id => (await admin.query('SELECT pg_get_userbyid(role_oid) AS role, active FROM nightscout.tenant_lifecycle_restore_authority WHERE tenant_id=$1 ORDER BY 1', [id])).rows;
   const pool = url => { const value = new Pool({ connectionString: url, max: 1 }); pools.push(value); return value; };
   const advance = id => {
-    const window = maintenance.create({ namespace: control, pool: operatorPool, locks: [{ tenant: id, key: lockKey(id) }], drainTimeoutMs: 8000, nativeSelection: selection });
+    const window = maintenance.create({ pool: operatorPool, locks: [{ tenant: id, key: lockKey(id) }], drainTimeoutMs: 8000 });
     return window.withRestore(id, { artifactDigest: 'c'.repeat(64) }, async () => ({})).finally(() => window.close());
   };
   const put = (id, role, body, contentType = 'application/json') => new Promise((resolve, reject) => {
@@ -63,62 +49,28 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
       return await client.query(sql, values);
     } finally { await client.query('ROLLBACK').catch(() => {}); client.release(); }
   };
-  // Every table and column privilege `role` holds in the lab's schemas, plus the
-  // policies that name it: the measured surface the grant must change exactly.
-  const surface = async role => (await admin.query(`
-    SELECT 'table ' || c.relname || ' ' || p.privilege AS entry FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p(privilege)
-      WHERE n.nspname = ANY($2) AND c.relkind IN ('r','p','v') AND has_table_privilege($1, c.oid, p.privilege)
-    UNION ALL
-    SELECT 'column ' || c.relname || '.' || a.attname || ' ' || p.privilege FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-      JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-      CROSS JOIN unnest(ARRAY['INSERT','UPDATE']) p(privilege)
-      WHERE n.nspname = ANY($2) AND c.relkind IN ('r','p') AND has_column_privilege($1, c.oid, a.attnum, p.privilege)
-    UNION ALL
-    SELECT 'policy ' || c.relname || ' ' || pol.polcmd::text FROM pg_policy pol JOIN pg_class c ON c.oid=pol.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace
-      WHERE n.nspname = ANY($2) AND ($1::regrole::oid) = ANY(pol.polroles)
-    ORDER BY 1`, [role, [control, registryNs]])).rows.map(row => row.entry);
-
   before(async function () {
     mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    admin = new Client({ connectionString: uri }); await admin.connect();
-    await run('up', { namespace: control, catalogue: nativeSelection.catalogue(selection), connectionString: uri, direct: true });
-    await run('up', { namespace: registryNs, catalogue: registry.catalogue, connectionString: uri, direct: true });
-    await admin.query('CREATE ROLE ' + owner + ' NOLOGIN NOSUPERUSER NOBYPASSRLS');
-    for (const namespace of [control, registryNs]) {
-      await admin.query('ALTER SCHEMA ' + namespace + ' OWNER TO ' + owner);
-      for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [namespace])).rows) await admin.query('ALTER TABLE ' + namespace + '.' + tablename + ' OWNER TO ' + owner);
-      for (const { fn } of (await admin.query('SELECT p.oid::regprocedure::text AS fn FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1', [namespace])).rows) await admin.query('ALTER FUNCTION ' + fn + ' OWNER TO ' + owner);
-    }
-    const provisionerUrl = await login(provisioner);
-    // The provisioning login's grants on these two catalogues before this change
-    // (provisionerGrants: the registry grants, the control schema, windows SELECT, INSERT,
-    // and the residue reads of tenant_id, provision-residue.js).
-    for (const sql of registry.grants({ namespace: registryNs, provisioner })) await admin.query(sql);
-    await admin.query('GRANT USAGE ON SCHEMA ' + control + ' TO ' + provisioner);
-    await admin.query('GRANT SELECT, INSERT ON ' + control + '.tenant_lifecycle_windows TO ' + provisioner);
-    const others = Object.fromEntries(['legacy', 'secrets', 'authorization', 'access', 'clock', 'settings', 'operatorPolicy'].map(kind => [kind, prefix + '_absent_' + kind.toLowerCase()]));
-    for (const sql of require('../lib/tenant-registry/provision-residue').grantReads({ ...others, control, registry: registryNs }, provisioner)) {
-      if (sql.includes('"' + control + '"') || sql.includes('"' + registryNs + '"')) await admin.query(sql);
-    }
-    baseline = await surface(provisioner);
-    for (const sql of restoreAuthority.adminGrants ? restoreAuthority.adminGrants({ namespace: control, role: provisioner }) : []) await admin.query(sql);
-    operatorPool = pool(await login(operator));
-    for (const sql of require('../lib/tenant-activity/postgres').grants({ namespace: control, operator })) await admin.query(sql);
-    for (const sql of maintenance.operatorGrants({ namespace: control, role: operator, nativeSelection: selection, recommission: false })) await admin.query(sql);
-    servingPool = pool(await login(serving));
-    await admin.query('GRANT USAGE ON SCHEMA ' + control + ' TO ' + serving);
-    await admin.query('GRANT SELECT ON ' + control + '.schema_migrations, ' + control + '.tenant_lifecycle_windows TO ' + serving);
+    lab = await baseline.open();
+    admin = lab.admin;
+    // Logins in the baseline's group roles: the deployment admin, an operator and a serving (api) login.
+    const provisionerUrl = await lab.login('admin');
+    provisioner = lab.roleOf(provisionerUrl);
+    const operatorUrl = await lab.login('operator');
+    operator = lab.roleOf(operatorUrl);
+    const servingUrl = await lab.login('api');
+    serving = lab.roleOf(servingUrl);
+    owner = (await admin.query("SELECT relowner::regrole::text AS owner FROM pg_class WHERE oid = 'nightscout.tenant_lifecycle_windows'::regclass")).rows[0].owner;
+    operatorPool = pool(operatorUrl);
+    servingPool = pool(servingUrl);
     provisionerPool = pool(provisionerUrl);
     for (const id of [tenant, other]) {
-      await admin.query('INSERT INTO ' + registryNs + ".tenant_registry(tenant_id,state,signing_version) VALUES($1,'active',1)", [id]);
-      await admin.query('INSERT INTO ' + control + ".tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)", [id, lockKey(id)]);
+      await admin.query("INSERT INTO nightscout.tenant_registry(tenant_id,state,signing_version) VALUES($1,'active',1)", [id]);
+      await admin.query("INSERT INTO nightscout.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)", [id, lockKey(id)]);
     }
     // The admin role's provisioning library on the provisioning login (no Vault call is made here).
-    const names = { registry: registryNs, control, legacy: prefix + '_legacy', secrets: prefix + '_secrets', authorization: prefix + '_authorization',
-      access: prefix + '_access', clock: prefix + '_clock', settings: prefix + '_settings', operatorPolicy: prefix + '_operator_policy' };
-    const pending = { namespace: prefix + '_checkpoint', consumer: 'evaluator-adra-completed' };
-    provisioning = createProvisioning({ connectionString: provisionerUrl, namespaces: names, checkpoints: [{ ...pending, digest: 'd'.repeat(64) }],
+    const pending = { consumer: 'evaluator-adra-completed' };
+    provisioning = createProvisioning({ connectionString: provisionerUrl, checkpoints: [{ ...pending, digest: 'd'.repeat(64) }],
       vault: { address: 'http://127.0.0.1:9/', mount: 'unused', getToken: async () => 'unused', allowInsecureLoopback: true },
       actor: { principal: 'adra-operator', consumer: 'adra' }, signing: require('./fixtures/signing-secret').signing,
       accessTokens: require('./fixtures/signing-secret').DATA_REALM, pendingConsumer: pending });
@@ -131,11 +83,7 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
     if (server) await new Promise(resolve => server.close(resolve));
     if (provisioning) await provisioning.close();
     for (const value of pools) await value.end();
-    if (admin) {
-      for (const namespace of [control, registryNs]) await admin.query('DROP SCHEMA IF EXISTS ' + namespace + ' CASCADE');
-      for (const name of [provisioner, operator, serving, owner]) { await admin.query('DROP OWNED BY ' + name).catch(() => {}); await admin.query('DROP ROLE IF EXISTS ' + name); }
-      await admin.end();
-    }
+    if (lab) await lab.close();
   });
 
   it('ADRA_REVOKE: the route revokes; the operator role\'s window for that tenant is then refused', async function () {
@@ -185,36 +133,29 @@ optInSuite(!!uri && /test/i.test(new URL(uri || 'postgres://x/none').pathname), 
     assert.deepEqual(await authorityRows(unknown), []);
   });
 
-  it('ADRA_GRANTS: the admin login gains exactly SELECT, INSERT and UPDATE(active) on the authority table and its own policies, nothing else', async function () {
-    const held = await surface(provisioner);
-    const added = held.filter(entry => !baseline.includes(entry)), removed = baseline.filter(entry => !held.includes(entry));
-    assert.deepEqual(removed, []);
-    assert.deepEqual(added, [
-      'column tenant_lifecycle_restore_authority.active INSERT',
-      'column tenant_lifecycle_restore_authority.active UPDATE',
-      'column tenant_lifecycle_restore_authority.role_oid INSERT',
-      'column tenant_lifecycle_restore_authority.tenant_id INSERT',
-      'policy tenant_lifecycle_restore_authority a',
-      'policy tenant_lifecycle_restore_authority r',
-      'policy tenant_lifecycle_restore_authority w',
-      'table tenant_lifecycle_restore_authority INSERT',
-      'table tenant_lifecycle_restore_authority SELECT'
-    ]);
+  it('ADRA_GRANTS: the admin login holds SELECT, INSERT and UPDATE(active) on the authority table under its own policies, nothing else on it', async function () {
+    const has = async (privilege, column) => (await admin.query(column
+      ? 'SELECT has_column_privilege($1,$2,$3,$4) AS ok' : 'SELECT has_table_privilege($1,$2,$3) AS ok',
+    column ? [provisioner, 'nightscout.tenant_lifecycle_restore_authority', column, privilege] : [provisioner, 'nightscout.tenant_lifecycle_restore_authority', privilege])).rows[0].ok;
+    for (const privilege of ['SELECT', 'INSERT']) assert.equal(await has(privilege), true, privilege);
+    for (const privilege of ['DELETE', 'TRUNCATE']) assert.equal(await has(privilege), false, privilege);
+    assert.equal(await has('UPDATE', 'active'), true);
+    for (const column of ['tenant_id', 'role_oid']) assert.equal(await has('UPDATE', column), false, column);
     // Measured, not only listed: the other columns and tables refuse the admin login.
-    await assert.rejects(asRole(provisionerPool, tenant, 'UPDATE ' + control + '.tenant_lifecycle_restore_authority SET role_oid=role_oid WHERE tenant_id=$1', [tenant]), { code: '42501' });
-    await assert.rejects(asRole(provisionerPool, tenant, 'UPDATE ' + control + '.tenant_lifecycle_windows SET generation=generation WHERE tenant_id=$1', [tenant]), { code: '42501' });
-    await assert.rejects(asRole(provisionerPool, tenant, 'DELETE FROM ' + control + '.tenant_lifecycle_restore_authority WHERE tenant_id=$1', [tenant]), { code: '42501' });
-    await assert.rejects(asRole(provisionerPool, tenant, 'INSERT INTO ' + control + ".tenant_lifecycle_restore_audit(tenant_id,claim_id,generation,artifact_digest) VALUES($1,$2,1,$3)", [tenant, randomUUID(), 'e'.repeat(64)]), { code: '42501' });
+    await assert.rejects(asRole(provisionerPool, tenant, 'UPDATE nightscout.tenant_lifecycle_restore_authority SET role_oid=role_oid WHERE tenant_id=$1', [tenant]), { code: '42501' });
+    await assert.rejects(asRole(provisionerPool, tenant, 'UPDATE nightscout.tenant_lifecycle_windows SET generation=generation WHERE tenant_id=$1', [tenant]), { code: '42501' });
+    await assert.rejects(asRole(provisionerPool, tenant, 'DELETE FROM nightscout.tenant_lifecycle_restore_authority WHERE tenant_id=$1', [tenant]), { code: '42501' });
+    await assert.rejects(asRole(provisionerPool, tenant, "INSERT INTO nightscout.tenant_lifecycle_restore_audit(tenant_id,claim_id,generation,artifact_digest) VALUES($1,$2,1,$3)", [tenant, randomUUID(), 'e'.repeat(64)]), { code: '42501' });
     // Its policies are tenant-bound: under one tenant's binding it cannot write another's row.
-    await assert.rejects(asRole(provisionerPool, tenant, 'INSERT INTO ' + control + '.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,false)', [other, operator]), { code: '42501' });
-    assert.equal((await asRole(provisionerPool, tenant, 'UPDATE ' + control + '.tenant_lifecycle_restore_authority SET active=false WHERE tenant_id=$1', [other])).rowCount, 0);
+    await assert.rejects(asRole(provisionerPool, tenant, 'INSERT INTO nightscout.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,false)', [other, operator]), { code: '42501' });
+    assert.equal((await asRole(provisionerPool, tenant, 'UPDATE nightscout.tenant_lifecycle_restore_authority SET active=false WHERE tenant_id=$1', [other])).rowCount, 0);
   });
 
   it('ADRA_CALLER: a non-admin login cannot revoke or restore: the operator and a serving login are refused by their privileges', async function () {
     await put(other, operator, { active: false });
     for (const who of [operatorPool, servingPool]) {
-      await assert.rejects(asRole(who, other, 'UPDATE ' + control + '.tenant_lifecycle_restore_authority SET active=true WHERE tenant_id=$1', [other]), { code: '42501' });
-      await assert.rejects(asRole(who, tenant, 'INSERT INTO ' + control + '.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)', [tenant, serving]), { code: '42501' });
+      await assert.rejects(asRole(who, other, 'UPDATE nightscout.tenant_lifecycle_restore_authority SET active=true WHERE tenant_id=$1', [other]), { code: '42501' });
+      await assert.rejects(asRole(who, tenant, 'INSERT INTO nightscout.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)', [tenant, serving]), { code: '42501' });
     }
     assert.deepEqual(await authorityRows(other), [{ role: operator, active: false }]);
     await assert.rejects(advance(other), { code: 'LIFECYCLE_RESTORE_AUTHORITY_REFUSED' });

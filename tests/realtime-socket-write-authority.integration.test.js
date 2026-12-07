@@ -11,69 +11,30 @@
 // re-check is lane Z1's to delete); executeWrite, standing for the canonical
 // socket handlers; alarm storage (privileges, clock, upsert). Synthetic data.
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/tenant-authorization/postgres-candidate.json');
 const createTenantAuthorization = require('../lib/tenant-authorization/postgres');
 const createSocketAuthority = require('../lib/server/realtime/authority').create;
 const privateApi = require('../lib/server/realtime/private-api');
 const apiAdmission = require('../lib/server/serve/api-admission');
 const scope = require('../lib/storage/tenant-scope');
 const { optInSuite } = require('./support/opt-in');
+const baseline = require('./support/postgres-baseline');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const HOST = 'one.example.test';
-const NAMESPACE = 'socket_write_authority';
-const T = name => '"' + NAMESPACE + '".tenant_authorization_' + name;
-const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const T = name => 'nightscout.tenant_authorization_' + name;
 const TOKENS = { 'synthetic-writer': { kind: 'subject', subjectId: 'writer' }, 'synthetic-reader': { kind: 'subject', subjectId: 'reader' } };
 
-optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
-  'NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST=1')('forwarded socket write authority (disposable PostgreSQL)', function () {
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
+  'NS_TEST_POSTGRES_ADMIN_URI')('forwarded socket write authority (disposable PostgreSQL)', function () {
   this.timeout(30000);
-  const container = 'ns-z2-socket-authority-pg-' + crypto.randomBytes(8).toString('hex');
-  let owned = false, previousMode, admin, authority;
+  let lab, previousMode, admin, authority;
   const counts = { credential: 0, authority: 0 };
 
   before(async function () {
     previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--name', container, '-d', '-p', '127.0.0.1::5432',
-      '-e', 'POSTGRES_USER=operator', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=socket_authority',
-      process.env.NS_TENANT_AUTHORITY_PG_IMAGE || 'postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97'],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = true;
-    const port = docker(['port', container, '5432/tcp']).split(':').pop();
-    const adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/socket_authority';
-    const deadline = Date.now() + 15000;
-    let ready = false;
-    do {
-      try { docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator', '-d', 'socket_authority']); ready = true; } catch (error) {
-        if (error.status !== 1 && error.status !== 2) throw error;
-        await sleep(100);
-      }
-    } while (!ready && Date.now() < deadline);
-    assert.ok(ready, 'owned PostgreSQL must become responsive');
-    // pg_isready can answer during the image's init restart; retry the first migration.
-    for (let attempt = 0; ; attempt++) {
-      try { await run('up', { direct: true, connectionString: adminURI, namespace: NAMESPACE, catalogue }); break; } catch (error) {
-        if (attempt > 50) throw error;
-        await sleep(200);
-      }
-    }
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    const appRole = 'socket_authority_app', appPassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${appRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${NAMESPACE}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT ON ${T('config')}, ${T('roles')}, ${T('subjects')}, ${T('subject_roles')} TO ${appRole}`);
-    const url = new URL(adminURI);
-    url.username = appRole; url.password = appPassword;
-    const real = await createTenantAuthorization({ connectionString: url.toString(), namespace: NAMESPACE });
+    lab = await baseline.open(); admin = lab.admin;
+    const real = await createTenantAuthorization({ connectionString: await lab.login('api') });
     // Every adapter call is one SQL statement; count calls, keep behaviour.
     authority = Object.fromEntries(Object.entries(real).map(([name, value]) => [name,
       typeof value === 'function' && name !== 'close' && name !== 'usesConnection'
@@ -97,10 +58,9 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
   after(async function () {
     try {
       if (authority) await authority.close();
-      if (admin) await admin.end();
+      if (lab) await lab.close();
     } finally {
       scope.setTenancyMode(previousMode);
-      if (owned) docker(['rm', '-f', '-v', container]);
     }
   });
 
@@ -127,7 +87,7 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
     };
     const ops = privateApi.operations({ token, admission, authority: socketAuthority, executeWrite, alarmConnection,
       admitRequest,
-      config: { socketForwarding: { alarm: { namespace: 'socket_alarm' } }, namespaces: { authorization: NAMESPACE } } });
+      config: { socketForwarding: { alarm: {} } } });
     const write = credential => ops.executeSocketMutation({ transport: token }, { host: HOST, envelope: { tenant: A, credential,
       namespace: '/', event: 'dbAdd', args: [{ collection: 'entries', data: { type: 'sgv', sgv: 120, date: 1 } }] } });
     const ack = credential => ops.executeSocketMutation({ transport: token }, { host: HOST, envelope: { tenant: A, credential,

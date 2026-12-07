@@ -5,8 +5,7 @@ const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const { Client } = require('pg');
 const { execFileSync } = require('node:child_process');
-const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/tenant-authorization/postgres-candidate.json');
+const baseline = require('./support/postgres-baseline');
 const createTenantAuthorization = require('../lib/tenant-authorization/postgres');
 const scope = require('../lib/storage/tenant-scope');
 const { optInSuite } = require('./support/opt-in');
@@ -15,11 +14,10 @@ const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const C = '33333333-3333-4333-8333-333333333333';
 const SUBJECT = 'same-subject';
-const NAMESPACE = 'authority_test';
-const CONFIG = '"' + NAMESPACE + '".tenant_authorization_config';
-const ROLES = '"' + NAMESPACE + '".tenant_authorization_roles';
-const SUBJECTS = '"' + NAMESPACE + '".tenant_authorization_subjects';
-const LINKS = '"' + NAMESPACE + '".tenant_authorization_subject_roles';
+const CONFIG = 'nightscout.tenant_authorization_config';
+const ROLES = 'nightscout.tenant_authorization_roles';
+const SUBJECTS = 'nightscout.tenant_authorization_subjects';
+const LINKS = 'nightscout.tenant_authorization_subject_roles';
 const docker = args => execFileSync('docker', args, {
   encoding: 'utf8',
   stdio: ['ignore', 'pipe', 'pipe']
@@ -30,8 +28,7 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
   'NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST=1')('tenant authorization current state (disposable PostgreSQL)', function () {
   this.timeout(30000);
   const container = 'ns-tenant-authority-pg-' + crypto.randomBytes(8).toString('hex');
-  const appRole = 'tenant_authority_app';
-  let owned = false, previousMode, admin, adminURI, appURI, first, second;
+  let owned = false, previousMode, lab, appRole, admin, adminURI, appURI, first, second;
 
   before(async function () {
     previousMode = scope.getTenancyMode();
@@ -60,18 +57,11 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
     assert.ok(ready, 'owned PostgreSQL must become responsive');
     assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true');
 
-    await run('up', { direct: true, connectionString: adminURI, namespace: NAMESPACE, catalogue });
-    await run('check', { direct: true, connectionString: adminURI, namespace: NAMESPACE, catalogue });
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    const appPassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${appRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${NAMESPACE}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT ON ${CONFIG}, ${ROLES}, ${SUBJECTS}, ${LINKS} TO ${appRole}`);
-    const url = new URL(adminURI);
-    url.username = appRole;
-    url.password = appPassword;
-    appURI = url.toString();
+    // The container is this suite's own: the baseline is installed into it, and killing it is the test.
+    lab = await baseline.open(adminURI);
+    admin = lab.admin;
+    appURI = await lab.login('api');
+    appRole = lab.roleOf(appURI);
 
     await admin.query(`INSERT INTO ${CONFIG} (tenant_id, anonymous_roles) VALUES
       ($1, ARRAY['readable']), ($2, ARRAY['status-only']), ($3, ARRAY['denied'])`, [A, B, C]);
@@ -85,41 +75,19 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
     await admin.query(`INSERT INTO ${LINKS} (tenant_id, subject_id, role_name) VALUES
       ($1, $2, 'uploader'), ($3, $2, 'uploader'), ($4, $2, 'uploader')`, [A, SUBJECT, B, C]);
 
-    first = await createTenantAuthorization({ connectionString: appURI, namespace: NAMESPACE });
-    second = await createTenantAuthorization({ connectionString: appURI, namespace: NAMESPACE });
+    first = await createTenantAuthorization({ connectionString: appURI });
+    second = await createTenantAuthorization({ connectionString: appURI });
   });
 
   after(async function () {
     try {
       if (first) await first.close();
       if (second) await second.close();
-      if (admin) await admin.end();
+      if (lab) await lab.close().catch(() => {});
     } finally {
       scope.setTenancyMode(previousMode);
       if (owned) docker(['rm', '-f', '-v', container]);
     }
-  });
-
-  it('appends current display metadata without rewriting the applied candidate or inventing imported names', async function () {
-    const namespace = NAMESPACE + '_names_upgrade';
-    const options = { direct: true, connectionString: adminURI, namespace };
-    const original = { version: 1, migrations: catalogue.migrations.slice(0, 1) };
-    await run('up', { ...options, catalogue: original });
-    await admin.query(`INSERT INTO "${namespace}".tenant_authorization_subjects VALUES ($1, $2)`, [A, SUBJECT]);
-    const pending = await run('status', { ...options, catalogue });
-    // Every candidate migration after the one applied is pending; read the
-    // list from the catalogue so a new migration does not stale this test.
-    assert.deepEqual(pending.pending, catalogue.migrations.slice(1).map(migration => migration.name));
-    assert.ok(pending.pending.includes('0002_subject_display_name'));
-    await assert.rejects(run('check', { ...options, catalogue }), { code: 'MIG_STALE' });
-    await run('up', { ...options, catalogue });
-    assert.equal((await run('check', { ...options, catalogue })).current, true);
-    const row = (await admin.query(`SELECT subject_id, display_name
-      FROM "${namespace}".tenant_authorization_subjects WHERE tenant_id = $1`, [A])).rows[0];
-    assert.deepEqual(row, { subject_id: SUBJECT, display_name: null });
-    const ledger = (await admin.query(`SELECT checksum FROM "${namespace}".schema_migrations
-      WHERE name = '0001_tenant_authorization'`)).rows[0];
-    assert.equal(ledger.checksum, original.migrations[0].checksum);
   });
 
   it('uses tenant anonymous defaults and enforces the no-anonymous-write floor', async function () {
@@ -250,15 +218,13 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
     await admin.end();
     first = null;
     second = null;
-    admin = null;
 
     const childSource = `
       const scope = require('./lib/storage/tenant-scope');
       scope.setTenancyMode('multi');
       const create = require('./lib/tenant-authorization/postgres');
       (async () => {
-        const authority = await create({ connectionString: process.env.AUTHORITY_DATABASE_URL,
-          namespace: process.env.AUTHORITY_NAMESPACE });
+        const authority = await create({ connectionString: process.env.AUTHORITY_DATABASE_URL });
         process.stdout.write('READY\\n');
         process.stdin.once('data', async () => {
           let exitCode = 0;
@@ -295,7 +261,6 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
       env: {
         ...process.env,
         AUTHORITY_DATABASE_URL: appURI,
-        AUTHORITY_NAMESPACE: NAMESPACE,
         AUTHORITY_TENANT: A
       },
       stdio: ['pipe', 'pipe', 'pipe']

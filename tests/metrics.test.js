@@ -59,7 +59,7 @@ async function startProcess (env) {
   const port = await freePort();
   const source = { NS_SERVE_INTERNAL_HOST: '127.0.0.1', NS_SERVE_INTERNAL_PORT: String(port), ...env };
   const started = await serve({ api: standIn, evaluator: standIn }).start(['api', 'evaluator'], {}, null, source,
-    { preview: { writeClock: true }, evaluatorPreview: { namespaces: { checkpoint: 'e' } }, datastoreProbe: null });
+    { preview: { writeClock: true }, evaluatorPreview: {}, datastoreProbe: null });
   return { port, started };
 }
 

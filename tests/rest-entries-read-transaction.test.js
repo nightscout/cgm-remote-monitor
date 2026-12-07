@@ -19,7 +19,7 @@ function accessImplementation (mutate) {
 }
 // Entries and treatments are lean-only (C3(3)): a physical read selects typed rows of <domain>_rows.
 function readsPreviewEntries (sql) {
-  return sql.includes('FROM "source_entries".entries_rows');
+  return sql.includes('nightscout.entries_rows');
 }
 const isRead = sql => sql.startsWith('SELECT id_kind, doc') || sql.startsWith('WITH exception AS MATERIALIZED') || sql.startsWith('SELECT id_kind, lean_object_id');
 async function fixture (mutate) {
@@ -62,7 +62,7 @@ async function fixture (mutate) {
   loaded._compile(fs.readFileSync(filename, 'utf8'), filename);
   const connection = await loaded.exports({ connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic_test',
     direct: true, displaySettings: true, application_name: 'nightscout-display-settings', max: 4, idleTimeoutMillis: 0 });
-  const authority = await require('../lib/tenant-authorization/postgres')({ namespace: 'synthetic_auth', connection });
+  const authority = await require('../lib/tenant-authorization/postgres')({ connection });
   const createAccess = accessImplementation(mutate);
   const access = createAccess({ authority, readConnection: connection,
     verifierContext: async tenant => ({ tenant, consumer: 'api' }), legacyCollections: ['entries'],
@@ -154,8 +154,7 @@ describe('private current-authority and raw entries read transaction', function 
       const preview = require('../lib/server/serve/preview-domains');
       const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
       const graph = await preview({ config: { domains, legacyEnabled: true, contextEnabled: true,
-        bindings: new Map([[A, {}], [B, {}]]),
-        namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'source_keys' } }, connection: f.connection, exchange: async () => null });
+        bindings: new Map([[A, {}], [B, {}]]) }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };
       const app = require('../lib/server/tenant-app').createTenantApp({
         resolver: { resolve: async () => A }, dataAccess: f.access, legacyRouter: graph.legacyRouter,
@@ -183,8 +182,7 @@ describe('private current-authority and raw entries read transaction', function 
       const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
       const graph = await require('../lib/server/serve/preview-domains')({ config: {
         domains, legacyEnabled: true, contextEnabled: true,
-        bindings: new Map([[A, {}]]),
-        namespaces: { ...Object.fromEntries(domains.map(name => [name, 'source_' + name])), storageKeys: 'source_keys' }
+        bindings: new Map([[A, {}]])
       }, connection: f.connection, exchange: async () => null });
       const unused = async () => { throw Error('not installed'); };
       const access = require('../lib/server/tenant-app/data-access')({ authority: f.authority, readConnection: f.connection,

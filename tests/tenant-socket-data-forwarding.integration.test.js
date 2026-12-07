@@ -7,7 +7,6 @@ const { once, EventEmitter } = require('node:events');
 const { MongoClient, ObjectId } = require('mongodb');
 const ioClient = require('socket.io-client');
 const shiro = require('shiro-trie');
-const { run } = require('../lib/migrations/postgres');
 const createAuthority = require('../lib/tenant-authorization/postgres');
 const createOrderPort = require('../lib/server/tenant-socket-order-port');
 const scope = require('../lib/storage/tenant-scope');
@@ -29,8 +28,6 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
   'dormant socket DATA forwarding real socket/database lab', function () {
     this.timeout(30000);
     const lab = createLab();
-    const auth = 'socket_auth_' + crypto.randomBytes(8).toString('hex');
-    const role = auth + '_reader';
     const database = 'socket_reference_' + crypto.randomBytes(8).toString('hex');
     const sockets = [], servers = [];
     let mongo, authority, reference, singleReference, forwarded, substitute = false, refusalObserved;
@@ -45,12 +42,12 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
     async function rows (tenant = lab.A, domain = 'treatments') {
       assert(['treatments', 'devicestatus'].includes(domain));
       if (domain !== 'devicestatus') {
-        const result = await lab.admin.query(`SELECT id_kind,doc FROM "${lab.namespaces[domain]}"."${domain}" WHERE tenant_id=$1 ORDER BY "_id",id_kind`, [tenant]);
+        const result = await lab.admin.query(`SELECT id_kind,doc FROM ${lab.relation(domain)} WHERE tenant_id=$1 ORDER BY doc->>'_id',id_kind`, [tenant]);
         return result.rows.map(decodeDocument);
       }
       // Device status: the tenant's hot rows (any day; a closed day stays hot until the seal
       // job, round-6 D2) and its sealed tenant-day members.
-      const store = () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin, namespace: lab.namespaces.devicestatus });
+      const store = () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin });
       const [hot, sealed] = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, tenant, async () => {
         const n = await store().names();
         const result = await lab.admin.query(`SELECT 'objectid' AS id_kind, doc FROM ${n.rows} WHERE tenant=(SELECT ${n.tenantKey})`);
@@ -79,21 +76,14 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
     }
     before(async function () {
       await lab.open();
-      // The clock-port lab installs and grants the storage keys, lean treatments and sealed device status.
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-      const password = crypto.randomBytes(24).toString('hex');
-      await lab.admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-      await lab.admin.query(`GRANT USAGE ON SCHEMA "${auth}" TO "${role}"`);
-      await lab.admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
+      // The clock-port lab installs the baseline; its api login reads the registered subjects.
       for (const [tenant, subject] of [[lab.A, 'client'], [lab.B, 'role-in-foreign-tenant']]) {
-        await lab.admin.query(`INSERT INTO "${auth}".tenant_authorization_config VALUES($1,ARRAY['denied'])`, [tenant]);
-        await lab.admin.query(`INSERT INTO "${auth}".tenant_authorization_subjects VALUES($1,$2,'Synthetic Socket')`, [tenant, subject]);
-        await lab.admin.query(`INSERT INTO "${auth}".tenant_authorization_roles VALUES($1,'writer',$2)`, [tenant, grants]);
-        await lab.admin.query(`INSERT INTO "${auth}".tenant_authorization_subject_roles VALUES($1,$2,'writer')`, [tenant, subject]);
+        await lab.admin.query("INSERT INTO nightscout.tenant_authorization_config VALUES($1,ARRAY['denied'])", [tenant]);
+        await lab.admin.query("INSERT INTO nightscout.tenant_authorization_subjects VALUES($1,$2,'Synthetic Socket')", [tenant, subject]);
+        await lab.admin.query("INSERT INTO nightscout.tenant_authorization_roles VALUES($1,'writer',$2)", [tenant, grants]);
+        await lab.admin.query("INSERT INTO nightscout.tenant_authorization_subject_roles VALUES($1,$2,'writer')", [tenant, subject]);
       }
-      const uri = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); uri.username = role; uri.password = password;
-      authority = await createAuthority({ connectionString: uri.toString(), namespace: auth });
+      authority = await createAuthority({ connectionString: await lab.db.login('api') });
       mongo = new MongoClient(process.env.CUSTOMCONNSTR_mongo); await mongo.connect();
       const fixture = context();
       singleReference = await createReference({ connectionString: process.env.CUSTOMCONNSTR_mongo, database });
@@ -103,8 +93,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       const env = fixture.env, bus = new EventEmitter();
       bus.on('storage-intent-committed', event => events.push(event));
       const ports = Object.fromEntries(await Promise.all(['treatments', 'devicestatus'].map(async logical => [logical, await createOrderPort({
-        readinessConnectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: lab.namespaces[logical],
-        connection: lab.clocks[0], logical, env, bus, lean: lab.lean(logical), catalogue: lab.lean(logical) ? lab.catalogues[logical] : undefined })])));
+        connection: lab.clocks[0], logical, env, bus, lean: lab.lean(logical) })])));
       const ctx = { ...fixture.ctx, bus, store: { collection: () => { throw new Error('Realtime/Mongo write forbidden'); } },
         storagePorts: { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => {
           assert(['treatments', 'devicestatus'].includes(logical)); assert.equal(source, 'socket');
@@ -150,12 +139,6 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
         if (mongo) { await mongo.db(database).dropDatabase();
           assert.equal((await mongo.db(database).listCollections().toArray()).length, 0); await mongo.close(); }
         if (authority) await authority.close();
-        if (lab.admin) {
-          await lab.admin.query(`DROP SCHEMA IF EXISTS "${auth}" CASCADE`);
-          await lab.admin.query(`DROP SCHEMA IF EXISTS "${lab.storageKeys}" CASCADE`);
-          await lab.admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          assert.equal((await lab.admin.query('SELECT 1 FROM pg_namespace WHERE nspname=$1', [auth])).rowCount, 0);
-        }
       } finally { await lab.close(); }
     });
     it('matches same-head single Mongo acknowledgements and typed stored values for pinned treatment retry/update/unset/remove', async function () {
@@ -285,7 +268,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       lab.clocks[0].transaction = fn => transaction(async () => {
         try {
           const result = await fn();
-          const stored = await lab.raw[0].query(`SELECT count(*)::int AS count FROM "${lab.namespaces.treatments}".treatments WHERE tenant_id=$1`, [lab.A]);
+          const stored = await lab.raw[0].query(`SELECT count(*)::int AS count FROM ${lab.relation('treatments')} WHERE tenant_id=$1`, [lab.A]);
           assert.equal(stored.rows[0].count, 1, 'owned transaction sees its actual write before held COMMIT');
           postWrite = true; entered(); await gate; return result;
         } catch (error) { failed(error); throw error; }
@@ -311,7 +294,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       let postWrite = false;
       lab.clocks[0].transaction = fn => transaction(async () => {
         await fn();
-        const stored = await lab.raw[0].query(`SELECT count(*)::int AS count FROM "${lab.namespaces.treatments}".treatments WHERE tenant_id=$1 AND "_id"=$2`, [lab.A, submitted.data._id]);
+        const stored = await lab.raw[0].query(`SELECT count(*)::int AS count FROM ${lab.relation('treatments')} WHERE tenant_id=$1 AND doc->>'_id'=$2`, [lab.A, submitted.data._id]);
         assert.equal(stored.rows[0].count, 1, 'actual row exists inside owned transaction before abort');
         postWrite = true; throw new Error('synthetic post-write abort');
       });

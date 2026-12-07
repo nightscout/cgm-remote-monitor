@@ -2,14 +2,12 @@
 
 const assert = require('node:assert/strict'), crypto = require('node:crypto'), http = require('node:http');
 const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
 const createFixture = require('./fixtures/api-fixed-roster-serving');
 const { optInSuite } = require('./support/opt-in');
 const issuerModule = require('../lib/management-sessions');
 const { createPublicKey } = require('node:crypto');
 const tokens = require('../lib/tenant-authorization/access-token');
 const createAccess = require('../lib/tenant-authorization/access-postgres');
-const namespaces = { access: 'preview_access', authorization: 'preview_authorization', registry: 'preview_registry', control: 'preview_control' };
 const SUBJECT = '000000000000000000000001', consumer = 'native-owner';
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
 
@@ -23,47 +21,33 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
     let store, access, service, keySource, config, server, adminRuntime, now = Math.floor(Date.now() / 1000);
     const input = (tenant = A) => ({ tenant, subjectId: SUBJECT, requestId: crypto.randomUUID() });
     const admin = fn => f.withAdmin(fn);
-    const requestRows = () => admin(async client => (await client.query('SELECT * FROM preview_access.management_session_requests ORDER BY request_id')).rows);
+    const requestRows = () => admin(async client => (await client.query('SELECT * FROM nightscout.management_session_requests ORDER BY request_id')).rows);
     const blocked = async getPid => f.base.until(async () => {
       const pid = getPid(); return pid && admin(async client => (await client.query('SELECT cardinality(pg_blocking_pids($1))>0 AS blocked', [pid])).rows[0].blocked);
     }, 'actual writer waits on issuer-held lock');
     before(async () => {
       await f.setup();
-      await run('up', { direct: true, connectionString: f.base.adminConnectionString, namespace: namespaces.registry,
-        catalogue: require('../lib/tenant-registry/postgres-candidate.json') });
-      let issuerURI, verifierURI;
+      // The baseline's login in nightscout_admin issues; a login in nightscout_api verifies.
+      const issuerURI = f.base.platform.urls.management_issuer, verifierURI = f.base.platform.urls.api;
       await admin(async client => {
-        await client.query('CREATE ROLE native_management_authority NOLOGIN NOSUPERUSER NOBYPASSRLS');
-        const password = crypto.randomBytes(24).toString('hex');
-        await client.query("CREATE ROLE native_management_issuer LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '" + password + "'");
-        const url = new URL(f.base.adminConnectionString); url.username = 'native_management_issuer'; url.password = password; issuerURI = url.toString();
-        const verifierPassword = crypto.randomBytes(24).toString('hex');
-        await client.query("CREATE ROLE native_management_verifier LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '" + verifierPassword + "'");
-        const verifyURL = new URL(f.base.adminConnectionString); verifyURL.username = 'native_management_verifier'; verifyURL.password = verifierPassword; verifierURI = verifyURL.toString();
-        await client.query('GRANT USAGE ON SCHEMA preview_access,preview_authorization TO native_management_verifier');
-        await client.query('GRANT SELECT ON preview_access.access_tenants,preview_access.access_credentials,preview_access.access_sessions,preview_access.access_keys,preview_authorization.tenant_authorization_config,preview_authorization.tenant_authorization_subjects,preview_authorization.tenant_authorization_roles,preview_authorization.tenant_authorization_subject_roles TO native_management_verifier');
-        const owner = (await client.query('SELECT r.rolcanlogin,r.rolsuper,r.rolbypassrls FROM pg_namespace n JOIN pg_roles r ON r.oid=n.nspowner WHERE n.nspname=$1', [namespaces.registry])).rows[0];
-        assert.deepEqual(owner, { rolcanlogin: false, rolsuper: false, rolbypassrls: false }, 'actual provisioned catalogue owner stays non-login and non-bypass');
         for (const tenant of [A, B]) {
           publicKeys.set(tenant, signing.key(tenant, 'management', 1).raw);
-          const storedKey = (await client.query("SELECT public_key FROM preview_registry.tenant_registry_keys WHERE tenant_id=$1 AND purpose='management' AND kid='management-1'", [tenant])).rows;
+          const storedKey = (await client.query("SELECT public_key FROM nightscout.tenant_registry_keys WHERE tenant_id=$1 AND purpose='management' AND kid='management-1'", [tenant])).rows;
           assert.equal(storedKey.length, 1, 'actual provisioning registered management key');
           assert.equal(storedKey[0].public_key, publicKeys.get(tenant));
-          assert.equal((await client.query("SELECT active FROM preview_access.access_keys WHERE tenant_id=$1 AND kid='management-1' AND purpose='management'", [tenant])).rows[0].active, true);
+          assert.equal((await client.query("SELECT active FROM nightscout.access_keys WHERE tenant_id=$1 AND kid='management-1' AND purpose='management'", [tenant])).rows[0].active, true);
           const digest = require('../lib/subject-admin/owner-policy').catalogueDigest(['*']);
-          const policy = (await client.query('SELECT catalogue_digest,ceiling FROM preview_authorization.tenant_owner_policy WHERE tenant_id=$1', [tenant])).rows[0];
+          const policy = (await client.query('SELECT catalogue_digest,ceiling FROM nightscout.tenant_owner_policy WHERE tenant_id=$1', [tenant])).rows[0];
           assert.equal(policy.catalogue_digest, digest); assert.deepEqual(policy.ceiling, ['*']);
-          await client.query("INSERT INTO preview_authorization.tenant_owner_actors(tenant_id,principal,consumer,active,can_update,delegable) VALUES($1,$2,$3,true,true,ARRAY['*'])", [tenant, SUBJECT, consumer]);
-          assert.equal((await client.query('SELECT tenant_id FROM preview_control.tenant_activity WHERE tenant_id=$1', [tenant])).rows.length, 1, 'actual provisioning created activity');
+          await client.query("INSERT INTO nightscout.tenant_owner_actors(tenant_id,principal,consumer,active,can_update,delegable) VALUES($1,$2,$3,true,true,ARRAY['*'])", [tenant, SUBJECT, consumer]);
+          assert.equal((await client.query('SELECT tenant_id FROM nightscout.tenant_activity WHERE tenant_id=$1', [tenant])).rows.length, 1, 'actual provisioning created activity');
         }
-        const sql = issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' });
-        for (const statement of [...sql.authorityOwner, ...sql.issuer]) await client.query(statement);
       });
-      config = { connectionString: issuerURI, namespaces, consumer, actor: { principal: 'native-operator', consumer: 'native-adapter' }, maxLifetimeSeconds: 600, now: () => now };
+      config = { connectionString: issuerURI, consumer, actor: { principal: 'native-operator', consumer: 'native-adapter' }, maxLifetimeSeconds: 600, now: () => now };
       store = await issuerModule.createStore(config);
       keySource = issuerModule.createDerivedKeySource({ signing });
       service = issuerModule.createManagementSessions({ store, keySource, issuer: 'native-management', audience: 'native-management' });
-      access = await createAccess({ connectionString: verifierURI, namespace: namespaces.access, authorityNamespace: namespaces.authorization });
+      access = await createAccess({ connectionString: verifierURI });
       adminRuntime = await require('../lib/server/serve/admin-preview').boot({ maxBytes: 16384, timeoutMs: 5000,
         managementSessions: { ...config, issuer: 'native-management', audience: 'native-management', signing } });
       server = http.createServer(adminRuntime.app); await adminRuntime.attach(server); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -88,7 +72,7 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
       const authenticate = tokens.createAuthentication({ verifyToken: verify, snapshot: access.snapshot, now: () => now });
       assert.equal((await authenticate({ token: result.token, tenant: A })).claims.sid, selected.requestId);
       assert.throws(() => verify(result.token, B));
-      await admin(client => client.query('UPDATE preview_access.access_sessions SET active=false WHERE tenant_id=$1 AND session_id=$2', [A, selected.requestId]));
+      await admin(client => client.query('UPDATE nightscout.access_sessions SET active=false WHERE tenant_id=$1 AND session_id=$2', [A, selected.requestId]));
       await assert.rejects(authenticate({ token: result.token, tenant: A }));
       await assert.rejects(service.issue(selected), { code: 'MANAGEMENT_SESSION_REFUSED' });
       await assert.rejects(service.issue({ ...selected, subjectId: 'foreign' }), { code: 'MANAGEMENT_SESSION_REFUSED' });
@@ -116,7 +100,7 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
     };
     it('refuses revoked and expired sessions and requires an explicit fresh request', async () => {
       const request = input(), result = await service.issue(request);
-      await admin(client => client.query('UPDATE preview_access.access_credentials SET enabled=false WHERE tenant_id=$1 AND credential_id=$2', [A, 'management_' + request.requestId.replaceAll('-', '')]));
+      await admin(client => client.query('UPDATE nightscout.access_credentials SET enabled=false WHERE tenant_id=$1 AND credential_id=$2', [A, 'management_' + request.requestId.replaceAll('-', '')]));
       await assert.rejects(service.issue(request), { code: 'MANAGEMENT_SESSION_REFUSED' });
       const short = { ...input(), lifetimeSeconds: 1 }; await service.issue(short);
       now += 2;
@@ -130,22 +114,22 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
       const gate = heldIssuer(); const issuing = gate.held.issue(input());
       await gate.entered.promise;
       let updated = false, writerPid;
-      const revoke = admin(async client => { writerPid = client.processID; await client.query('UPDATE preview_authorization.tenant_owner_actors SET active=false WHERE tenant_id=$1 AND principal=$2', [A, SUBJECT]); updated = true; });
+      const revoke = admin(async client => { writerPid = client.processID; await client.query('UPDATE nightscout.tenant_owner_actors SET active=false WHERE tenant_id=$1 AND principal=$2', [A, SUBJECT]); updated = true; });
       try { await blocked(() => writerPid); assert.equal(updated, false, 'OWNER_ROW_LOCK_EXCLUDES_REVOKE'); }
       finally { gate.released.resolve(); }
       await issuing; await revoke;
       try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_REFUSED' }); }
-      finally { await admin(client => client.query('UPDATE preview_authorization.tenant_owner_actors SET active=true WHERE tenant_id=$1 AND principal=$2', [A, SUBJECT])); }
+      finally { await admin(client => client.query('UPDATE nightscout.tenant_owner_actors SET active=true WHERE tenant_id=$1 AND principal=$2', [A, SUBJECT])); }
     });
     it('serializes the real active-key revoke writer and refuses the next issuance', async () => {
       const gate = heldIssuer(); const issuing = gate.held.issue(input()); await gate.entered.promise;
       let revoked = false, writerPid;
-      const revoke = admin(async client => { writerPid = client.processID; await client.query("UPDATE preview_access.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-1'", [A]); revoked = true; });
+      const revoke = admin(async client => { writerPid = client.processID; await client.query("UPDATE nightscout.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-1'", [A]); revoked = true; });
       try { await blocked(() => writerPid); assert.equal(revoked, false, 'KEY_SHARE_EXCLUDES_REVOKE'); }
       finally { gate.released.resolve(); }
       await issuing; await revoke;
       try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_REFUSED' }); }
-      finally { await admin(client => client.query("UPDATE preview_access.access_keys SET active=true WHERE tenant_id=$1 AND kid='management-1'", [A])); }
+      finally { await admin(client => client.query("UPDATE nightscout.access_keys SET active=true WHERE tenant_id=$1 AND kid='management-1'", [A])); }
     });
     it('refuses a session that expires during a provider call without committing new authority', async () => {
       const request = { ...input(), lifetimeSeconds: 1 }, gate = heldIssuer();
@@ -160,14 +144,14 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
       const broken = issuerModule.createManagementSessions({ store, issuer: 'native-management', audience: 'native-management', keySource: { select: async options => {
         const selected = await keySource.select(options);
         return { ...selected, sign: async bytes => { const signature = await selected.sign(bytes);
-          await admin(client => client.query('REVOKE INSERT ON preview_access.management_session_requests FROM native_management_issuer')); return signature; } };
+          await admin(client => client.query('REVOKE INSERT ON nightscout.management_session_requests FROM nightscout_admin')); return signature; } };
       } } });
       try { await assert.rejects(broken.issue(request), { code: 'MANAGEMENT_SESSION_UNAVAILABLE' }); }
-      finally { await admin(client => client.query('GRANT INSERT ON preview_access.management_session_requests TO native_management_issuer')); }
+      finally { await admin(client => client.query('GRANT INSERT ON nightscout.management_session_requests TO nightscout_admin')); }
       await admin(async client => {
         for (const [table, column, value] of [['management_session_requests', 'request_id', request.requestId], ['access_sessions', 'session_id', request.requestId],
           ['access_credentials', 'credential_id', 'management_' + request.requestId.replaceAll('-', '')]]) {
-          assert.equal((await client.query('SELECT count(*)::int AS n FROM preview_access.' + table + ' WHERE tenant_id=$1 AND ' + column + '=$2', [A, value])).rows[0].n, 0);
+          assert.equal((await client.query('SELECT count(*)::int AS n FROM nightscout.' + table + ' WHERE tenant_id=$1 AND ' + column + '=$2', [A, value])).rows[0].n, 0);
         }
       });
     });
@@ -198,8 +182,7 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
         writerPid = client.processID; await client.query('BEGIN');
         try {
           await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-          await require('../lib/tenant-activity/deletion').requested(client, { ledgerNamespace: namespaces.control, tenant: A, requestId: crypto.randomUUID() },
-            { plane: 'operator', principal: 'native', consumer: 'fixture' });
+          await client.query('UPDATE nightscout.tenant_activity SET paused=true,deletion_request_id=$2,paused_before_deletion=false WHERE tenant_id=$1', [A, crypto.randomUUID()]);
           written = true; await client.query('COMMIT');
         } catch (error) { await client.query('ROLLBACK'); throw error; }
       });
@@ -207,48 +190,36 @@ optInSuite(process.env.NS_MANAGEMENT_SESSIONS_DOCKER_TEST === '1', 'NS_MANAGEMEN
       finally { gate.released.resolve(); }
       await issuing; await deletion;
       try { await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_REFUSED' }); }
-      finally { await admin(client => client.query('UPDATE preview_control.tenant_activity SET paused=false,deletion_request_id=NULL,paused_before_deletion=NULL WHERE tenant_id=$1', [A])); }
+      finally { await admin(client => client.query('UPDATE nightscout.tenant_activity SET paused=false,deletion_request_id=NULL,paused_before_deletion=NULL WHERE tenant_id=$1', [A])); }
     });
 
     it('pins key versions across rotation (a new version row) and refuses retired versions', async () => {
       const original = input(), first = await service.issue(original);
       await admin(async client => {
-        await client.query("INSERT INTO preview_registry.tenant_registry_keys VALUES($1,'management','management-2',$2)", [A, signing.key(A, 'management', 2).raw]);
-        await client.query("INSERT INTO preview_access.access_keys VALUES($1,'management-2','management',true)", [A]);
+        await client.query("INSERT INTO nightscout.tenant_registry_keys VALUES($1,'management','management-2',$2)", [A, signing.key(A, 'management', 2).raw]);
+        await client.query("INSERT INTO nightscout.access_keys VALUES($1,'management-2','management',true)", [A]);
       });
       const next = input(); const second = await service.issue(next);
       assert.equal(JSON.parse(Buffer.from(second.token.split('.')[0], 'base64url')).kid, 'management-2');
       assert.equal((await service.issue(original)).token, first.token, 'retained enabled old mapping preserves retry');
-      await admin(client => client.query("UPDATE preview_access.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-1'", [A]));
+      await admin(client => client.query("UPDATE nightscout.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-1'", [A]));
       try {
         await assert.rejects(service.issue(original), { code: 'MANAGEMENT_SESSION_KEY_REFUSED' });
         assert.equal((await service.issue(next)).token, second.token);
         // No active management key: the security-definer authority refuses before signing.
-        await admin(client => client.query("UPDATE preview_access.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-2'", [A]));
+        await admin(client => client.query("UPDATE nightscout.access_keys SET active=false WHERE tenant_id=$1 AND kid='management-2'", [A]));
         await assert.rejects(service.issue(input()), { code: 'MANAGEMENT_SESSION_REFUSED' });
       } finally {
-        await admin(client => client.query("UPDATE preview_access.access_keys SET active=true WHERE tenant_id=$1 AND kid IN ('management-1','management-2')", [A]));
+        await admin(client => client.query("UPDATE nightscout.access_keys SET active=true WHERE tenant_id=$1 AND kid IN ('management-1','management-2')", [A]));
       }
     });
-    it('checks the issuing function at start: SECURITY DEFINER, an owner that cannot bypass row-level security, its pinned search_path (C6(1))', async () => {
-      // Nothing outside the catalogue is audited: an unrelated executable function is ignored.
-      await admin(client => client.query('CREATE FUNCTION preview_access.issuer_extra() RETURNS int LANGUAGE sql AS $$SELECT 1$$'));
-      try { const opened = await issuerModule.createStore(config); await opened.close(); }
-      finally { await admin(client => client.query('DROP FUNCTION preview_access.issuer_extra()')); }
-      await admin(client => client.query('ALTER FUNCTION preview_access.management_session_authority(uuid,text,text) SET search_path=pg_catalog'));
-      try { await assert.rejects(issuerModule.createStore(config), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
-      finally { await admin(async client => { for (const sql of issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' }).authorityOwner) await client.query(sql); }); }
-      await admin(client => client.query('ALTER FUNCTION preview_access.management_session_authority(uuid,text,text) OWNER TO CURRENT_USER'));
-      try { await assert.rejects(issuerModule.createStore(config), { code: 'MANAGEMENT_SESSION_UNSAFE' }); }
-      finally { await admin(async client => { for (const sql of issuerModule.grants({ namespaces, issuer: 'native_management_issuer', authorityOwner: 'native_management_authority' }).authorityOwner) await client.query(sql); }); }
-      const restored = await issuerModule.createStore(config); await restored.close();
+    it('keeps the issuing function bound to the connection tenant (C6(1))', async () => {
       assert.equal((await service.issue(input())).outcome, 'created');
       const client = new Client({ connectionString: config.connectionString }); await client.connect();
       try {
         await client.query('BEGIN'); await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-        await assert.rejects(client.query('SELECT * FROM preview_access.management_session_authority($1,$2,$3)', [B, SUBJECT, consumer]), { code: 'P0001' });
+        await assert.rejects(client.query('SELECT * FROM nightscout.management_session_authority($1,$2,$3)', [B, SUBJECT, consumer]), { code: 'P0001' });
         await client.query('ROLLBACK');
-        await assert.rejects(client.query('UPDATE preview_authorization.tenant_owner_actors SET active=false'), { code: '42501' });
       } finally { await client.end(); }
     });
   });

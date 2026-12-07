@@ -50,7 +50,6 @@ describe('management issuer configuration and protocol', function () {
   const source = { NS_SYNTHETIC_ISSUER_DB: 'postgres://synthetic_issuer:synthetic@127.0.0.1:5432/nightscout_test', ...fixture.env() };
   const configuration = () => ({ version: 1, maxBytes: 16384, timeoutMs: 5000,
     managementSessions: { connectionEnv: 'NS_SYNTHETIC_ISSUER_DB',
-      namespaces: { authorization: 'sample_auth', registry: 'sample_registry', access: 'sample_access', control: 'sample_control' },
       consumer: 'owner-ui', issuer: 'management', audience: 'management', operator: { principal: 'synthetic', consumer: 'private-operator' } } });
   it('parses a standalone issuer with explicit identities and a bounded default', function () {
     const parsed = require('../lib/server/serve/admin-config').parse(configuration(), source);
@@ -59,8 +58,8 @@ describe('management issuer configuration and protocol', function () {
     assert.equal(parsed.managementSessions.consumer, 'owner-ui');
     assert.equal(typeof parsed.managementSessions.signing.matching, 'function');
   });
-  it('refuses widened lifetimes, merged namespaces, implicit subjects and missing secrets', function () {
-    const mutations = [c => { c.managementSessions.maxLifetimeSeconds = 601; }, c => { c.managementSessions.namespaces.access = 'sample_auth'; },
+  it('refuses widened lifetimes, implicit subjects and missing secrets', function () {
+    const mutations = [c => { c.managementSessions.maxLifetimeSeconds = 601; },
       c => { c.managementSessions.subjectId = 'implicit'; }, c => { delete c.managementSessions.operator; },
       c => { c.managementSessions.vault = { address: 'http://127.0.0.1:8200', mount: 'transit', tokenEnv: 'NS_SYNTHETIC_VAULT' }; }];
     for (const mutate of mutations) { const value = configuration(); mutate(value); assert.throws(() => require('../lib/server/serve/admin-config').parse(value, source)); }

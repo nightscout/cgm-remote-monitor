@@ -17,7 +17,7 @@ describe('durable alarm API and successful-cycle composition', function () {
   afterEach(() => scope.setTenancyMode(mode));
   it('requires explicit transport/current-socket and transaction admission adapters', function () {
     const f = protocol();
-    assert.throws(() => createReceiver({ connection: f.db, namespace: 'alarm_protocol' }), /authority adapters/);
+    assert.throws(() => createReceiver({ connection: f.db }), /authority adapters/);
   });
   it('wires actual forwarding and API persistence with no acknowledgement before COMMIT', async function () {
     const f = protocol(); let release, replies = 0;
@@ -50,7 +50,7 @@ describe('durable alarm API and successful-cycle composition', function () {
   });
   it('rechecks admission inside persistence after an earlier socket credential check', async function () {
     const f = protocol(); let current = true, admitted = 0;
-    const receive = createReceiver({ connection: f.db, namespace: 'alarm_protocol', authenticateTransport: async () => true,
+    const receive = createReceiver({ connection: f.db, authenticateTransport: async () => true,
       resolveTenant: async () => f.A, authorizeSocket: async () => { admitted++; current = false; return { tenant: f.A }; },
       authorizeAckInTransaction: async ({ credential, connection }) => { assert.deepEqual(credential, { id: 'original' }); assert.equal(connection, f.db); return current; },
       executeWrite: async () => [] });

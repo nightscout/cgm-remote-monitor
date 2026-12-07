@@ -68,7 +68,7 @@ function fixture (options = {}) {
     if (text === "SELECT set_config('synchronous_commit','on',true)") return { rows: [] };
     // The native selection's recommission link: no exact-artifact recommission here.
     if (text.includes('/* recommission-activate */')) return { rows: [], rowCount: 0 };
-    if (m.localAuth && text.includes('"local_auth".')) {
+    if (m.localAuth && text.includes('nightscout.legacy_credential')) {
       assert.equal(m.locked, true); assert.equal(target().window.phase, 'suspended');
       if (text.startsWith('SELECT root_reference_id')) return { rows: [{ root_reference_id: 'root' }] };
       if (text.startsWith('SELECT subject_id')) return { rows: [] };
@@ -77,7 +77,7 @@ function fixture (options = {}) {
     throw new Error('Unexpected simulated query: ' + text);
   };
   client.release = error => { m.released = true; m.releaseError = error; };
-  const api = (options.controller || controller).create({ namespace: 'synthetic_window', locks: [{ tenant: A, key: '41' }, { tenant: B, key: '42' }],
+  const api = (options.controller || controller).create({ locks: [{ tenant: A, key: '41' }, { tenant: B, key: '42' }],
     pool: { connect: async () => { m.connected = true; return client; } }, drainTimeoutMs: 1 });
   return { m, api };
 }
@@ -89,7 +89,7 @@ describe('private tenant restore controller (simulated backend protocol)', funct
   after(function () { scope.setTenancyMode(prior); });
   it('prepares local authentication inside the real branded controller and returns after activation', async function () {
     const { m, api } = fixture({ localAuth: true }); let root;
-    const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({ controller: api, namespace: 'local_auth',
+    const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({ controller: api,
       readRoot: async reference => { assert.deepEqual(reference, { tenant: A, id: 'root' }); root = Buffer.from('synthetic-root'); return root; } });
     assert.deepEqual(await prepare(A, { artifactDigest: DIGEST }), { prepared: true });
     assert(root.every(byte => byte === 0)); assert.equal(m.durable.window.phase, 'active');
@@ -103,7 +103,7 @@ describe('private tenant restore controller (simulated backend protocol)', funct
 
   it('does not publish auth preparation success on lost DATA commit', async function () {
       const { m, api } = fixture({ localAuth: true, loseCommit: 'DATA' });
-      const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({ controller: api, namespace: 'local_auth',
+      const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({ controller: api,
         readRoot: async () => Buffer.from('synthetic-root') });
       await assert.rejects(prepare(A, { artifactDigest: DIGEST }), { code: 'LIFECYCLE_RESTORE_DATA_OUTCOME_UNCERTAIN' });
       assert.equal(m.durable.window.phase, 'suspended'); await api.close();
@@ -111,7 +111,7 @@ describe('private tenant restore controller (simulated backend protocol)', funct
 
   it('refuses a fabricated maintenance claim before auth SQL or root access', async function () {
     let touched = false;
-    const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({ namespace: 'local_auth',
+    const prepare = require('../lib/secrets/prepare-local-auth').withMaintenance({
       controller: { withRestore: async (tenant, options, fn) => ({ result: await fn({ connection: { query: async () => { touched = true; } }, maintenanceClaim: {} }) }) },
       readRoot: async () => { touched = true; } });
     await assert.rejects(prepare(A, { artifactDigest: DIGEST }), { code: 'LIFECYCLE_RESTORE_CLAIM_INVALID' });
@@ -266,28 +266,4 @@ describe('selected lifecycle generation controller preflight',function(){
   if(expected){await assert.rejects(run,{code:expected});assert.equal(m.durable.window.phase,'active');assert.equal(m.durable.audit,null);}
   else{assert.equal((await run).state,'activated');assert.equal(m.durable.window.phase,'active');}
   await api.close();});
-});
-
-// Kept from the retired operation-window admission suite (contracts C6(1)): grants and catalogue SQL.
-describe('lifecycle operator grants and catalogue SQL', function () {
-  it('operator grants insert only approved record columns and never audit mutation or owner selection',function () {
-    const grants=require('../lib/tenant-lifecycle/maintenance-window').operatorGrants({namespace:'synthetic_window',role:'synthetic_operator'});
-    for (const [table,columns] of [['tenant_lifecycle_restore_resume','tenant_id,resume_id,claim_id,generation,artifact_digest,interrupted'],['tenant_lifecycle_operation_clearance','tenant_id,operation_id,generation,marker_pid,marker_birth']]) {
-      assert(grants.includes('GRANT INSERT ('+columns+') ON "synthetic_window"."'+table+'" TO "synthetic_operator"'));
-      assert(!grants.some(sql=>sql.includes('"'+table+'"') && /UPDATE|DELETE|TRUNCATE/.test(sql)));
-    }
-  });
-  it('appends checksummed owner defaults and both physical-backend checks without grants or clearance SQL',function () {
-    const migrations=require('../lib/migrations/catalogue').validateCatalogue(require('../lib/tenant-lifecycle/postgres-candidate.json'));
-    const physical=migrations.find(row=>row.name==='0003_tenant_lifecycle_operation_windows');
-    const sql=physical.up.join('\n');
-    assert.match(sql,/owner_pid integer NOT NULL DEFAULT pg_backend_pid\(\)/);
-    assert.match(sql,/owner_birth timestamp with time zone NOT NULL DEFAULT tenant_lifecycle_backend_birth\(\)/);
-    for(const command of ['INSERT','UPDATE']) {
-      const policy=physical.up.find(v=>v.includes('FOR '+command));
-      assert.match(policy,/owner_pid = pg_backend_pid\(\)/);
-      assert.match(policy,/owner_birth = tenant_lifecycle_backend_birth\(\)/);
-    }
-    assert.equal(physical.up.some(v=>/^(GRANT|DELETE|TRUNCATE|UPDATE) /i.test(v)),false);
-  });
 });

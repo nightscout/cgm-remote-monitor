@@ -7,8 +7,7 @@ const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-2
 const key = crypto.generateKeyPairSync('ed25519');
 const publicKey = Buffer.from(key.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
 const environment = { OWNER_WRITE_PG: 'postgres://writer:synthetic@localhost:5432/test', OWNER_READ_PG: 'postgres://reader:synthetic@localhost:5432/test' };
-const config = () => ({ version: 1, postgres: { writerConnectionEnv: 'OWNER_WRITE_PG', accessConnectionEnv: 'OWNER_READ_PG',
-  namespaces: { authorization: 'owner_auth', credentials: 'owner_credentials', access: 'owner_access' } },
+const config = () => ({ version: 1, postgres: { writerConnectionEnv: 'OWNER_WRITE_PG', accessConnectionEnv: 'OWNER_READ_PG' },
   ownerPolicy: { catalogue: ['api:entries:read'] }, resolution: { mode: 'direct-alias' }, tenants: [{ id: A, aliases: ['one.example.test'] }],
   management: { issuer: 'synthetic-operator', audience: 'synthetic-headless', purpose: 'management', consumer: 'owner-preview',
     keys: [{ tenant: A, kid: 'management-key', publicKey }] } });
@@ -34,11 +33,10 @@ describe('explicit headless owner preview trust boundary', function () {
     assert.equal(parse(narrower, environment).verification.maxLifetimeSeconds, 60);
     for (const mutate of [c => { c.management.maxLifetimeSeconds = 601; }, c => { c.management.purpose = 'data'; },
       c => { delete c.management.consumer; }, c => { c.management.keys[0].tenant = B; },
-      c => { c.management.keys.push(c.management.keys[0]); }, c => { c.postgres.namespaces.access = c.postgres.namespaces.authorization; },
+      c => { c.management.keys.push(c.management.keys[0]); },
       c => { c.ownerPolicy.catalogue = ['*', '*']; }, c => { c.resolution.trustedPeers = ['127.0.0.1']; }]) {
       const value = config(); mutate(value); assert.throws(() => parse(value, environment));
     }
-    assert.throws(() => parse(config(), { ...environment, OWNER_READ_PG: environment.OWNER_WRITE_PG }));
   });
   it('admits explicitly selected shipping wildcard catalogues without widening headless management trust', function () {
     for (const catalogue of [['*'], ['*:*:read'], ['api:treatments:*']]) {

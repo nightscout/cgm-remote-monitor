@@ -1,10 +1,10 @@
 'use strict';
 
-// covers: lib/server/serve/admin-config.js, lib/server/serve/admin-preview.js, lib/server/serve/roles.js, lib/server/serve/index.js, lib/cli/commands/multitenant.js, tests/fixtures/multitenant-plan.js
+// covers: lib/server/serve/admin-config.js, lib/server/serve/admin-preview.js, lib/server/serve/roles.js, lib/server/serve/index.js, lib/cli/commands/multitenant.js
 
 // The multitenant `admin` role's operator composition without a database: its
-// configuration, its listener's exact route table, its refusals in serve, and
-// the deployment plan's ownership_operator grants. The PostgreSQL/process run is
+// configuration, its listener's exact route table and its refusals in serve.
+// The PostgreSQL/process run is
 // tests/admin-role-ownership.integration.test.js. Synthetic identifiers only.
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -17,21 +17,19 @@ const { operatorHandler } = require('../lib/server/serve/admin-preview');
 const ownershipService = require('../lib/tenant-ownership/service');
 const clients = require('../lib/server/internal-api/clients');
 const contracts = require('../lib/server/internal-api/contracts');
-const plan = require('./fixtures/multitenant-plan');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const SOURCE = { NS_OWNERSHIP_PG: 'postgres://synthetic_ownership:synthetic-only@127.0.0.1:5432/nightscout_test' };
 const valid = () => ({ version: 1, maxBytes: 65536, timeoutMs: 10000,
-  ownership: { connectionEnv: 'NS_OWNERSHIP_PG', namespace: 'nsadm_authorization', lifecycleNamespace: 'nsadm_control',
-    operator: { principal: 'synthetic_operator', consumer: 'operator_plane' }, registry: { namespace: 'nsadm_registry' } } });
+  ownership: { connectionEnv: 'NS_OWNERSHIP_PG',
+    operator: { principal: 'synthetic_operator', consumer: 'operator_plane' }, registry: { refreshMs: 2000 } } });
 
 describe('admin role: operator configuration', function () {
   it('parses the explicit ownership composition and keeps the connection in the environment reference', function () {
     const parsed = adminConfig.parse(valid(), SOURCE);
     assert.equal(parsed.ownership.connectionString, SOURCE.NS_OWNERSHIP_PG);
-    assert.equal(parsed.ownership.registry.namespace, 'nsadm_registry');
-    assert.equal(parsed.ownership.lifecycleNamespace, 'nsadm_control');
+    assert.equal(parsed.ownership.registry.refreshMs, 2000);
     assert.deepEqual(parsed.ownership.operator, { principal: 'synthetic_operator', consumer: 'operator_plane' });
     assert.equal(parsed.maxBytes, 65536);
   });
@@ -45,11 +43,7 @@ describe('admin role: operator configuration', function () {
       'zero timeout': config => { config.timeoutMs = 0; },
       'inline connection string': config => { config.ownership.connectionEnv = SOURCE.NS_OWNERSHIP_PG; },
       'unset connection reference': config => { config.ownership.connectionEnv = 'NS_UNSET_PG'; },
-      'system namespace': config => { config.ownership.namespace = 'pg_catalog'; },
-      'public namespace': config => { config.ownership.namespace = 'public'; },
-      'missing lifecycle namespace': config => { delete config.ownership.lifecycleNamespace; },
-      'system lifecycle namespace': config => { config.ownership.lifecycleNamespace = 'pg_catalog'; },
-      'lifecycle namespace equal to the authorization namespace': config => { config.ownership.lifecycleNamespace = 'nsadm_authorization'; },
+      'a schema name': config => { config.ownership.namespace = 'nightscout'; },
       'operator with an extra field': config => { config.ownership.operator.tenant = A; },
       'operator principal with punctuation': config => { config.ownership.operator.principal = 'a b'; },
       'a tenant list': config => { config.ownership.tenants = [A, B]; },
@@ -65,9 +59,9 @@ describe('admin role: operator configuration', function () {
     }
   });
 
-  it('builds its configuration from the environment: the prefix names every namespace and NS_VAULT_ADDR is required', function () {
+  it('builds its configuration from the environment: NS_VAULT_ADDR is required', function () {
     const url = name => 'postgres://nsadm_' + name + ':synthetic-only@127.0.0.1:5432/nightscout_test';
-    const env = { NS_PG_PREFIX: 'nsadm', NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_SECRETS_DIR: '/run/ns-config',
+    const env = { NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_SECRETS_DIR: '/run/ns-config',
       NS_OWNERSHIP_PG: url('ownership_operator'), NS_PROVISIONER_PG: url('provisioner'), NS_CONNECTOR_SOURCES_PG: url('connector_writer'),
       NS_MANAGEMENT_SESSIONS_PG: url('management_issuer'), ...require('./fixtures/signing-secret').env() };
     assert.throws(() => adminConfig.load({ ...env, NS_VAULT_ADDR: '' }), /NS_VAULT_ADDR is required/);
@@ -76,9 +70,7 @@ describe('admin role: operator configuration', function () {
     const loaded = adminConfig.load(env);
     assert.equal(loaded.managementSessions.vault, undefined);
     assert.equal(typeof loaded.managementSessions.signing.matching, 'function');
-    assert.equal(loaded.ownership.namespace, 'nsadm_authorization');
-    assert.equal(loaded.ownership.lifecycleNamespace, 'nsadm_control');
-    assert.equal(loaded.provisioning.namespaces.registry, 'nsadm_registry');
+    assert.equal(loaded.provisioning.vault.mount, 'nightscout_transit');
     assert.equal(loaded.ownership.connectionString, env.NS_OWNERSHIP_PG);
   });
 });
@@ -126,55 +118,5 @@ describe('admin role: composition', function () {
     // check; on the consumer listener's own port it refuses before any boot.
     await assert.rejects(serve.start(['admin'], env, null, {}, {}), /admin requires explicit operator configuration/);
     await assert.rejects(serve.start(['admin'], env, null, { ADMIN_PORT: '1337' }, {}), /would share the consumer listener/);
-  });
-});
-
-describe('admin role: deployment plan ownership_operator identity', function () {
-  const layout = plan.layout('nsadm');
-  const who = '"' + layout.roles.ownership_operator + '"';
-  const ns = '"' + layout.namespaces.authorization + '"';
-
-  it('grants exactly the ownership store\'s table shape and the lifecycle phase reads, nothing else', function () {
-    const granted = plan.grants(layout).filter(sql => sql.includes(who));
-    const control = '"' + layout.namespaces.control + '"';
-    assert.deepEqual(granted, [
-      'GRANT USAGE ON SCHEMA ' + ns + ' TO ' + who,
-      'GRANT SELECT,UPDATE(owner_fence) ON ' + ns + '."tenant_authorization_config" TO ' + who,
-      'GRANT SELECT,UPDATE(owner_fence) ON ' + ns + '."tenant_owner_policy" TO ' + who,
-      'GRANT SELECT,INSERT,UPDATE(active,can_update,delegable) ON ' + ns + '."tenant_owner_actors" TO ' + who,
-      'GRANT SELECT ON ' + ns + '."tenant_authorization_subjects" TO ' + who,
-      'GRANT INSERT ON ' + ns + '."tenant_subject_admin_audit" TO ' + who,
-      'GRANT USAGE ON SCHEMA ' + control + ' TO ' + who,
-      ...['tenant_lifecycle_windows', 'tenant_lifecycle_requests', 'tenant_lifecycle_ceremony']
-        .map(table => 'GRANT SELECT ON ' + control + '."' + table + '" TO ' + who)
-    ]);
-    // No grant names a clinical table: the restore census accepts these backends.
-    for (const kind of require('../lib/tenant-lifecycle/clinical-catalogue').CLINICAL) {
-      assert.equal(granted.some(sql => sql.includes('"' + kind + '"')), false, kind);
-    }
-  });
-
-  it('is a separate identity from the owner, data and platform operator identities', function () {
-    const roles = Object.values(layout.roles);
-    assert.equal(new Set(roles).size, roles.length);
-    for (const other of ['owner_writer', 'owner_reader', 'api', 'operator']) assert.notEqual(layout.roles[other], layout.roles.ownership_operator);
-  });
-});
-
-describe('registry fixture namespace selection', function () {
-  const fixture = require('./fixtures/provisioned-tenants');
-  it('accepts explicit known distinct namespace names and refuses malformed selections before setup', function () {
-    assert.doesNotThrow(() => fixture.validateNamespaceNames({ registry: 'fixture_registry', control: 'fixture_control' }));
-    for (const value of [null, [], { missing: 'fixture_unknown' }, { registry: 'bad-name' },
-      { registry: 'same', control: 'same' }, { registry: 1 }, { registry: 'a'.repeat(64) }]) {
-      assert.throws(() => fixture.validateNamespaceNames(value), /explicit known unique provisioning namespace/);
-    }
-  });
-  it('refuses a namespace declared both existing and newly named before any SQL or resource effect', async function () {
-    let calls = 0;
-    await assert.rejects(fixture.create({ admin: { query () { calls++; throw Error('UNEXPECTED_SQL'); } },
-      adminURI: 'not-a-connection', owner: 'fixture_owner', namespaces: { registry: 'old_registry' },
-      namespaceNames: { registry: 'new_registry' } }), /either existing or newly named/);
-    assert.equal(calls, 0);
   });
 });

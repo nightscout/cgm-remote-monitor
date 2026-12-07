@@ -46,8 +46,6 @@ function cli (args) {
   });
 }
 
-// The evaluator's completed-work row the lab provisions typed and pending (writer-driven).
-const PENDING = require('../lib/server/serve/deployment-settings').IDENTITY.evaluatorConsumer + '-completed';
 optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER_TEST=1 (or NS_TEST_VAULT_ADDR)')('operator provisioning: inspect, partial failure and retry (actual PostgreSQL and Vault)', function () {
   this.timeout(180000);
   let lab, provisioning, prior, serial = 0;
@@ -79,17 +77,17 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
   it('PO_INSPECT: absent before, complete after; presence only, never the root secret or a key', async function () {
     const request = spec({ issueRootSecret: true });
     assert.deepEqual({ ...await provisioning.inspect(request.id) }, { id: request.id, provisioning: 'absent', action: 'provision', registry: { state: null, hosts: [] },
-      records: { ...Object.fromEntries(RECORDS.map(name => [name, 'absent'])), checkpoints: { 'realtime-registry-lab': 'absent', [PENDING]: 'absent' } },
+      records: { ...Object.fromEntries(RECORDS.map(name => [name, 'absent'])), checkpoints: Object.fromEntries(lab.consumers.map(row => [row.consumer, 'absent'])) },
       vault: { status: 'read', keys: keyStates([]) }, findings: [] });
     const created = await provisioning.provision(request);
     assert.equal(created.outcome, 'created');
     const report = await provisioning.inspect(request.id);
     assert.deepEqual({ ...report }, { id: request.id, provisioning: 'complete', action: 'none', registry: { state: 'active', hosts: request.hosts },
-      records: { ...Object.fromEntries(RECORDS.map(name => [name, 'present'])), checkpoints: { 'realtime-registry-lab': 'present', [PENDING]: 'present' } },
+      records: { ...Object.fromEntries(RECORDS.map(name => [name, 'present'])), checkpoints: Object.fromEntries(lab.consumers.map(row => [row.consumer, 'present'])) },
       vault: { status: 'read', keys: keyStates(PURPOSES) }, findings: [] });
     const text = JSON.stringify(report);
     assert.ok(!text.includes(created.rootSecret), 'the root secret is not in an inspection');
-    for (const row of (await lab.admin.query(`SELECT public_key FROM "${lab.namespaces.registry}".tenant_registry_keys WHERE tenant_id = $1`, [request.id])).rows) {
+    for (const row of (await lab.admin.query(`SELECT public_key FROM nightscout.tenant_registry_keys WHERE tenant_id = $1`, [request.id])).rows) {
       assert.ok(!text.includes(row.public_key), 'no key material is in an inspection');
     }
     await assert.rejects(provisioning.inspect('not-a-uuid'), { code: 'TENANT_PROVISION_INVALID' });
@@ -150,11 +148,11 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
 
   it('PO_UNREGISTERED_ROWS: tenant rows with no registry entry are refused as incomplete (not as a retryable failure) and are left as found', async function () {
     const request = spec();
-    await lab.admin.query(`INSERT INTO "${lab.namespaces.settings}".tenant_settings (tenant_id, version, values) VALUES ($1, 1, '{}'::jsonb)`, [request.id]);
-    const planted = (await lab.admin.query(`SELECT xmin::text AS x FROM "${lab.namespaces.settings}".tenant_settings WHERE tenant_id = $1`, [request.id])).rows[0].x;
+    await lab.admin.query(`INSERT INTO nightscout.tenant_settings (tenant_id, version, values) VALUES ($1, 1, '{}'::jsonb)`, [request.id]);
+    const planted = (await lab.admin.query(`SELECT xmin::text AS x FROM nightscout.tenant_settings WHERE tenant_id = $1`, [request.id])).rows[0].x;
     assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_INCOMPLETE' });
-    assert.deepEqual(await lab.rowsFor(request.id), { 'settings.tenant_settings': 1 });
-    assert.equal((await lab.admin.query(`SELECT xmin::text AS x FROM "${lab.namespaces.settings}".tenant_settings WHERE tenant_id = $1`, [request.id])).rows[0].x, planted, 'the row is the one found, not rewritten');
+    assert.deepEqual(await lab.rowsFor(request.id), { tenant_settings: 1 });
+    assert.equal((await lab.admin.query(`SELECT xmin::text AS x FROM nightscout.tenant_settings WHERE tenant_id = $1`, [request.id])).rows[0].x, planted, 'the row is the one found, not rewritten');
     assert.equal(await provisioning.get(request.id), null);
     const report = await provisioning.inspect(request.id);
     assert.equal(report.provisioning, 'incomplete'); assert.equal(report.action, 'operator');
@@ -164,28 +162,28 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
 
   it('PO_LOCK_COLLISION: a lock key held by another tenant is a stable conflict, not a retryable failure; nothing admitted', async function () {
     const request = spec(), other = randomUUID();
-    await lab.admin.query(`INSERT INTO "${lab.namespaces.control}".tenant_lifecycle_windows (tenant_id, lock_key, phase, generation) VALUES ($1, $2, 'active', 1)`, [other, rules.lockKey(request.id)]);
+    await lab.admin.query(`INSERT INTO nightscout.tenant_lifecycle_windows (tenant_id, lock_key, phase, generation) VALUES ($1, $2, 'active', 1)`, [other, rules.lockKey(request.id)]);
     try {
       assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_LOCK_COLLISION' });
       await nothingAdmitted(request.id);
-    } finally { await lab.admin.query(`DELETE FROM "${lab.namespaces.control}".tenant_lifecycle_windows WHERE tenant_id = $1`, [other]); }
+    } finally { await lab.admin.query(`DELETE FROM nightscout.tenant_lifecycle_windows WHERE tenant_id = $1`, [other]); }
     assert.equal((await provisioning.provision(request)).outcome, 'created', 'the same request completes once the colliding window is gone');
   });
 
   it('PO_STORE_UNPREPARED: a registry function without its pinned search_path, or a missing table grant, is refused as an unprepared store (not a retryable failure); nothing admitted; completes once prepared', async function () {
-    const request = spec(), touch = `"${lab.namespaces.registry}".tenant_registry_touch()`, settings = `"${lab.namespaces.settings}".tenant_settings`;
+    const request = spec(), touch = 'nightscout.tenant_registry_touch()', settings = 'nightscout.tenant_settings';
     await lab.admin.query(`ALTER FUNCTION ${touch} RESET search_path`);
     try {
       assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_STORE_UNPREPARED' });
       await nothingAdmitted(request.id);
-    } finally { await lab.admin.query(`ALTER FUNCTION ${touch} SET search_path = "${lab.namespaces.registry}", pg_catalog`); }
-    await lab.admin.query(`REVOKE INSERT ON ${settings} FROM "${lab.roles.provisioner}"`);
+    } finally { await lab.admin.query(`ALTER FUNCTION ${touch} SET search_path = nightscout, pg_catalog`); }
+    await lab.admin.query(`REVOKE INSERT ON ${settings} FROM nightscout_admin`);
     try {
       assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_STORE_UNPREPARED' });
       await nothingAdmitted(request.id);
-      await lab.admin.query(`REVOKE SELECT ON ${settings} FROM "${lab.roles.provisioner}"`);
+      await lab.admin.query(`REVOKE SELECT ON ${settings} FROM nightscout_admin`);
       await assert.rejects(provisioning.inspect(request.id), { code: 'TENANT_PROVISION_STORE_UNPREPARED' });
-    } finally { await lab.admin.query(`GRANT SELECT, INSERT ON ${settings} TO "${lab.roles.provisioner}"`); }
+    } finally { await lab.admin.query(`GRANT SELECT, INSERT ON ${settings} TO nightscout_admin`); }
     assert.equal((await provisioning.provision(request)).outcome, 'created');
     assert.equal((await provisioning.inspect(request.id)).provisioning, 'complete');
   });
@@ -193,7 +191,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
   it('PO_ALIAS_RACE: two tenants racing for one alias: exactly one is created, the other is refused with nothing admitted, and the alias resolves to the winner', async function () {
     const connection = await connect({ connectionString: lab.urls.api, max: 1 });
     try {
-      const reader = registry.create({ connection, namespace: lab.namespaces.registry });
+      const reader = registry.create({ connection });
       for (let round = 0; round < 6; round++) {
         const host = 'race' + round + '.example.test', pair = [{ id: randomUUID(), hosts: [host] }, { id: randomUUID(), hosts: [host] }];
         const results = await Promise.all(pair.map(request => provisioning.provision(request)));
@@ -223,9 +221,9 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
 
   it('PO_INSPECT_INCOMPLETE: an admitted tenant missing a record or a Vault key is reported incomplete for an operator, naming what is missing', async function () {
     const request = spec(); assert.equal((await provisioning.provision(request)).outcome, 'created');
-    await lab.admin.query(`DELETE FROM "${lab.namespaces.settings}".tenant_settings WHERE tenant_id = $1`, [request.id]);
-    await lab.admin.query(`DELETE FROM "${lab.namespaces.legacy}".legacy_data_keys WHERE tenant_id = $1`, [request.id]);
-    await lab.admin.query(`DELETE FROM "${lab.namespaces.access}".access_keys WHERE tenant_id = $1 AND kid = 'management-1'`, [request.id]);
+    await lab.admin.query(`DELETE FROM nightscout.tenant_settings WHERE tenant_id = $1`, [request.id]);
+    await lab.admin.query(`DELETE FROM nightscout.legacy_data_keys WHERE tenant_id = $1`, [request.id]);
+    await lab.admin.query(`DELETE FROM nightscout.access_keys WHERE tenant_id = $1 AND kid = 'management-1'`, [request.id]);
     const name = rules.vaultKey(request.id, 'data');
     await lab.vaultRequest(lab.mount + '/keys/' + name + '/config', { deletion_allowed: true });
     await lab.vaultRequest(lab.mount + '/keys/' + name, undefined, 'DELETE');
@@ -290,11 +288,11 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       const target = spec({ ref: 'kill-1' });
       // Hold the last table provisioning writes so its transaction stops there,
       // after the registry row and every other row are written and before COMMIT.
-      const locker = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI }); await locker.connect();
+      const locker = new Client({ connectionString: lab.url }); await locker.connect();
       let pending, session;
       try {
         await locker.query('BEGIN');
-        await locker.query(`LOCK TABLE "${lab.namespaces.operatorPolicy}".tenant_operator_policy IN SHARE MODE`);
+        await locker.query(`LOCK TABLE nightscout.tenant_operator_policy IN SHARE MODE`);
         pending = request('POST', '/v1/tenants', target).then(value => ({ value }), error => ({ error }));
         session = await until(blocked, 'the provisioning transaction to reach the held table');
         role.child.kill('SIGKILL');
@@ -319,7 +317,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     it('PO_CLI_INCOMPLETE: the CLI names an incomplete tenant\'s findings on one line, prints the whole inspection with --json, and exits 1', async function () {
       const target = spec();
       assert.equal((await request('POST', '/v1/tenants', target)).status, 201);
-      await lab.admin.query(`DELETE FROM "${lab.namespaces.clock}".tenant_write_clock WHERE tenant_id = $1`, [target.id]);
+      await lab.admin.query(`DELETE FROM nightscout.tenant_write_clock WHERE tenant_id = $1`, [target.id]);
       const line = await cli(['admin', 'inspect', '--id', target.id, '--url', base]);
       assert.equal(line.code, 1); assert.equal(line.stdout, target.id + ' incomplete operator record:writeClock:missing\n');
       const json = await cli(['admin', 'inspect', '--id', target.id, '--json', '--url', base]);

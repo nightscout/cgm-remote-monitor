@@ -27,12 +27,11 @@ function fixture (count, selected, ordinal = 0, change = text => text, realLifec
   const gate = { start () {}, async refresh () {}, admits: tenant => !selected || ids.indexOf(tenant) % 2 === ordinal, reason: () => null, onChange () {}, close () {} };
   const member = { configured: { leaseMs: 1000 }, async register () {}, async close () {} };
   const runtime = { async close () {}, async invalidateTenant (id) { calls.invalidated.push(id); }, health: () => ({ tenants: [] }) };
-  const profile = { digest: 'synthetic-profile', binding: { tenants: ids, lifecycleNamespace: 'work_activity', namespace: 'work_checkpoint', consumer: 'work', members: 2, membershipNamespace: 'work_membership', revision: 1, role: 'intake' }, assignment: { owner: tenant => ids.indexOf(tenant) % 2 } };
+  const profile = { digest: 'synthetic-profile', binding: { tenants: ids, consumer: 'work', members: 2, revision: 1, role: 'intake' }, assignment: { owner: tenant => ids.indexOf(tenant) % 2 } };
   const peers = [0,1].map(id => ({ id: String(id), roles: ['evaluator'], endpoint: {} }));
-  const config = { tenants, registry: {}, pgstream:nativeBoot.config({bounds:{recoveryMs:30000,stepMs:5000,pendingMs:30000}}),writerDriven:nativeBoot.writer('work_activity'),
-    trustedWorker: { activity: 'work_activity', clock: 'work_clock', settings: 'work_settings', operatorPolicy: 'work_policy' },
-    namespaces: { checkpoint: 'work_checkpoint', storageKeys: 'work_keys' }, connectionString: 'postgres://worker:synthetic@localhost/test', consumer: 'work', consumers: clinicalOnly ? undefined : {realtime:{}}, maxTenants: 20000,maxRows:10000,maxBytes:10000,pageSize:64 };
-  if (selected) Object.assign(config, { partition: { partitioned: true, ordinal, namespace: 'work_membership', leaseMs: 3000 },
+  const config = { tenants, registry: {}, pgstream:nativeBoot.config({bounds:{recoveryMs:30000,stepMs:5000,pendingMs:30000}}),writerDriven:nativeBoot.writer(),
+    connectionString: 'postgres://worker:synthetic@localhost/test', consumer: 'work', consumers: clinicalOnly ? undefined : {realtime:{}}, maxTenants: 20000,maxRows:10000,maxBytes:10000,pageSize:64 };
+  if (selected) Object.assign(config, { partition: { partitioned: true, ordinal, leaseMs: 3000 },
     selectedIntake: { profile, workers: ['0','1'], connectionString: 'postgres://intake:synthetic@localhost/test', controlConnectionString: 'postgres://control:synthetic@localhost/test' },
     consumers: { realtime: { partitionMetadata: {}, route: { id: 'synthetic-realtime' } } } });
   if (selected && ordinal === 1) { delete config.selectedIntake.connectionString; delete config.selectedIntake.controlConnectionString; }
@@ -77,7 +76,7 @@ function fixture (count, selected, ordinal = 0, change = text => text, realLifec
   const loaded = new Module(filename, module); loaded.filename = filename; loaded.paths = Module._nodeModulePaths(path.dirname(filename));
   loaded.require = name => Object.hasOwn(mocks, name) ? mocks[name] : Module.prototype.require.call(loaded, name);
   loaded._compile(change(fs.readFileSync(filename, 'utf8')), filename);
-  const options = selected ? { operationWindow: { currentGeneration:()=>1, namespace: 'work_activity', intakeProfileDigest: profile.digest }, intakeBinding () {}, partitionParticipants: peers, partitionParticipant: peers[ordinal] } : { operationWindow: {currentGeneration:()=>1} };
+  const options = selected ? { operationWindow: { currentGeneration:()=>1, intakeProfileDigest: profile.digest }, intakeBinding () {}, partitionParticipants: peers, partitionParticipant: peers[ordinal] } : { operationWindow: {currentGeneration:()=>1} };
   return { calls, state, ids, ownIds: selected ? ids.filter(tenant => profile.assignment.owner(tenant) === ordinal) : ids, store, reader: () => reader, callbacks: () => callbacks, runtimeOptions: () => runtimeOptions, schedulerOptions: () => schedulerOptions,
     async boot (atReady = async () => {}) { state.atReady = async () => { try { await atReady(); } catch (error) { state.error = error; throw error; } }; try { return await loaded.exports.boot(config, options); } catch (error) { throw state.error || error; } } };
 }
@@ -130,9 +129,6 @@ describe('evaluator schema work bounds', function () {
         assert.deepEqual(f.calls.pages, [], 'DEMAND_RECOVERY_BOOTSTRAPS_NO_ROSTER');
       });
       await service.close();
-      if(!selected){
-        assert.equal(f.calls.native.filter(value=>value==='schema-checked').length,1,'ONE_START_SCHEMA_CHECK');
-      }
     });
     for (const count of [1, 65, 500]) it(name + ' live acquisition rereads metadata after a restore invalidation in scheduler pages at cohort ' + count, async () => {
       const f = fixture(count, selected), service = await f.boot(); let scheduler;

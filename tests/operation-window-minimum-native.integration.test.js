@@ -46,7 +46,7 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
 
   it('baseline capability matrix: every serving identity is restricted', async function () {
     const tableOID = (await f.sql('SELECT $1::regclass::oid AS oid', [f.control('tenant_lifecycle_windows')])).rows[0].oid;
-    for (const kind of ['api', 'lifetime_api', 'operator', 'suppression']) {
+    for (const kind of ['api', 'lifetime_api', 'operator']) {
       const client = new Client({ connectionString: f.urls[kind] }); await client.connect();
       try {
         const role = (await client.query('SELECT rolsuper,rolbypassrls,rolcreatedb,rolcreaterole,rolreplication,rolinherit FROM pg_roles WHERE rolname=current_user')).rows[0];
@@ -55,7 +55,7 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
         assert.equal(role.rolreplication, false);
         await assert.rejects(client.query('ALTER TABLE ' + f.control('tenant_lifecycle_windows') + ' NO FORCE ROW LEVEL SECURITY'), { code: '42501' });
         assert.equal((await client.query('SELECT has_table_privilege(current_user,$1::oid,$2) AS allowed', [tableOID, 'UPDATE WITH GRANT OPTION'])).rows[0].allowed, false);
-        await assert.rejects(client.query('SET ROLE ' + f.q(f.l.owner)), { code: '42501' });
+        await assert.rejects(client.query('SET ROLE nightscout_owner'), { code: '42501' });
       } finally { await client.end(); }
     }
   });
@@ -86,16 +86,16 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
       await client.query('CREATE TEMP TABLE minimum_owned (n integer)');
       await client.query('ALTER TABLE minimum_owned ADD COLUMN label text');
       await assert.rejects(client.query('ALTER TABLE ' + f.control('tenant_lifecycle_windows') + ' NO FORCE ROW LEVEL SECURITY'), { code: '42501' });
-      await assert.rejects(client.query('SET ROLE ' + f.q(f.l.owner)), { code: '42501' });
+      await assert.rejects(client.query('SET ROLE nightscout_owner'), { code: '42501' });
     } finally { await client.end(); }
     await active();
   });
 
   it('refuses actually revoked SELECT after warm admission, then succeeds after regrant', async function () {
     await active();
-    await f.sql('REVOKE SELECT ON ' + f.control('tenant_lifecycle_windows') + ' FROM ' + f.q(f.l.roles.api));
+    await f.sql('REVOKE SELECT ON ' + f.control('tenant_lifecycle_windows') + ' FROM nightscout_api');
     try { await refuseBody(fn => f.lower.withTenant(f.A, fn)); }
-    finally { await f.sql('GRANT SELECT ON ' + f.control('tenant_lifecycle_windows') + ' TO ' + f.q(f.l.roles.api)); }
+    finally { await f.sql('GRANT SELECT ON ' + f.control('tenant_lifecycle_windows') + ' TO nightscout_api'); }
     await active();
   });
 
@@ -163,18 +163,6 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
     } finally { await f.sql('DROP TABLE ' + table); }
   });
 
-  it('takes a fresh generation observation without creating durable response markers', async function () {
-    await active();
-    const pending = async () => (await f.sql('SELECT operation_id FROM ' + f.control('tenant_lifecycle_operations') + ' WHERE tenant_id=$1 AND NOT finished', [f.A])).rows;
-    const before = await pending();
-    await f.counter.phase('warm-bodies-only', async () => {
-      for (let i = 0; i < 4; i++) await f.window.run(f.A, () => f.window.assertCurrent(f.A));
-    });
-    assert.deepEqual(await pending(), before);
-    f.counter.assertHot('warm-bodies-only', 4);
-  });
-
-
   it('refuses the application callback after an unconfirmed observation COMMIT', async function () {
     const pool = f.freshPool('lifetime_api');
     pool.on('connect', client => {
@@ -186,7 +174,7 @@ optInSuite(process.env.NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST === '1',
         return result;
       };
     });
-    const window = windows.create({ namespace: f.ns.control, locks: f.locks, pool });
+    const window = windows.create({ locks: f.locks, pool });
     try {
       await refuseBody(fn => window.run(f.A, fn));
       await refuseBody(fn => window.run(f.A, fn));

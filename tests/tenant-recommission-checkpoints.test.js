@@ -3,26 +3,22 @@
 const assert = require('node:assert/strict');
 const checkpoint = require('../lib/tenant-lifecycle/recommission-checkpoints');
 const replay = require('../lib/storage/postgres-durable-replay');
-const profile = require('../lib/tenant-lifecycle/native-selection').create({ namespace: 'synthetic_checkpoint', lifecycleNamespace: 'synthetic_control', consumer: 'evaluator-synthetic' });
-const configuration = { checkpointTable: 'synthetic_checkpoint.tenant_consumer_checkpoint', clockTable: 'synthetic_clock.tenant_write_clock', consumer: profile.binding.consumer,
-  domains: { entries: 'synthetic_entries.entries' }, projectionVersion: 'clinical-current-rows-v1', pageSize: 20, maxRows: 200 };
-const input = { nativeSelection: profile, replays: [configuration], namespaces: { checkpoint: 'synthetic_checkpoint', entries: 'synthetic_entries', clock: 'synthetic_clock' },
-  catalogues: [{ kind: 'checkpoint', tables: ['tenant_consumer_checkpoint'] }, { kind: 'entries', tables: ['entries'] }, { kind: 'clock', tables: ['tenant_write_clock'] }] };
+const profile = require('../lib/tenant-lifecycle/native-selection').create({ consumer: 'evaluator-synthetic' });
+const configuration = { consumer: profile.binding.consumer, domains: ['entries'], projectionVersion: 'clinical-current-rows-v1', pageSize: 20, maxRows: 200 };
+const input = { nativeSelection: profile, replays: [configuration] };
 describe('current recommission checkpoint descriptors', function () {
   it('uses the actual current replay factory digest with no artifact or data read', function () {
     const expected = replay({ ...configuration, connection: { query () { throw new Error('No I/O'); }, snapshotTransaction () { throw new Error('No I/O'); } } });
     const described = checkpoint.describe(input);
-    assert.deepEqual(described.rows, [{ namespace: 'synthetic_checkpoint', consumer: profile.binding.consumer, digest: expected.digest }]);
+    assert.deepEqual(described.rows, [{ consumer: profile.binding.consumer, digest: expected.digest }]);
     assert(Object.isFrozen(described)); assert(Object.isFrozen(described.rows[0]));
     const changed = checkpoint.describe({ ...input, replays: [{ ...configuration, projectionVersion: 'current-other-contract' }] });
     assert.notEqual(changed.rows[0].digest, described.rows[0].digest);
   });
-  it('refuses unconfigured, foreign, completed-output and incomplete namespace descriptors', function () {
+  it('refuses unconfigured, duplicate, completed-output and unselected-consumer descriptors', function () {
     for (const replays of [[], [configuration, configuration], [{ ...configuration, consumer: profile.binding.consumer + '-completed' }],
-      [{ ...configuration, clockTable: 'foreign_clock.tenant_write_clock' }], [{ ...configuration, domains: { entries: 'foreign_entries.entries' } }],
       [{ ...configuration, digest: 'a'.repeat(64) }]]) assert.throws(() => checkpoint.describe({ ...input, replays }));
-    assert.throws(() => checkpoint.describe({ ...input, namespaces: { ...input.namespaces, extra_checkpoint: 'synthetic_other' },
-      catalogues: [...input.catalogues, { kind: 'extra_checkpoint', tables: ['tenant_consumer_checkpoint'] }] }), { code: 'LIFECYCLE_RECOMMISSION_REPLAY_REQUIRED' });
+    assert.throws(() => checkpoint.describe({ ...input, replays: [{ ...configuration, consumer: 'evaluator-other' }] }), { code: 'LIFECYCLE_RECOMMISSION_REPLAY_REQUIRED' });
   });
   it('refuses a descriptor copied from artifact-like JSON before any write', async function () {
     let effects = 0;

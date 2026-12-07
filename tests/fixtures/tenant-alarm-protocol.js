@@ -57,9 +57,9 @@ module.exports = function protocol () {
     }
   };
   const authorize = async operation => allowed && credentials.get(operation.credential) === operation.tenant;
-  const writer = createWriter({ connection: db, namespace: 'alarm_protocol', authorizeInTransaction: ({ operation }) => authorize(operation) });
+  const writer = createWriter({ connection: db, authorizeInTransaction: ({ operation }) => authorize(operation) });
   function authObject (operation) { return allowed && credentials.get(operation.credential?.id) === operation.tenant; }
-  const actualReceiver = createReceiver({ connection: db, namespace: 'alarm_protocol',
+  const actualReceiver = createReceiver({ connection: db,
     authenticateTransport: async () => transportAllowed, resolveTenant: async () => requestTenant,
     authorizeSocket: async op => authObject(op) ? { tenant: op.tenant, principal: 'synthetic-subject' } : null,
     async authorizeAckInTransaction (op) { calls.push('AUTHORITY_IN_TRANSACTION'); assert.ok(staged); return authObject(op); },
@@ -67,8 +67,8 @@ module.exports = function protocol () {
   const actualForwarder = createForwarder({ contextForSocket: async () => ({ tenant: requestTenant, credential: { id: currentCredential } }),
     transport: envelope => actualReceiver({}, envelope) });
   return { A, B, db, calls, committed, writer, receiver: actualReceiver, forwarder: actualForwarder,
-    reader: createReader({ connection: db, namespace: 'alarm_protocol', maxRows: 20, maxBytes: 10000 }),
-    createCycle: current => createCycle({ connection: db, namespace: 'alarm_protocol', maxRows: 20, maxBytes: 10000, current, isCurrent: async () => true }),
+    reader: createReader({ connection: db, maxRows: 20, maxBytes: 10000 }),
+    createCycle: current => createCycle({ connection: db, maxRows: 20, maxBytes: 10000, current, isCurrent: async () => true }),
     operation: (level = 1, group = 'default', duration = 1000, tenant = A) => ({ tenant, args: [level, group, duration], credential: tenant === A ? 'owner-a' : 'owner-b' }),
     rows: () => clone([...committed.values()]),
     set now (value) { now = value; }, get now () { return now; },

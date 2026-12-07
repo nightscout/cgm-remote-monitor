@@ -11,7 +11,7 @@
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { randomBytes, createHash } = require('node:crypto');
+const { createHash } = require('node:crypto');
 const { Client } = require('pg');
 const { ObjectId } = require('mongodb');
 const codec = require('../lib/storage/lean-clinical-codec');
@@ -19,7 +19,7 @@ const layout = require('../lib/storage/lean-clinical-layout');
 const keys = require('../lib/storage/lean-storage-keys');
 const leanDecode = require('../lib/storage/lean-clinical-decode');
 const { decodeDocument } = require('../lib/storage/postgres-identity');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 const patterns = require('./fixtures/client-replay-patterns');
 
@@ -83,41 +83,21 @@ function corpus () {
   return docs;
 }
 
-optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical document round-trip gate', function () {
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical document round-trip gate', function () {
   this.timeout(60000);
-  const ns = 'rt_' + randomBytes(8).toString('hex'), kn = ns + '_keys', role = ns + '_reader';
-  const opts = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
-  const f = keys.functions(kn);
+  const opts = domain => ({ domain });
+  const f = keys.functions();
   const tenants = ['66666666-6666-4666-8666-666666666661', '66666666-6666-4666-8666-666666666662'];
-  let admin, connection;
+  let lab, connection;
 
   before(async function () {
-    assert.match(new URL(uri).pathname, /test/i);
-    admin = new Client({ connectionString: uri });
-    await admin.connect();
-    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
-    await admin.query('CREATE SCHEMA ' + ns);
-    for (const domain of ['entries', 'treatments']) for (const sql of layout.build(opts(domain))) await admin.query(sql);
-    const password = randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
-    for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
-    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT INSERT ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
-    const url = new URL(uri); url.username = role; url.password = password;
-    connection = new Client({ connectionString: url.toString() });
+    lab = await baseline.open();
+    connection = new Client({ connectionString: await lab.login('api') });
     await connection.connect();
   });
   after(async function () {
     if (connection) await connection.end();
-    if (admin) {
-      try {
-        await admin.query('DROP SCHEMA IF EXISTS ' + ns + ' CASCADE');
-        await admin.query('DROP SCHEMA IF EXISTS ' + kn + ' CASCADE');
-        await admin.query('DROP ROLE IF EXISTS ' + role);
-      } finally { await admin.end(); }
-    }
+    if (lab) await lab.close();
   });
 
   async function bound (tenant, work) {
@@ -135,7 +115,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical docume
     const values = cols.map((col, i) => Object.hasOwn(labels, col)
       ? f.internLabel + "('" + labels[col] + "',$" + (i + 1) + ')' : '$' + (i + 1));
     await connection.query('SELECT ' + f.ensureTenantKey + '()');
-    await connection.query('INSERT INTO ' + ns + '.' + domain + '_rows (' + cols.map(c => c === '_id' ? 'object_id' : c).join(',') +
+    await connection.query('INSERT INTO nightscout.' + domain + '_rows (' + cols.map(c => c === '_id' ? 'object_id' : c).join(',') +
       ') VALUES (' + values.join(',') + ')', cols.map(col => row[col]));
   }
 
@@ -169,9 +149,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical docume
       for (const tenant of tenants) {
         await bound(tenant, async () => {
           const query = (text, values) => connection.query(text, values);
-          const physical = (await query('SELECT r.* FROM ' + ns + '.' + domain + '_rows r WHERE ' + leanDecode.tenantPredicate(kn))).rows;
-          const labels = await leanDecode.loadLabels(query, kn);
-          const view = new Map((await query('SELECT id_kind, doc, octet_length(doc::text) AS bytes FROM ' + ns + '.' + domain)).rows
+          const physical = (await query('SELECT r.* FROM nightscout.' + domain + '_rows r WHERE ' + leanDecode.tenantPredicate())).rows;
+          const labels = await leanDecode.loadLabels(query);
+          const view = new Map((await query('SELECT id_kind, doc, octet_length(doc::text) AS bytes FROM (' + layout.logicalProjection(opts(domain)) + ') documents')).rows
             .map(row => [row.doc._id, row]));
           const sized = new Map((await query('SELECT encode(lean_object_id, \'hex\') AS id, ' + bytes + ' AS bytes FROM (' +
             layout.physicalRelation(opts(domain)) + ') p')).rows.map(row => [row.id, row.bytes]));

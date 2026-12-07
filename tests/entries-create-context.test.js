@@ -54,13 +54,12 @@ async function fixture ({ loseScope = false, uncertain = false } = {}) {
       if (keyed) return keyed;
       if (text.startsWith('WITH locked')) return { rows: [{ matched: 0, modified: 0, over_cap: false, unsortable: false }] };
       if (text.startsWith('SELECT last_stamp')) return { rows: [{ last_stamp: 1 }] };
-      if (text.startsWith('UPDATE "test_clock"')) return { rows: [], rowCount: 1 };
+      if (text.startsWith('UPDATE nightscout.tenant_write_clock')) return { rows: [], rowCount: 1 };
       return { rows: [] };
     }
   };
-  const graph = await preview({ config: { domains, legacyEnabled: true,
-    namespaces: { ...Object.fromEntries(domains.map(domain => [domain, 'test_' + domain])), storageKeys: 'test_storage_keys' }, bindings: new Map([[A, {}], [B, {}]]) },
-  connection: writeClock(connection, 'test_clock'), exchange: async () => null });
+  const graph = await preview({ config: { domains, legacyEnabled: true, bindings: new Map([[A, {}], [B, {}]]) },
+  connection: writeClock(connection), exchange: async () => null });
   recording = true;
   const app = express();
   app.use((req, res, next) => {
@@ -88,8 +87,8 @@ describe('stored v1 entries retain the current request context', function () {
     assert.deepEqual(replies.map(r => r.status), [200, 200]);
     for (const tenant of [A, B]) {
       const statements = f.sql.filter(row => row.tenant === tenant);
-      assert(statements.some(row => row.text.startsWith('INSERT INTO "test_entries"."entries_rows"')), 'STORED_WRITE_REQUIRED');
-      assert(statements.some(row => row.text.startsWith('UPDATE "test_clock"')), 'CLOCK_UPDATE_REQUIRED');
+      assert(statements.some(row => row.text.startsWith('INSERT INTO nightscout.entries_rows')), 'STORED_WRITE_REQUIRED');
+      assert(statements.some(row => row.text.startsWith('UPDATE nightscout.tenant_write_clock')), 'CLOCK_UPDATE_REQUIRED');
       assert(statements.every(row => row.operation === tenant), 'CURRENT_OPERATION_REQUIRED');
     }
   });
@@ -102,7 +101,7 @@ describe('stored v1 entries retain the current request context', function () {
   it('does not return success when commit acknowledgement is uncertain', async function () {
     const f = await fixture({ uncertain: true });
     assert.notEqual((await post(f.app, A)).status, 200);
-    assert.equal(f.sql.filter(row => row.tenant === A && row.text.startsWith('INSERT INTO "test_entries"."entries_rows"')).length, 1, 'uncertain write is attempted once without retry');
+    assert.equal(f.sql.filter(row => row.tenant === A && row.text.startsWith('INSERT INTO nightscout.entries_rows')).length, 1, 'uncertain write is attempted once without retry');
     assert.equal((await post(f.app, B)).status, 200, 'another tenant remains writable');
   });
 });

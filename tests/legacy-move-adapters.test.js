@@ -164,14 +164,12 @@ describe('legacy move adapters and configuration', function () {
 
   it('LMK_CONFIG: NS_MIGRATION_PG composes the migration section; admin-config validates it', function () {
     const settings = require('../lib/server/serve/deployment-settings');
-    const source = { NS_PG_PREFIX: 'nsdemo', NS_MIGRATION_PG: 'postgres://migration:pw@127.0.0.1:5432/ns', NS_MIGRATION_MULTITENANT_URL: 'http://api.internal:8080',
+    const source = { NS_MIGRATION_PG: 'postgres://migration:pw@127.0.0.1:5432/ns', NS_MIGRATION_MULTITENANT_URL: 'http://api.internal:8080',
       ADMIN_PORT: '9443', NS_MIGRATION_LOADER: 'nightscout legacy-load', NS_MIGRATION_LEGACY_COMMAND: '/opt/provider/legacy-adapter', NS_SECRETS_DIR: '/run/ns-config' };
     const value = settings.configuration('admin', source);
-    assert.equal(value.migration.namespace, 'nsdemo_migration');
     assert.deepEqual(value.migration.loader, ['nightscout', 'legacy-load']);
     assert.deepEqual(value.migration.legacy, ['/opt/provider/legacy-adapter']);
     assert.deepEqual(value.migration.catchup, []);
-    assert.equal(value.migration.activity.namespace, 'nsdemo_control');
     // LM-K2: the clean period, drain and rollback window served only the removed ordering guards.
     for (const key of ['cleanPeriodSeconds', 'drainSeconds', 'rollbackWindowHours']) assert.equal(Object.hasOwn(value.migration, key), false, key);
     const parsed = require('../lib/server/serve/admin-config').parse(value, source);

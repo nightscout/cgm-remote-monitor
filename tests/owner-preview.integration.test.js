@@ -1,5 +1,8 @@
 'use strict';
 
+// Entries are lean only: their documents are the layout's projection of the typed rows.
+const ENTRIES = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const path = require('node:path');
@@ -23,13 +26,12 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
   'NS_OWNER_PREVIEW_TEST=1 with owned PostgreSQL and Vault')('explicit headless owner executable composition', function () {
     this.timeout(60000);
     const registryLab = require('./fixtures/multitenant-preview-replicas')({ restartableDatabase: true });
-    const namespaces = { authorization: 'preview_authorization', credentials: 'preview_legacy', access: 'preview_access' };
     const consumer = settings.IDENTITY.managementConsumer;
     const children = new Set(), workers = [];
     let admin, directory, serving, readerRole;
-    const t = table => '"' + namespaces.authorization + '".' + table;
-    const a = table => '"' + namespaces.access + '".access_' + table;
-    const c = '"' + namespaces.credentials + '".legacy_credential_subjects';
+    const t = table => 'nightscout.' + table;
+    const a = table => 'nightscout.access_' + table;
+    const c = 'nightscout.legacy_credential_subjects';
     async function token (tenant = A, override = {}, header = {}) {
       const now = Math.floor(Date.now() / 1000);
       return registryLab.signToken(tenant, { purpose: 'management',
@@ -172,8 +174,7 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
       try { await refused(workers[1], await token(), 403); }
       finally { await admin.query(`UPDATE ${t('tenant_owner_actors')} SET active=true WHERE tenant_id=$1`, [A]); }
     });
-    it('refuses missing schema or unsafe reader privileges before binding the owner listener', async function () {
-      await stop(await start({ NS_PG_PREFIX: 'missing' }, false));
+    it('refuses an unsafe reader login before binding the owner listener', async function () {
       await stop(await start({ NS_OWNER_READER_PG: registryLab.adminConnectionString }, false));
     });
     it('keeps management routes off the actual data app and commits an owner revocation through the owner listener', async function () {
@@ -223,7 +224,7 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
           { identifier: 'owner-plane-data-canary', type: 'sgv', date: 1793664000000, utcOffset: 0,
             app: 'synthetic-owner-plane', sgv: 145 });
         assert.equal(seed.status, 201, 'DATA mutation: ' + JSON.stringify(seed.body));
-        const beforeData = (await registryLab.admin.query('SELECT tenant_id,doc FROM preview_entries.entries ORDER BY tenant_id,doc::text')).rows;
+        const beforeData = (await registryLab.admin.query('SELECT tenant_id,doc FROM ' + ENTRIES + ' ORDER BY tenant_id,doc::text')).rows;
         assert.equal(beforeData.length, 1); assert.equal(beforeData[0].doc.sgv, 145);
         const accepted = await http({ port: ownerPort }, await token(), { _id: TARGET, name: 'Owner Plane', roles: ['reader'] });
         assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
@@ -231,7 +232,7 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
         assert.deepEqual(target, [{ display_name: 'Owner Plane' }]);
         assert.equal((await admin.query(`SELECT count(*)::int AS count FROM ${t('tenant_subject_admin_audit')}`)).rows[0].count,
           before[t('tenant_subject_admin_audit')].length + 1, 'owner plane must persist exactly one audit event');
-        assert.deepEqual((await registryLab.admin.query('SELECT tenant_id,doc FROM preview_entries.entries ORDER BY tenant_id,doc::text')).rows, beforeData,
+        assert.deepEqual((await registryLab.admin.query('SELECT tenant_id,doc FROM ' + ENTRIES + ' ORDER BY tenant_id,doc::text')).rows, beforeData,
           'an owner update must leave DATA rows unchanged');
         console.log('OWNER_PREVIEW_COMBINED_LISTENERS ' + JSON.stringify({ sameProcess: true, distinctSockets: true,
           realProviders: ['PostgreSQL', 'Vault'], dataManagementStatus: response.status, ownerManagementStatus: accepted.status,
@@ -246,7 +247,7 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
       // Revoke only this fixture-owned reader's existing SELECT grant. This is
       // a real PostgreSQL permission refusal, not a callback/stub or a claim of
       // transport/network failure. No unknown backend or service is touched.
-      await admin.query(`REVOKE SELECT ON ${a('credentials')} FROM "${readerRole}"`);
+      await admin.query(`REVOKE SELECT ON ${a('credentials')} FROM nightscout_tenant_admin`);
       try {
         assert.equal((await admin.query("SELECT has_table_privilege($1,$2,'SELECT') AS allowed",
           [readerRole, a('credentials')])).rows[0].allowed, false);
@@ -257,7 +258,7 @@ optInSuite(process.env.NS_OWNER_PREVIEW_TEST === '1',
           assert.deepEqual(response.body, { error: 'AUTHORITY_UNAVAILABLE' }, 'private database details must be sanitized');
           assert.deepEqual(await snapshot(), before, 'authority refusal must precede every owner mutation');
         }
-      } finally { await admin.query(`GRANT SELECT ON ${a('credentials')} TO "${readerRole}"`); }
+      } finally { await admin.query(`GRANT SELECT ON ${a('credentials')} TO nightscout_tenant_admin`); }
       const before = await snapshot();
       const response = await http(workers[0], credential, { _id: TARGET, name: 'After Authority Restore', roles: ['reader'] });
       assert.equal(response.status, 200, JSON.stringify(response.body));

@@ -111,10 +111,10 @@ describe('actual static realtime boot observations', function () {
       const sandbox = {module: {exports: {}}, process, console, setInterval: () => ({unref () {}}), clearInterval () {},
         require: name => Object.hasOwn(overrides, name) ? overrides[name] : local(name)};
       vm.runInNewContext(transform(source), sandbox, {filename});
-      const role = await sandbox.module.exports.boot({registry: {namespace: 'rt_registry', maxTenants: 10, refreshMs: 500},
-        completedOutput: {namespace: 'ev_checkpoint', consumer: 'evaluator-test'}, trustedWorker: {},
+      const role = await sandbox.module.exports.boot({registry: {maxTenants: 10, refreshMs: 500},
+        completedOutput: {consumer: 'evaluator-test'},
         tenants: new Map(), operationTimeoutMs: 100, ownership: ownership.create({count: 2, ordinal: 0}),
-        consumer: 'realtime-static-observation', api: {}, admission: {}, namespaces: {}, activity: {namespace: 'rt_control'}, maxRows: 100, maxBytes: 1000});
+        consumer: 'realtime-static-observation', api: {}, admission: {}, maxRows: 100, maxBytes: 1000});
       roles.push(role); return role;
     }
     async function views (role) {

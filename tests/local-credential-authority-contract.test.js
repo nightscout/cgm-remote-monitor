@@ -24,16 +24,14 @@ async function fixture () {
   const grants = new Map([[A, ['api:entries:read', 'api:entries:create']], [B, []]]), queries = [];
   const connection = {
     withTenant: (tenant, fn) => scope.withTenant(tenant, fn),
-    async query ({ text, values }) {
-      if (text.includes('FROM pg_class')) return { rows: Array.from({ length: 4 }, () =>
-        ({ secured: true, owns: false, reads: true, writes: false, column_reads: true })) };
+    async query ({ values }) {
       queries.push({ tenant: scope.requireTenant(), subject: values[1] });
       assert.equal(scope.requireTenant(), values[0]);
       return { rows: [{ anonymous_roles: ['denied'], subject_id: 'subject', display_name: 'Synthetic subject',
         found_subject: 'subject', role_name: 'custom', found_role: 'custom', permissions: grants.get(values[0]) }] };
     }
   };
-  const authority = await createAuthority({ namespace: 'test_auth', connection });
+  const authority = await createAuthority({ connection });
   const credentials = material.create({ read: async tenant => states.get(tenant), verifyToken: codec.verify });
   const access = createDataAccess({ secrets: credentials, authority,
     verifierContext: async tenant => ({ tenant, consumer: 'api' }), legacyCollections: ['entries'] });

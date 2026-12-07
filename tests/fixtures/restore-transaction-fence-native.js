@@ -14,7 +14,7 @@ const data = 'synthetic_fence.values';
 const effects = 'synthetic_fence.effects';
 
 function selectController (fixture, pool) {
-  return maintenance.create({ namespace: fixture.ns.control, locks: fixture.locks, pool, drainTimeoutMs: 8000 });
+  return maintenance.create({ locks: fixture.locks, pool, drainTimeoutMs: 8000 });
 }
 
 function gate () { return Promise.withResolvers(); }
@@ -60,7 +60,7 @@ module.exports = function register (fixture) {
     }
 
     before(async function () {
-      const role = fixture.q(fixture.l.roles.api), operator = fixture.q(fixture.l.roles.operator);
+      const role = fixture.q(fixture.roleOf('api')), operator = fixture.q(fixture.roleOf('operator'));
       await fixture.admin(async admin => {
         await admin.query('CREATE SCHEMA synthetic_fence');
         await admin.query('CREATE TABLE ' + data + ' (tenant_id uuid PRIMARY KEY, value text NOT NULL)');
@@ -76,7 +76,7 @@ module.exports = function register (fixture) {
         await admin.query('GRANT INSERT ON ' + effects + ' TO ' + role);
         await admin.query('GRANT UPDATE(value) ON ' + data + ' TO ' + operator);
         await admin.query('INSERT INTO ' + fixture.control('tenant_lifecycle_restore_authority') +
-          ' (tenant_id,role_oid,active) VALUES ($1,$2::regrole::oid,true)', [fixture.A, fixture.l.roles.operator]);
+          ' (tenant_id,role_oid,active) VALUES ($1,$2::regrole::oid,true)', [fixture.A, fixture.roleOf('operator')]);
       });
       class ObservedOperator extends Client {
         query (...args) {

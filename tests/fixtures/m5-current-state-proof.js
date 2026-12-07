@@ -32,14 +32,12 @@ module.exports = function currentStateProof () {
     return record;
   };
   lab.records = records;
-  // Lean entries/treatments are read through their logical view: the documents the
-  // view's SQL rebuilds from the typed physical rows, independent of the JS codec
-  // the replay decodes native columns with.
+  // Lean entries/treatments are read through the layout's logical projection: the documents its SQL
+  // rebuilds from the typed physical rows, independent of the JS codec the replay decodes native columns with.
   lab.physical = async (tenant = lab.A) => {
     const tables = {};
-    for (const [logical, table] of Object.entries(lab.tables)) {
-      tables[logical] = (await lab.admin.query('SELECT tenant_id,id_kind,doc FROM ' +
-        table.split('.').map(part => '"' + part + '"').join('.') +
+    for (const logical of ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity']) {
+      tables[logical] = (await lab.admin.query('SELECT tenant_id,id_kind,doc FROM ' + lab.relation(logical) +
         ' WHERE tenant_id=$1 ORDER BY id_kind COLLATE "C",doc->>\'_id\' COLLATE "C"', [tenant])).rows;
     }
     return { tables, floor: await lab.floor(tenant), checkpoint: await lab.checkpointView(tenant) || null };
@@ -77,8 +75,8 @@ module.exports = function currentStateProof () {
       return result;
     } };
     const port = source === 'v3' && logical === 'entries'
-      ? createV3({ connection: observed, table: lab.tables.entries, lean: lab.lean('entries'), bus, env: lab.env })
-      : createPort({ connection: observed, table: lab.tables[logical], logical, lean: lab.lean(logical), source, bus, env: lab.env,
+      ? createV3({ connection: observed, table: 'entries', lean: lab.lean('entries'), bus, env: lab.env })
+      : createPort({ connection: observed, table: logical, logical, lean: lab.lean(logical), source, bus, env: lab.env,
         // As served (lib/server/tenant-app/entries.js): every non-v3 entries port
         // reads in natural order, which the socket dbAdd's key-holder lookup needs.
         naturalOrder: logical === 'entries' });
@@ -90,7 +88,7 @@ module.exports = function currentStateProof () {
   lab.writeAtomicEntries = async updates => {
     const clock = lab.clocks[1], events = [], bus = new EventEmitter();
     bus.on(INTENT_EVENT, event => events.push(copy(event)));
-    const port = createPort({ connection: clock, table: lab.tables.entries, logical: 'entries', lean: lab.lean('entries'), source: 'socket', bus, env: lab.env, naturalOrder: true });
+    const port = createPort({ connection: clock, table: 'entries', logical: 'entries', lean: lab.lean('entries'), source: 'socket', bus, env: lab.env, naturalOrder: true });
     let xid, earlyEvents;
     const before = await lab.physical();
     await scope.withTenant(lab.A, () => clock.transaction(async () => {

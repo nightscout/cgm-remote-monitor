@@ -1,93 +1,31 @@
 'use strict';
 
-// Optional successor experiment only. Not transparent mixed-version admission.
+// Socket dbAdd selects the earliest document of a domain after a row edit, through the tenant clock.
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
-const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
 const createOrderPort = require('../lib/server/tenant-socket-order-port');
 const createPort = require('../lib/storage/postgres-collection-intent');
 const reads = require('../lib/server/storage-reads');
 const { optInSuite } = require('./support/opt-in');
 const A = '11111111-1111-4111-8111-111111111111';
-// Treatments are lean-only and device status is sealed (C3(3)): the old/new ledger matrix is the profile's.
-const old = { profile: require('../migrations/candidates/postgres-profile-v1.json') };
 
 optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,
-  'NS_SOCKET_ORDER_CAPABILITY_TEST=1 with disposable PostgreSQL')('optional socket order catalogue characterization', function () {
+  'NS_SOCKET_ORDER_CAPABILITY_TEST=1 with disposable PostgreSQL')('socket order on the baseline', function () {
   this.timeout(30000);
-  let admin;
-  const namespaces = [];
-  const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
-  const options = (logical, successor = false) => {
-    const namespace = 'socket_order_test_' + crypto.randomBytes(8).toString('hex');
-    namespaces.push(namespace);
-    return { direct: true, connectionString: uri, namespace,
-      catalogue: successor ? createOrderPort.catalogues[logical] : old[logical] };
-  };
-  const connection = { query: (...args) => admin.query(...args), transaction: fn => fn() };
-  const selected = (o, logical) => createOrderPort({ namespace: o.namespace, logical, connection });
-  const insert = (o, logical, id) => require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () => admin.query(`INSERT INTO "${o.namespace}"."${logical}"(tenant_id,id_kind,doc) VALUES($1,'string',$2::jsonb)`,
-    [A, JSON.stringify({ _id: id, eventType: 'Note', created_at: '2026-11-06T00:00:00.000Z' })]));
-  before(async () => {
-    assert.match(new URL(uri).pathname, /test/i);
-    admin = new Client({ connectionString: uri }); await admin.connect();
-  });
-  after(async () => {
-    try { for (const namespace of namespaces) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`); }
-    finally { if (admin) await admin.end(); }
-  });
-
-  it('measures the old/new startup matrix and refuses selected capability before binding on an old ledger', async () => {
-    for (const logical of Object.keys(old)) {
-      const o = options(logical); await run('up', o);
-      assert.equal((await run('check', o)).current, true);
-      const successor = { ...o, catalogue: createOrderPort.catalogues[logical] };
-      await assert.rejects(run('check', successor), { code: 'MIG_STALE' });
-      // Admin's catalogue check above refuses the stale platform; the port
-      // constructor consumes that verified selection without repeating it.
-      await run('up', successor);
-      assert.equal((await run('check', successor)).current, true);
-      await selected(o, logical);
-      // Existing exact-prefix inspector deliberately refuses an unknown upgrade.
-      await assert.rejects(run('check', o), { code: 'MIG_UNKNOWN' });
-    }
-  });
-
-  it('refuses populated upgrade atomically without assigning past order or changing rows, columns or ledger', async () => {
-    for (const logical of Object.keys(old)) {
-      const o = options(logical); await run('up', o); await insert(o, logical, 'existing');
-      const before = await admin.query(`SELECT id_kind,doc FROM "${o.namespace}"."${logical}"`);
-      await assert.rejects(run('up', { ...o, catalogue: createOrderPort.catalogues[logical] }), error => {
-        for (let cause = error; cause; cause = cause.cause) if (cause.code === '23514') return true;
-        return false;
-      });
-      assert.deepEqual((await admin.query(`SELECT id_kind,doc FROM "${o.namespace}"."${logical}"`)).rows, before.rows);
-      assert.equal((await run('check', o)).current, true);
-      const columns = await admin.query('SELECT column_name FROM information_schema.columns WHERE table_schema=$1 AND column_name=$2',
-        [o.namespace, 'resend_order']);
-      assert.deepEqual(columns.rows, []);
-      const guard = await admin.query('SELECT 1 FROM pg_constraint WHERE connamespace=$1::regnamespace AND conname=$2',
-        [o.namespace, 'socket_order_requires_empty']);
-      assert.deepEqual(guard.rows, []);
-    }
-  });
 
   describe('socket writes through the tenant clock', () => {
     const lab = require('./fixtures/tenant-commit-clock-port')({ replicas: 1 });
-    Object.assign(lab.catalogues, createOrderPort.catalogues);
     before(() => lab.open());
     beforeEach(() => lab.reset());
     after(() => lab.close());
 
     for (const logical of ['profile', 'devicestatus']) {
       it('selects the earliest ' + logical + ' for socket dbAdd after a row edit', async () => {
-        const namespace = lab.namespaces[logical], table = namespace + '.' + logical;
+        const table = 'nightscout.' + logical;
         const input = { created_at: '2026-11-06T00:00:00.000Z' };
         if (logical === 'profile') Object.assign(input, { NSCLIENT_ID: 'synthetic', startDate: input.created_at });
         const scope = require('../lib/storage/tenant-scope');
         await scope.withTenant(A, async () => {
-          const port = await createOrderPort({ namespace, logical, connection: lab.clocks[0] });
+          const port = await createOrderPort({ logical, connection: lab.clocks[0] });
           const step = port.intentFactory ? port.intentFactory() : port;
           // record-identity-parity: a device-status _id is an ObjectId; the first written still sorts last.
           const { ObjectId } = require('mongodb');
@@ -102,7 +40,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
           // port, which rewrites that row.
           if (logical === 'devicestatus') {
             assert.equal(await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
-              () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin, namespace }).sealTenant()), 2);
+              () => require('../lib/storage/devicestatus-days').create({ connection: lab.admin }).sealTenant()), 2);
             await lab.clocks[0].transaction(() => port.storage.updateOne(zFirst, { notes: 'edited' }));
           }
           else await lab.admin.query('UPDATE '+table+' SET doc=doc || $1 WHERE "_id"=$2', [{ notes: 'edited' }, zFirst]);
@@ -112,13 +50,13 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
           assert.equal(full.store.Synthetic.dia, 3);
           const days = require('../lib/storage/devicestatus-days');
           const sealedDay = () => require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
-            () => days.create({ connection: lab.admin, namespace }).candidates(null));
+            () => days.create({ connection: lab.admin }).candidates(null));
           if (logical === 'devicestatus') {
             // Both members are sealed in the tenant-day row; the seal job finds nothing hot.
             assert.deepEqual((await sealedDay()).map(m => m.doc._id).sort(), [aSecond, zFirst]);
             assert.equal((await sealedDay()).find(m => m.doc._id === zFirst).doc.notes, 'edited');
             const members = await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, A,
-              () => days.create({ connection: lab.admin, namespace }).sealTenant());
+              () => days.create({ connection: lab.admin }).sealTenant());
             assert.equal(members, 0);
           }
           const { items } = await step.write({ op: 'create', docs: [{ ...input }] });
@@ -130,7 +68,7 @@ optInSuite(process.env.NS_SOCKET_ORDER_CAPABILITY_TEST === '1' && !!process.env.
           const stored = all.sort((a, b) => { const x = BigInt(a.resend_order), y = BigInt(b.resend_order); return x < y ? -1 : x > y ? 1 : 0; }).map(r => r.doc);
           assert.deepEqual(stored.map(doc => doc._id), [zFirst, aSecond]);
           assert.deepEqual(stored[1], { ...input, _id: aSecond, store: { Synthetic: { dia: 9 } } });
-          const base = createPort({ connection: lab.clocks[0], table, logical, source: 'socket' });
+          const base = createPort({ connection: lab.clocks[0], logical, source: 'socket' });
           await assert.rejects(reads.findOne(base.storage, input), /without a sort/);
         });
       });

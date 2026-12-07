@@ -20,12 +20,11 @@ const connector = () => ({ collections: ['entries', 'treatments'], sourceEndpoin
 // Registry mode: tenants and their connector definitions come from the registry
 // and the definitions store (lib/tenant-connector/registry-view.js).
 const document = () => ({ version: 1, api: { url: 'http://127.0.0.1:1337/' },
-  postgres: { connectionEnv: 'VC_SECRETS_PG', namespaces: { secrets: 'preview_secrets' } },
-  vault: { address: 'http://127.0.0.1:8200/', mount: 'transit', allowInsecureLoopback: true, tokenEnv: 'VC_VAULT' },
-  activity: { connectionEnv: 'VC_ACTIVITY_PG', namespace: 'preview_lifecycle' },
+  postgres: { connectionEnv: 'VC_SECRETS_PG' },
+  vault: { address: 'http://127.0.0.1:8200/', mount: 'nightscout_transit', allowInsecureLoopback: true, tokenEnv: 'VC_VAULT' },
+  activity: { connectionEnv: 'VC_ACTIVITY_PG' },
   sources: { allowHosts: ['127.0.0.1'], allowInsecureHttp: true }, cycleMs: 1000, pollIntervalMs: 1000,
-  registry: { namespace: 'preview_registry' }, definitions: { connectionEnv: 'VC_DEFINITIONS_PG',
-    namespaces: { settings: 'preview_settings', registry: 'preview_registry', secrets: 'preview_secrets', control: 'preview_lifecycle' } } });
+  registry: { refreshMs: 2000 }, definitions: { connectionEnv: 'VC_DEFINITIONS_PG' } });
 // The tenant view the runtime works through, as the registry view supplies it.
 const tenants = () => new Map([A, B].map((id, i) => [id, Object.freeze({ id, host: 'ns-' + 'ab'[i] + '.localhost', connector: config.connectorOf(connector()),
   binding: Object.freeze({ tenant: id, principal: 'vcpool', consumer: 'tenant-connector' }) })]));
@@ -45,7 +44,7 @@ describe('vcpool tenant-side connector', function () {
     it('parses the registry selection, secret references, the allow-list and timing', function () {
       const parsed = config.parse(document(), env);
       assert.equal(parsed.tenants.size, 0, 'tenants come from the registry');
-      assert.equal(parsed.registry.namespace, 'preview_registry');
+      assert.equal(parsed.registry.refreshMs, 2000);
       assert.equal(parsed.api, 'http://127.0.0.1:1337/');
       assert.deepEqual(parsed.egress, { proxy: null });
       assert.equal(parsed.retryMs, config.DEFAULTS.retryMs);
@@ -53,7 +52,7 @@ describe('vcpool tenant-side connector', function () {
     it('uses the deployment registry population bound when enumerating connector tenants', function () {
       const plan = require('./fixtures/multitenant-plan');
       const layout = plan.layout('nstest');
-      const { environment } = plan.documents({ layout, urls: plan.syntheticUrls(layout) }).vcpool;
+      const { environment } = plan.documents({ urls: plan.syntheticUrls(layout) }).vcpool;
       const defaults = config.load(environment);
       assert.equal(defaults.maxTenants, defaults.registry.maxTenants);
       for (const population of [250, 20000]) {
@@ -71,7 +70,6 @@ describe('vcpool tenant-side connector', function () {
         doc => { doc.sources.allowHosts = []; },
         doc => { doc.sources.allowHosts = ['Upper.Example']; },
         doc => { doc.api.url = 'http://user:pw@127.0.0.1:1337/'; },
-        doc => { doc.activity.connectionEnv = 'VC_SECRETS_PG'; },
         doc => { delete doc.registry; },
         doc => { doc.tenants = []; },
         doc => { doc.secret = 'inline'; }
@@ -101,12 +99,11 @@ describe('vcpool tenant-side connector', function () {
       }
     });
     it('builds its configuration from the environment', function () {
-      const source = { NS_PG_PREFIX: 'preview', NS_VAULT_ADDR: 'http://127.0.0.1:8200/', NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: 'synthetic-vault',
+      const source = { NS_VAULT_ADDR: 'http://127.0.0.1:8200/', NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: 'synthetic-vault',
         NS_VCPOOL_API_URL: 'http://127.0.0.1:1337/', NS_VCPOOL_ALLOW_HOSTS: 'ns.example.org, other.example.org',
         NS_VCPOOL_SECRETS_PG: env.VC_SECRETS_PG, NS_VCPOOL_ACTIVITY_PG: env.VC_ACTIVITY_PG, NS_VCPOOL_DEFINITIONS_PG: env.VC_DEFINITIONS_PG };
       const loaded = config.load(source);
-      assert.equal(loaded.registry.namespace, 'preview_registry');
-      assert.deepEqual(loaded.definitions.namespaces, { settings: 'preview_display_settings', registry: 'preview_registry', secrets: 'preview_secrets', control: 'preview_control' });
+      assert.deepEqual(loaded.definitions, { connectionString: env.VC_DEFINITIONS_PG });
       assert.deepEqual([...loaded.sources.allowHosts], ['ns.example.org', 'other.example.org']);
       for (const missing of ['NS_VCPOOL_API_URL', 'NS_VCPOOL_ALLOW_HOSTS']) {
         assert.throws(() => config.load({ ...source, [missing]: '' }), error => error.code === 'CONNECTOR_CONFIG_INVALID' && error.message.includes(missing));

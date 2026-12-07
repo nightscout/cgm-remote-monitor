@@ -61,7 +61,7 @@ describe('explicit realtime preview source contracts', function () {
     const parse = require('../lib/server/realtime/config').parse;
     const {value,source}=require('./fixtures/realtime-completed-config')();
     const selected = parse(value, source);
-    assert.equal(selected.consumer,'realtime-test');assert.equal(selected.registry.namespace,'rt_registry');assert.equal(selected.tenants.size,0);
+    assert.equal(selected.consumer,'realtime-test');assert.deepEqual(selected.tenantIds,['registry:nightscout']);assert.equal(selected.tenants.size,0);
     assert.deepEqual(selected.api, { socketPath: '/tmp/a.sock', maxBytes: 10000, timeoutMs: 1000 }, 'api peer address from NS_API_INTERNAL_SOCKET');
     assert.equal(Object.hasOwn(selected, 'alarms'), false, 'alarm delivery is served on serve.internal, not configured per contract');
     for (const retired of [{ apiSocketPathEnv: 'API_SOCKET' }, { alarmSocketPathEnv: 'RT_SOCKET' }, { apiEndpoint: { urlEnv: 'API', trust: 'network' } }]) {
@@ -70,7 +70,7 @@ describe('explicit realtime preview source contracts', function () {
     // Decision realtime-no-socket-cap: a file that still sets maxSockets is refused with its own code.
     assert.throws(() => parse({ ...value, maxSockets: 2000 }, source), error => error.code === 'REALTIME_CONFIG_MAX_SOCKETS_REMOVED' && /remove maxSockets/.test(error.message),
       'RT_MAX_SOCKETS_REMOVED');
-    for (const mutate of [v => { v.consumer = 'evaluator-shared'; }, v => { v.unauthorizedDeadlineMs = 0; }, v => { v.maxBytes = undefined; }, v => { v.postgres.namespaces.checkpoint = 'public'; }]) {
+    for (const mutate of [v => { v.consumer = 'evaluator-shared'; }, v => { v.unauthorizedDeadlineMs = 0; }, v => { v.maxBytes = undefined; }, v => { v.postgres.namespaces = { checkpoint: 'public' }; }]) {
       const bad = structuredClone(value); mutate(bad); assert.throws(() => parse(bad, source));
     }
     assert.throws(() => require('../lib/server/realtime/config').load({}), /REFUSED|configuration/);
@@ -204,7 +204,7 @@ describe('explicit realtime preview source contracts', function () {
     const ops = require('../lib/server/realtime/private-api').operations({ token, alarmConnection: db, authority: auth,
       admission: { resolveHost: async host => host === 'a.test' ? A : B, allows: async () => true },
       config: { bindings: new Map([[A, true], [B, true]]), aliases: [{ host: 'a.test', tenant: A }, { host: 'b.test', tenant: B }],
-        socketForwarding: { alarm: { namespace: 'alarm_protocol' } }, namespaces: { authorization: 'authority_test' } },
+        socketForwarding: { alarm: {} } },
       executeWrite: async op => { calls.push(op); return [{ result: 'success' }]; } });
     const envelope = { tenant: A, namespace: '/', event: 'dbAdd', credential: { secret: 'client' }, args: [{ collection: 'entries', data: {} }] };
     const result = await ops.executeSocketMutation({ transport: token }, { host: 'a.test', envelope });

@@ -15,10 +15,12 @@ const fixture = require('./fixtures/operation-window-minimum-native');
 
 const DOMAINS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
 // A clinical entries read: the lean rows table (C3(3)), or a logical-view read.
-const ENTRIES_READ = /"[a-z_]+"\.(?:"entries"|entries_rows)\b/;
+const ENTRIES_READ = /\bnightscout\.entries_rows\b/;
 const GRANTS = DOMAINS.flatMap(d => ['read', 'create', 'update', 'delete'].map(a => 'api:' + d + ':' + a));
 const VERIFIER = /c\.root_verifiers, c\.root_version/;
 const AUTHORITY = /SELECT c\.anonymous_roles, s\.subject_id/;
+// Lean entries have no SQL view: their documents are the layout's projection of the typed rows.
+const entriesRelation = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
 const sha1 = value => crypto.createHash('sha1').update(value).digest('hex');
 
 optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AUTHORITY_NATIVE=1')('fused credential and authority transaction (native)', function () {
@@ -37,15 +39,15 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     const { prepare } = require('../lib/secrets/legacy-verifiers');
     await f.admin(async admin => {
       for (const tenant of [f.A, f.B]) {
-        await admin.query('INSERT INTO \"'+f.ns.control+'\".tenant_activity (tenant_id,version,paused,suspended) VALUES ($1,1,false,false)',[tenant]);
-        await admin.query(`INSERT INTO "${f.ns.clock}".tenant_write_clock (tenant_id,last_stamp) VALUES ($1,$2)`, [tenant, Date.now()]);
+        await admin.query('INSERT INTO nightscout.tenant_activity (tenant_id,version,paused,suspended) VALUES ($1,1,false,false)',[tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_write_clock (tenant_id,last_stamp) VALUES ($1,$2)`, [tenant, Date.now()]);
         const root = Buffer.from('synthetic-root-' + tenant), prepared = prepare(root, [{ subjectId: 'writer', tokenPrefix: 'writer' }]);
-        await admin.query(`INSERT INTO "${f.ns.legacy}".legacy_credential_config (tenant_id,root_reference_id,root_verifiers,verifier_root_reference_id,root_version) VALUES ($1,'root',$2,'root',1)`, [tenant, prepared.rootVerifiers]);
-        await admin.query(`INSERT INTO "${f.ns.legacy}".legacy_credential_subjects (tenant_id,subject_id,token_prefix,verifiers,verifier_token_prefix,credential_version) VALUES ($1,'writer','writer',$2,'writer',1)`, [tenant, prepared.subjects[0].verifiers]);
-        await admin.query(`INSERT INTO "${f.ns.authorization}".tenant_authorization_config (tenant_id,anonymous_roles) VALUES ($1, ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO "${f.ns.authorization}".tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,'writer','synthetic writer')`, [tenant]);
-        await admin.query(`INSERT INTO "${f.ns.authorization}".tenant_authorization_roles (tenant_id,name,permissions) VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
-        await admin.query(`INSERT INTO "${f.ns.authorization}".tenant_authorization_subject_roles (tenant_id,subject_id,role_name) VALUES ($1,'writer','writer')`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.legacy_credential_config (tenant_id,root_reference_id,root_verifiers,verifier_root_reference_id,root_version) VALUES ($1,'root',$2,'root',1)`, [tenant, prepared.rootVerifiers]);
+        await admin.query(`INSERT INTO nightscout.legacy_credential_subjects (tenant_id,subject_id,token_prefix,verifiers,verifier_token_prefix,credential_version) VALUES ($1,'writer','writer',$2,'writer',1)`, [tenant, prepared.subjects[0].verifiers]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_config (tenant_id,anonymous_roles) VALUES ($1, ARRAY['denied'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,'writer','synthetic writer')`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles (tenant_id,name,permissions) VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles (tenant_id,subject_id,role_name) VALUES ($1,'writer','writer')`, [tenant]);
         const rootSha1 = sha1(root);
         tokens[tenant] = 'writer-' + sha1(rootSha1 + 'writer').slice(0, 16);
         secrets[tenant] = rootSha1;
@@ -121,18 +123,16 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
       return original.apply(this, args);
     };
     await seed();
-    legacy = await require('../lib/secrets/legacy-postgres')({ connectionString: f.urls.api, connection:f.lower, namespace: f.ns.legacy,
+    legacy = await require('../lib/secrets/legacy-postgres')({ connectionString: f.urls.api, connection:f.lower,
       localVerification: true, verificationConnection: f.lower });
-    authority = await require('../lib/tenant-authorization/postgres')({ connectionString: f.urls.api, namespace: f.ns.authorization, connection: f.lower });
+    authority = await require('../lib/tenant-authorization/postgres')({ connectionString: f.urls.api, connection: f.lower });
     verifiers = require('../lib/secrets/legacy-verifiers').create({ read: legacy.readVerification, usesConnection: legacy.usesConnection,
       verifyToken: () => { throw Object.assign(new Error('SECRETS_TOKEN_INVALID'), { code: 'SECRETS_TOKEN_INVALID' }); } });
-    await f.admin(async admin => { for(const sql of require('../lib/tenant-activity/postgres').grants({namespace:f.ns.control,reader:f.l.roles.api})) await admin.query(sql); });
-    activity = await require('../lib/tenant-activity/postgres').create({connection:f.lower,namespace:f.ns.control,capability:'reader'});
+    activity = await require('../lib/tenant-activity/postgres').create({connection:f.lower,capability:'reader'});
     gate = require('../lib/tenant-activity/serving').createServingGate(require('../lib/tenant-activity/eligibility').create({read:activity.read}));
     admission = require('../lib/server/serve/api-admission')(f.lower,gate);
     graph = await require('../lib/server/serve/preview-domains')({ config: { domains: DOMAINS, legacyEnabled: true, contextEnabled: true,
-      bindings: new Map([[f.A, {}], [f.B, {}]]),
-      namespaces: { ...Object.fromEntries(DOMAINS.map(d => [d, f.ns[d]])), storageKeys: f.ns.storageKeys } }, connection: require('../lib/storage/postgres-write-clock')(admission.writes, f.ns.clock), exchange: async () => null });
+      bindings: new Map([[f.A, {}], [f.B, {}]]) }, connection: require('../lib/storage/postgres-write-clock')(admission.writes), exchange: async () => null });
   });
   after(async () => {
     try { if (original) pg.Client.prototype.query = original; }
@@ -168,11 +168,11 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
 
   async function revocation (app) {
     await get(app).expect(200); await post(app).expect(200);
-    await f.sql(`DELETE FROM "${f.ns.authorization}".tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id='writer'`, [f.A]);
+    await f.sql(`DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id='writer'`, [f.A]);
     try {
       return { read: (await get(app)).status, write: (await post(app)).status, other: (await get(app, f.B)).status };
     } finally {
-      await f.sql(`INSERT INTO "${f.ns.authorization}".tenant_authorization_subject_roles (tenant_id,subject_id,role_name) VALUES ($1,'writer','writer')`, [f.A]);
+      await f.sql(`INSERT INTO nightscout.tenant_authorization_subject_roles (tenant_id,subject_id,role_name) VALUES ($1,'writer','writer')`, [f.A]);
     }
   }
   it('honours a revoked subject role on the very next request, then the regrant', async function () {
@@ -196,18 +196,18 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     const app = application();
     const { prepare } = require('../lib/secrets/legacy-verifiers');
     const rotated = prepare(Buffer.from('synthetic-rotated-root-a'), [{ subjectId: 'writer', tokenPrefix: 'writer' }]);
-    const [config] = (await f.sql(`SELECT root_verifiers FROM "${f.ns.legacy}".legacy_credential_config WHERE tenant_id=$1`, [f.A])).rows;
-    const [subject] = (await f.sql(`SELECT verifiers FROM "${f.ns.legacy}".legacy_credential_subjects WHERE tenant_id=$1`, [f.A])).rows;
+    const [config] = (await f.sql(`SELECT root_verifiers FROM nightscout.legacy_credential_config WHERE tenant_id=$1`, [f.A])).rows;
+    const [subject] = (await f.sql(`SELECT verifiers FROM nightscout.legacy_credential_subjects WHERE tenant_id=$1`, [f.A])).rows;
     await get(app, f.A, 'token').expect(200); await get(app, f.A, 'secret').expect(200);
-    await f.sql(`UPDATE "${f.ns.legacy}".legacy_credential_subjects SET verifiers=$2, credential_version=credential_version+1 WHERE tenant_id=$1`, [f.A, rotated.subjects[0].verifiers]);
-    await f.sql(`UPDATE "${f.ns.legacy}".legacy_credential_config SET root_verifiers=$2, root_version=root_version+1 WHERE tenant_id=$1`, [f.A, rotated.rootVerifiers]);
+    await f.sql(`UPDATE nightscout.legacy_credential_subjects SET verifiers=$2, credential_version=credential_version+1 WHERE tenant_id=$1`, [f.A, rotated.subjects[0].verifiers]);
+    await f.sql(`UPDATE nightscout.legacy_credential_config SET root_verifiers=$2, root_version=root_version+1 WHERE tenant_id=$1`, [f.A, rotated.rootVerifiers]);
     try {
       assert.equal((await get(app, f.A, 'token')).status, 401, 'ROTATED_SUBJECT_TOKEN_REFUSED');
       assert.equal((await get(app, f.A, 'secret')).status, 401, 'ROTATED_ROOT_SECRET_REFUSED');
       await get(app, f.B, 'token').expect(200);
     } finally {
-      await f.sql(`UPDATE "${f.ns.legacy}".legacy_credential_subjects SET verifiers=$2, credential_version=1 WHERE tenant_id=$1`, [f.A, subject.verifiers]);
-      await f.sql(`UPDATE "${f.ns.legacy}".legacy_credential_config SET root_verifiers=$2, root_version=1 WHERE tenant_id=$1`, [f.A, config.root_verifiers]);
+      await f.sql(`UPDATE nightscout.legacy_credential_subjects SET verifiers=$2, credential_version=1 WHERE tenant_id=$1`, [f.A, subject.verifiers]);
+      await f.sql(`UPDATE nightscout.legacy_credential_config SET root_verifiers=$2, root_version=1 WHERE tenant_id=$1`, [f.A, config.root_verifiers]);
     }
     await get(app, f.A, 'token').expect(200); await get(app, f.A, 'secret').expect(200);
   });
@@ -218,33 +218,33 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
   async function afterAdmissionChange (change, restore) {
     let armed = true, stored;
     const app = application({ afterAdmission: async () => { if (armed) { armed = false; await change(); } } });
-    const before = (await f.sql('SELECT count(*)::int AS n FROM "'+f.ns.entries+'".entries WHERE tenant_id=$1', [f.A])).rows[0].n;
+    const before = (await f.sql('SELECT count(*)::int AS n FROM ' + entriesRelation + ' WHERE tenant_id=$1', [f.A])).rows[0].n;
     try {
       const write = (await post(app)).status;
-      stored = (await f.sql('SELECT count(*)::int AS n FROM "'+f.ns.entries+'".entries WHERE tenant_id=$1', [f.A])).rows[0].n - before;
+      stored = (await f.sql('SELECT count(*)::int AS n FROM ' + entriesRelation + ' WHERE tenant_id=$1', [f.A])).rows[0].n - before;
       return { write, stored, next: (await post(app)).status, other: (await post(app, f.B)).status };
     } finally { await restore(); }
   }
-  const revokeRole = () => f.sql('DELETE FROM "'+f.ns.authorization+'".tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A]);
-  const regrantRole = () => f.sql('INSERT INTO "'+f.ns.authorization+'".tenant_authorization_subject_roles(tenant_id,subject_id,role_name) VALUES($1,\'writer\',\'writer\')',[f.A]);
+  const revokeRole = () => f.sql('DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A]);
+  const regrantRole = () => f.sql('INSERT INTO nightscout.tenant_authorization_subject_roles(tenant_id,subject_id,role_name) VALUES($1,\'writer\',\'writer\')',[f.A]);
   it('accepts a write whose role is removed after admission and refuses the next request', async function () {
     assert.deepEqual(await afterAdmissionChange(revokeRole, regrantRole), { write: 200, stored: 1, next: 401, other: 200 });
     await post(application()).expect(200);
   });
   it('accepts a write whose subject is deleted after admission and refuses the next request', async function () {
-    const [subject] = (await f.sql('SELECT display_name FROM "'+f.ns.authorization+'".tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A])).rows;
+    const [subject] = (await f.sql('SELECT display_name FROM nightscout.tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A])).rows;
     assert.deepEqual(await afterAdmissionChange(async () => {
       await revokeRole();
-      await f.sql('DELETE FROM "'+f.ns.authorization+'".tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A]);
+      await f.sql('DELETE FROM nightscout.tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id=\'writer\'',[f.A]);
     }, async () => {
-      await f.sql('INSERT INTO "'+f.ns.authorization+'".tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,\'writer\',$2)',[f.A, subject.display_name]);
+      await f.sql('INSERT INTO nightscout.tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,\'writer\',$2)',[f.A, subject.display_name]);
       await regrantRole();
     }), { write: 200, stored: 1, next: 401, other: 200 });
     await post(application()).expect(200);
   });
   it('still refuses a write whose tenant is suspended after admission', async function () {
-    const outcome = await afterAdmissionChange(() => f.sql('UPDATE "'+f.ns.control+'".tenant_activity SET suspended=true WHERE tenant_id=$1',[f.A]),
-      () => f.sql('UPDATE "'+f.ns.control+'".tenant_activity SET suspended=false WHERE tenant_id=$1',[f.A]));
+    const outcome = await afterAdmissionChange(() => f.sql('UPDATE nightscout.tenant_activity SET suspended=true WHERE tenant_id=$1',[f.A]),
+      () => f.sql('UPDATE nightscout.tenant_activity SET suspended=false WHERE tenant_id=$1',[f.A]));
     assert.notEqual(outcome.write, 200); assert.equal(outcome.stored, 0); assert.equal(outcome.next, 423); assert.equal(outcome.other, 200);
   });
   it('API_SECRET write accepted, wrong secret refused, read-only subject write refused', async function () {
@@ -253,27 +253,27 @@ optInSuite(process.env.NS_REST_FUSED_AUTHORITY_NATIVE === '1', 'NS_REST_FUSED_AU
     const wrong = request(app).post('/api/v1/entries').set('Host', host(f.A)).set('api-secret', sha1('not-the-root'))
       .send([{ type: 'sgv', sgv: 120, date: at, dateString: new Date(at).toISOString(), device: 'synthetic' }]);
     assert.equal((await wrong).status, 401);
-    await f.sql('UPDATE "'+f.ns.authorization+'".tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1 AND name=\'writer\'', [f.A, GRANTS.filter(g => g.endsWith(':read'))]);
+    await f.sql('UPDATE nightscout.tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1 AND name=\'writer\'', [f.A, GRANTS.filter(g => g.endsWith(':read'))]);
     try {
       assert.equal((await post(app)).status, 401, 'READ_ONLY_SUBJECT_WRITE_REFUSED');
       await get(app).expect(200);
-    } finally { await f.sql('UPDATE "'+f.ns.authorization+'".tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1 AND name=\'writer\'', [f.A, GRANTS]); }
+    } finally { await f.sql('UPDATE nightscout.tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1 AND name=\'writer\'', [f.A, GRANTS]); }
     await post(app).expect(200);
   });
 
   it('joins activity with authority, preserves paused uploads, refuses suspended effects and keeps API activity read-only',async()=>{
     const app=application();
     const before=await tap(()=>get(app).expect(200));
-    assert.equal(count(before.seen,/FROM "[a-z_]+".tenant_activity/),1); oneAuthorityTransaction(before.seen,1);
-    await f.sql('UPDATE "'+f.ns.control+'".tenant_activity SET paused=true WHERE tenant_id=$1',[f.A]);
+    assert.equal(count(before.seen,/FROM nightscout\.tenant_activity/),1); oneAuthorityTransaction(before.seen,1);
+    await f.sql('UPDATE nightscout.tenant_activity SET paused=true WHERE tenant_id=$1',[f.A]);
     try {await get(app).expect(423);await post(app).expect(200);await get(app,f.B).expect(200);
-      await f.sql('UPDATE "'+f.ns.control+'".tenant_activity SET suspended=true WHERE tenant_id=$1',[f.A]);
+      await f.sql('UPDATE nightscout.tenant_activity SET suspended=true WHERE tenant_id=$1',[f.A]);
       await get(app).expect(423);await post(app).expect(423);
       await scope.withTenant(f.A,async()=>{
         await assert.rejects(admission.writes.transaction(()=>f.lower.query('SELECT 1')),{code:'TENANT_SUSPENDED'});
-        await assert.rejects(f.lower.query('UPDATE "'+f.ns.control+'".tenant_activity SET paused=false WHERE tenant_id=$1',[f.A]),error=>error.code==='42501');
+        await assert.rejects(f.lower.query('UPDATE nightscout.tenant_activity SET paused=false WHERE tenant_id=$1',[f.A]),error=>error.code==='42501');
       });
-    }finally{await f.sql('UPDATE "'+f.ns.control+'".tenant_activity SET paused=false,suspended=false WHERE tenant_id=$1',[f.A]);}
+    }finally{await f.sql('UPDATE nightscout.tenant_activity SET paused=false,suspended=false WHERE tenant_id=$1',[f.A]);}
     await get(app).expect(200);
     await request(app).get('/api/v1/entries/sgv.json?count=1&token='+tokens[f.A]).set('Host',host(f.B)).expect(401);
   });

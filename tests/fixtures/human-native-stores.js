@@ -6,11 +6,9 @@ const { randomBytes, randomUUID } = require('node:crypto');
 const { MongoClient } = require('mongodb');
 const { Pool } = require('pg');
 const scope = require('../../lib/storage/tenant-scope');
-const { validateCatalogue } = require('../../lib/migrations/catalogue');
 const { createMongoStore, authorityId, principalId } = require('../../lib/human-session/mongo');
 const { createPostgresStore } = require('../../lib/human-session/postgres');
 const { collectionIdentity, dropCollection } = require('./human-native-identity');
-const quote = name => '"' + name.replaceAll('"', '""') + '"';
 let postgresFixtureActive = false;
 
 function requiredEnvironment (kind) {
@@ -131,14 +129,15 @@ async function mongoFixture ({ issuer, providerSubject, providerSession, tenant 
   }
 }
 
+// The PostgreSQL fixture seeds one tenant's human-session state into a baseline database
+// (tests/support/postgres-baseline.js): HUMAN_SESSION_PG_ADMIN_URL is that database's admin connection,
+// HUMAN_SESSION_PG_APP_URL a NOSUPERUSER NOBYPASSRLS login on it. It creates no schema and no grant.
 async function postgresFixture ({ issuer, providerSubject, providerSession, tenant = randomUUID(), consumer, acceptedKeys }) {
   if (postgresFixtureActive) throw new Error('Only one native PostgreSQL fixture may own the process tenancy mode');
   postgresFixtureActive = true;
   const previousMode = scope.getTenancyMode();
-  const suffix = randomBytes(8).toString('hex');
-  const human = 'hh_human_' + suffix, authority = 'hh_authority_' + suffix, access = 'hh_access_' + suffix;
   const subject = 'synthetic_local';
-  const created = [], schemaObjects = [], stores = [];
+  const stores = [];
   let admin, probe, probeClosed = false, closing, closed = false;
   async function boundAdmin (work) {
     const client = await admin.connect();
@@ -162,13 +161,6 @@ async function postgresFixture ({ issuer, providerSubject, providerSession, tena
         if (outcome.status === 'rejected') errors.push(outcome.reason);
       }
       if (probe && !probeClosed) { try { await probe.end(); probeClosed = true; } catch (error) { errors.push(error); } }
-      for (const schema of created.slice().reverse()) {
-        try {
-          const captured = schemaObjects.find(record => record.name === schema);
-          const current = (await admin.query('SELECT oid FROM pg_namespace WHERE nspname=$1', [schema])).rows[0];
-          if (!captured || String(captured.oid) !== String(current?.oid)) throw new Error('NATIVE_SCHEMA_IDENTITY_CHANGED');
-          await admin.query('DROP SCHEMA ' + quote(schema) + ' CASCADE'); } catch (error) { errors.push(error); }
-      }
       if (admin) { try { await admin.end(); } catch (error) { errors.push(error); } }
       scope.setTenancyMode(previousMode);
       postgresFixtureActive = false;
@@ -176,18 +168,6 @@ async function postgresFixture ({ issuer, providerSubject, providerSession, tena
       if (failure) throw failure;
     })();
     return closing;
-  }
-  async function migrate (schema, candidate) {
-    await admin.query('CREATE SCHEMA ' + quote(schema));
-    created.push(schema);
-    const oid = (await admin.query('SELECT oid FROM pg_namespace WHERE nspname=$1', [schema])).rows[0]?.oid;
-    if (!oid) throw new Error('NATIVE_SCHEMA_IDENTITY_MISSING');
-    schemaObjects.push({ name: schema, oid });
-    console.log(JSON.stringify({ event: 'owned-pg-schema', name: schema, oid }));
-    await boundAdmin(async client => {
-      await client.query('SET LOCAL search_path=' + quote(schema) + ',pg_catalog');
-      for (const migration of validateCatalogue(candidate)) for (const sql of migration.up) await client.query(sql);
-    });
   }
   try {
     admin = new Pool({ connectionString: process.env.HUMAN_SESSION_PG_ADMIN_URL, max: 2,
@@ -201,48 +181,37 @@ async function postgresFixture ({ issuer, providerSubject, providerSession, tena
     }
     await probe.end();
     probeClosed = true;
-    await migrate(access, require('../../lib/tenant-authorization/access-candidate.json'));
-    await migrate(authority, require('../../lib/tenant-authorization/postgres-candidate.json'));
-    await migrate(human, require('../../lib/human-session/candidate.json'));
-    for (const schema of created) await admin.query('GRANT USAGE ON SCHEMA ' + quote(schema) + ' TO ' + quote(appRole.name));
-    const reads = [[human,'human_identities'],[human,'human_sessions'],[human,'human_access_tokens'],[human,'human_logout_events'],
-      [access,'access_tenants'],[access,'access_credentials'],[access,'access_keys'],[authority,'tenant_authorization_subjects'],
-      [authority,'tenant_authorization_roles'],[authority,'tenant_authorization_subject_roles'],
-      [authority,'tenant_authorization_config'],[authority,'tenant_owner_actors']];
-    for (const [schema, table] of reads) await admin.query('GRANT SELECT ON ' + quote(schema) + '.' + table + ' TO ' + quote(appRole.name));
-    await admin.query('GRANT INSERT,UPDATE ON ' + quote(human) + '.human_sessions TO ' + quote(appRole.name));
-    await admin.query('GRANT INSERT ON ' + quote(human) + '.human_access_tokens,' + quote(human) + '.human_logout_events TO ' + quote(appRole.name));
+    // A tenant the registry already provisioned keeps its rows; the fixture adds what is missing.
     await boundAdmin(async client => {
-      await client.query('INSERT INTO ' + quote(access) + '.access_tenants VALUES ($1,true)', [tenant]);
-      for (const key of acceptedKeys) await client.query('INSERT INTO ' + quote(access) + '.access_keys VALUES ($1,$2,$3,$4)', [tenant,key.kid,key.purpose,key.active]);
-      await client.query('INSERT INTO ' + quote(access) + '.access_credentials VALUES ($1,$2,$3,1,true)', [tenant,'synthetic_human',subject]);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_authorization_config (tenant_id,anonymous_roles) VALUES ($1,$2)', [tenant,['denied']]);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_authorization_subjects (tenant_id,subject_id) VALUES ($1,$2)', [tenant,subject]);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_authorization_roles (tenant_id,name,permissions) VALUES ($1,$2,$3)', [tenant,'synthetic_reader',['api:entries:read']]);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_authorization_subject_roles VALUES ($1,$2,$3)', [tenant,subject,'synthetic_reader']);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_owner_policy (tenant_id,catalogue_digest,ceiling) VALUES ($1,$2,$3)', [tenant,'a'.repeat(64),[]]);
-      await client.query('INSERT INTO ' + quote(authority) + '.tenant_owner_actors (tenant_id,principal,consumer,active,can_update,delegable) VALUES ($1,$2,$3,true,true,$4)', [tenant,subject,consumer,[]]);
-      await client.query('INSERT INTO ' + quote(human) + '.human_identities VALUES ($1,$2,$3,$4,$5,true,1,$6)', [tenant,issuer,providerSubject,subject,'synthetic_human',['data','management']]);
+      await client.query('INSERT INTO nightscout.access_tenants VALUES ($1,true) ON CONFLICT DO NOTHING', [tenant]);
+      for (const key of acceptedKeys) await client.query('INSERT INTO nightscout.access_keys VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING', [tenant,key.kid,key.purpose,key.active]);
+      await client.query('INSERT INTO nightscout.access_credentials VALUES ($1,$2,$3,1,true) ON CONFLICT DO NOTHING', [tenant,'synthetic_human',subject]);
+      await client.query('INSERT INTO nightscout.tenant_authorization_config (tenant_id,anonymous_roles) VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant,['denied']]);
+      await client.query('INSERT INTO nightscout.tenant_authorization_subjects (tenant_id,subject_id) VALUES ($1,$2) ON CONFLICT DO NOTHING', [tenant,subject]);
+      await client.query('INSERT INTO nightscout.tenant_authorization_roles (tenant_id,name,permissions) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [tenant,'synthetic_reader',['api:entries:read']]);
+      await client.query('INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [tenant,subject,'synthetic_reader']);
+      await client.query('INSERT INTO nightscout.tenant_owner_policy (tenant_id,catalogue_digest,ceiling) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [tenant,'a'.repeat(64),[]]);
+      await client.query('INSERT INTO nightscout.tenant_owner_actors (tenant_id,principal,consumer,active,can_update,delegable) VALUES ($1,$2,$3,true,true,$4) ON CONFLICT DO NOTHING', [tenant,subject,consumer,[]]);
+      await client.query('INSERT INTO nightscout.human_identities VALUES ($1,$2,$3,$4,$5,true,1,$6)', [tenant,issuer,providerSubject,subject,'synthetic_human',['data','management']]);
     });
     scope.setTenancyMode('multi');
     const createWorkerStore = async () => {
       if (closed) throw new Error('Native PostgreSQL fixture is closed');
-      const store = await createPostgresStore({ connectionString: process.env.HUMAN_SESSION_PG_APP_URL,
-        namespace: human, authorityNamespace: authority, accessNamespace: access, consumer });
+      const store = await createPostgresStore({ connectionString: process.env.HUMAN_SESSION_PG_APP_URL, consumer });
       if (closed) { await store.close(); throw new Error('Native PostgreSQL fixture closed while worker started'); }
       stores.push(store);
       return store;
     };
     const store = await createWorkerStore();
     return Object.freeze({ kind: 'postgres', store, tenant, subject, providerSession, close, createWorkerStore,
-      resources: Object.freeze({ human, authority, access, schemas: schemaObjects.map(record => Object.freeze({ ...record })) }),
+      resources: Object.freeze({ schema: 'nightscout' }),
       async inspect () {
         if (closed) throw new Error('Native PostgreSQL fixture is closed');
         return boundAdmin(async client => {
-          const sessions = await client.query('SELECT session_id AS id,subject_id AS subject,purpose,authenticated_at,created_at,absolute_expires_at,idle_expires_at,active FROM ' + quote(human) + '.human_sessions WHERE tenant_id=$1 ORDER BY created_at,session_id', [tenant]);
-          const identity = await client.query('SELECT enabled,generation,purposes FROM ' + quote(human) + '.human_identities WHERE tenant_id=$1 AND issuer=$2 AND provider_subject=$3', [tenant,issuer,providerSubject]);
-          const events = await client.query('SELECT event_id,issued_at FROM ' + quote(human) + '.human_logout_events WHERE tenant_id=$1 AND issuer=$2 ORDER BY issued_at,event_id', [tenant,issuer]);
-          const keys = await client.query('SELECT kid,purpose,active FROM ' + quote(access) + '.access_keys WHERE tenant_id=$1 ORDER BY purpose,kid', [tenant]);
+          const sessions = await client.query('SELECT session_id AS id,subject_id AS subject,purpose,authenticated_at,created_at,absolute_expires_at,idle_expires_at,active FROM nightscout.human_sessions WHERE tenant_id=$1 ORDER BY created_at,session_id', [tenant]);
+          const identity = await client.query('SELECT enabled,generation,purposes FROM nightscout.human_identities WHERE tenant_id=$1 AND issuer=$2 AND provider_subject=$3', [tenant,issuer,providerSubject]);
+          const events = await client.query('SELECT event_id,issued_at FROM nightscout.human_logout_events WHERE tenant_id=$1 AND issuer=$2 ORDER BY issued_at,event_id', [tenant,issuer]);
+          const keys = await client.query('SELECT kid,purpose,active FROM nightscout.access_keys WHERE tenant_id=$1 ORDER BY purpose,kid', [tenant]);
           return { kind: 'postgres', tenant, subject, keys: keys.rows, identity: identity.rows[0],
             sessions: sessions.rows.map(session => ({ id: session.id, tenant, subject: session.subject, purpose: session.purpose,
               authenticatedAt: Number(session.authenticated_at), createdAt: Number(session.created_at),

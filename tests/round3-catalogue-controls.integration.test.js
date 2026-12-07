@@ -8,15 +8,10 @@
 // entries-date-always-present, devicestatus-created-at-canonical,
 // devicestatus-identity-day-bound).
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
-const { Client } = require('pg');
 const { ObjectId } = require('mongodb');
-const layout = require('../lib/storage/lean-clinical-layout');
-const keys = require('../lib/storage/lean-storage-keys');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const { withTenant } = require('./fixtures/tenant-insertion-grants');
 const { optInSuite } = require('./support/opt-in');
-const catalogue = require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111';
@@ -26,28 +21,17 @@ const iso = ms => new Date(ms).toISOString();
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 catalogue controls', function () {
   this.timeout(60000);
-  const ns = 'r3_' + randomBytes(5).toString('hex'), kn = ns + '_keys', ds = ns + '_ds';
-  let admin;
+  const ns = 'nightscout', kn = ns, ds = ns;
+  let admin, lab;
   const inTenant = fn => withTenant(admin, A, fn);
   const plan = async sql => JSON.stringify((await admin.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql)).rows[0]['QUERY PLAN']);
 
   before(async function () {
-    assert.match(new URL(uri).pathname, /test/i);
-    admin = new Client({ connectionString: uri });
-    await admin.connect();
-    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
-    await admin.query('CREATE SCHEMA ' + ns);
-    for (const domain of ['entries', 'treatments']) {
-      for (const sql of layout.build({ domain, namespace: ns, storageKeysNamespace: kn })) await admin.query(sql);
-    }
-    await run('up', { namespace: ds, storageKeysNamespace: kn, direct: true, connectionString: uri, catalogue });
+    lab = await baseline.open();
+    admin = lab.admin;
     await inTenant(() => admin.query('SELECT ' + kn + '.ensure_storage_tenant_key()'));
   });
-  after(async function () {
-    if (!admin) return;
-    for (const schema of [ns, ds, kn]) await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
-    await admin.end();
-  });
+  after(async function () { await lab?.close(); });
 
   it('keys lean rows by exactly twelve bytes: a tagged or string key is refused by the constraint', async function () {
     for (const domain of ['entries', 'treatments']) {

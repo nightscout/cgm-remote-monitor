@@ -144,7 +144,7 @@ describe('realtime restart priming (C5(6), watched tenants only)', function () {
 
 // C5(6), owed before the first operator tenant: a slice primes under its own
 // authority. The tenant start (which priming and a socket's contact both run)
-// reads only realtime's own tables and makes no api call; each socket is still
+// reads no checkpoint row and makes no api call; each socket is still
 // authorized by the api at admission (protocol.js). The actual preview wiring,
 // with the database and the api replaced by doubles.
 describe('realtime tenant start makes no api call', function () {
@@ -175,12 +175,12 @@ describe('realtime tenant start makes no api call', function () {
       require: name => Object.hasOwn(overrides, name) ? overrides[name] : local(name) };
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, { filename });
     try {
-      role = await sandbox.module.exports.boot({ registry: { namespace: 'rt_registry', maxTenants: 10, refreshMs: 500 },
-        completedOutput: { namespace: 'ev_checkpoint', consumer: 'evaluator-test' }, trustedWorker: {}, tenants: new Map(), operationTimeoutMs: 100,
-        ownership: owned, consumer: 'realtime-test', api: {}, admission: {}, namespaces: { checkpoint: 'ev_checkpoint' }, activity: { namespace: 'rt_control' }, maxRows: 100, maxBytes: 1000 });
+      role = await sandbox.module.exports.boot({ registry: { maxTenants: 10, refreshMs: 500 },
+        completedOutput: { consumer: 'evaluator-test' }, trustedWorker: {}, tenants: new Map(), operationTimeoutMs: 100,
+        ownership: owned, consumer: 'realtime-test', api: {}, admission: {}, maxRows: 100, maxBytes: 1000 });
       assert.equal(typeof initialize, 'function');
       await initialize(A);
-      assert.equal(queries.length, 1, 'the checkpoint scope check ran');
+      assert.equal(queries.length, 0, 'the start reads no checkpoint row (C2(2))');
       assert.deepEqual(apiCalls, [], 'RP_NO_API_AUTHORIZATION');
     } finally { await role?.close?.(); scope.setTenancyMode(previous); }
   });

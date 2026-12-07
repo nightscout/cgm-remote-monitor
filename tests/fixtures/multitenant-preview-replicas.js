@@ -48,7 +48,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
     // Outside the package: no cwd-relative implicit config or secrets file.
     const fixtureDirectory = path.join(require('node:os').tmpdir(), 'ns-replica-' + suffix);
     const roots = [], children = new Set();
-    let pgOwned = false, vaultOwned = false, admin, adminURI, appURI, checkURI, settingsURI, address, vaultRoot, roleToken, provisioned, platform;
+    let pgOwned = false, vaultOwned = false, admin, adminURI, appURI, checkURI, settingsURI, address, vaultRoot, roleToken, platform;
 
     async function until (probe, label) {
       const deadline = Date.now() + 20000;
@@ -71,7 +71,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
     function environment (extra = {}) {
       const env = {
         PATH: process.env.PATH, HOME: process.env.HOME, TZ: 'UTC', NODE_ENV: 'test',
-        NS_PG_PREFIX: 'preview', NS_STORAGE_KEYS_NAMESPACE: 'preview_storage_keys', NS_VAULT_ADDR: address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true',
+        NS_VAULT_ADDR: address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true',
         NS_VAULT_TOKEN: roleToken, NS_SECRETS_DIR: fixtureDirectory,
         API_HOSTNAME: '127.0.0.1', API_PORT: '0',
         NS_API_PG: appURI, NS_READINESS_PG: checkURI, NS_DISPLAY_PG: settingsURI,
@@ -268,7 +268,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
       }, 'owned Vault');
       // Provisioning: the registry, each tenant's keys, root secret, anonymous
       // denial, access tenant and key rows, write clock, window and settings.
-      platform = await require('./tenant-registry-lab').createLab({ servingApi: true, deploymentPrefix: 'preview',
+      platform = await require('./tenant-registry-lab').createLab({ servingApi: true,
         database: adminURI, vaultService: { address: address + '/', token: vaultRoot } });
       admin = platform.admin;
       appURI = platform.urls.api; checkURI = platform.urls.readiness; settingsURI = platform.urls.display_reader;
@@ -280,27 +280,25 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
           roots[i] = result.rootSecret;
         }
       } finally { await provisioning.close(); }
-      provisioned = { namespaces: platform.namespaces,
-        registryGrants: roles => require('../../lib/tenant-registry/postgres').grants({ namespace: platform.namespaces.registry, ...roles }) };
       // Lab priming beyond provisioning: a subject, its role and legacy name.
       for (const [i, tenant] of [A, B].entries()) {
         const { subjects } = require('../../lib/secrets/legacy-verifiers').prepare(Buffer.from(roots[i]), [
           { subjectId: SUBJECT, tokenPrefix: 'sameviewer' }
         ]);
-        await admin.query(`INSERT INTO preview_legacy.legacy_credential_subjects
+        await admin.query(`INSERT INTO nightscout.legacy_credential_subjects
           (tenant_id, subject_id, token_prefix, verifier_token_prefix, verifiers) VALUES ($1, $2, $3, $3, $4)`,
         [tenant, SUBJECT, 'sameviewer', subjects[0].verifiers]);
-        await admin.query(`INSERT INTO preview_authorization.tenant_authorization_subjects
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
           (tenant_id, subject_id, display_name) VALUES ($1, $2, $3)`, [tenant, SUBJECT, 'Synthetic Viewer ' + i]);
-        await admin.query(`INSERT INTO preview_authorization.tenant_authorization_roles VALUES
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES
           ($1, 'viewer', ARRAY['api:entries:read','api:entries:create','api:entries:update'])`, [tenant]);
-        await admin.query("INSERT INTO preview_authorization.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')", [tenant, SUBJECT]);
+        await admin.query("INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')", [tenant, SUBJECT]);
       }
       // The api role's one Vault credential: decrypt with any tenant's data key,
       // nothing else (decision deployment-signing-secret: signing keys are
       // derived in process; the deployment's api policy is the same one rule).
       await vault('sys/policies/acl/preview-api', { policy:
-        'path "preview_transit/decrypt/tenant-data-*" { capabilities = ["update"] }' });
+        'path "' + platform.mount + '/decrypt/tenant-data-*" { capabilities = ["update"] }' });
       roleToken = (await vault('auth/token/create', { policies: ['preview-api'], no_default_policy: true, ttl: '15m', renewable: false })).auth.client_token;
     }
     async function restartDatabase (whileDown) {
@@ -310,7 +308,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
       try { await whileDown(); } finally {
         docker(['start', pgName]);
         await until(async () => {
-          const next = new Client({ connectionString: adminURI, connectionTimeoutMillis: 1000 });
+          const next = new Client({ connectionString: platform.url, connectionTimeoutMillis: 1000 });
           try { await next.connect(); admin = next; return true; } catch { await next.end(); return false; }
         }, 'restarted PostgreSQL');
       }
@@ -337,8 +335,9 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
           await worker.exited;
         } catch (error) { errors.push(error); }
       }
-      try { if (platform) await platform.close(); } catch (error) { errors.push(error); }
+      // The admin client first: dropping the suite database terminates every session still connected to it.
       try { if (admin) await admin.end(); } catch (error) { errors.push(error); }
+      try { if (platform) await platform.close(); } catch (error) { errors.push(error); }
       // Attempt every owned cleanup even when one resource is unavailable.
       for (const name of [vaultOwned && vaultName, pgOwned && pgName].filter(Boolean)) {
         try { removeOwnedContainer(name); } catch (error) { errors.push(error); }
@@ -355,7 +354,7 @@ module.exports = function createReplicaFixture ({ restartableDatabase = false } 
     }
     return { setup, cleanup, start, ready, stop, kill, refused, http, exchange, subjectCredential, rootCredential, localToken, signToken, restartDatabase, whilePaused, environment,
       operatorVault: vault, hosts: HOSTS,
-      get roleToken () { return roleToken; }, get provisioned () { return provisioned; }, get platform () { return platform; },
+      get roleToken () { return roleToken; }, get platform () { return platform; },
       get vaultAddress () { return address; },
       get directory () { return fixtureDirectory; },
       get adminConnectionString () { return adminURI; },

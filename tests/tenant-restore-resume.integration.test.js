@@ -5,8 +5,8 @@
 // this is the control protocol, not a full artifact restore.
 // covers: lib/tenant-lifecycle/restore-resume.js
 const assert = require('node:assert/strict'), fs = require('node:fs'), http = require('node:http');
-const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
+const ENTRIES = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
 const { optInSuite } = require('./support/opt-in');
 const createFixture = require('./fixtures/api-fixed-roster-serving');
 const maintenance = require('../lib/tenant-lifecycle/maintenance-window');
@@ -23,20 +23,18 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
     const operatorPool = () => { const pool = new Pool({ connectionString: f.operatorPool.options.connectionString, max: 1 }); pool.on('error', () => {}); pools.push(pool); return pool; };
     const admin = f.withAdmin;
     const state = () => admin(async client => ({
-      window: (await client.query('SELECT phase,generation::text,claim_id FROM preview_control.tenant_lifecycle_windows WHERE tenant_id=$1', [A])).rows[0],
-      audit: (await client.query('SELECT claim_id,state FROM preview_control.tenant_lifecycle_restore_audit WHERE tenant_id=$1 ORDER BY started_at DESC LIMIT 1', [A])).rows[0],
+      window: (await client.query('SELECT phase,generation::text,claim_id FROM nightscout.tenant_lifecycle_windows WHERE tenant_id=$1', [A])).rows[0],
+      audit: (await client.query('SELECT claim_id,state FROM nightscout.tenant_lifecycle_restore_audit WHERE tenant_id=$1 ORDER BY started_at DESC LIMIT 1', [A])).rows[0],
       probe: (await client.query('SELECT value FROM restore_probe.rows WHERE tenant_id=$1 ORDER BY value', [A])).rows.map(row => row.value),
-      resumes: (await client.query('SELECT claim_id,interrupted FROM preview_control.tenant_lifecycle_restore_resume WHERE tenant_id=$1 ORDER BY resumed_at', [A])).rows,
-      unfinished: (await client.query('SELECT operation_id,owner_pid FROM preview_control.tenant_lifecycle_operations WHERE tenant_id=$1 AND finished=false ORDER BY operation_id', [A])).rows,
-      cleared: (await client.query('SELECT operation_id FROM preview_control.tenant_lifecycle_operation_clearance WHERE tenant_id=$1 ORDER BY operation_id', [A])).rows.map(row => row.operation_id)
+      resumes: (await client.query('SELECT claim_id,interrupted FROM nightscout.tenant_lifecycle_restore_resume WHERE tenant_id=$1 ORDER BY resumed_at', [A])).rows
     }));
     // The operator uses its own backend for each operation.
     async function operator (fn, { controller = maintenance, drainTimeoutMs = 300 } = {}) {
       const pool = operatorPool();
-      const restore = controller.create({ namespace: f.namespace, locks: f.locks, nativeSelection: f.base.platform.layout.native, pool, drainTimeoutMs });
+      const restore = controller.create({ locks: f.locks, pool, drainTimeoutMs });
       // Floors are postconditions of the restore transaction itself (decision
       // platform-verification-removal); nothing is certified before activation.
-      const resume = recovery.create({ namespace: f.namespace, locks: f.locks, nativeSelection: f.base.platform.layout.native, pool });
+      const resume = recovery.create({ locks: f.locks, pool });
       try { return await fn({ restore, resume }); }
       finally { await restore.close(); await resume.close(); await pool.end(); }
     }
@@ -64,8 +62,8 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
       await f.withAdmin(async client => {
         await client.query('CREATE SCHEMA restore_probe');
         await client.query('CREATE TABLE restore_probe.rows(tenant_id uuid NOT NULL, value text NOT NULL)');
-        await client.query('GRANT USAGE ON SCHEMA restore_probe TO preview_operator');
-        await client.query('GRANT SELECT,INSERT ON restore_probe.rows TO preview_operator');
+        await client.query('GRANT USAGE ON SCHEMA restore_probe TO nightscout_operator');
+        await client.query('GRANT SELECT,INSERT ON restore_probe.rows TO nightscout_operator');
       });
       observer = operatorPool();
       assert.equal((await call('api-1', A, 'POST', '/api/v3/entries', a, entry('resume-a-before'))).status, 201);
@@ -118,12 +116,12 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
     it('refuses a resume while the restore that holds A is still running, and a mislabelled resume record', async function () {
       let release; const gate = new Promise(resolve => { release = resolve; });
       let entered; const inside = new Promise(resolve => { entered = resolve; });
-      const pool = operatorPool(), restore = maintenance.create({ namespace: f.namespace, locks: f.locks, nativeSelection: f.base.platform.layout.native, pool, drainTimeoutMs: 300 });
+      const pool = operatorPool(), restore = maintenance.create({ locks: f.locks, pool, drainTimeoutMs: 300 });
       const running = restore.withRestore(A, { artifactDigest: DIGEST }, async context => { await restored('running')(context); entered(); await gate; });
       try {
         await Promise.race([inside, running]);
         const claim = (await state()).window.claim_id;
-        const other = operatorPool(), resume = recovery.create({ namespace: f.namespace, locks: f.locks, nativeSelection: f.base.platform.layout.native, pool: other });
+        const other = operatorPool(), resume = recovery.create({ locks: f.locks, pool: other });
         assert.deepEqual((await resume.inspect(A)).reasons, ['LIFECYCLE_RESUME_RESTORE_OWNER_PRESENT']);
         // The original restore backend is still alive.
         await assert.rejects(resume.resume(A, { claimId: claim }), { code: 'LIFECYCLE_RESUME_RESTORE_OWNER_PRESENT' });
@@ -132,7 +130,7 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
         const client = await observer.connect();
         try {
           await client.query('BEGIN'); await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-          await assert.rejects(client.query("INSERT INTO preview_control.tenant_lifecycle_restore_resume(tenant_id,resume_id,claim_id,generation,artifact_digest,interrupted) SELECT tenant_id,gen_random_uuid(),claim_id,generation,artifact_digest,'data-replaced' FROM preview_control.tenant_lifecycle_restore_audit WHERE claim_id=$1", [claim]),
+          await assert.rejects(client.query("INSERT INTO nightscout.tenant_lifecycle_restore_resume(tenant_id,resume_id,claim_id,generation,artifact_digest,interrupted) SELECT tenant_id,gen_random_uuid(),claim_id,generation,artifact_digest,'data-replaced' FROM nightscout.tenant_lifecycle_restore_audit WHERE claim_id=$1", [claim]),
             { code: '42501' }, 'RESUME_LABEL_POLICY');
         } finally { await client.query('ROLLBACK'); client.release(); }
         assert.equal((await state()).window.phase, 'suspended');
@@ -140,25 +138,6 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
       assert.equal((await running).state, 'activated', 'the running restore completes on its own');
       await restore.close();
       assert.equal((await state()).window.phase, 'active');
-    });
-
-    it('reports historical operation markers independently of restore admission', async function () {
-      // Create an old-format marker through its real narrow owner; release that
-      // backend so inspect and the audit can report its known outcome.
-      const operation = randomUUID();
-      const legacy = new Pool({ connectionString: f.lifetimeConnectionString, max: 1 });
-      const owner = await legacy.connect();
-      try {
-        await owner.query('BEGIN');
-        await owner.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
-        await owner.query('INSERT INTO preview_control.tenant_lifecycle_operations(tenant_id,operation_id,generation) VALUES($1,$2,1)', [A, operation]);
-        await owner.query('COMMIT');
-      } finally { owner.release(true); await legacy.end(); }
-      const result = await operator(({ restore }) => restore.withRestore(A, { artifactDigest: DIGEST }, restored('legacy-marker')));
-      assert.equal(result.state, 'activated');
-      assert.deepEqual((await operator(({ resume }) => resume.inspect(A))).operations, { unfinished: 1, ownerGone: 1 });
-      assert((await state()).unfinished.some(row => row.operation_id === operation));
-      await bWrites('after-clearance');
     });
 
     it('preserves a committed write across loss of the response process and restoration', async function () {
@@ -175,7 +154,7 @@ optInSuite(process.env.NS_RESTORE_RESUME_DOCKER_TEST === '1', 'NS_RESTORE_RESUME
     });
 
     it('no write of the other tenant was lost, and A kept its own', async function () {
-      const stored = await admin(async client => (await client.query("SELECT tenant_id::text AS tenant,doc->>'identifier' AS identifier FROM preview_entries.entries WHERE doc->>'identifier' LIKE 'resume-%'")).rows);
+      const stored = await admin(async client => (await client.query("SELECT tenant_id::text AS tenant,doc->>'identifier' AS identifier FROM " + ENTRIES + " WHERE doc->>'identifier' LIKE 'resume-%'")).rows);
       const mine = stored.filter(row => row.tenant === B).map(row => row.identifier).sort();
       assert.deepEqual(mine, [...written].sort(), 'OTHER_TENANT_WRITES every B write made before, during and after each closure is stored');
       assert(stored.some(row => row.tenant === A && row.identifier === 'resume-a-before'));

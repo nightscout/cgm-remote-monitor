@@ -16,19 +16,6 @@ async function fixture () {
     async end () {},
     async query (sql, args = []) {
       const rows = values => ({ rows: values });
-      if (sql.includes('FROM pg_class') && sql.includes('is_records')) throw new Error('unexpected secrets adapter');
-      if (sql.includes('FROM pg_class') && sql.includes('AS column_reads')) {
-        return rows(['tenant_authorization_subjects','tenant_authorization_roles','tenant_authorization_subject_roles',
-          'legacy_credential_subjects','tenant_subject_admin_audit'].map((name, i) => {
-          const bits = [[true,true,true,true],[true,true,false,false],[true,true,false,true],[true,true,true,true],[false,true,false,false]][i];
-          return { name: (i === 3 ? 'cred.' : 'auth.') + name, secured: true, owns: false, unsafe: false,
-            reads: bits[0], inserts: bits[1], updates: bits[2], deletes: bits[3],
-            column_reads: bits[0], column_inserts: bits[1], column_updates: i === 1 || bits[2] };
-        }));
-      }
-      if (sql.includes('FROM pg_class')) return rows(args[0].map(name => ({ secured: true, owns: false, reads: true,
-        mutates: false, deletes: false, inserts: name.includes('tenant_authorization_roles'), column_inserts: name.includes('tenant_authorization_roles'),
-        name: name.replaceAll('"',''), update_columns: ['owner_fence'] })));
       if (sql.startsWith('SET LOCAL')) return rows([]);
       if (sql.includes('FOR SHARE')) control.locks.push(sql);
       if (sql.startsWith('SELECT anonymous_roles')) return rows([{ anonymous_roles: ['denied'] }]);
@@ -43,19 +30,19 @@ async function fixture () {
       if (sql.startsWith('SELECT role_name')) return rows((data.links[key] || []).map(role_name => ({ role_name })));
       if (sql.startsWith('SELECT display_name')) return rows(data.subjects[key] ? [structuredClone(data.subjects[key])] : []);
       if (sql.startsWith('SELECT subject_id')) return rows(data.metadata[key] ? [{ subject_id: args[1] }] : []);
-      if (sql.startsWith('INSERT INTO "auth".tenant_authorization_subjects')) data.subjects[key] = { display_name: args[2], notes: args[3], created_at: args[4] };
-      else if (sql.startsWith('INSERT INTO "cred".legacy_credential_subjects')) data.metadata[key] = { token_prefix: args[2] };
-      else if (sql.startsWith('INSERT INTO "auth".tenant_authorization_subject_roles')) {
+      if (sql.startsWith('INSERT INTO nightscout.tenant_authorization_subjects')) data.subjects[key] = { display_name: args[2], notes: args[3], created_at: args[4] };
+      else if (sql.startsWith('INSERT INTO nightscout.legacy_credential_subjects')) data.metadata[key] = { token_prefix: args[2] };
+      else if (sql.startsWith('INSERT INTO nightscout.tenant_authorization_subject_roles')) {
         if (!data.links[key]) data.links[key] = [];
         data.links[key].push(args[2]);
       }
-      else if (sql.startsWith('INSERT INTO "auth".tenant_authorization_roles')) {
+      else if (sql.startsWith('INSERT INTO nightscout.tenant_authorization_roles')) {
         if (data.roles[key]) throw Object.assign(new Error('duplicate'), { code: '23505' }); data.roles[key] = args[2].slice();
-      } else if (sql.startsWith('INSERT INTO "auth".tenant_subject_admin_audit')) {
+      } else if (sql.startsWith('INSERT INTO nightscout.tenant_subject_admin_audit')) {
         if (control.auditFail) throw new Error('audit unavailable'); data.audit.push(args.slice());
-      } else if (sql.startsWith('DELETE FROM "auth".tenant_authorization_subject_roles')) delete data.links[key];
-      else if (sql.startsWith('DELETE FROM "cred".legacy_credential_subjects')) delete data.metadata[key];
-      else if (sql.startsWith('DELETE FROM "auth".tenant_authorization_subjects')) delete data.subjects[key];
+      } else if (sql.startsWith('DELETE FROM nightscout.tenant_authorization_subject_roles')) delete data.links[key];
+      else if (sql.startsWith('DELETE FROM nightscout.legacy_credential_subjects')) delete data.metadata[key];
+      else if (sql.startsWith('DELETE FROM nightscout.tenant_authorization_subjects')) delete data.subjects[key];
       else throw new Error('Unmodelled SQL: ' + sql);
       return rows([]);
     }
@@ -67,7 +54,7 @@ async function fixture () {
   try {
     require.cache[connector].exports = async () => connection; delete require.cache[storePath]; factory = require(storePath);
   } finally { require.cache[connector].exports = previous; delete require.cache[storePath]; if (cachedStore) require.cache[storePath] = cachedStore; }
-  const store = await factory({ connectionString: 'synthetic-test-only', namespace: 'auth', credentialNamespace: 'cred', ownerPolicy: { catalogue: ['*'] } });
+  const store = await factory({ connectionString: 'synthetic-test-only', ownerPolicy: { catalogue: ['*'] } });
   return { store, control, snapshot: () => structuredClone(data) };
 }
 

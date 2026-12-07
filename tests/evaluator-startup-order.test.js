@@ -57,17 +57,16 @@ function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupErro
    if(text.includes('delivery_revision>delivery_ack_revision'))return {rows:[]};
    if(text.startsWith('SELECT'))return {rows:text.includes('work_due_at<=$2')&&row.work_pending_at===null&&(row.work_due_at===null||Number(row.work_due_at)>args[1])?[]:[snapshot()]};
    if(text.startsWith('WITH input')){const patch=JSON.parse(args[1])[0];Object.assign(row,{work_observed:patch.observed,work_observed_at:patch.observed_at,work_pending_at:patch.pending_at});return {rowCount:1};}
-   if(text.startsWith('UPDATE')){Object.assign(row,{work_completed:args[3],work_due_at:args[4],work_pending_at:args[5],work_completed_at:args[6],output_identity:args[7],output_digest:args[8],output_revision:String(args[9]),output_restore_generation:args[10]});if(args[12])row.projection=JSON.parse(args[12]);completions.push(snapshot());return {rowCount:1};}
+   if(text.startsWith('UPDATE')){Object.assign(row,{work_completed:args[3],work_due_at:args[4],work_pending_at:args[5],output_identity:args[6],output_digest:args[7],output_revision:String(args[8]),output_restore_generation:args[9]});if(args[10])row.projection=JSON.parse(args[10]);completions.push(snapshot());return {rowCount:1};}
    throw Error('UNEXPECTED_SYNTHETIC_SQL '+text);
   }};
   const backend={...connection,query:sql.query,readOnly:sql.query,admitEvaluatorTyped:async({tenants})=>{trace.push(['admit',...tenants]);},holdAdvisoryLock:async()=>({available:true,withTenant:async(tenant,fn)=>fn(),close:async()=>{}}),observeEvaluatorTyped:options=>work.observeInTransaction({client:sql,...options})};
-  store=require('../lib/pgstream/typed-checkpoint').create({connection:backend,namespace:'synthetic_checkpoint',consumer:'evaluator-test',maxBytes:100000,timeIntervalMs:60000});row.contract_digest=store.digest;
+  store=require('../lib/pgstream/typed-checkpoint').create({connection:backend,consumer:'evaluator-test',maxBytes:100000,timeIntervalMs:60000});row.contract_digest=store.digest;
   const owned=store.own(()=>{}),begin=store.begin;store={...store,begin:async tenant=>{await owned;return begin(tenant);},snapshot};
  }
  const filename=require.resolve('../lib/server/serve/evaluator-preview'),loaded=new Module(filename,module);loaded.filename=filename;loaded.paths=module.paths;
  const fakeEvaluator=({tenant}={})=>({async evaluate({at}){assert(trace.includes('tenant-admitted'));if(pendingRace&&cycle===0){evaluatingEntered=true;evaluating.resolve();await finishCycle.promise;}return {now:at,checkpoint:1,readTenant:tenant,signature:{stamp:1,deleted:0},properties:{syntheticCycle:++cycle},emitted:notificationStartup?[require('./fixtures/tenant-notifications').notification()]:[],requested:notificationStartup?[{...require('./fixtures/tenant-notifications').notification(),kind:'notify'}]:[],due:{dueAt:pendingRace?Date.now()+3600000:null,slow:[]}};},close(){componentClosed=true;}});fakeEvaluator.domains=['entries'];
  const mocks={
-  '../../writer-driven/schema':{CODE:'EVALUATOR_SCHEMA_REFUSED',check:async()=>{streamStep('schema');}},
   './evaluator-runtime':async options=>{runtime=await runtimeFactory(options);return runtime;},
   '../../storage/postgres-connection':Object.assign(async()=>connection,{readopt:async()=>{}}),
   '../../storage/postgres-durable-replay':()=>({acceptClinical:async()=>{throw Error('CLINICAL_INPUT_OUTSIDE_STARTUP_FIXTURE');}}), '../../data/tenant-projection-evaluator':fakeEvaluator,
@@ -132,8 +131,8 @@ function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupErro
  loaded.require=name=>Object.hasOwn(mocks,name)?mocks[name]:Module.prototype.require.call(loaded,name);
  loaded._compile(sourceTransform(fs.readFileSync(filename,'utf8')),filename);
  const window=require('./fixtures/operation-window-runtime-protocol')({trustedWorker:true}).window;
- const config={partition:{kind:'evaluator',partitioned},registry:{namespace:'synthetic_registry'},pgstream:pgstreamEnabled?{outputPeer:{},bounds:{recoveryMs:1000,pendingMs:1000}}:undefined,writerDriven:pgstreamEnabled?{sweepMs:60000,lifecycleNamespace:'synthetic_activity'}:undefined,trustedWorker:{activity:'synthetic_activity'},consumers:{realtime:notificationStartup?{outbox:{connectionString:'synthetic',namespace:'notification_test',maxRows:10,maxBytes:65536,maxConnections:2},suppression:{connectionString:'synthetic',namespace:'alarm_protocol',maxRows:10,maxBytes:65536,maxConnections:2},route:{id:'synthetic'},maxPayloadBytes:10000,maxInflight:2,attemptTimeoutMs:1000,retryDelayMs:100,pollIntervalMs:100,retryIntervalMs:200}:{slicePeers:{close(){peerClosed++;}}}},tenants:new Map([[A,current]]),connectionString:'synthetic',
-  namespaces:{entries:'synthetic_entries',checkpoint:'synthetic_checkpoint'},consumer:'evaluator-test',maxTenants:1,maxRows:10,maxBytes:10000,pageSize:10,
+ const config={partition:{kind:'evaluator',partitioned},registry:{},pgstream:pgstreamEnabled?{outputPeer:{},bounds:{recoveryMs:1000,pendingMs:1000}}:undefined,writerDriven:pgstreamEnabled?{sweepMs:60000}:undefined,consumers:{realtime:notificationStartup?{outbox:{connectionString:'synthetic',namespace:'notification_test',maxRows:10,maxBytes:65536,maxConnections:2},suppression:{connectionString:'synthetic',namespace:'alarm_protocol',maxRows:10,maxBytes:65536,maxConnections:2},route:{id:'synthetic'},maxPayloadBytes:10000,maxInflight:2,attemptTimeoutMs:1000,retryDelayMs:100,pollIntervalMs:100,retryIntervalMs:200}:{slicePeers:{close(){peerClosed++;}}}},tenants:new Map([[A,current]]),connectionString:'synthetic',
+  consumer:'evaluator-test',maxTenants:1,maxRows:10,maxBytes:10000,pageSize:10,
   timeIntervalMs:60000,readCurrent:async()=>current};
  if (registryRace) { config.tenantSettings = {}; delete config.consumers; }
  if(clinicalTenants)delete config.consumers;
@@ -142,7 +141,7 @@ function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupErro
 function delayScheduler(source){const a=source.indexOf('    {\n      workScheduler=require('),b=source.indexOf("    startupPhase = 'DELIVERY_STARTUP';\n    {\n      consumers = await",a),c=source.indexOf('    if (consumers) {',b);assert(a>=0&&b>a&&c>b);return source.slice(0,a)+source.slice(b,c)+source.slice(a,b)+source.slice(c);}
 // Every evaluator starts lazily. Fixtures without quietStart model tenant A's
 // addressed work arriving at startup: one clinical acquire.
-const pgstreamEnabled=true;describe('maintained clinical startup independent of delivery roster preparation',function(){
+const pgstreamEnabled=true;const KEPT=require('../lib/server/serve/role-readiness').IDENTITY_UNSAFE;describe('maintained clinical startup independent of delivery roster preparation',function(){
  let prior;beforeEach(()=>{prior=scope.getTenancyMode();});afterEach(()=>scope.setTenancyMode(prior));
  it('selected lazy startup recovers accepted pending and future due work without a fresh input, with a lost-recovery control',async function(){
   this.timeout(10000);
@@ -354,7 +353,7 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
    const original=Object.assign(new Error('DO_NOT_EMIT_PRIVATE_BOOT_DETAIL'),{code}),f=fixture({startupError:original,sourceTransform});
    try{
     await assert.rejects(f.boot(),error=>{
-     const known=code==='EVALUATOR_SCHEMA_REFUSED';
+     const known=code===KEPT;
      assert.equal(error.message,generic+(known?' ('+code+')':''),'ALLOWLISTED_EVALUATOR_BOOT_CAUSE_REQUIRED');
      assert.equal(error.cause,original,'ORIGINAL_CAUSE_REMAINS_PRIVATE');
      assert(!error.message.includes('DO_NOT_EMIT_PRIVATE_BOOT_DETAIL'));
@@ -364,10 +363,10 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
     assert.equal(f.state().started,false);assert.equal(f.state().output,undefined);
    }finally{await f.window.close();}
   }
-  const remove=text=>{const needle="    const startupCause = [schemaRefused, ...roleReadiness.TERMINAL].includes(error?.code) ? error.code : null;";assert.equal(text.split(needle).length,2);return text.replace(needle,'    const startupCause = null;');};
-  await criterion('EVALUATOR_SCHEMA_REFUSED');
-  await assert.rejects(criterion('EVALUATOR_SCHEMA_REFUSED',remove),/ALLOWLISTED_EVALUATOR_BOOT_CAUSE_REQUIRED/);
-  for(const code of ['EVALUATOR_SCHEMA_REFUSED','UNKNOWN_PRIVATE_CODE','EVALUATOR_SCHEMA_REFUSED PRIVATE_BOOT_DETAIL',undefined])await criterion(code);
+  const remove=text=>{const needle="    const startupCause = roleReadiness.keeps(error) ? error.code : null;";assert.equal(text.split(needle).length,2);return text.replace(needle,'    const startupCause = null;');};
+  await criterion(KEPT);
+  await assert.rejects(criterion(KEPT,remove),/ALLOWLISTED_EVALUATOR_BOOT_CAUSE_REQUIRED/);
+  for(const code of [KEPT,'UNKNOWN_PRIVATE_CODE',KEPT+' PRIVATE_BOOT_DETAIL',undefined])await criterion(code);
  });
  async function startupDiagnosticCriterion({startupError,streamErrors={},registryError,deliveryError,cleanupError,loggerFails=false,sourceTransform=text=>text,phase,causeCode,expectedStreamTrace,refusalCause}){
   const original=refusalCause||Object.values(streamErrors)[0]||startupError||registryError||deliveryError;
@@ -387,7 +386,7 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
    }
    await assert.rejects(pending,error=>{
     assert.equal(error.cause,original,'PRIMARY_STARTUP_CAUSE_MUST_REMAIN_PRIVATE');
-    const known=original.code==='EVALUATOR_SCHEMA_REFUSED';
+    const known=original.code===KEPT;
     assert.equal(error.message,'evaluator preview readiness or initialization refused'+(known?' ('+original.code+')':''));
     if(cleanupError){
      assert.equal(error.cleanupCause,cleanupError,'CLEANUP_FAILURE_MUST_REMAIN_PRIVATE');
@@ -410,8 +409,8 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
   }finally{console.error=previous;await f.window.close();}
  }
  const sourceStartup=[
-  ['open','WRITER_SOURCE_OPEN',['schema','open']],
-  ['ready','WRITER_SOURCE_OPEN',['schema','open','ready']]
+  ['open','WRITER_SOURCE_OPEN',['open']],
+  ['ready','WRITER_SOURCE_OPEN',['open','ready']]
  ];
  for(const [step,phase,expectedStreamTrace] of sourceStartup){
   it('attributes source startup failure at '+step,async()=>{
@@ -425,7 +424,7 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
   let service;
   try{
    service=await f.boot();
-   assert.deepEqual(f.streamTrace,['schema','open','ready','delivery-prepare']);
+   assert.deepEqual(f.streamTrace,['open','ready','delivery-prepare']);
    assert.equal(f.state().started,true);
   }finally{await service?.close();await f.window.close();}
  });
@@ -434,8 +433,8 @@ const pgstreamEnabled=true;describe('maintained clinical startup independent of 
   const privateError=code=>Object.assign(new Error('PRIVATE_URL_PASSWORD_TOKEN_QUERY_DETAIL'),{code,detail:'PRIVATE_DRIVER_DETAIL',config:'PRIVATE_CONFIG'});
   await startupDiagnosticCriterion({startupError:privateError('42501'),phase:'WRITER_SOURCE_OPEN',causeCode:'PG_PRIVILEGE_REFUSED'});
   await startupDiagnosticCriterion({registryError:privateError('UNREVIEWED_PRIVATE_CODE'),phase:'REGISTRY_DISCOVERY',causeCode:'UNCLASSIFIED'});
-  await startupDiagnosticCriterion({startupError:privateError('EVALUATOR_SCHEMA_REFUSED'),phase:'WRITER_SOURCE_OPEN',causeCode:'EVALUATOR_SCHEMA_REFUSED'});
-  await startupDiagnosticCriterion({startupError:privateError('EVALUATOR_SCHEMA_REFUSED PRIVATE_CODE'),phase:'WRITER_SOURCE_OPEN',causeCode:'UNCLASSIFIED'});
+  await startupDiagnosticCriterion({startupError:privateError(KEPT),phase:'WRITER_SOURCE_OPEN',causeCode:KEPT});
+  await startupDiagnosticCriterion({startupError:privateError(KEPT+' PRIVATE_CODE'),phase:'WRITER_SOURCE_OPEN',causeCode:'UNCLASSIFIED'});
   const injected=privateError('PRIVATE_UNKNOWN');injected.verificationDiagnostic={targetRole:'PRIVATE_ROLE',checkPhase:'PRIVATE_PHASE',causeCode:'PRIVATE_CODE'};
   await startupDiagnosticCriterion({startupError:injected,phase:'WRITER_SOURCE_OPEN',causeCode:'UNCLASSIFIED'});
  });

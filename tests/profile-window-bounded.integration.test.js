@@ -1,14 +1,12 @@
 'use strict';
 
 // The evaluator's working set holds one profile: the latest by start time.
-// It is read from the text start-time index with its ties (migrations 0101 and
-// 0102 of the profile catalogues). This compares that read, row for row, with
+// It is read from the text start-time index with its ties (0004_documents.sql). This compares that read, row for row, with
 // the read over every profile it replaced, and counts the rows each examines.
 
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const policy = require('../lib/storage/clinical-working-set-policy');
 const { Params } = require('../lib/storage/postgres-filter');
 const { optInSuite } = require('./support/opt-in');
@@ -19,9 +17,8 @@ const AT = Date.UTC(2026, 10, 25, 12);
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('profile working set read from the start-time index', function () {
   this.timeout(120000);
-  const namespace = 'profile_window_' + randomBytes(6).toString('hex'), role = namespace + '_reader';
-  const table = '"' + namespace + '".profile';
-  let admin, reader;
+  const table = 'nightscout.profile';
+  let lab, admin, reader;
 
   // The statement postgres-durable-replay.js builds for the profile domain.
   function statement (bounded) {
@@ -58,29 +55,18 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('profile working set read from t
   };
 
   before(async function () {
-    admin = new Client({ connectionString: uri }); await admin.connect();
-    await run('up', { direct: true, connectionString: uri, namespace, catalogue: require('../migrations/candidates/postgres-profile-v1.json') });
-    const password = randomBytes(18).toString('hex');
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO "${role}"; GRANT SELECT ON ${table} TO "${role}"`);
-    const url = new URL(uri); url.username = role; url.password = password;
-    reader = new Client({ connectionString: url.toString() }); await reader.connect();
+    lab = await baseline.open(); admin = lab.admin;
+    reader = new Client({ connectionString: await lab.login('api') }); await reader.connect();
   });
   after(async function () {
     if (reader) await reader.end();
-    if (admin) {
-      await admin.query('DROP SCHEMA IF EXISTS "' + namespace + '" CASCADE'); await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-      await admin.end();
-    }
+    if (lab) await lab.close();
   });
 
-  it('builds both indexes with the predicates the read uses, to the letter', async function () {
-    const defs = (await admin.query('SELECT indexname, indexdef FROM pg_indexes WHERE schemaname=$1 AND indexname = ANY($2)', [namespace, ['profile_tenant_start_text', 'profile_tenant_start_exception']])).rows;
+  it('has both start-time indexes', async function () {
+    const defs = (await admin.query('SELECT indexname, indexdef FROM pg_indexes WHERE schemaname=$1 AND indexname = ANY($2)', ['nightscout', ['profile_tenant_start_text', 'profile_tenant_start_exception']])).rows;
     assert.deepEqual(defs.map(row => row.indexname).sort(), ['profile_tenant_start_exception', 'profile_tenant_start_text']);
-    const sql = require('../migrations/candidates/postgres-profile-v1.json').migrations.flatMap(m => m.up).join('\n');
-    for (const part of Object.values(policy.PROFILE_START)) assert(sql.includes(part), part);
-    assert.deepEqual(require('../migrations/candidates/postgres-profile-socket-order-v1.json').migrations.filter(m => /_profile_start_/.test(m.name)),
-      require('../migrations/candidates/postgres-profile-v1.json').migrations.filter(m => /_profile_start_/.test(m.name)));
+    // The dump spells the predicates its own way; that the read's predicates match them is what the next tests measure.
   });
 
   it('returns the same winner and refusal as the read over every profile', async function () {

@@ -80,7 +80,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
   it('AP_REST_INCOMPLETE: retrying an incomplete tenant returns a stable 409 without issuing another secret', async function () {
     const spec = { id: randomUUID(), hosts: ['incomplete.example.test'], issueRootSecret: true };
     assert.equal((await request('POST', '/v1/tenants', spec)).status, 201);
-    await lab.admin.query(`DELETE FROM "${lab.namespaces.settings}".tenant_settings WHERE tenant_id=$1`, [spec.id]);
+    await lab.admin.query(`DELETE FROM nightscout.tenant_settings WHERE tenant_id=$1`, [spec.id]);
     const retry = await request('POST', '/v1/tenants', spec);
     assert.equal(retry.status, 409); assert.equal(retry.type, 'application/problem+json');
     assert.equal(retry.body.code, 'TENANT_PROVISION_INCOMPLETE'); assert.equal(retry.body.rootSecret, undefined);
@@ -111,7 +111,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       for (const secret of [row.bootstrap.accessToken, row.bootstrap.jwt]) {
         assert.ok(!role.out.stdout.includes(secret) && !role.out.stderr.includes(secret), 'a token reached the role output');
       }
-      const configure = (await lab.admin.query(`SELECT principal, consumer, active, can_configure FROM "${lab.namespaces.ownerConfiguration}".tenant_owner_configuration_authority WHERE tenant_id=$1`, [row.id])).rows;
+      const configure = (await lab.admin.query(`SELECT principal, consumer, active, can_configure FROM nightscout.tenant_owner_configuration_authority WHERE tenant_id=$1`, [row.id])).rows;
       assert.deepEqual(configure, [{ principal: row.bootstrap.ownerSubject, consumer: 'lab-owner', active: true, can_configure: true }]);
     }
     const again = await request('POST', '/v1/tenants/batch', { tenants });

@@ -62,8 +62,8 @@ module.exports = function entriesIdentifierRace (lab, backend, mode) {
     for (const worker of lab.workers) {
       const original = worker.connection.query;
       worker.connection.query = function observedInsert (text, ...args) {
-        return typeof text === 'string' && (text.startsWith('INSERT INTO "' + lab.name + '"."entries_rows" ') ||
-          text.startsWith('WITH inserted AS (INSERT INTO "' + lab.name + '"."entries_rows" '))
+        return typeof text === 'string' && (text.startsWith('INSERT INTO nightscout.entries_rows ') ||
+          text.startsWith('WITH inserted AS (INSERT INTO nightscout.entries_rows '))
           ? insert(() => original.call(this, text, ...args)) : original.call(this, text, ...args);
       };
       restores.push(() => { worker.connection.query = original; });

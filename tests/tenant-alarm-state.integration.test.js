@@ -69,7 +69,7 @@ optInSuite(process.env.NS_TENANT_ALARM_TEST === '1' && !!process.env.NS_TEST_POS
     const failure = await failed.forward({ namespace: '/alarm', event: 'ack', args: [2, 'default'], acknowledge: () => { callbacks++; } });
     const afterFailure = await lab.physical();
     const revoked = lab.forwarder({ receiver: lab.receiver({ afterOuterAdmission: async operation => {
-      await lab.admin.query(`UPDATE "${lab.namespace}".fixture_authority SET active=false WHERE tenant_id=$1 AND credential=$2`, [operation.tenant, operation.credential.id]);
+      lab.revoke(operation.tenant, operation.credential.id);
     } }) });
     const denied = await ack(revoked); const afterRevoked = await lab.physical();
     trace('native-rollback-revocation', { failure, staged, afterFailure, denied, afterRevoked, callbacks, commits: lab.commits });
@@ -86,7 +86,7 @@ optInSuite(process.env.NS_TENANT_ALARM_TEST === '1' && !!process.env.NS_TEST_POS
       if (write) await lab.reader.query('CREATE TEMP TABLE alarm_read_must_refuse(value integer)');
       return lab.reader.query(text, values);
     }};
-    const reader = createReader({connection: port, namespace: lab.namespace, maxRows: 100, maxBytes: 100000});
+    const reader = createReader({connection: port, maxRows: 100, maxBytes: 100000});
     await ack();
     const rows = await reader.read({tenant: lab.A, at: 0});
     assert.equal(rows.length, 1);

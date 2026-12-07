@@ -4,7 +4,6 @@ const worker = require('../lib/trusted-worker/postgres');
 const runtime = require('../lib/server/serve/evaluator-runtime');
 const scope = require('../lib/storage/tenant-scope');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
-const ns = { activity: 'tw_activity', clock: 'tw_clock', settings: 'tw_settings', operatorPolicy: 'tw_policy' };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 function fixture (options = {}) {
   let version = 1, generation = 1, at = 0, held;
@@ -17,14 +16,14 @@ function fixture (options = {}) {
     if (held) await held.promise;
     return { rows: [{ version, values: { SHOW_SECONDS: version % 2 === 0 }, generation, policy: { deployment: {}, overrides: {} } }] };
   } };
-  const reader = worker.create({ connection, namespaces: ns, now: () => at, ...options });
+  const reader = worker.create({ connection, now: () => at, ...options });
   return { reader, calls, connection, bump: () => { version++; }, policy: () => { generation++; }, time: value => { at = value; }, hold: value => { held = value; } };
 }
 describe('trusted worker metadata and operational scope', function () {
   it('native stream metadata never reads or requires the public history clock', async function(){
     const f=fixture({stream:true});
     const original=f.connection.readOnly;
-    f.connection.readOnly=async(text,values)=>{assert(!text.includes('tenant_write_clock'),'NATIVE_METADATA_RETIRED_CLOCK_READ');assert(!values?.[0]?.includes?.('"tw_clock".tenant_write_clock'),'NATIVE_METADATA_RETIRED_CLOCK_ADMISSION');const result=await original(text,values);if(text.includes('activity_version'))for(const row of result.rows){row.stamp=null;row.deleted=null;}return result;};
+    f.connection.readOnly=async(text,values)=>{assert(!text.includes('tenant_write_clock'),'NATIVE_METADATA_RETIRED_CLOCK_READ');const result=await original(text,values);if(text.includes('activity_version'))for(const row of result.rows){row.stamp=null;row.deleted=null;}return result;};
     await f.reader.verify();const rows=await f.reader.scan([A]);assert.equal(rows.get(A).signature,null);await f.reader.close();
   });
 
@@ -89,21 +88,6 @@ describe('trusted worker metadata and operational scope', function () {
     assert.equal(f.reader.health().available, true);
     await lifecycle.close(); await f.reader.close();
   });
-  // Decision platform-application-boundary: the catalogue screen is the admin
-  // pre-start step's. It refuses RLS, ownership and write-privilege drift.
-  it('admin catalogue screen refuses RLS, ownership and write drift and accepts the reviewed shape', async function () {
-    for (const [drift, expected] of [[{}, null], [{ secured: false }, /TRUSTED_WORKER_UNAVAILABLE/], [{ owns: true }, /TRUSTED_WORKER_UNAVAILABLE/], [{ writes: true }, /TRUSTED_WORKER_UNAVAILABLE/]]) {
-      const calls = [];
-      const connection = { async readOnly (text, values) {
-        calls.push({ text, tenant: scope.currentTenant() });
-        if (/FROM pg_class/.test(text)) return { rows: values[0].map(() => ({ secured: true, owns: false, writes: false, ...drift })) };
-        return { rows: [] };
-      } };
-      const screened = worker.screen({ connection, namespaces: ns });
-      if (expected) await assert.rejects(screened, expected); else await screened;
-      assert(calls.every(row => row.tenant === undefined), 'ADMIN_SCREEN_OUTSIDE_TENANT');
-    }
-  });
   it('does not share an older settings read across a newer version/recovery scan', async function () {
     const f = fixture(), held = deferred(), original = f.connection.readOnly;
     await f.reader.verify(); await f.reader.scan([A]);
@@ -115,30 +99,18 @@ describe('trusted worker metadata and operational scope', function () {
     held.resolve(); await assert.rejects(old, /TRUSTED_WORKER_UNAVAILABLE/);
     assert.equal((await f.reader.read(A)).version, 2); await f.reader.close();
   });
-  it('binds trusted namespaces and refuses retired polling settings in the product configuration', function () {
+  it('refuses retired polling settings in the product configuration', function () {
     const fixture = require('./fixtures/multitenant-plan');
     const layout = fixture.layout(), urls = fixture.syntheticUrls(layout);
     const docs = fixture.documents({ layout, urls, variant: 'full' });
     const parse = require('../lib/server/serve/evaluator-config').parseMetadata;
     const original = docs.configs.evaluator;
     for (const key of ['changeFeed', 'recoveryIntervalMs', 'settingsRefreshMs']) delete original[key];
-    delete original.postgres.namespaces.changeStamps;
     if (!original.pgstream) original.pgstream = { receiver:{url:'http://127.0.0.1:'+18080+'/',trust:'network',bindHost:'127.0.0.1',maxBytes:16777216,timeoutMs:5000}, slot: 'trusted_stream', streamRole: 'trusted_stream',
       bounds: { stepMs: 5000, recoveryMs: 30000, pendingMs: 30000 } };
     assert.equal(Object.hasOwn(parse(original), 'settingsRefreshMs'), false);
     assert.equal(parse(original).timeIntervalMs, original.timeIntervalMs);
-    for (const name of ['activity', 'settings', 'operatorPolicy', 'clock']) {
-      const changed = structuredClone(original); changed.trustedWorker[name] = 'other_' + name.toLowerCase();
-      assert.throws(() => parse(changed), /explicit evaluator/);
-    }
     for (const settingsRefreshMs of [0, -1, 1.5, 1000, 2147483648]) assert.throws(() => parse({ ...original, settingsRefreshMs }), /explicit evaluator/);
-    assert.equal(parse(original).trustedWorker.clock, original.postgres.namespaces.clock);
-  });
-  it('grants cross-tenant SELECT only to explicitly named workers', function () {
-    const sql = worker.grants({ namespaces: ns, roles: ['trusted_evaluator', 'trusted_realtime'] }).join('\n');
-    assert.match(sql, /FOR SELECT TO "trusted_evaluator" USING \(true\)/);
-    assert.doesNotMatch(sql, /BYPASSRLS|SECURITY DEFINER|TO PUBLIC|display_reader|TO "api"/);
-    assert.equal((sql.match(/CREATE POLICY/g) || []).length, 8);
   });
 });
 async function evaluatorFixture ({ activity = false } = {}) {

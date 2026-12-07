@@ -108,10 +108,8 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   before(async () => {
     lab = createLab({ tenants: 2 }); await lab.open();
     connection = await connect({ connectionString: lab.evaluatorURI, max: 2, statement_timeout: 10000 });
-    replay = durableReplay({ connection, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
-      clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: lab.base.tables, consumer: 'clinical-level',
-      leanDomains: Object.keys(lab.base.tables).filter(domain => lab.base.lean(domain)), storageKeysNamespace: lab.base.storageKeys,
-      projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000, level: { lifecycleTable: lab.lifecycleTable.replace(/"/g, '') } });
+    replay = durableReplay({ connection, domains: ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'], consumer: 'clinical-level',
+      projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000, level: {} });
   });
   after(async () => { await connection?.end(); await lab?.close(); });
 
@@ -135,7 +133,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
         }
         // Sealed device status: ObjectId identities only (C4(1)); the view's trigger refuses a string _id.
         for (const [id, doc] of Object.entries(docs)) {
-          await lab.admin.query(`INSERT INTO "${lab.base.namespaces[domain]}"."${domain}"(tenant_id,id_kind,doc) VALUES ($1,'objectid',$2::jsonb)`,
+          await lab.admin.query(`INSERT INTO nightscout.${domain}(tenant_id,id_kind,doc) VALUES ($1,'objectid',$2::jsonb)`,
             [owner, JSON.stringify({ _id: named(prefix + id).toHexString(), ...doc })]);
         }
       }

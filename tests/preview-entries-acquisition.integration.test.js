@@ -3,15 +3,12 @@
 // Small native PostgreSQL + actual preview/API path. The operation-window
 // adapter below is a refusal protocol, not native platform fencing evidence.
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { setTimeout: delay } = require('node:timers/promises');
-const { Client } = require('pg');
 const express = require('express'), request = require('supertest');
 const scope = require('../lib/storage/tenant-scope');
+const layout = require('../lib/storage/lean-clinical-layout');
 const connect = require('../lib/storage/postgres-connection');
 const preview = require('../lib/server/serve/preview-domains');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const dataAccess = require('../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../lib/server/tenant-app');
 const { optInSuite } = require('./support/opt-in');
@@ -19,68 +16,32 @@ const writeClock = require('./fixtures/native-write-clock');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
 const GRANTS = domains.flatMap(d => ['read', 'create', 'update', 'delete'].map(a => 'api:' + d + ':' + a));
-const docker = args => execFileSync('docker', args, { encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_NATIVE=1')('entries acquisition native preview path', function () {
   this.timeout(60000);
-  const name = 'ns-rest-read-transaction-native-' + randomBytes(5).toString('hex');
-  const ns = 'acquisition';
-  const role = 'acquisition_api';
-  const auth = 'acquisition_authority';
-  const password = randomBytes(24).toString('hex');
   const credentials = new Map([['synthetic-a', A], ['synthetic-b', B]]);
-  let owned = false, containerId, pinnedImage, admin, connection, authority, app, oldApp, previous, closed = false;
+  let lab, admin, connection, authority, app, oldApp, previous, closed = false;
   let suspended = false, checks = 0, queries = [], witnessing = false, witnesses = [];
   const at = Date.now() - 1000;
-  const keys = ns + '_storage_keys';
-  const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: keys } : {};
-  const catalogueOf = d => ['entries', 'treatments'].includes(d) ? require('../lib/storage/lean-storage-keys').domainCatalogue(d) : require('../lib/server/serve/postgres-domains').get(d).catalogue;
-  const readsEntries = sql => /^(SELECT|WITH)\s/i.test(sql) && sql.replace(/"/g, '').includes(ns + '_entries.entries_rows');
+  const role = 'nightscout_api';
+  // Lean entries and treatments have no SQL view: their documents are the layout's projection of the typed rows.
+  const relation = d => ['entries', 'treatments'].includes(d) ? '(' + layout.logicalProjection({ domain: d }) + ') AS ' + d : 'nightscout.' + d;
+  const readsEntries = sql => /^(SELECT|WITH)\s/i.test(sql) && sql.replace(/"/g, '').includes('nightscout.entries_rows');
   const unavailable = async () => { throw new Error('owner service outside fixture'); };
   const http = (method, path, tenant = A, token = tenant === A ? 'synthetic-a' : 'synthetic-b') =>
     request(app)[method](path + (path.includes('?') ? '&' : '?') + 'token=' + token)
       .set('Host', tenant === A ? 'a.example.test' : 'b.example.test').set('Accept', 'application/json');
   before(async () => {
     previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    const imageReference=process.env.NS_MULTITENANT_POSTGRES_IMAGE || 'postgres:16';
-    pinnedImage = docker(['image', 'inspect', imageReference, '--format', '{{.Id}}']);
-    const id = execFileSync('docker', ['run', '--rm', '-d', '--name', name,
-      '--label', 'com.docker.compose.project=ns-rest-read-transaction-native-20261113', '--label', 'ns.rest.owner=rest-read-transaction-batch-20261113',
-      '--cpus=1', '--memory=512m', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_PASSWORD', pinnedImage],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, encoding: 'utf8', timeout: 30000 }).trim();
-    owned = true; containerId = id;
-    const port = docker(['port', name, '5432/tcp']).split(':').pop();
-    console.log('REST_NATIVE_OWNED ' + JSON.stringify({ id, name, port, imageReference, pinnedImage, owner: 'rest-read-transaction-batch-20261113' }));
-    const uri = new URL('postgres://postgres@127.0.0.1:' + port + '/postgres'); uri.password = password;
-    for (let i = 0; ; i++) {
-      try { docker(['exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']); break; }
-      catch (e) { if (i >= 100) throw e; await delay(100); }
-    }
-    admin = new Client({ connectionString: uri.toString() }); await admin.connect();
-    // The storage keys are installed first: entries and treatments are lean-only, device status is sealed (C3(3)).
-    await run('up', { direct: true, connectionString: uri.toString(), namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-    for (const d of domains) await run('up', { direct: true, connectionString: uri.toString(), namespace: ns + '_' + d,
-      catalogue: catalogueOf(d), ...bound(d) });
-    await run('up', { direct: true, connectionString: uri.toString(), namespace: auth,
-      catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-    const secret = randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${secret}'`);
-    for (const d of domains) {
-      await admin.query(`GRANT USAGE ON SCHEMA ${ns}_${d} TO ${role}`);
-      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: ns + '_' + d, role,
-        domain: d, catalogue: catalogueOf(d), ...bound(d) });
-    }
-    await admin.query(`GRANT USAGE ON SCHEMA ${keys} TO ${role}`);
-    await admin.query(`GRANT USAGE ON SCHEMA ${auth} TO ${role}`);
-    await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${auth} TO ${role}`);
+    lab = await baseline.open(); admin = lab.admin;
     for (const tenant of [A, B]) {
-      await admin.query(`INSERT INTO ${auth}.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-      await admin.query(`INSERT INTO ${auth}.tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,'subject','synthetic')`, [tenant]);
-      await admin.query(`INSERT INTO ${auth}.tenant_authorization_roles VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
-      await admin.query(`INSERT INTO ${auth}.tenant_authorization_subject_roles VALUES ($1,'subject','writer')`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,'subject','synthetic')`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,'subject','writer')`, [tenant]);
     }
-    await writeClock.provision(admin, { connectionString: uri.toString(), namespace: ns + '_clock', role, tenants: [A, B] });
-    uri.username = role; uri.password = secret;
-    connection = await connect({ connectionString: uri.toString(), max: 1 });
+    await writeClock.provision(admin, { tenants: [A, B] });
+    const apiURI = await lab.login('api');
+    connection = await connect({ connectionString: apiURI, max: 1 });
     const query = connection.query.bind(connection);
     connection.query = async (...args) => {
       const input = args[0], text = typeof input === 'string' ? input : input.text;
@@ -97,10 +58,9 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
       if (witnessing && phase) witnesses.push({ phase, pid: result.rows[0]?.witness_pid, txid: result.rows[0]?.witness_txid });
       return result;
     };
-    authority = await require('../lib/tenant-authorization/postgres')({ connectionString: uri.toString(), namespace: auth, connection });
-    const previewOptions = { config: { domains, legacyEnabled: true, contextEnabled: true, bindings: new Map([[A, {}], [B, {}]]),
-      namespaces: { ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: keys } },
-    connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null };
+    authority = await require('../lib/tenant-authorization/postgres')({ connectionString: apiURI, connection });
+    const previewOptions = { config: { domains, legacyEnabled: true, contextEnabled: true, bindings: new Map([[A, {}], [B, {}]]) },
+    connection: require('../lib/storage/postgres-write-clock')(connection), exchange: async () => null };
     const graph = await preview(previewOptions);
     const file = require.resolve('../lib/server/serve/preview-domains');
     const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
@@ -126,35 +86,23 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
   after(async () => {
     try { if (connection && !closed) await connection.end(); }
     finally { try { if (authority) await authority.close(); }
-      finally { try { if (admin) await admin.end(); }
-      finally { try { if (owned) {
-        const metadata = JSON.parse(docker(['inspect', containerId]))[0];
-        assert.equal(metadata.Config.Labels['ns.rest.owner'], 'rest-read-transaction-batch-20261113');
-        assert.equal(metadata.Image, pinnedImage);
-        assert.equal(metadata.Name,'/'+name);
-        const volumes=metadata.Mounts.filter(row=>row.Type==='volume').map(row=>row.Name);
-        docker(['rm', '-f', '-v', containerId]);
-        assert.equal(docker(['ps','-a','--no-trunc','--filter','id='+containerId,'--format','{{.ID}}']),'');
-        const remaining=new Set(docker(['volume','ls','--format','{{.Name}}']).split('\n'));
-        assert(volumes.every(volume=>!remaining.has(volume)),'REST_NATIVE_OWNED_VOLUMES_REMOVED');
-        console.log('REST_NATIVE_REMOVED '+JSON.stringify({id:containerId,pinnedImage,containerAbsent:true,volumesAbsent:true,volumeCount:volumes.length}));
-      } } finally { scope.setTenancyMode(previous); } } } }
+      finally { try { if (lab) await lab.close(); } finally { scope.setTenancyMode(previous); } } }
   });
   it('persists each tenant through actual POST then reads matching content with no unrelated SQL', async () => {
     for (const [tenant, sgv] of [[A, 123], [B, 234]]) {
       queries = [];
       await http('post', '/api/v1/entries', tenant).send([{ type: 'sgv', sgv, date: at, dateString: new Date(at).toISOString(), device: 'synthetic' }]).expect(200);
-      assert(!queries.some(s => /pg_column_size|acquisition_(treatments|profile|food|activity|devicestatus)/.test(s)), 'NATIVE_WRITE_NO_UNRELATED_READ');
+      assert(!queries.some(s => /pg_column_size|nightscout\.(treatments|profile|food|activity|devicestatus)/.test(s)), 'NATIVE_WRITE_NO_UNRELATED_READ');
       for (const version of [1, 2]) {
         queries = [];
         const response = await http('get', '/api/v' + version + '/entries/sgv.json?count=1', tenant).expect(200);
         assert.equal(response.body[0].sgv, sgv);
         assert.equal(response.headers['last-modified'], new Date(at).toUTCString());
-        assert(!queries.some(s => /pg_column_size|acquisition_(treatments|profile|food|activity|devicestatus)/.test(s)), 'NATIVE_READ_NO_UNRELATED_READ');
+        assert(!queries.some(s => /pg_column_size|nightscout\.(treatments|profile|food|activity|devicestatus)/.test(s)), 'NATIVE_READ_NO_UNRELATED_READ');
         console.log('REST_NATIVE_READ ' + JSON.stringify({ version, tenant, sqlStatements: queries.length }));
       }
     }
-    const stored = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
+    const stored = (await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows;
     assert.deepEqual(stored.map(r => [r.tenant_id, r.doc.sgv]), [[A, 123], [B, 234]]);
     await http('post', '/api/v1/entries').send([
       { type: 'sgv', sgv: 111, date: at - 5 * 86400000, dateString: new Date(at - 5 * 86400000).toISOString(), device: 'stale' },
@@ -193,12 +141,12 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
       for (const tenant of [A, B]) {
         queries = [];
         await http('post', '/api/v1/' + domain, tenant).send(doc).expect(200);
-        assert(!queries.some(s => /pg_column_size/.test(s) || domains.filter(d => d !== domain).some(d => s.includes('acquisition_' + d))), 'RAW_WRITE_ONLY_SELECTED_DOMAIN ' + domain);
+        assert(!queries.some(s => /pg_column_size/.test(s) || domains.filter(d => d !== domain).some(d => s.includes('nightscout.' + d))), 'RAW_WRITE_ONLY_SELECTED_DOMAIN ' + domain);
       }
       // Sealed device status exposes its rows through the keyed hot table: take the tenant from the key map.
       const stored = domain === 'devicestatus'
-        ? (await admin.query(`SELECT k.tenant_id, r.doc FROM ${ns}_devicestatus.devicestatus_rows r JOIN ${keys}.storage_tenant_keys k ON k.tenant_key = r.tenant ORDER BY k.tenant_id`)).rows
-        : (await admin.query(`SELECT tenant_id,doc FROM ${ns}_${domain}.${domain} ORDER BY tenant_id`)).rows;
+        ? (await admin.query(`SELECT k.tenant_id, r.doc FROM nightscout.devicestatus_rows r JOIN nightscout.storage_tenant_keys k ON k.tenant_key = r.tenant ORDER BY k.tenant_id`)).rows
+        : (await admin.query(`SELECT tenant_id,doc FROM ${relation(domain)} ORDER BY tenant_id`)).rows;
       assert.deepEqual(stored.map(r => r.tenant_id), [A, B], 'independent tenant storage ' + domain);
       for (const version of [1, 2]) for (const carrier of ['query', 'header']) {
         const path = '/api/v' + version + '/' + domain + '?count=1';
@@ -209,7 +157,7 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
         };
         queries = [];
         const actual = await get(app).expect(200);
-        assert(!queries.some(s => /pg_column_size/.test(s) || domains.filter(d => d !== domain).some(d => s.includes('acquisition_' + d))), 'RAW_READ_ONLY_SELECTED_DOMAIN ' + domain);
+        assert(!queries.some(s => /pg_column_size/.test(s) || domains.filter(d => d !== domain).some(d => s.includes('nightscout.' + d))), 'RAW_READ_ONLY_SELECTED_DOMAIN ' + domain);
         const expected = await get(oldApp).expect(200);
         assert.deepEqual(actual.body, expected.body, domain + ' ' + carrier);
         assert.equal(actual.headers['last-modified'], expected.headers['last-modified']);
@@ -231,8 +179,8 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
   });
 
   it('classifies denied native clinical reads as snapshot unavailability after current authority', async () => {
-    const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
-    await admin.query(`REVOKE SELECT ON ${ns}_entries.entries_rows FROM ${role}`);
+    const before = (await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows;
+    await admin.query(`REVOKE SELECT ON nightscout.entries_rows FROM ${role}`);
     try {
       for (const version of [1, 2]) {
         queries = [];
@@ -242,75 +190,75 @@ optInSuite(process.env.NS_REST_ACQUISITION_NATIVE === '1', 'NS_REST_ACQUISITION_
         const clinical = queries.findIndex(readsEntries);
         assert(authorization >= 0 && clinical > authorization, 'CURRENT_AUTHORITY_PRECEDES_FAILED_CLINICAL_READ');
       }
-    } finally { await admin.query(`GRANT SELECT ON ${ns}_entries.entries_rows TO ${role}`); }
-    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
+    } finally { await admin.query(`GRANT SELECT ON nightscout.entries_rows TO ${role}`); }
+    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows, before);
     await http('get', '/api/v1/entries').expect(200);
   });
 
   it('classifies a missing native clinical table as an internal snapshot failure', async () => {
-    const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
-    await admin.query(`ALTER TABLE ${ns}_entries.entries_rows RENAME TO entries_fault_fixture`);
+    const before = (await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows;
+    await admin.query(`ALTER TABLE nightscout.entries_rows RENAME TO entries_fault_fixture`);
     try {
       for (const version of [1, 2]) {
         const response = await http('get', '/api/v' + version + '/entries').expect(500);
         assert.deepEqual(response.body, { error: 'TENANT_SNAPSHOT_INTERNAL' });
       }
-    } finally { await admin.query(`ALTER TABLE ${ns}_entries.entries_fault_fixture RENAME TO entries_rows`); }
-    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
+    } finally { await admin.query(`ALTER TABLE nightscout.entries_fault_fixture RENAME TO entries_rows`); }
+    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows, before);
     await http('get', '/api/v2/entries').expect(200);
   });
 
   it('keeps native authority failures distinct and refuses before any clinical read', async () => {
-    const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
-    await admin.query(`REVOKE SELECT ON ${auth}.tenant_authorization_roles FROM ${role}`);
+    const before = (await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows;
+    await admin.query(`REVOKE SELECT ON nightscout.tenant_authorization_roles FROM ${role}`);
     try {
       for (const version of [1, 2]) {
         queries = [];
         const response = await http('get', '/api/v' + version + '/entries').expect(503);
         assert.deepEqual(response.body, { error: 'AUTHORITY_UNAVAILABLE' });
         assert(queries.some(sql => sql.includes('s.subject_id, s.display_name')), 'CURRENT_AUTHORITY_READ_ATTEMPTED');
-        assert(!queries.some(sql => sql.includes(ns + '_entries')), 'FAILED_AUTHORITY_PREVENTS_CLINICAL_SQL');
+        assert(!queries.some(sql => sql.includes('nightscout.entries')), 'FAILED_AUTHORITY_PREVENTS_CLINICAL_SQL');
       }
-    } finally { await admin.query(`GRANT SELECT ON ${auth}.tenant_authorization_roles TO ${role}`); }
-    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
+    } finally { await admin.query(`GRANT SELECT ON nightscout.tenant_authorization_roles TO ${role}`); }
+    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows, before);
     await http('get', '/api/v1/entries').expect(200);
   });
 
   it('retains current role/membership/foreign-token and restore admission refusals with no writes', async () => {
     // Explicit role named like an anonymous default: claims override, decisions union.
-    await admin.query(`UPDATE ${auth}.tenant_authorization_config SET anonymous_roles=ARRAY['readable'] WHERE tenant_id=$1`, [A]);
-    await admin.query(`INSERT INTO ${auth}.tenant_authorization_roles VALUES ($1,'readable',ARRAY[]::text[])`, [A]);
-    await admin.query(`INSERT INTO ${auth}.tenant_authorization_subject_roles VALUES ($1,'subject','readable')`, [A]);
-    await admin.query(`DELETE FROM ${auth}.tenant_authorization_subject_roles WHERE tenant_id=$1 AND role_name='writer'`, [A]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles=ARRAY['readable'] WHERE tenant_id=$1`, [A]);
+    await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1,'readable',ARRAY[]::text[])`, [A]);
+    await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,'subject','readable')`, [A]);
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1 AND role_name='writer'`, [A]);
     const current = await authority.subjectAuthorizationSnapshot({ tenant: A, principal: { kind: 'subject', subjectId: 'subject' } });
     assert.deepEqual(current.subject.permissionGroups, [[]]);
     assert.equal(current.allows('api:entries:read'), true);
     await http('get', '/api/v1/entries/sgv').expect(200);
-    await admin.query(`UPDATE ${auth}.tenant_authorization_config SET anonymous_roles=ARRAY['denied'] WHERE tenant_id=$1`, [A]);
-    await admin.query(`UPDATE ${auth}.tenant_authorization_subjects SET display_name='renamed' WHERE tenant_id=$1`, [A]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles=ARRAY['denied'] WHERE tenant_id=$1`, [A]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name='renamed' WHERE tenant_id=$1`, [A]);
     assert.equal((await authority.subjectSnapshot({ tenant: A, principal: { kind: 'subject', subjectId: 'subject' } })).sub, 'renamed');
     await http('get', '/api/v1/entries/sgv').expect(401);
-    await admin.query(`DELETE FROM ${auth}.tenant_authorization_subject_roles WHERE tenant_id=$1 AND role_name='readable'`, [A]);
-    await admin.query(`INSERT INTO ${auth}.tenant_authorization_subject_roles VALUES ($1,'subject','writer')`, [A]);
-    const before = (await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows;
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1 AND role_name='readable'`, [A]);
+    await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,'subject','writer')`, [A]);
+    const before = (await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows;
     await http('post', '/api/v1/entries', A, 'synthetic-b').send([{ type: 'sgv', sgv: 999, date: at }]).expect(401);
-    await admin.query(`UPDATE ${auth}.tenant_authorization_roles SET permissions=ARRAY[]::text[] WHERE tenant_id=$1`, [A]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=ARRAY[]::text[] WHERE tenant_id=$1`, [A]);
     await http('get', '/api/v1/entries/sgv').expect(401);
     await http('get', '/api/v1/entries/sgv', B).expect(200);
-    await admin.query(`UPDATE ${auth}.tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1`, [A, GRANTS]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=$2 WHERE tenant_id=$1`, [A, GRANTS]);
     await http('get', '/api/v1/entries/sgv').expect(200);
-    await admin.query(`DELETE FROM ${auth}.tenant_authorization_subject_roles WHERE tenant_id=$1`, [A]);
-    await admin.query(`DELETE FROM ${auth}.tenant_authorization_subjects WHERE tenant_id=$1`, [A]);
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1`, [A]);
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subjects WHERE tenant_id=$1`, [A]);
     await http('get', '/api/v1/entries/sgv').expect(401);
     suspended = true;
     const prior = checks;
     await http('post', '/api/v1/entries', B).send([{ type: 'sgv', sgv: 999, date: at }]).expect(503);
     assert.equal(checks, prior + 1, 'actual route crosses operation-window adapter'); suspended = false;
-    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${ns}_entries.entries ORDER BY tenant_id`)).rows, before);
+    assert.deepEqual((await admin.query(`SELECT tenant_id,doc FROM ${relation('entries')} ORDER BY tenant_id`)).rows, before);
     await connection.end(); closed = true;
     queries = [];
     const unavailable = await http('get', '/api/v1/entries/sgv', B).expect(503);
     assert.deepEqual(unavailable.body, { error: 'AUTHORITY_UNAVAILABLE' });
-    assert(!queries.some(sql => sql.includes(ns + '_entries')), 'CLOSED_AUTHORITY_POOL_PREVENTS_CLINICAL_SQL');
+    assert(!queries.some(sql => sql.includes('nightscout.entries')), 'CLOSED_AUTHORITY_POOL_PREVENTS_CLINICAL_SQL');
   });
 });

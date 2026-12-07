@@ -3,7 +3,7 @@
 // Lane plannable-scale H3, now the one path (its switch NS_CONSUMER_PASS_PREREAD
 // was deleted, C8(2), round-5 delta B1): the producer's suppression read and
 // authority/version checks move before the outbox transaction where the ACK
-// witness holds (without the witness, a partition-candidate catalogue, they stay
+// witness holds (without the witness they stay
 // under the lock); a refused consumer pass is counted and logged without tenant
 // ids. The ACK race against actual PostgreSQL is in
 // tenant-notifications.integration.test.js.
@@ -77,7 +77,7 @@ describe('consumer pass preread (H3)', function () {
   // start's discovery pass selects it once.
   const discovery = tenant => ({ admit: async () => true, pending: async () => [{ tenant }], deadlines: async () => [], acknowledge: async () => {} });
   const settle = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)); };
-  it('the coordinator prereads only with the ACK witness (discovery catalogue); without it the reads stay under the lock', async function () {
+  it('the coordinator prereads only with the ACK witness; without it the reads stay under the lock', async function () {
     async function pass (ackWitness) {
       const f = fixture(), seen = []; let inside = false;
       await scope.withTenant(f.A, () => f.store.consume({ tenant: f.A, consumer: 'h3', at: f.now(), transform: async () => seeded() }));

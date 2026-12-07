@@ -121,7 +121,7 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
   it('sorts lean rows by typed columns and extras, never the rebuilt document', function () {
     for (const [leanDomain, sort] of [['treatments', { created_at: -1, eventType: 1, notes: 1, date: 1, timestamp: 1 }],
       ['entries', { date: 1, identifier: 1, created_at: 1, sgv: -1, dateString: 1 }]]) {
-      const order = compileSort(sort, new Params(), { lean: true, leanDomain, leanNamespace: 'synthetic_lean' });
+      const order = compileSort(sort, new Params(), { lean: true, leanDomain });
       assert.doesNotMatch(order.orderBy, /\bdoc\b/, order.orderBy);
     }
   });
@@ -146,8 +146,9 @@ describe('PostgreSQL entries read: refusals and parameterization', function () {
     const at = '2026-11-27T10:00:00.123Z';
     // The v1 treatments fallback key: created_at (canonical text is its instant) + eventType + client identity.
     const key = seek(fromMongo({ created_at: at, eventType: 'Temp Basal', syncIdentifier: 'abc' }), 'treatments');
-    assert.equal(key.sql, '(r.created_ms = $1::bigint)');
-    assert.deepEqual(key.values, [Date.parse(at)]);
+    assert.equal(key.sql, "(r.created_ms = $1::bigint AND r.event_type = (SELECT label_key FROM nightscout.storage_labels " +
+      "WHERE tenant_id=NULLIF(current_setting('app.current_tenant_id',true),'')::uuid AND kind='eventType' AND value = $2::text))");
+    assert.deepEqual(key.values, [Date.parse(at), 'Temp Basal']);
     // Non-canonical text matches no lean treatment, as the filter compiles it.
     assert.equal(seek(fromMongo({ created_at: at.replace('Z', '+00:00') }), 'treatments').sql, 'false');
     // Every stored form of an identifier: an OR seeks only when every branch does.

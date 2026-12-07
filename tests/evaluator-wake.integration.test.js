@@ -33,8 +33,8 @@ optInSuite(process.env.NS_TENANT_PROJECTION_EVALUATOR_TEST === '1' && !!process.
       const passes = [], timers = new Map(), reads = []; let id = 0;
       const readStamps = async tenants => {
         reads.push(tenants);
-        const rows = (await lab.admin.query('SELECT tenant_id::text AS tenant, last_stamp::text AS stamp, last_delete_stamp::text AS deleted FROM "' +
-          lab.namespaces.clock + '".tenant_write_clock WHERE tenant_id = ANY($1::uuid[])', [tenants])).rows;
+        const rows = (await lab.admin.query('SELECT tenant_id::text AS tenant, last_stamp::text AS stamp, last_delete_stamp::text AS deleted FROM ' +
+          'nightscout.tenant_write_clock WHERE tenant_id = ANY($1::uuid[])', [tenants])).rows;
         return new Map(rows.map(row => [row.tenant, { stamp: row.stamp, deleted: row.deleted }]));
       };
       const value = await startRuntime({ tenants: [lab.A], readCurrent: async tenant => ({ tenant, identity: 'e'.repeat(64) }),

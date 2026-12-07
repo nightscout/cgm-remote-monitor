@@ -51,7 +51,7 @@ describe('checked-out PostgreSQL client failure propagation', function () {
           if (text.includes('FROM pg_roles')) return { rows: [{ rolsuper: false, rolbypassrls: false }] };
           if (text.includes("current_setting('transaction_read_only')")) return { rows: [{ read_only: 'on', isolation: 'repeatable read' }] };
           if (text.includes('SELECT last_stamp')) return { rows: [{ last_stamp: '100' }] };
-          if (text.startsWith('UPDATE "synthetic_clock".tenant_write_clock') && text.endsWith('RETURNING last_stamp')) {
+          if (text.startsWith('UPDATE nightscout.tenant_write_clock') && text.endsWith('RETURNING last_stamp')) {
             return { command: 'UPDATE', rowCount: 1, rows: [{ last_stamp: String(Math.max(101, values[1])) }] };
           }
           return { rows: [], command: text.split(' ')[0], rowCount: 1 };
@@ -419,7 +419,7 @@ describe('checked-out PostgreSQL client failure propagation', function () {
 
   it('rejects work after a gap failure, closes retained scopes and emits no logical commit', async function () {
     const f = await fixture();
-    const clock = decorate(f.store, 'synthetic_clock');
+    const clock = decorate(f.store);
     const bus = new EventEmitter();
     let events = 0, resume, continuation;
     bus.on(intent.INTENT_EVENT, () => { events++; });
@@ -605,13 +605,13 @@ describe('checked-out PostgreSQL client failure propagation', function () {
   // opening statements, any other statement, or the pool checkout.
   for (const [label, phase, failing, run] of [
     ['the write clock row lock (FOR UPDATE)', 'clock', text => /tenant_write_clock .*FOR UPDATE/.test(text),
-      store => decorate(store, 'synthetic_clock').transaction(() => store.query('SELECT body_work'))],
-    ['the write clock reservation (UPDATE ... RETURNING)', 'clock', text => /^UPDATE "synthetic_clock"\.tenant_write_clock/.test(text),
-      store => decorate(store, 'synthetic_clock').transaction(() => store.query('SELECT body_work'), { reserveFirst: true })],
+      store => decorate(store).transaction(() => store.query('SELECT body_work'))],
+    ['the write clock reservation (UPDATE ... RETURNING)', 'clock', text => /^UPDATE nightscout\.tenant_write_clock/.test(text),
+      store => decorate(store).transaction(() => store.query('SELECT body_work'), { reserveFirst: true })],
     ['a statement under the clock', 'statement', text => text === 'SELECT body_work',
-      store => decorate(store, 'synthetic_clock').transaction(() => store.query('SELECT body_work'))],
-    ['an unlocked clock read', 'statement', text => /^SELECT last_stamp FROM "synthetic_clock"\.tenant_write_clock WHERE tenant_id = \$1$/.test(text),
-      store => decorate(store, 'synthetic_clock').transaction(() => store.query('SELECT body_work'), { settleBeforeLock: async () => true })],
+      store => decorate(store).transaction(() => store.query('SELECT body_work'))],
+    ['an unlocked clock read', 'statement', text => /^SELECT last_stamp FROM nightscout\.tenant_write_clock WHERE tenant_id = \$1$/.test(text),
+      store => decorate(store).transaction(() => store.query('SELECT body_work'), { settleBeforeLock: async () => true })],
     ['the opening tenant binding', 'open', text => text.includes("set_config('app.current_tenant_id'"),
       store => store.query('SELECT body_work')]
   ]) {

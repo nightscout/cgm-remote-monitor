@@ -150,7 +150,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const apiToken = (await lab.vaultRequest('auth/token/create', { policies: [lab.mount + '_api'], no_default_policy: true, ttl: '1h' })).auth.client_token;
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-lmove-settings-'));
     const env = { PATH: process.env.PATH, API_HOSTNAME: '127.0.0.1', API_PORT: '0',
-      NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_REGISTRY_REFRESH_MS: '300', NS_SECRETS_DIR: dir,
+      NS_REGISTRY_REFRESH_MS: '300', NS_SECRETS_DIR: dir,
       NS_SERVE_INTERNAL_SOCKET: path.join(dir, 'api.sock'),
       NS_VAULT_ADDR: lab.vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: apiToken, ...require('./fixtures/signing-secret').env(),
       NS_API_PG: lab.urls.api, NS_READINESS_PG: lab.urls.readiness, NS_API_ROOT_WRITER_PG: lab.urls.root_writer,
@@ -171,8 +171,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     adminServer = http.createServer((req, res) => api(req, res));
     await new Promise(resolve => adminServer.listen(0, '127.0.0.1', resolve));
     adminUrl = 'http://127.0.0.1:' + adminServer.address().port + '/';
-    settingsReader = await require('../lib/tenant-settings/effective-postgres')({ connectionString: lab.urls.display_reader,
-      namespaces: { settings: lab.namespaces.settings, operatorPolicy: lab.namespaces.operatorPolicy } }, { pool: { max: 2, connectionTimeoutMillis: 5000 } });
+    settingsReader = await require('../lib/tenant-settings/effective-postgres')({ connectionString: lab.urls.display_reader }, { pool: { max: 2, connectionTimeoutMillis: 5000 } });
     reader = new Map();
   });
   after(async function () {
@@ -211,7 +210,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const atFlip = (await adminGet('/v1/tenants/' + t.id + '/environment')).body;
     assert.deepEqual(Object.keys(atFlip.names).filter(name => deliveryNames.includes(name)).sort(), deliveryNames, 'every delivery setting after applyDelivery');
     for (const name of Object.keys(SECRETS)) assert.equal(atFlip.names[name], 'secret', name + ' is held by the secrets component');
-    const refs = (await lab.admin.query(`SELECT id FROM "${lab.namespaces.secrets}".secret_records WHERE tenant_id = $1 AND id LIKE 'env-%'`, [t.id])).rows.map(row => row.id.replace(/-v[0-9]+$/, '').slice(4)).sort();
+    const refs = (await lab.admin.query(`SELECT id FROM nightscout.secret_records WHERE tenant_id = $1 AND id LIKE 'env-%'`, [t.id])).rows.map(row => row.id.replace(/-v[0-9]+$/, '').slice(4)).sort();
     assert.deepEqual(refs, Object.keys(SECRETS).sort(), 'one secret record per secret');
     const singleAtFlip = singleSite(LEGACY);
     assertStatus(await status(t), singleAtFlip, 'flip');

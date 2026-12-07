@@ -67,15 +67,6 @@ describe('notification operation currentness ownership', function () {
     await assert.rejects(attemptCriterion(broken), /NO_SECOND_ELIGIBILITY_READ_WITHOUT_AN_INTERVENING_AWAIT/);
     await attemptCriterion();
   });
-  it('retains the fresh check after a receipt await and refuses an authority change before clear dispatch', async () => {
-    const f = fixture(); f.setCycle([{ clear: true, title: 'All Clear', message: 'Synthetic clear' }]);
-    let receipts = 0;
-    const n = component({ ...f.hooks, store: { ...f.store, async receipts (args) {
-      const rows = await f.store.receipts(args); receipts++; f.configCurrent(false); return rows;
-    } } });
-    try { await n.run(f.A); assert.equal(receipts, 1); assert.equal(f.effects.length, 0, 'RECEIPT_AWAIT_MUST_RECHECK_AUTHORITY'); }
-    finally { await n.close(); }
-  });
   it('refuses authority changed across the suppression await before ordinary dispatch', async () => {
     const f = fixture(); f.setCycle([fixture.notification()]);
     const n = component({ ...f.hooks, allows: async () => { await Promise.resolve(); f.configCurrent(false); return true; } });

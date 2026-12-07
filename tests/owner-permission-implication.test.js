@@ -67,7 +67,7 @@ describe('owner Shiro implication', function () {
       if (sql.includes('SELECT name,permissions')) return { rows: [{ name: 'reader', permissions: state.roles }] };
       throw new Error('unexpected query');
     } };
-    const policy = createOwnerPolicy({ namespace: 'owner_implication', catalogue: ['*'] });
+    const policy = createOwnerPolicy({ catalogue: ['*'] });
     const actor = { tenant: '11111111-1111-4111-8111-111111111111', principal: 'owner', consumer: 'management' };
     const run = () => policy.authorizeUpdate(connection, actor, 'subject', { roles: ['reader'] });
     await run();

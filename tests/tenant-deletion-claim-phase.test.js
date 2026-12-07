@@ -3,29 +3,25 @@
 const assert = require('node:assert/strict');
 const create = require('../lib/tenant-lifecycle/ceremony');
 const artifacts = require('../lib/tenant-lifecycle/artifact');
-const retention = require('../lib/tenant-lifecycle/key-retention');
-const { validateCatalogue } = require('../lib/migrations/catalogue');
 const scope = require('../lib/storage/tenant-scope');
 const A = '11111111-1111-4111-8111-111111111111', requestId = '22222222-2222-4222-8222-222222222222';
-const artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 100, catalogues: [{ kind: 'activity', namespace: 'synthetic_activity', ledger: [], tables: [{ table: 'activity', columns: [{ name: 'tenant_id', type: 'uuid' }], rows: [] }] }] });
+const artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'a'.repeat(40), exportedAt: 100, ledger: [], tables: [{ table: 'activity', columns: [{ name: 'tenant_id', type: 'uuid' }], rows: [] }] });
 function fixture (maintenanceExecution, implementation = create) {
   const trace = []; let phase = 'confirmed', claimId;
   const connection = { transaction: fn => fn(), query: async (sql, values) => {
-    if (sql.includes('schema_migrations')) return { rows: validateCatalogue(require('../lib/tenant-lifecycle/postgres-candidate.json')).map(({ name, checksum }) => ({ name, checksum })) };
-    if (sql.includes('reviewed-relation-inventory')) return { rows: ['schema_migrations', ...retention.LEDGER_TABLES].map(name => ({ name, kind: 'r', partition: false, inherited: false })) };
     if (sql.startsWith('SELECT request_id, tenant_id')) return { rows: [{ request_id: requestId, tenant_id: A, artifact_digest: artifact.digest, phase: 'requested', requested_at: '100' }] };
     if (sql.startsWith('SELECT phase, claim_id')) return { rows: [{ phase, claim_id: claimId, confirmed_at: '100' }] };
     if (sql.includes('SELECT version::text,paused')) return { rows: [{ version: '1', paused: true, suspended: false, deletion_request_id: requestId, paused_before_deletion: false }] };
-    if (sql.startsWith('UPDATE "synthetic_control"."tenant_activity"')) return { rows: [{ version: '2', paused: true, suspended: true }] };
-    if (sql.startsWith('INSERT INTO "synthetic_control"."tenant_activity_audit"')) return { rowCount: 1 };
-    if (sql.startsWith('UPDATE "synthetic_control"."tenant_lifecycle_ceremony"')) { phase = values[3]; claimId = values[4]; trace.push('claimed'); return { rowCount: 1 }; }
+    if (sql.startsWith('UPDATE nightscout.tenant_activity SET')) return { rows: [{ version: '2', paused: true, suspended: true }] };
+    if (sql.startsWith('INSERT INTO nightscout.tenant_activity_audit')) return { rowCount: 1 };
+    if (sql.startsWith('UPDATE nightscout.tenant_lifecycle_ceremony')) { phase = values[3]; claimId = values[4]; trace.push('claimed'); return { rowCount: 1 }; }
     throw new Error('Unexpected SQL');
   } };
   const ceremony = implementation({ maintenanceExecution, beforeExecution: async () => { trace.push('actual-maintenance-required'); throw Object.assign(new Error('Real claim required'), { code: 'LIFECYCLE_RESTORE_CLAIM_INVALID' }); },
     authorize: async () => ({ allowed: true, current: true, tenant: A, principal: 'operator', consumer: 'recovery', plane: 'operator' }),
     verifyDurableArtifact: async () => ({ verified: true, tenant: A, digest: artifact.digest }),
     executionWindow: async () => { trace.push('generic-window'); throw new Error('GENERIC_PROOF_MUST_NOT_RUN'); },
-    namespaceOf: (map, kind) => map[kind], timestamp: now => now(), verifyRows: async (_connection, options) => { trace.push(options.deletionStage); },
+    timestamp: now => now(), verifyRows: async (_connection, options) => { trace.push(options.deletionStage); },
     eraseRows: async () => { trace.push('erased'); throw new Error('ERASE_BEFORE_ACTUAL_CLAIM'); } });
   return { ceremony, connection, trace };
 }
@@ -33,7 +29,7 @@ describe('selected deletion claim and drain phase separation', function () {
   let previous;
   beforeEach(() => { previous = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
   afterEach(() => scope.setTenancyMode(previous));
-  const options = { tenant: A, requestId, artifact, ledgerNamespace: 'synthetic_control', now: () => 200 };
+  const options = { tenant: A, requestId, artifact, now: () => 200 };
   it('claims cancellation boundary without a fabricated quiescence proof, then refuses destructive execution without actual maintenance', async function () {
     const f = fixture(true), claim = await f.ceremony.claimDeletion(f.connection, options);
     assert.deepEqual(f.trace, ['claim', 'claimed']);

@@ -2,11 +2,6 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/tenant-authorization/postgres-candidate.json');
-const credentialCatalogue = require('../lib/secrets/legacy-credentials-candidate.json');
 const createStore = require('../lib/subject-admin/postgres');
 const { catalogueDigest } = require('../lib/subject-admin/owner-policy');
 const ownerPolicy = Object.freeze({ catalogue: Object.freeze(['*']) });
@@ -24,27 +19,25 @@ const net = require('node:net');
 const { createSubjectManagementApp } = require('../lib/server/subject-management-app');
 const { createTenantApp } = require('../lib/server/tenant-app');
 const createResolver = require('../lib/tenant-resolution');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const SUBJECT = '000000000000000000000001';
 const context = { tenant: A, principal: 'manager', consumer: 'admin' };
-const namespace = 'subject_http';
-const credentialNamespace = 'subject_identity';
+const namespace = 'nightscout';
+const credentialNamespace = 'nightscout';
 const S = namespace + '.tenant_authorization_subjects';
 const R = namespace + '.tenant_authorization_roles';
 const L = namespace + '.tenant_authorization_subject_roles';
 const C = credentialNamespace + '.legacy_credential_subjects';
 const AUDIT = namespace + '.tenant_subject_admin_audit';
-const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
-const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
-  'NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST=1')('separate subject management HTTP (disposable PostgreSQL)', function () {
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
+  'disposable NS_TEST_POSTGRES_ADMIN_URI')('separate subject management HTTP (disposable PostgreSQL)', function () {
   this.timeout(30000);
-  const container = 'ns-subject-http-' + crypto.randomBytes(8).toString('hex');
-  let owned = false, previousMode, admin, adminURI, writerURI, readerURI, store, service;
+  let lab, previousMode, admin, writerURI, readerURI, store, service;
   const workers = [];
   const roots = new Map([[A, crypto.randomBytes(24).toString('hex')], [B, crypto.randomBytes(24).toString('hex')]]);
   const cryptoProvider = provider();
@@ -58,7 +51,6 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
   const state = {};
   let originalConnect;
   const connections = [];
-  const database = 'subject_http_' + crypto.randomBytes(8).toString('hex');
   const verifierContext = tenant => ({ tenant, principal: 'verifier', consumer: 'api' });
   async function snapshot () {
     const result = {};
@@ -75,45 +67,10 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
   before(async function () {
     previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--name', container, '-d', '-p', '127.0.0.1::5432', '-e', 'POSTGRES_USER=operator',
-      '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=' + database, 'postgres:16'],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = true;
-    const port = docker(['port', container, '5432/tcp']).split(':').pop();
-    adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/' + database;
-    const deadline = Date.now() + 15000;
-    let ready = false;
-    while (!ready && Date.now() < deadline) {
-      try { docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator']); ready = true; }
-      catch { await sleep(100); }
-    }
-    assert.ok(ready);
-    await run('up', { direct: true, connectionString: adminURI, namespace, catalogue });
-    await run('check', { direct: true, connectionString: adminURI, namespace, catalogue });
-    await run('up', { direct: true, connectionString: adminURI, namespace: credentialNamespace, catalogue: credentialCatalogue });
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    async function role (name) {
-      const rolePassword = crypto.randomBytes(24).toString('hex');
-      await admin.query(`CREATE ROLE ${name} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${rolePassword}'`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${namespace}, ${credentialNamespace} TO ${name}`);
-      const url = new URL(adminURI); url.username = name; url.password = rolePassword; return url.toString();
-    }
-    writerURI = await role('subject_writer');
-    readerURI = await role('subject_reader');
-    await admin.query(`GRANT SELECT, UPDATE, DELETE ON ${S}, ${C} TO subject_writer`);
-    await admin.query(`GRANT SELECT ON ${R} TO subject_writer`);
-    await admin.query(`GRANT SELECT, INSERT, DELETE ON ${L} TO subject_writer`);
-    await admin.query(`GRANT INSERT ON ${AUDIT} TO subject_writer`);
-    // Multitenant subject writes go through the owner-aware writer only
-    // (decision root-may-edit-owner-subjects): owner-shape grants and a current
-    // owner policy whose project catalogue, ceiling and delegation are complete.
-    await admin.query(`GRANT INSERT ON ${S}, ${C}, ${R} TO subject_writer`);
-    await admin.query(`GRANT SELECT, UPDATE (owner_fence) ON ${namespace}.tenant_authorization_config, ${R},
-      ${namespace}.tenant_owner_policy, ${namespace}.tenant_owner_actors TO subject_writer`);
-    await admin.query(`GRANT SELECT ON ${S}, ${R}, ${L}, ${namespace}.tenant_authorization_config,
-      ${C}, ${credentialNamespace}.legacy_credential_config, ${credentialNamespace}.legacy_data_keys TO subject_reader`);
+    lab = await baseline.open();
+    admin = lab.admin;
+    writerURI = await lab.login('tenant_admin');
+    readerURI = await lab.login('api');
     await admin.query(`INSERT INTO ${namespace}.tenant_authorization_config VALUES ($1, ARRAY['denied']), ($2, ARRAY['denied'])`, [A, B]);
     for (const tenant of [A, B]) {
       await admin.query(`INSERT INTO ${namespace}.tenant_owner_policy (tenant_id,catalogue_digest,ceiling) VALUES ($1,$2,ARRAY['*'])`,
@@ -125,7 +82,7 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
     await admin.query(`INSERT INTO ${R} VALUES ($1,'uploader',ARRAY['api:entries:create']),
       ($2,'uploader',ARRAY['api:treatments:create']), ($2,'foreign-only',ARRAY['*'])`, [A, B]);
     // As the api composes it: subject writes prepare the subject's one-way verifiers from the root.
-    store = await createStore({ connectionString: writerURI, namespace, credentialNamespace, ownerPolicy,
+    store = await createStore({ connectionString: writerURI, ownerPolicy,
       prepareCredential: async (actor, subject) => (await workers[0].secrets.deriveLegacyVerifiers(verifierContext(actor.tenant), [subject])).subjects[0].verifiers });
     // Synthetic management authorization only, deliberately separate from data root/subject authority.
     service = createSubjectAdmin({ store, authorizeManagement: async actor => {
@@ -144,8 +101,8 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
       }
     });
     for (let i = 0; i < 2; i++) {
-      const worker = { authority: await createAuthority({ connectionString: readerURI, namespace }),
-        legacy: await createLegacy({ connectionString: readerURI, namespace: credentialNamespace, localVerification: true }) };
+      const worker = { authority: await createAuthority({ connectionString: readerURI }),
+        legacy: await createLegacy({ connectionString: readerURI, localVerification: true }) };
       worker.secrets = createSecrets({ providerFor: async () => cryptoProvider,
         store: { async get (tenant, id) { return encrypted.get(tenant + ':' + id); },
           async insert (record) { encrypted.set(record.tenant + ':' + record.id, record); } },
@@ -174,7 +131,7 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
     const enclave = require('../lib/server/enclave')();
     enclave.setApiKey(roots.get(A));
     originalCredential = 'original-' + enclave.getSubjectHash(SUBJECT).substring(0, 16);
-    for (const tenant of [A, B]) await localCredentials.seed(admin, { namespace: credentialNamespace, tenant, root: roots.get(tenant), subjects: [], signing });
+    for (const tenant of [A, B]) await localCredentials.seed(admin, { tenant, root: roots.get(tenant), subjects: [], signing });
     issuedJWT = localCredentials.issue(A, SUBJECT, { signing });
     // HTTP and PostgreSQL may connect only to this fixture's loopback services.
     originalConnect = net.Socket.prototype.connect;
@@ -207,10 +164,9 @@ optInSuite(process.env.NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST === '1',
     try {
       if (store) await store.close();
       for (const worker of workers) { await worker.authority.close(); await worker.legacy.close(); }
-      if (admin) await admin.end();
+      if (lab) await lab.close();
     } finally {
       scope.setTenancyMode(previousMode);
-      if (owned) docker(['rm', '-f', '-v', container]);
     }
   });
 

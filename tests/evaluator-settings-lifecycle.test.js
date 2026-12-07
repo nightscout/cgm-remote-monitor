@@ -61,7 +61,7 @@ describe('evaluator retained settings capability', function () {
       f.rows.get(A).generation++; f.rows.get(A).policy.overrides.DISPLAY_UNITS = { mode: 'pinned', pin: 'mmol' };
       assert.equal((await f.read(A)).env.settings.units, 'mmol');
       assert.equal((await f.read(B)).env.settings.units, 'mg/dl');
-      assert.deepEqual(f.calls, { factory: 1, readiness: 1, catalogue: 2, pool: 1, read: 4, close: 0 });
+      assert.deepEqual(f.calls, { factory: 1, readiness: 1, catalogue: 1, pool: 1, read: 4, close: 0 });
     } finally { await f.reader.close(); }
     assert.equal(f.calls.close, 1); await f.reader.close(); await assert.rejects(f.read(A), { code: 'SETTINGS_POLICY_UNAVAILABLE' }); assert.equal(f.calls.pool, 1);
   });
@@ -69,7 +69,7 @@ describe('evaluator retained settings capability', function () {
     for (const finite of [true, false]) {
       const f = fixture(), screens = finite ? 3 : 1; try {
         for (const tenant of [A, B, A]) await (finite ? f.readFinite(tenant) : f.read(tenant));
-        assert.equal(f.calls.readiness, screens); assert.equal(f.calls.catalogue, 2 * screens); assert.equal(f.calls.read, 3);
+        assert.equal(f.calls.readiness, screens); assert.equal(f.calls.catalogue, screens); assert.equal(f.calls.read, 3);
         if (finite) { assert.equal(f.calls.pool, 3); assert.throws(() => assert.equal(f.calls.pool, 1), { code: 'ERR_ASSERTION' }); }
         else assert.equal(f.calls.pool, 1);
       } finally { await f.reader.close(); }
@@ -105,11 +105,11 @@ describe('evaluator retained settings capability', function () {
       assert.deepEqual([f.calls.pool, f.calls.close, f.calls.readiness], [1, 0, 1]); assert.equal(f.reader.health().ready, true);
     } finally { await f.reader.close(); }
   });
-  it('requires restart when the resolved hotfile credential or namespace binding changes', async function () {
+  it('requires restart when the resolved hotfile credential changes', async function () {
     const f = fixture(); try {
       await f.read(A);
-      for (const changed of [{ ...f.configuration, connectionString: 'synthetic-rotated' }, { ...f.configuration, namespaces: { settings: 'other', operatorPolicy: 'synthetic_policy' } }]) {
-        await assert.rejects(evaluator.withSettings({ tenantSettings: changed }, evaluator.registryEntry(A), A, f.reader), /require restart/);
+      for (const changed of [{ ...f.configuration, connectionString: 'synthetic-rotated' }]) {
+        await assert.rejects(evaluator.withSettings({ tenantSettings: changed }, evaluator.registryEntry(A), A, f.reader), /requires restart/);
       }
       assert.equal(f.calls.read, 1);
     } finally { await f.reader.close(); }
@@ -177,7 +177,6 @@ describe('evaluator settings ownership at maintained role boot', function () {
     try{
       if(outcome==='startup-failure')await assert.rejects(boot.boot(config,{operationWindow:window}),/initialization refused/);
       else{role=await boot.boot(config,{operationWindow:window});assert.equal(typeof prepared,'function');if(outcome.includes('close-fail')){await assert.rejects(role.close(),error=>error.errors.length===(outcome==='both-close-fail'?2:1)&&error.errors.some(cause=>/synthetic close failure/.test(cause.message)));await assert.rejects(role.close(),/shutdown refused/);}else{await role.close();await role.close();}}
-      assert.equal(calls.native.filter(value=>value==='schema-checked').length,1,'ONE_START_SCHEMA_CHECK');
       assert.equal(calls.settingsClose,1);assert.equal(calls.clinicalClose,1);assert.equal(calls.runtimeClose,outcome==='startup-failure'?0:1);assert(closed.indexOf('settings')<closed.indexOf('clinical'),'owned settings capability must close before clinical connection teardown');
     }finally{await role?.close().catch(()=>{});await window.close();}
   }

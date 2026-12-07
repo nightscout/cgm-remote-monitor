@@ -7,6 +7,7 @@ const path = require('node:path');
 const { Client } = require('pg');
 const { setTimeout: delay } = require('node:timers/promises');
 const createReplicaFixture = require('./multitenant-preview-replicas');
+const layout = require('../../lib/storage/lean-clinical-layout');
 
 const MAX_STAMP = 8640000000000000;
 const BLOCK_DEADLINE_MS = 2000; // shorter than the actual API statement timeout
@@ -81,15 +82,17 @@ module.exports = function createClockHttpFixture () {
     await base.ready(first); await base.ready(second);
     return [first, second];
   }
+  // Lean entries have no SQL view: their documents are the layout's projection of the typed rows.
+  const entriesRelation = '(' + layout.logicalProjection({ domain: 'entries' }) + ') AS entries';
   const rows = async (tenant, identifier) => (await base.admin.query(
-    "SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2", [tenant, identifier])).rows.map(row => row.doc);
+    "SELECT doc FROM " + entriesRelation + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [tenant, identifier])).rows.map(row => row.doc);
   const floor = async tenant => Number((await base.admin.query(
-    'SELECT last_stamp FROM preview_clock.tenant_write_clock WHERE tenant_id=$1', [tenant])).rows[0].last_stamp);
+    'SELECT last_stamp FROM nightscout.tenant_write_clock WHERE tenant_id=$1', [tenant])).rows[0].last_stamp);
   const storedEntriesWatermark = async tenant => Number((await base.admin.query(
-    "SELECT COALESCE(max((doc->>'srvModified')::numeric),0)::text AS stamp FROM preview_entries.entries WHERE tenant_id=$1 AND jsonb_typeof(doc->'srvModified')='number'",
+    "SELECT COALESCE(max((doc->>'srvModified')::numeric),0)::text AS stamp FROM " + entriesRelation + " WHERE tenant_id=$1 AND jsonb_typeof(doc->'srvModified')='number'",
     [tenant])).rows[0].stamp);
   const foreignRows = async tenant => (await base.admin.query(
-    'SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 ORDER BY doc::text', [tenant])).rows;
+    'SELECT doc FROM ' + entriesRelation + ' WHERE tenant_id=$1 ORDER BY doc::text', [tenant])).rows;
 
   async function lockEntry (tenant, identifier) {
     const connection = await client();
@@ -97,9 +100,9 @@ module.exports = function createClockHttpFixture () {
     locked.add(connection);
     // Lean entries: lock the physical row behind the read view.
     const found = await connection.query(
-      "SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2", [tenant, identifier]);
-    await connection.query('SELECT FROM preview_entries.entries_rows WHERE identifier=$2 AND tenant=' +
-      '(SELECT tenant_key FROM preview_storage_keys.storage_tenant_keys WHERE tenant_id=$1) FOR UPDATE', [tenant, identifier]);
+      "SELECT doc FROM " + entriesRelation + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [tenant, identifier]);
+    await connection.query('SELECT FROM nightscout.entries_rows WHERE identifier=$2 AND tenant=' +
+      '(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1) FOR UPDATE', [tenant, identifier]);
     assert.equal(found.rows.length, 1, 'barrier requires one existing actual data row');
     const pid = Number((await connection.query('SELECT pg_backend_pid() AS pid')).rows[0].pid);
     let released = false;
@@ -123,7 +126,7 @@ module.exports = function createClockHttpFixture () {
     assert.ok(base.workers.has(worker), 'fault target must be an owned API child');
     const backend = await backendState(pid);
     assert.ok(backend, 'exact previously observed writer backend must still exist');
-    assert.equal(backend.usename, 'preview_api', 'operator termination targets only the owned API writer');
+    assert.equal(backend.usename, base.platform.roles.api, 'operator termination targets only the owned API writer');
     assert.equal(backend.application_name, 'nightscout-preview-data');
     const terminated = (await base.admin.query('SELECT pg_terminate_backend($1::int) AS terminated', [pid])).rows[0].terminated;
     if (terminated) backendFaultTargets.add(worker);
@@ -204,12 +207,12 @@ module.exports = function createClockHttpFixture () {
       const state = await base.admin.query(`SELECT pid, query, wait_event_type,
           pg_blocking_pids(pid) AS blockers,
           extract(epoch FROM (clock_timestamp()-query_start))*1000 AS waiting_ms FROM pg_stat_activity
-        WHERE usename='preview_api' AND state='active' AND wait_event_type='Lock'
-          AND $1::int=ANY(pg_blocking_pids(pid))`, [blockerPid]);
+        WHERE usename=$2 AND state='active' AND wait_event_type='Lock'
+          AND $1::int=ANY(pg_blocking_pids(pid))`, [blockerPid, base.platform.roles.api]);
       for (const row of state.rows) {
         // The lean row lock (WITH locked AS ... FOR UPDATE OF row_source) is longer than
         // track_activity_query_size, so its text may end before the UPDATE keyword.
-        const isData = (/\bUPDATE\b/i.test(row.query) || /^WITH locked AS \(SELECT /.test(row.query)) && /preview_entries/.test(row.query) && /entries/.test(row.query);
+        const isData = (/\bUPDATE\b/i.test(row.query) || /^WITH locked AS \(SELECT /.test(row.query)) && /entries/.test(row.query);
         const isClock = /tenant_write_clock/.test(row.query) &&
           (/^SELECT last_stamp .*FOR UPDATE/i.test(row.query) || /^UPDATE .*SET last_stamp = GREATEST/i.test(row.query));
         if ((kind === 'data-update' && isData) || (kind === 'clock-row' && isClock)) {
@@ -229,7 +232,7 @@ module.exports = function createClockHttpFixture () {
     try {
       await probe.query('BEGIN'); locked.add(probe);
       await assert.rejects(probe.query(
-        'SELECT last_stamp FROM preview_clock.tenant_write_clock WHERE tenant_id=$1 FOR UPDATE NOWAIT', [tenant]),
+        'SELECT last_stamp FROM nightscout.tenant_write_clock WHERE tenant_id=$1 FOR UPDATE NOWAIT', [tenant]),
       error => error.code === '55P03', 'the data-blocked writer must still hold its tenant clock row');
     } finally { await closeClient(probe); }
   }

@@ -81,7 +81,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const apiToken = (await lab.vaultRequest('auth/token/create', { policies: [lab.mount + '_api'], no_default_policy: true, ttl: '1h' })).auth.client_token;
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-lmove-cred-'));
     const env = { PATH: process.env.PATH, API_HOSTNAME: '127.0.0.1', API_PORT: '0',
-      NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_REGISTRY_REFRESH_MS: '300', NS_SECRETS_DIR: dir,
+      NS_REGISTRY_REFRESH_MS: '300', NS_SECRETS_DIR: dir,
       NS_SERVE_INTERNAL_SOCKET: path.join(dir, 'api.sock'),
       NS_VAULT_ADDR: lab.vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: apiToken, ...require('./fixtures/signing-secret').env(),
       NS_API_PG: lab.urls.api, NS_READINESS_PG: lab.urls.readiness, NS_API_ROOT_WRITER_PG: lab.urls.root_writer,
@@ -164,7 +164,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const refused = await provisioning.importCredentials(t.id, legacyInput(ROOT));
     assert.equal(refused.ok, false); assert.equal(refused.after, refused.before);
     assert.deepEqual(refused.checked.filter(check => !check.ok).map(check => check.name), ['root-secret']);
-    assert.equal((await lab.admin.query(`SELECT count(*)::int AS n FROM "${lab.namespaces.authorization}".tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id<>$2`, [t.id, CONNECTOR])).rows[0].n, 0, 'a refused import writes nothing');
+    assert.equal((await lab.admin.query(`SELECT count(*)::int AS n FROM nightscout.tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id<>$2`, [t.id, CONNECTOR])).rows[0].n, 0, 'a refused import writes nothing');
     // Subjects imported under the changed root: the legacy site's tokens and root forms refuse.
     assert.equal((await provisioning.importCredentials(t.id, legacyInput(OTHER_ROOT))).ok, true);
     await served(t.host);
@@ -177,20 +177,19 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const t = await tenant('lc-import');
     const first = await provisioning.importCredentials(t.id, legacyInput(ROOT));
     assert.equal(first.ok, true); assert.equal(first.before, 'enrolled'); assert.equal(first.after, 'imported');
-    const ns = lab.namespaces.authorization;
-    const rows = (await lab.admin.query(`SELECT subject_id, display_name, notes FROM "${ns}".tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id<>$2 ORDER BY subject_id`, [t.id, CONNECTOR])).rows;
+    const rows = (await lab.admin.query(`SELECT subject_id, display_name, notes FROM nightscout.tenant_authorization_subjects WHERE tenant_id=$1 AND subject_id<>$2 ORDER BY subject_id`, [t.id, CONNECTOR])).rows;
     assert.deepEqual(rows, source.map((s, i) => ({ subject_id: s.id, display_name: s.name, notes: docs[i].notes ?? null })).sort((a, b) => a.subject_id < b.subject_id ? -1 : 1));
-    const links = (await lab.admin.query(`SELECT subject_id, role_name FROM "${ns}".tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id<>$2`, [t.id, CONNECTOR])).rows;
+    const links = (await lab.admin.query(`SELECT subject_id, role_name FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id=$1 AND subject_id<>$2`, [t.id, CONNECTOR])).rows;
     assert.equal(links.length, 4);
-    const storedRoles = (await lab.admin.query(`SELECT name, permissions FROM "${ns}".tenant_authorization_roles WHERE tenant_id=$1 ORDER BY name`, [t.id])).rows;
+    const storedRoles = (await lab.admin.query(`SELECT name, permissions FROM nightscout.tenant_authorization_roles WHERE tenant_id=$1 ORDER BY name`, [t.id])).rows;
     assert.deepEqual(storedRoles.filter(role => roles.some(supplied => supplied.name === role.name)), roles.slice().sort((a, b) => a.name < b.name ? -1 : 1));
-    const audit = (await lab.admin.query(`SELECT subject_id, operation, detail FROM "${ns}".tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create' AND subject_id<>$2`, [t.id, CONNECTOR])).rows;
+    const audit = (await lab.admin.query(`SELECT subject_id, operation, detail FROM nightscout.tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create' AND subject_id<>$2`, [t.id, CONNECTOR])).rows;
     assert.deepEqual(audit.map(row => row.subject_id).sort(), source.map(s => s.id).sort(), 'one create audit row per subject');
     assert.ok(audit.every(row => row.detail.imported === true));
     assert.ok(!JSON.stringify(first).includes(ROOT) && !JSON.stringify(first).includes(source[0].accessToken), 'the receipt carries no secret');
     const again = await provisioning.importCredentials(t.id, legacyInput(ROOT));
     assert.equal(again.ok, true); assert.equal(again.before, 'imported');
-    assert.equal((await lab.admin.query(`SELECT count(*)::int AS n FROM "${ns}".tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create' AND subject_id<>$2`, [t.id, CONNECTOR])).rows[0].n, 3, 'a rerun writes no second audit row');
+    assert.equal((await lab.admin.query(`SELECT count(*)::int AS n FROM nightscout.tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create' AND subject_id<>$2`, [t.id, CONNECTOR])).rows[0].n, 3, 'a rerun writes no second audit row');
     const clash = legacyInput(ROOT); clash.subjects[0] = { ...clash.subjects[0], name: 'Someone Else' };
     const refused = await provisioning.importCredentials(t.id, clash);
     assert.equal(refused.ok, false);
@@ -224,11 +223,10 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const names = ['admin', 'denied', 'status-only', 'readable', 'devicestatus-upload', 'activity'];
     assert.equal(receipt.checked.find(check => check.name === 'seeded-roles').detail, 'seeded shipping defaults: ' + names.join(','));
     assert.match(receipt.checked.find(check => check.name === 'written').detail, /1 supplied roles written/);
-    const ns = lab.namespaces.authorization;
-    const stored = (await lab.admin.query(`SELECT name, permissions FROM "${ns}".tenant_authorization_roles WHERE tenant_id=$1`, [t.id])).rows;
+    const stored = (await lab.admin.query(`SELECT name, permissions FROM nightscout.tenant_authorization_roles WHERE tenant_id=$1`, [t.id])).rows;
     assert.deepEqual(stored.find(role => role.name === 'readable').permissions, ['*:*:read']);
     assert.deepEqual(stored.find(role => role.name === 'careportal').permissions, ['api:treatments:read'], 'the supplied role wins over the default');
-    const audit = (await lab.admin.query(`SELECT subject_id FROM "${ns}".tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create-role' AND subject_id<>$2`, [t.id, CONNECTOR_ROLE])).rows.map(row => row.subject_id).sort();
+    const audit = (await lab.admin.query(`SELECT subject_id FROM nightscout.tenant_subject_admin_audit WHERE tenant_id=$1 AND operation='create-role' AND subject_id<>$2`, [t.id, CONNECTOR_ROLE])).rows.map(row => row.subject_id).sort();
     assert.deepEqual(audit, [...names, 'careportal'].sort(), 'one create-role row per seeded and supplied role');
     await served(t.host);
     const readable = await request(t.host, '/api/v2/authorization/request/' + source[0].accessToken);
@@ -258,8 +256,8 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
   async function socketAuthority (tenantId) {
     const createLegacyAuthority = require('../lib/secrets/legacy-postgres');
     const createAuthority = require('../lib/tenant-authorization/postgres');
-    const legacy = await createLegacyAuthority({ connectionString: lab.urls.api, namespace: lab.namespaces.legacy, localVerification: true });
-    const authority = await createAuthority({ connectionString: lab.urls.api, namespace: lab.namespaces.authorization });
+    const legacy = await createLegacyAuthority({ connectionString: lab.urls.api, localVerification: true });
+    const authority = await createAuthority({ connectionString: lab.urls.api });
     const codec = require('../lib/tenant-authorization/legacy-data-token').create(require('./fixtures/signing-secret').DATA_REALM);
     const secrets = require('../lib/secrets/legacy-verifiers').create({ read: legacy.readVerification, verifyToken: codec.verify, usesConnection: legacy.usesConnection });
     cleanups.push(() => legacy.close(), () => authority.close());

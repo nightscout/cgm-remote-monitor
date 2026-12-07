@@ -5,7 +5,7 @@ const A='11111111-1111-4111-8111-111111111111';
 function load(relative,mocks,mutate=s=>s){const file=path.resolve(__dirname,'../lib',relative),m=new Module(file,module);m.filename=file;m.paths=Module._nodeModulePaths(path.dirname(file));const normal=m.require.bind(m);m.require=name=>Object.hasOwn(mocks,name)?mocks[name]:normal(name);m._compile(mutate(fs.readFileSync(file,'utf8')),file);return m.exports;}
 function fixture(mutate,{roleAdmitted=false}={}){
  const calls={open:0,read:0,check:0,close:0,openOptions:[]};let version=1,fail=false,hold,change=false;
- const binding={connectionString:'postgres://synthetic:synthetic@localhost/synthetic_test',namespaces:{settings:'display_settings',operatorPolicy:'operator_policy'}};
+ const binding={connectionString:'postgres://synthetic:synthetic@localhost/synthetic_test'};
  const open=async(config,options)=>{calls.open++;calls.openOptions.push(options);assert.deepEqual(config,binding);return{async read(){calls.read++;if(hold)await hold;if(fail)throw Error('synthetic connection failure');const v=version;if(change)version++;return{version:v,effective:{SHOW_SECONDS:{value:v%2===1}}};},async check(){calls.check++;},async close(){calls.close++;}};};
  const reader=load('tenant-settings/presentation-reader.js',{'./effective-postgres':open})(binding,{roleAdmitted});
  const selectedState={namespace:'outbox',consumer:'realtime',maxRows:10,maxBytes:10000,maxPayloadBytes:1000,

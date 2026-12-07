@@ -14,10 +14,10 @@ async function main () {
   delete process.env.NS_REPLAY_WRITER_CONFIG;
   scope.setTenancyMode('multi');
   const raw = await connect({ connectionString: config.connectionString, max: 1 });
-  const clock = decorate(raw, config.clockNamespace);
+  const clock = decorate(raw);
   const bus = new EventEmitter();
   bus.on(INTENT_EVENT, () => process.send({ unexpectedPublish: true }));
-  const step = createPort({ connection: clock, table: config.table, lean: config.lean, bus });
+  const step = createPort({ connection: clock, lean: config.lean, bus });
   try {
     await scope.withTenant(config.tenant, () => clock.transaction(async () => {
       // Registered first: COMMIT is acknowledged, but the intent's subsequent

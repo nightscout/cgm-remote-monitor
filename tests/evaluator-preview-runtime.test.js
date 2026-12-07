@@ -7,11 +7,11 @@ const config = require('../lib/server/serve/evaluator-config');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const identity = n => String(n).repeat(64);
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
-const plan=require('./fixtures/multitenant-plan'),layout=plan.layout('eval_cfg'),canonical=plan.documents({layout,urls:plan.syntheticUrls(layout)});
+const plan=require('./fixtures/multitenant-plan'),layout=plan.layout('eval_cfg'),canonical=plan.documents({urls:plan.syntheticUrls(layout)});
 function document () {const value=structuredClone(canonical.configs.evaluator);delete value.consumers;return value;}
 const source = canonical.environments.evaluator;
 function effective(values,version=1){return {...require('../lib/tenant-settings/component').resolveEffectiveSettings({version,values},{generation:1,deployment:{},overrides:{}}),policyGeneration:1};}
-function metadataAccess(doc,states=new Map([[A,effective({enable:['bgnow']})],[B,effective({})]])){const active=new Set([A,B]),expected=config.parse(doc,source).tenantSettings;return {active,states,reader:{matches:value=>require('node:util').isDeepStrictEqual(value,expected),read:async tenant=>states.get(tenant)},admission:{namespace:doc.registry.namespace,allows:async tenant=>active.has(tenant)}};}
+function metadataAccess(doc,states=new Map([[A,effective({enable:['bgnow']})],[B,effective({})]])){const active=new Set([A,B]),expected=config.parse(doc,source).tenantSettings;return {active,states,reader:{matches:value=>require('node:util').isDeepStrictEqual(value,expected),read:async tenant=>states.get(tenant)},admission:{allows:async tenant=>active.has(tenant)}};}
 
 describe('evaluator preview trusted configuration', function () {
   it('hashes committed effective content and plugins even when the settings version is reused', async function () {
@@ -24,9 +24,9 @@ describe('evaluator preview trusted configuration', function () {
     const reordered={thresholds,enable:['delta']};assert.equal(config.applySettings(selected,effective(reordered)).identity,third.identity,'canonical key order preserves the same committed settings identity');
   });
   it('refuses unbounded, unknown, unsafe or misspelled configuration without authority fallback', function () {
-    for (const change of [d=>{delete d.maxBytes;},d=>{d.maxRows=0;},d=>{d.timeIntervalMs=2147483648;},d=>{d.consumer='realtime-shared';},d=>{d.postgres.namespaces.entries='public';}]){const d=document();change(d);assert.throws(()=>config.parse(d,source),/explicit evaluator/);}
+    for (const change of [d=>{delete d.maxBytes;},d=>{d.maxRows=0;},d=>{d.timeIntervalMs=2147483648;},d=>{d.consumer='realtime-shared';}]){const d=document();change(d);assert.throws(()=>config.parse(d,source),/explicit evaluator/);}
     const overlap=document();overlap.tenants=[{id:A,revision:'same',settings:{}}];assert.throws(()=>config.parse(overlap,source),error=>error.message===require('../lib/server/serve/registry-config').REFUSAL);
-    assert.throws(()=>effective({API_SECRET:'x'}),/SETTINGS_UNSUPPORTED/);assert.throws(()=>effective({enable:['INVALID!']}),/SETTINGS_VALUE/);assert.throws(()=>config.load({}),{code:'DEPLOYMENT_STORAGE_KEYS_REQUIRED'});
+    assert.throws(()=>effective({API_SECRET:'x'}),/SETTINGS_UNSUPPORTED/);assert.throws(()=>effective({enable:['INVALID!']}),/SETTINGS_VALUE/);
   });
   it('reads current committed settings through admitted registry metadata and refuses removed tenants', async function () {
     const d=document(),access=metadataAccess(d),loaded=config.loadMetadata(source),read=tenant=>loaded.readCurrent(tenant,access.reader,access.admission);

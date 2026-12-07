@@ -8,21 +8,19 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express'), request = require('supertest'), shiro = require('shiro-trie');
 const scope = require('../lib/storage/tenant-scope');
 const connect = require('../lib/storage/postgres-connection');
 const previewWith = require('./fixtures/preview-domains-environment');
-const postgresDomains = require('../lib/server/serve/postgres-domains');
 const environment = require('../lib/server/tenant-app/environment');
 const snapshot = require('../lib/server/tenant-app/snapshot');
-const { run } = require('../lib/migrations/postgres');
 const dataAccess = require('../lib/server/tenant-app/data-access');
 const { createTenantApp } = require('../lib/server/tenant-app');
 const authentication = require('../lib/api3/tenant-authentication');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
-const { grant, withTenant } = require('./fixtures/tenant-insertion-grants');
+const { withTenant } = require('./fixtures/tenant-insertion-grants');
+const baseline = require('./support/postgres-baseline');
 const writeClock = require('./fixtures/native-write-clock');
 const days = require('../lib/storage/devicestatus-days');
 const { upsertLean } = require('./fixtures/lean-seed');
@@ -48,18 +46,15 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
   'count-only v1 treatments and device status: bounded page HTTP differential', function () {
     this.timeout(120000);
     const name = 'fw_' + crypto.randomBytes(6).toString('hex');
-    const auth = name + '_auth', role = name + '_app';
-    // Treatments are lean-only and device status is sealed (C3(3)): both are keyed by the storage keys.
-    const keys = name + '_keys';
-    const namespaces = { ...Object.fromEntries(domains.map(d => [d, name + '_' + d])), storageKeys: keys };
-    const table = { treatments: `"${name}_treatments".treatments_rows`, devicestatus: `"${name}_devicestatus".devicestatus` };
-    const lean = { domain: 'treatments', namespace: namespaces.treatments, storageKeysNamespace: keys };
+    // Treatments are lean-only and device status is sealed (C3(3)).
+    const table = { treatments: 'nightscout.treatments_rows', devicestatus: 'nightscout.devicestatus' };
+    const lean = { domain: 'treatments' };
     const local = require('./fixtures/local-data-credentials').memory();
     const roots = Object.fromEntries(TENANTS.map(t => [t, crypto.randomBytes(24).toString('hex')]));
     // Two days of device status: the window ends after every sealed day (72 h hot horizon).
     // The api's one storage environment (fixtures/preview-domains-environment.js).
     const storageEnvironment = settings => build => { const env = build({ extendedSettings: { devicestatus: { days: 2 } } }); Object.assign(env.settings, settings); return env; };
-    let mode, admin, connection, authority, mongo, app, control, denormalized, reference, emptyReference, versions;
+    let mode, db, admin, connection, authority, mongo, app, control, denormalized, reference, emptyReference, versions;
     let seen = [];
     let now;
     const iso = offset => new Date(now + offset).toISOString();
@@ -140,7 +135,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
     async function seed (logical, docs, { tenant = A, other = [] } = {}) {
       await admin.query(`DELETE FROM ${table[logical]}`);
-      if (logical === 'devicestatus') await admin.query(`TRUNCATE "${name}_devicestatus".devicestatus_days`);
+      if (logical === 'devicestatus') await admin.query('TRUNCATE nightscout.devicestatus_days');
       for (const [target, list] of [[tenant, docs], [B, other]]) {
         if (logical === 'treatments') {
           if (list.length) await withTenant(admin, target, () => upsertLean(admin, lean, list));
@@ -160,8 +155,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     const usedPage = statements => statements.some(text => /WITH exception AS MATERIALIZED/.test(text));
     // The whole-window read of a lean treatment selects typed rows of treatments_rows.
     const usedWhole = (statements, logical) => statements.some(text => !/WITH exception AS MATERIALIZED/.test(text) &&
-      (logical === 'devicestatus' ? text.includes('."devicestatus"') && /^SELECT id_kind, doc/.test(text)
-        : text.includes('FROM "' + namespaces.treatments + '".treatments_rows') && /^SELECT id_kind, lean_object_id/.test(text)));
+      (logical === 'devicestatus' ? text.includes('nightscout.devicestatus') && /^SELECT id_kind, doc/.test(text)
+        : text.includes('FROM nightscout.treatments_rows') && /^SELECT id_kind, lean_object_id/.test(text)));
 
     async function examined (read, relation) {
       const result = await scope.withTenant(A, () => connection.withTenant(A, () =>
@@ -183,36 +178,22 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
 
     before(async () => {
       mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-      const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
-      admin = new Client({ connectionString: uri }); await admin.connect();
+      db = await baseline.open(); admin = db.admin;
       mongo = new MongoClient(process.env.CUSTOMCONNSTR_mongo); await mongo.connect();
       versions = { postgres: (await admin.query('SHOW server_version')).rows[0].server_version,
         mongodb: (await mongo.db().admin().serverInfo()).version };
       console.log('FOLLOWER_WINDOW_SERVERS ' + JSON.stringify(versions));
       const config = { domains, legacyEnabled: true, contextEnabled: true, socketForwarding: {},
-        bindings: new Map(TENANTS.map(t => [t, {}])), namespaces };
-      const catalogues = postgresDomains.cataloguesFor(config);
-      await run('up', { direct: true, connectionString: uri, namespace: keys, catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: keys } : {};
-      for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: namespaces[d], catalogue: catalogues[d], ...bound(d) });
-      await run('up', { direct: true, connectionString: uri, namespace: auth, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-      const secret = crypto.randomBytes(24).toString('hex');
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${secret}'`);
-      for (const d of domains) {
-        await admin.query(`GRANT USAGE ON SCHEMA "${namespaces[d]}" TO "${role}"`);
-        await grant(admin, { namespace: namespaces[d], role, domain: d, catalogue: catalogues[d], ...bound(d) });
-      }
-      await admin.query(`GRANT USAGE ON SCHEMA "${auth}" TO "${role}"`);
-      await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
+        bindings: new Map(TENANTS.map(t => [t, {}])) };
       for (const tenant of TENANTS) {
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,$2,'synthetic')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_roles VALUES ($1,'writer',$2)`, [tenant, GRANTS]);
-        await admin.query(`INSERT INTO "${auth}".tenant_authorization_subject_roles VALUES ($1,$2,'writer')`, [tenant, SUBJECT]);
+        await admin.query("INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])", [tenant]);
+        await admin.query("INSERT INTO nightscout.tenant_authorization_subjects (tenant_id,subject_id,display_name) VALUES ($1,$2,'synthetic')", [tenant, SUBJECT]);
+        await admin.query("INSERT INTO nightscout.tenant_authorization_roles VALUES ($1,'writer',$2)", [tenant, GRANTS]);
+        await admin.query("INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,$2,'writer')", [tenant, SUBJECT]);
         local.set(tenant, { root: roots[tenant], subjects: [{ subjectId: SUBJECT, tokenPrefix: 'synthetic' }] });
       }
-      await writeClock.provision(admin, { connectionString: uri, namespace: name + '_clock', role, tenants: TENANTS });
-      const login = new URL(uri); login.username = role; login.password = secret;
+      await writeClock.provision(admin, { tenants: TENANTS });
+      const login = new URL(await db.login('api'));
       connection = await connect({ connectionString: login.toString(), max: 1 });
       const query = connection.query.bind(connection);
       connection.rawQuery = query;
@@ -223,8 +204,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         seen.params.push(args[1] || input.values);
         return query(...args);
       };
-      authority = await require('../lib/tenant-authorization/postgres')({ connectionString: login.toString(), namespace: auth, connection });
-      const options = { config, connection: require('../lib/storage/postgres-write-clock')(connection, name + '_clock'), exchange: async () => null };
+      authority = await require('../lib/tenant-authorization/postgres')({ connectionString: login.toString(), connection });
+      const options = { config, connection: require('../lib/storage/postgres-write-clock')(connection), exchange: async () => null };
       // Control: the same graph without the page, so the cache reads its whole window.
       const whole = source => source.replace(': rawCache ? windowPage(rawCache, query) : undefined;', ': undefined;');
       const graph = await previewWith(storageEnvironment())(options), wholeGraph = await previewWith(storageEnvironment(), whole)(options);
@@ -256,11 +237,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
           for (const lab of [reference, emptyReference]) for (const collection of Object.values(lab?.collections || {})) await collection.drop().catch(() => {});
           await mongo.close();
         }
-        if (admin) {
-          for (const schema of [...Object.values(namespaces), auth, name + '_clock', keys]) await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          await admin.end();
-        }
+        if (db) await db.close();
       } finally { scope.setTenancyMode(mode); }
     });
 
@@ -398,7 +375,6 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
     }
 
     it('device status: sealed days stay with the whole-window read', async function () {
-      const ns = `"${name}_devicestatus"`;
       // Tenant days seal UTC days before the day that holds (now - 72 h).
       const cutoff = Math.floor((now - require('../lib/storage/devicestatus-sealing').HOT_MS) / DAY) * DAY;
       const recent = Array.from({ length: 6 }, (_, i) => status('recent-' + i, -(i + 1) * 31 * MIN));
@@ -409,9 +385,9 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
         created_at: new Date(cutoff - tensBeforeCutoff * 10 * MIN).toISOString(), openaps: { iob: { iob: i } }
       }));
       await seed('devicestatus', [...recent, ...old]);
-      const sealAll = () => withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
+      const sealAll = () => withTenant(admin, A, () => days.create({ connection: admin }).sealTenant());
       assert.equal(await sealAll(), 9);
-      const sealed = async () => (await admin.query(`SELECT COALESCE(sum(count),0)::int AS n FROM ${ns}.devicestatus_days`)).rows[0].n;
+      const sealed = async () => (await admin.query(`SELECT COALESCE(sum(count),0)::int AS n FROM nightscout.devicestatus_days`)).rows[0].n;
       assert.equal(await sealed(), 9);
       // Inside the window: one statement, unsealed rows only.
       for (const count of [1, 6]) {
@@ -429,8 +405,7 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
       }
 
       // A window that starts before the newest day sealing may have closed is not paged.
-      const port = require('../lib/server/tenant-app/devicestatus')({ connection, source: 'v1/internal', table: name + '_devicestatus.devicestatus',
-        catalogue: require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'), bus: new EventEmitter(), env: storageEnvironment()(environment) });
+      const port = require('../lib/server/tenant-app/devicestatus')({ connection, source: 'v1/internal', bus: new EventEmitter(), env: storageEnvironment()(environment) });
       const read = from => scope.withTenant(A, () => connection.withTenant(A, () => port.storage.readFollowerWindow({ from, to: iso(0), count: 3 })));
       assert.equal(await read(new Date(cutoff - 1).toISOString()), null);
       assert.equal((await read(new Date(cutoff).toISOString())).docs.length, 3);
@@ -457,8 +432,8 @@ optInSuite(process.env.NS_FOLLOWER_WINDOW_HTTP_TEST === '1' &&
               to_char(to_timestamp(($2::bigint - 60000 - i::bigint*$3::bigint)/1000.0) AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
             FROM generate_series(0,$4::int) i`, [tenant, now, spacing, rows - 1]));
         }
-        if (logical === 'devicestatus') await withTenant(admin, A, () => days.create({ connection: admin, namespace: name + '_devicestatus' }).sealTenant());
-        await admin.query('ANALYZE ' + (logical === 'devicestatus' ? `"${name}_devicestatus".devicestatus_rows` : table[logical]));
+        if (logical === 'devicestatus') await withTenant(admin, A, () => days.create({ connection: admin }).sealTenant());
+        await admin.query('ANALYZE ' + (logical === 'devicestatus' ? 'nightscout.devicestatus_rows' : table[logical]));
         const inWindow = Math.floor((window - 60000) / spacing) + 1;
         report[logical] = { rowsPerTenant: rows, rowsInWindow: inWindow, pages: [] };
         for (const count of [1, 10, 100]) {

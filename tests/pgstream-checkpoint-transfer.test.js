@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict');
 const {create}=require('../lib/pgstream/checkpoint');
-const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222',identity='a'.repeat(64);
+const A='11111111-1111-4111-8111-111111111111',identity='a'.repeat(64);
 const copy=value=>JSON.parse(JSON.stringify(value));
 // Source protocol: the actual checkpoint/owner composition with a transactional
 // SQL port. Native SQL row locking/JSONB behavior belongs to integration tests.
@@ -19,11 +19,11 @@ function fixture(maxBytes=1024*1024,creator=create,{onCommit}={}){
     const previous=matches?copy(body):null;if(previous)fallbacks++;
     return {rows:[{...metadata,previous_output:previous}]};
    }
-   if(text.startsWith('UPDATE')){row.checkpoint=values[2];const patch={completed:values[3],due:values[4],pending:values[5]};if(values[11]&&values[12])patch.output=JSON.parse(values[12])[0].output;patches.push(patch);row.work_completed=values[3];row.work_due_at=values[4];row.work_pending_at=values[5];row.output_identity=values[7];row.output_digest=values[8];row.output_revision=String(values[9]);row.output_restore_generation=values[10];row.delivery_revision=String(BigInt(row.delivery_revision)+BigInt(values[11]));if(values[11]&&values[12])row.projection=JSON.parse(values[12]);return {rowCount:1};}
+   if(text.startsWith('UPDATE')){row.checkpoint=values[2];const patch={completed:values[3],due:values[4],pending:values[5]};const replace=text.includes('projection=$11::jsonb');if(replace)patch.output=JSON.parse(values[10])[0].output;patches.push(patch);row.work_completed=values[3];row.work_due_at=values[4];row.work_pending_at=values[5];row.output_identity=values[6];row.output_digest=values[7];row.output_revision=String(values[8]);row.output_restore_generation=values[9];if(replace)row.projection=JSON.parse(values[10]);return {rowCount:1};}
    throw Error('UNEXPECTED_SQL');
   }};
- const store=creator({typed:true,connection,namespace:'synthetic',consumer:'evaluator-test',maxBytes,timeIntervalMs:60,now:()=>50,...(onCommit?{onCommit}:{})});
- row={tenant:A,contract_digest:store.digest,work_version:2,work_observed:['1',null,null,null,null,null],work_completed:[null,null,null,null,null,null],work_observed_at:['1',null,null,null,null,null],work_pending_at:1,work_due_at:null,work_enabled:true,work_activity_enabled:true,work_lifecycle_enabled:true,delivery_revision:'0',delivery_ack_revision:'0',output_identity:null,output_digest:null,output_revision:'0',output_restore_generation:null,projection:[{kind:'evaluator-work-v2',output:null}]};
+ const store=creator({typed:true,connection,consumer:'evaluator-test',maxBytes,timeIntervalMs:60,now:()=>50,...(onCommit?{onCommit}:{})});
+ row={tenant:A,contract_digest:store.digest,work_version:2,work_observed:['1',null,null,null,null,null],work_completed:[null,null,null,null,null,null],work_observed_at:['1',null,null,null,null,null],work_pending_at:1,work_due_at:null,work_enabled:true,work_activity_enabled:true,work_lifecycle_enabled:true,output_identity:null,output_digest:null,output_revision:'0',output_restore_generation:null,projection:[{kind:'evaluator-work-v2',output:null}]};
  const current=()=>({...require('../lib/pgstream/work-state').state(row),output:row.projection[0].output?{...copy(row.projection[0].output),identity:row.output_identity,contentDigest:row.output_digest,outputRevision:Number(row.output_revision),restoreGeneration:row.output_restore_generation}:null});
  // A caller's frame (a realtime-style component) is never stored nor hashed (contract C2(2)).
  const result=()=>({checkpoint:1,trigger:'acquisition',properties:{bgnow:123},emitted:[],requested:[],frame:{sgvs:[{mgdl:123}],lastUpdated:10},due:{dueAt:100,slow:[]}});
@@ -35,7 +35,7 @@ describe('completed checkpoint output transfer contract',function(){
   const fs=require('node:fs'),vm=require('node:vm'),file=require.resolve('../lib/pgstream/checkpoint'),source=fs.readFileSync(file,'utf8');
   const needle="if (options.typed !== true) throw new TypeError('EVALUATOR_CHECKPOINT_TYPED_REQUIRED');";assert(source.includes(needle));
   const broken={exports:{}};vm.runInThisContext('(function(require,module,exports){'+source.replace(needle,'')+'\n})',{filename:file})(require('node:module').createRequire(file),broken,broken.exports);
-  const options={connection:{},namespace:'synthetic',consumer:'evaluator-test',maxBytes:1024,timeIntervalMs:1000};
+  const options={connection:{},consumer:'evaluator-test',maxBytes:1024,timeIntervalMs:1000};
   const criterion=creator=>assert.throws(()=>creator(options),/EVALUATOR_CHECKPOINT_TYPED_REQUIRED/,'RETIRED_CALLER_MUST_REFUSE');
   assert.throws(()=>criterion(broken.exports.create),/RETIRED_CALLER_MUST_REFUSE/);criterion(create);
  });

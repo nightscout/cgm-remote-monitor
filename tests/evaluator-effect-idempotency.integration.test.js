@@ -3,80 +3,46 @@
 // outbox/window and clinical view rules; fixed synthetic clinical output and
 // suppression ports isolate a fresh-owner unavailable-model warm barrier.
 // The original shipping two-to-three failure is recorded separately.
-const assert=require('node:assert/strict'),crypto=require('node:crypto');
-const {execFileSync,spawnSync}=require('node:child_process'),{Client,Pool}=require('pg');
-const {run}=require('../lib/migrations/postgres'),connect=require('../lib/storage/postgres-connection');
+const assert=require('node:assert/strict');
+const {Pool}=require('pg');
+const baseline=require('./support/postgres-baseline'),connect=require('../lib/storage/postgres-connection');
 const scope=require('../lib/storage/tenant-scope'),contexts=require('../lib/server/serve/evaluator-job-context');
 const start=require('../lib/server/serve/evaluator-runtime'),coordinate=require('../lib/server/serve/evaluator-consumers').coordinate;
 const {optInSuite}=require('./support/opt-in');
-const IMAGE='postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea';
 const A='11111111-1111-4111-8111-111111111111',B='22222222-2222-4222-8222-222222222222';
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function until(fn){for(let i=0;i<2000;i++){if(await fn())return;await delay(5);}assert.fail('NATIVE_SCHEDULER_PROGRESS_TIMEOUT');}
-optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFECT_DOCKER_TEST=1')('native evaluator unavailable-model effect idempotency',function(){
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_TEST_POSTGRES_ADMIN_URI')('native evaluator unavailable-model effect idempotency',function(){
  this.timeout(60000);
- const container='ns-evaluator-effect-'+crypto.randomBytes(6).toString('hex'),control='effect_control',outbox='effect_outbox';
- let owned=false,admin,pool,window,connection,release,runtime,consumers,oldMode,clinicalJobs,deliveryJobs;let volumes=[];
+ let lab,admin,pool,window,connection,release,oldMode;
  const effects=[],workers=[];let clock,store,clinical;
  const at=Date.UTC(2026,10,12,12),identity='a'.repeat(64);
- const q=name=>'"'+name+'"';
  before(async function(){
-  const password=crypto.randomBytes(24).toString('hex');
-  execFileSync('docker',['run','--name',container,'--label','nightscout.test=evaluator-effect-idempotency','-d','-p','127.0.0.1::5432','-e','POSTGRES_USER=bootstrap','-e','POSTGRES_PASSWORD='+password,'-e','POSTGRES_DB=evaluator_effect_test',IMAGE],{stdio:'pipe'});owned=true;
-  const inspected=JSON.parse(execFileSync('docker',['inspect',container],{encoding:'utf8'}))[0];
-  const port=inspected.NetworkSettings.Ports['5432/tcp'][0].HostPort;
-  volumes=inspected.Mounts.filter(row=>row.Type==='volume').map(row=>row.Name);
-  const uri='postgres://bootstrap:'+password+'@127.0.0.1:'+port+'/evaluator_effect_test';
-  for(let i=0;i<100;i++){try{admin=new Client({connectionString:uri});await admin.connect();break;}catch{await admin?.end().catch(()=>{});admin=null;await delay(100);}}
-  assert(admin,'owned PostgreSQL ready');
-  await admin.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');await admin.query('REVOKE CREATE ON DATABASE evaluator_effect_test FROM PUBLIC');
-  await admin.query('CREATE ROLE effect_owner NOLOGIN NOSUPERUSER NOBYPASSRLS');
-  const urls={};
-  for(const role of ['effect_lifetime','effect_worker']){const secret=crypto.randomBytes(24).toString('hex');await admin.query('CREATE ROLE '+q(role)+" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+secret+"'");const url=new URL(uri);url.username=role;url.password=secret;urls[role]=url.toString();}
-  for(const [namespace,catalogue]of [[control,require('../lib/tenant-lifecycle/postgres-candidate.json')],[outbox,require('../lib/tenant-notifications/postgres-candidate.json')]]){
-   await admin.query('CREATE SCHEMA '+q(namespace));await run('up',{direct:true,connectionString:uri,namespace,catalogue});
-   for(const row of(await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1',[namespace])).rows)await admin.query('ALTER TABLE '+q(namespace)+'.'+q(row.tablename)+' OWNER TO effect_owner');
-   for(const row of(await admin.query('SELECT p.oid::regprocedure::text AS signature FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname=$1',[namespace])).rows)await admin.query('ALTER FUNCTION '+row.signature+' OWNER TO effect_owner');
-   await admin.query('ALTER SCHEMA '+q(namespace)+' OWNER TO effect_owner');
-  }
-  // The outbox writer receives the production scheduling privilege. The fixture
-  // has no ACK service, so its marking function stays with the catalogue owner.
-  for (const sql of require('../lib/server/ordinary-deployment-grants').notificationDiscoveryGrants({
-   namespace:outbox, owner:'effect_owner', outboxRole:'effect_worker', ackRole:'effect_owner'
-  })) await admin.query(sql);
-  for(const role of ['effect_lifetime','effect_worker']){
-   await admin.query('GRANT USAGE ON SCHEMA '+q(control)+' TO '+q(role));
-   for(const table of ['schema_migrations','tenant_lifecycle_windows','tenant_lifecycle_operations'])await admin.query('GRANT SELECT ON '+q(control)+'.'+q(table)+' TO '+q(role));
-  }
-  await admin.query('GRANT INSERT(tenant_id,operation_id,generation),UPDATE(finished) ON '+q(control)+'.tenant_lifecycle_operations TO effect_lifetime');
-  await admin.query('GRANT EXECUTE ON FUNCTION '+q(control)+'.tenant_lifecycle_backend_birth() TO effect_lifetime');
-  await admin.query('INSERT INTO '+q(control)+".tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES ($1,17,'active',1),($2,19,'active',1)",[A,B]);
-  await admin.query('GRANT USAGE ON SCHEMA '+q(outbox)+' TO effect_worker');await admin.query('GRANT SELECT ON '+q(outbox)+'.schema_migrations TO effect_worker');
-  await admin.query('GRANT SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until) ON '+q(outbox)+'.tenant_notification_heads TO effect_worker');
-  await admin.query('GRANT SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON '+q(outbox)+'.tenant_notification_requests TO effect_worker');
-  await admin.query('GRANT SELECT,INSERT,UPDATE(revision,config_identity,producer) ON '+q(outbox)+'.tenant_notification_state TO effect_worker');
+  // A database from the baseline; the lifetime client is an api login and the outbox worker an evaluator login.
+  lab=await baseline.open();admin=lab.admin;
+  const urls={lifetime:await lab.login('api'),worker:await lab.login('evaluator')};
+  await admin.query("INSERT INTO nightscout.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES ($1,17,'active',1),($2,19,'active',1)",[A,B]);
   oldMode=scope.getTenancyMode();scope.setTenancyMode('multi');
-  pool=new Pool({connectionString:urls.effect_lifetime,max:2,connectionTimeoutMillis:1000});
-  window=require('../lib/tenant-lifecycle/operation-window').create({namespace:control,locks:[{tenant:A,key:'17'},{tenant:B,key:'19'}],pool});
+  pool=new Pool({connectionString:urls.lifetime,max:2,connectionTimeoutMillis:1000});
+  window=require('../lib/tenant-lifecycle/operation-window').create({locks:[{tenant:A,key:'17'},{tenant:B,key:'19'}],pool});
   await window.ready();release=connect.installOperationWindow(window);
-  connection=await connect({connectionString:urls.effect_worker,max:1,statement_timeout:2000});
-  store=require('../lib/tenant-notifications/postgres')({connection,namespace:outbox,maxRows:10,maxBytes:65536});
+  connection=await connect({connectionString:urls.worker,max:1,statement_timeout:2000});
+  store=require('../lib/tenant-notifications/postgres')({connection,maxRows:10,maxBytes:65536});
   clinical=clinicalOutput();
  });
  after(async function(){
   const errors=[];
-  for(const close of [()=>closeWorkers(),()=>connection?.end(),()=>release?.(),()=>window?.close(),()=>pool?.end(),()=>admin?.end()]){
+  for(const close of [()=>closeWorkers(),()=>connection?.end(),()=>release?.(),()=>window?.close(),()=>pool?.end(),()=>lab?.close()]){
    try{await close();}catch(error){errors.push(error);}
   }
-  clinicalJobs?.close();deliveryJobs?.close();if(oldMode)scope.setTenancyMode(oldMode);
-  if(owned)try{execFileSync('docker',['rm','-f','-v',container],{stdio:'pipe'});assert.equal(spawnSync('docker',['inspect',container],{stdio:'pipe'}).status,1,'OWNED_NATIVE_CONTAINER_REMOVED');for(const volume of volumes)assert.equal(spawnSync('docker',['volume','inspect',volume],{stdio:'pipe'}).status,1,'OWNED_NATIVE_VOLUME_REMOVED');console.log('NATIVE_EFFECT_CLEANUP '+JSON.stringify({containerRemoved:true,anonymousVolumesRemoved:true,image:IMAGE}));}catch(error){errors.push(error);}
-  if(errors.length)throw new AggregateError(errors,'Native scheduler fixture cleanup failed');
+  if(oldMode)scope.setTenancyMode(oldMode);
+  if(errors.length)throw new globalThis.AggregateError(errors,'Native scheduler fixture cleanup failed');
  });
  async function closeWorkers(){
   const owned=workers.splice(0);for(const worker of owned)worker.release?.();
   await Promise.all(owned.map(async worker=>{await worker.consumer?.close();await worker.runtime?.close();worker.clinicalJobs.close();worker.deliveryJobs.close();}));
  }
- beforeEach(async function(){clock=at;effects.length=0;await admin.query('TRUNCATE '+q(outbox)+'.tenant_notification_requests,'+q(outbox)+'.tenant_notification_heads,'+q(outbox)+'.tenant_notification_state');});
+ beforeEach(async function(){clock=at;effects.length=0;await admin.query('TRUNCATE nightscout.tenant_notification_requests,nightscout.tenant_notification_heads,nightscout.tenant_notification_state');});
  afterEach(closeWorkers);
  function latch(){let resolve;const promise=new Promise(done=>{resolve=done;});return{promise,resolve};}
  function clinicalOutput(){
@@ -100,8 +66,8 @@ optInSuite(process.env.NS_EVALUATOR_EFFECT_DOCKER_TEST==='1','NS_EVALUATOR_EFFEC
   w.start=async()=>{w.consumer.start();await w.consumer.recover();await w.consumer.flush(A);};
   return w;
  }
- async function snapshot(){return{requests:(await admin.query('SELECT request_id,state,payload,origin,created_at,accepted_at FROM '+q(outbox)+'.tenant_notification_requests ORDER BY created_at,request_id')).rows,
-  producer:(await admin.query('SELECT producer FROM '+q(outbox)+'.tenant_notification_state WHERE tenant_id=$1',[A])).rows[0]?.producer};}
+ async function snapshot(){return{requests:(await admin.query('SELECT request_id,state,payload,origin,created_at,accepted_at FROM nightscout.tenant_notification_requests ORDER BY created_at,request_id')).rows,
+  producer:(await admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1',[A])).rows[0]?.producer};}
  const contract=require('../lib/tenant-notifications/contract');
  function trace(label,s){console.log('NATIVE_EFFECT_CAUSE '+JSON.stringify({label,clock,repeatAt:s.producer?.repeatAt??null,hasOutput:!!s.producer?.output,requests:s.requests.map(r=>({request:r.request_id,state:r.state,origin:r.origin,created:Number(r.created_at),accepted:r.accepted_at===null?null:Number(r.accepted_at),effectDigest:contract.effectIdentity(r.payload),clear:!!r.payload.clear}))}));}
  async function initial(){const first=await worker();await first.start();const saved=await snapshot();assert.equal(saved.requests.length,1);assert.equal(saved.requests[0].state,'accepted');await first.consumer.close();await first.runtime.close();return saved;}

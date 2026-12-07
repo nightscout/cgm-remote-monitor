@@ -279,8 +279,8 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
     // outside clinical membership: its mark is owed and completes with an unchanged (empty) clinical result.
     async function activityRecovery() {
       const completed=await lab.previewCompleted();
-      const row=(await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
-      const restore=(await lab.admin.query('SELECT generation FROM "'+lab.registryNamespaces.control+'".tenant_lifecycle_windows WHERE tenant_id=$1',[lab.A])).rows[0].generation;
+      const row=(await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
+      const restore=(await lab.admin.query('SELECT generation FROM nightscout.tenant_lifecycle_windows WHERE tenant_id=$1',[lab.A])).rows[0].generation;
       const work=require('../lib/pgstream/work-state'),observed=work.map(row.work_observed),done=work.map(row.work_completed);
       return row.work_pending_at===null&&version(observed.clock)>0n&&version(done.clock)>=version(observed.clock)&&
         (completed.projection?.[0]?.output?.result?.properties?.bgnow?.sgvs??[]).length===0&&String(completed.output_restore_generation)===String(restore)
@@ -361,7 +361,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
       // Sample the live seed after durable completion: current coverage is read from the typed row.
       const { first } = await lab.wait(async () => {
         const last = await worker.call('last'), completed = await lab.previewCompleted();
-        const row = (await lab.admin.query('SELECT work_observed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
+        const row = (await lab.admin.query('SELECT work_observed,work_pending_at FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
         const work = require('../lib/pgstream/work-state');
         return (completed.projection?.[0]?.output?.result?.properties?.bgnow?.sgvs??[]).some(row=>row._id===hex('preview-reading')&&row.mgdl===111) &&
           version(work.map(completed.work_completed).clock)>=version(work.map(row.work_observed).clock) && row.work_pending_at===null &&
@@ -392,7 +392,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         document.tenants = [lab.A, lab.B].map(id => ({ id, revision: 'retired-hot-file', settings: {} }));
       }), /invalid explicit evaluator preview configuration/, 'M5_EVAL_STATIC_PRODUCT_REFUSED');
       const restored = lab.configure();
-      assert(restored.document.registry && restored.document.pgstream && restored.document.trustedWorker);
+      assert(restored.document.registry && restored.document.pgstream && restored.document.tenantSettings);
       const worker = await start(restored);
       assert.equal(worker.startup.bootError, undefined, 'M5_EVAL_REGISTRY_PRODUCT_RESTORED');
     });
@@ -422,7 +422,7 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
         assert.deepEqual(await lab.previewCompleted(lab.A), completed, 'M5_EVAL_REFUSAL retains durable revision/result/frame/input checkpoint');
         assert.equal(Number(completed.output_revision), first.outputRevision);
         assert.equal(value(completed.projection[0].output), 111);
-        const owed = (await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
+        const owed = (await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
         const workState = require('../lib/pgstream/work-state');
         assert(version(workState.map(owed.work_observed).clock)>version(workState.map(completed.work_completed).clock??'0'),'M5_EVAL_REFUSAL accepted input remains owed');
         assert.notEqual(owed.work_pending_at,null,'M5_EVAL_REFUSAL no false clinical completion');
@@ -455,14 +455,13 @@ optInSuite(process.env.NS_M5_CURRENT_STATE_PROOF_TEST === '1' && !!process.env.N
     });
     lifecycle('provisions a read-only clinical source and restricts evaluator checkpoint updates', async function () {
       // Lean entries: the physical rows behind the read view (extras holds the document's other fields).
-      const grants = [[lab.namespaces.entries + '.entries_rows', 'extras', 'UPDATE'],
-        [lab.namespaces.clock + '.tenant_write_clock', 'last_stamp', 'UPDATE'],
-        [lab.replayNamespace + '.tenant_consumer_checkpoint', 'tenant_id', 'UPDATE'],
-        [lab.namespaces.settings + '.settings', null, 'SELECT']];
+      const grants = [['nightscout.entries_rows', 'extras', 'UPDATE'],
+        ['nightscout.tenant_write_clock', 'last_stamp', 'UPDATE'],
+        ['nightscout.tenant_consumer_checkpoint', 'tenant_id', 'UPDATE']];
       for (const [table, column, privilege] of grants) {
         const check = column ? 'SELECT has_column_privilege($1,$2,$3,$4) AS allowed'
           : 'SELECT has_table_privilege($1,$2,$3) AS allowed';
-        const args = column ? [lab.previewRole, table, column, privilege] : [lab.previewRole, table, privilege];
+        const args = column ? ['nightscout_evaluator', table, column, privilege] : ['nightscout_evaluator', table, privilege];
         const { rows } = await lab.admin.query(check, args);
         assert.equal(rows[0].allowed, false, 'evaluator provisioning forbids ' + privilege + ' on ' + table + (column ? '.' + column : ''));
       }

@@ -1,9 +1,8 @@
 'use strict';
 // covers: lib/tenant-lifecycle/key-retention.js, lib/tenant-lifecycle/index.js, lib/tenant-lifecycle/ceremony.js, lib/secrets/vault-transit-custodian.js
 // Native post-deletion key retention: disposable PostgreSQL 16 and Vault dev,
-// synthetic tenants only. The lifecycle ledger namespace holds every table the
-// lifecycle candidate creates (0001-0005); the tenant catalogue is the secrets
-// domain, so the measured restore is the credential restore the decision names.
+// synthetic tenants only. The baseline is installed in the suite's own PostgreSQL
+// container; the measured restore is the credential restore the decision names.
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
@@ -11,10 +10,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
+const { Pool } = require('pg');
+const baseline = require('./support/postgres-baseline');
 const scope = require('../lib/storage/tenant-scope');
 const lowerPort = require('../lib/storage/postgres-connection');
+const maintenanceWindow = require('../lib/tenant-lifecycle/maintenance-window');
 const lifecycleModule = require('../lib/tenant-lifecycle');
 const retention = require('../lib/tenant-lifecycle/key-retention');
 const { createVaultTransit } = require('../lib/secrets/vault-transit');
@@ -35,11 +35,10 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   this.timeout(60000);
   const suffix = crypto.randomBytes(6).toString('hex');
   const pgName = 'ns-kr-pg-' + suffix, vaultName = 'ns-kr-vault-' + suffix;
-  const ledgerNamespace = 'kr_lifecycle', namespaces = { secrets: 'kr_secrets' };
   const root = crypto.randomBytes(16).toString('hex');
   const dataKey = tenant => ({ mount: 'transit', name: vaultKey(tenant, 'data') });
   const owned = new Set();
-  let admin, port, vault, runtimeToken, custodianToken, artifactDirectory, life, pgVersion, previousMode;
+  let lab, admin, port, vault, runtimeToken, custodianToken, artifactDirectory, life, pgVersion, previousMode, window, restorePool;
 
   async function vaultApi (pathname, body, method) {
     const response = await fetch(vault + '/v1/' + pathname, { method: method || (body === undefined ? 'GET' : 'POST'),
@@ -56,13 +55,13 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   }
   async function seedSecret (tenant, id, data) {
     const ciphertext = await transit(tenant).encrypt(Buffer.from(JSON.stringify({ tenant, id, data: Buffer.from(data).toString('base64') })));
-    await admin.query('INSERT INTO kr_secrets.secret_records (tenant_id, id, format, ciphertext) VALUES ($1, $2, 1, $3)', [tenant, id, ciphertext]);
-    await admin.query("INSERT INTO kr_secrets.secret_audit (event_id, tenant_id, principal, consumer, operation, secret_id, phase, event_time) VALUES ($1, $2, 'issuer', 'runtime', 'encrypt', $3, 'authorized', $4)",
+    await admin.query('INSERT INTO nightscout.secret_records (tenant_id, id, format, ciphertext) VALUES ($1, $2, 1, $3)', [tenant, id, ciphertext]);
+    await admin.query("INSERT INTO nightscout.secret_audit (event_id, tenant_id, principal, consumer, operation, secret_id, phase, event_time) VALUES ($1, $2, 'issuer', 'runtime', 'encrypt', $3, 'authorized', $4)",
       [crypto.randomUUID(), tenant, id, String(T0 - DAY)]);
     return ciphertext;
   }
-  const count = async (table, tenant) => (await admin.query('SELECT count(*)::int AS n FROM kr_secrets.' + table + ' WHERE tenant_id = $1', [tenant])).rows[0].n;
-  const records = async () => (await admin.query('SELECT * FROM kr_lifecycle.tenant_lifecycle_key_retention ORDER BY retained_at')).rows;
+  const count = async (table, tenant) => (await admin.query('SELECT count(*)::int AS n FROM nightscout.' + table + ' WHERE tenant_id = $1', [tenant])).rows[0].n;
+  const records = async () => (await admin.query('SELECT * FROM nightscout.tenant_lifecycle_key_retention ORDER BY retained_at')).rows;
 
   before(async function () {
     previousMode = scope.getTenancyMode();
@@ -87,33 +86,22 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
       if (!ready) await sleep(150);
     } while (!ready && Date.now() < deadline);
     assert.ok(ready, 'owned PostgreSQL and Vault must become responsive');
-    await run('up', { direct: true, connectionString: adminURI, namespace: ledgerNamespace, catalogue: require('../lib/tenant-lifecycle/postgres-candidate.json') });
-    await run('up', { direct: true, connectionString: adminURI, namespace: namespaces.secrets, catalogue: require('../lib/secrets/postgres-candidate.json') });
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
+    lab = await baseline.open(adminURI);
+    admin = lab.admin;
     pgVersion = (await admin.query('SHOW server_version')).rows[0].server_version;
-    const rolePassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE kr_operator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${rolePassword}'`);
-    for (const statement of [
-      'GRANT USAGE ON SCHEMA kr_lifecycle, kr_secrets TO kr_operator',
-      'GRANT SELECT ON kr_lifecycle.schema_migrations, kr_secrets.schema_migrations TO kr_operator',
-      'GRANT SELECT, INSERT, DELETE ON kr_secrets.secret_records, kr_secrets.secret_audit TO kr_operator',
-      'GRANT SELECT, INSERT, UPDATE ON kr_lifecycle.tenant_lifecycle_requests, kr_lifecycle.tenant_lifecycle_ceremony TO kr_operator',
-      'GRANT SELECT, INSERT (request_id, tenant_id, artifact_digest, key_names, key_references, phase, retained_at, retain_until), ' +
-        'UPDATE (phase, restored_at, destroy_started_by, destroy_started_consumer, destroy_started_at, destroyed_by, destroyed_consumer, destroyed_at, artifact_removal, artifact_removal_code) ' +
-        'ON kr_lifecycle.tenant_lifecycle_key_retention TO kr_operator'
-    ]) await admin.query(statement);
     // Every tenant has a lifecycle window and an activity row; the ceremony's
     // role pauses/suspends through it (decision deletion-request-auto-pauses).
-    for (const statement of require('../lib/tenant-activity/postgres').grants({ namespace: ledgerNamespace, ceremony: 'kr_operator' })) await admin.query(statement);
     for (const [tenant, key] of [[A, '7101'], [B, '7102']]) {
-      await admin.query("INSERT INTO kr_lifecycle.tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)", [tenant, key]);
+      await admin.query("INSERT INTO nightscout.tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)", [tenant, key]);
       await require('../lib/tenant-activity/provisioning').provisionInTransaction((text, values) => admin.query(text, values),
-        { namespace: ledgerNamespace, tenant, principal: 'synthetic_operator', consumer: 'synthetic_control' });
+        { tenant, principal: 'synthetic_operator', consumer: 'synthetic_control' });
     }
-    const url = new URL(adminURI); url.username = 'kr_operator'; url.password = rolePassword;
-    const operatorPort = await lowerPort({ connectionString: url.toString(), max: 2 });
+    const operatorURI = await lab.login('operator');
+    const operatorPort = await lowerPort({ connectionString: operatorURI, max: 2 });
     owned.add(operatorPort);
+    restorePool = new Pool({ connectionString: operatorURI, max: 2 });
+    owned.add(restorePool);
+    window = maintenanceWindow.create({ locks: [{ tenant: A, key: '7101' }, { tenant: B, key: '7102' }], pool: restorePool, drainTimeoutMs: 5000 });
     await vaultApi('sys/mounts/transit', { type: 'transit' });
     const keys = [dataKey(A), dataKey(B)];
     for (const key of keys) assert.equal((await vaultApi('transit/keys/' + key.name, { type: 'aes256-gcm96', exportable: false })).status, 200);
@@ -129,8 +117,6 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     fs.chmodSync(artifactDirectory, 0o700);
     const inventory = async ({ tenant }) => [dataKey(tenant)];
     life = lifecycleModule.createLifecycle({
-      catalogues: lifecycleModule.admittedCatalogue().filter(entry => entry.kind === 'secrets'),
-      admissionCheck: ({ catalogues }) => assert.deepEqual(catalogues.map(entry => entry.kind), ['secrets']),
       authorize: async ({ tenant }) => ({ tenant, allowed: true, current: true, plane: 'operator', principal: 'synthetic_operator', consumer: 'synthetic_control' }),
       verifyDurableArtifact: lifecycleModule.createFilesystemArtifactVerifier({ directory: artifactDirectory }),
       removeArtifact: lifecycleModule.createFilesystemArtifactRemover({ directory: artifactDirectory }),
@@ -140,13 +126,14 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
         keyAllowed: async ({ tenant, mount, name }) => (await inventory({ tenant })).some(key => key.mount === mount && key.name === name) })
     });
     life.port = operatorPort;
-    report('environment', { postgres: pgVersion, vault: (await vaultApi('sys/health')).body.version, ledgerTables: retention.LEDGER_TABLES.length });
+    report('environment', { postgres: pgVersion, vault: (await vaultApi('sys/health')).body.version, tables: lifecycleModule.TABLES.length });
   });
 
   after(async function () {
     try {
+      if (window) await window.close();
       for (const item of owned) if (typeof item === 'object') await item.end();
-      if (admin) await admin.end();
+      if (lab) await lab.close();
       for (const item of owned) if (typeof item === 'string') docker(['rm', '-f', '-v', item]);
       if (artifactDirectory) fs.rmSync(artifactDirectory, { recursive: true, force: true });
     } finally {
@@ -155,15 +142,22 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
   });
 
   async function deleteTenant (at) {
-    const artifact = await life.exportTenant(life.port, { tenant: A, namespaces, sourceCommit: 'dc795bd1', now: () => at - 10 });
+    const artifact = await life.exportTenant(life.port, { tenant: A, sourceCommit: 'dc795bd1', now: () => at - 10 });
     await lifecycleModule.saveTenantArtifact(artifact, { directory: artifactDirectory });
-    const request = await life.requestDeletion(life.port, { tenant: A, ledgerNamespace, artifact, now: () => at - 3 });
-    await life.confirmDeletion(life.port, { tenant: A, ledgerNamespace, artifact, requestId: request.requestId, now: () => at - 2 });
-    const execute = () => life.executeDeletion(life.port, { tenant: A, namespaces, ledgerNamespace, artifact, requestId: request.requestId, now: () => at });
+    const request = await life.requestDeletion(life.port, { tenant: A, artifact, now: () => at - 3 });
+    await life.confirmDeletion(life.port, { tenant: A, artifact, requestId: request.requestId, now: () => at - 2 });
+    const execute = () => life.executeDeletion(life.port, { tenant: A, artifact, requestId: request.requestId, now: () => at });
     return { artifact, requestId: request.requestId, execute };
   }
-  const restore = (artifact, at) => life.importArtifact(life.port, artifact, { tenant: A, namespaces, ledgerNamespace, now: () => at });
-  const destroyArgs = (requestId, at, extra = {}) => ({ tenant: A, namespaces, ledgerNamespace, requestId, now: () => at, intent: retention.destroyIntent(A, requestId), ...extra });
+  // A refused restore leaves the window suspended (the controller's resume is a separate operation): reset it.
+  const reopen = () => admin.query("UPDATE nightscout.tenant_lifecycle_windows SET phase='active', claim_id=NULL, artifact_digest=NULL WHERE tenant_id=$1", [A]);
+  const restore = async (artifact, at) => {
+    try {
+      return (await window.withRestore(A, { artifactDigest: artifact.digest },
+        ({ connection, maintenanceClaim }) => life.restoreLogical(connection, artifact, { tenant: A, maintenanceClaim, now: () => at }))).result;
+    } catch (error) { await reopen(); throw error; }
+  };
+  const destroyArgs = (requestId, at, extra = {}) => ({ tenant: A, requestId, now: () => at, intent: retention.destroyIntent(A, requestId), ...extra });
 
   let first, firstCipher, foreignCipher;
   it('executes deletion with a complete artifact and records a 30-day window; the data key is retained', async function () {
@@ -183,7 +177,7 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     const at = T0 + 30 * DAY - 1;
     const result = await restore(first.artifact, at);
     assert.equal(result.total, 2);
-    const [row] = await admin.query('SELECT ciphertext FROM kr_secrets.secret_records WHERE tenant_id = $1', [A]).then(r => r.rows);
+    const [row] = await admin.query('SELECT ciphertext FROM nightscout.secret_records WHERE tenant_id = $1', [A]).then(r => r.rows);
     assert.equal(row.ciphertext, firstCipher);
     assert.deepEqual(await decrypts(A, row.ciphertext), { tenant: A, id: 'vendor-cloud', data: 'synthetic-credential-a' });
     const [record] = await records();
@@ -220,15 +214,15 @@ optInSuite(process.env.NS_KEY_RETENTION_DOCKER_TEST === '1', 'NS_KEY_RETENTION_D
     assert.deepEqual([row.phase, row.destroy_started_by, row.destroyed_by, Number(row.destroyed_at)], ['destroyed', 'synthetic_operator', 'synthetic_operator', at]);
     assert.deepEqual([row.artifact_removal, row.artifact_removal_code], ['removed', null], 'the same audit row records the file');
     // The table refuses an outcome that contradicts the phase or the code.
-    await assert.rejects(admin.query("UPDATE kr_lifecycle.tenant_lifecycle_key_retention SET artifact_removal = 'failed' WHERE request_id = $1", [second.requestId]), { code: '23514' });
-    await assert.rejects(admin.query("UPDATE kr_lifecycle.tenant_lifecycle_key_retention SET artifact_removal = 'removed' WHERE request_id = $1", [first.requestId]), { code: '23514' });
+    await assert.rejects(admin.query("UPDATE nightscout.tenant_lifecycle_key_retention SET artifact_removal = 'failed' WHERE request_id = $1", [second.requestId]), { code: '23514' });
+    await assert.rejects(admin.query("UPDATE nightscout.tenant_lifecycle_key_retention SET artifact_removal = 'removed' WHERE request_id = $1", [first.requestId]), { code: '23514' });
     for (const when of [at + 1, T0 + 41 * DAY]) {
       await assert.rejects(restore(second.artifact, when), { code: 'LIFECYCLE_KEYS_DESTROYED' });
       await assert.rejects(restore(first.artifact, when), { code: 'LIFECYCLE_KEYS_DESTROYED' });
     }
     assert.equal(await count('secret_records', A), 0);
     // Cryptographic erasure: the retained artifact's ciphertext no longer decrypts.
-    await assert.rejects(decrypts(A, second.artifact.tables['secrets.secret_records'][0].ciphertext), { code: 'SECRETS_PROVIDER_REFUSED' });
+    await assert.rejects(decrypts(A, second.artifact.tables.secret_records[0].ciphertext), { code: 'SECRETS_PROVIDER_REFUSED' });
     assert.deepEqual(await decrypts(B, foreignCipher), { tenant: B, id: 'vendor-cloud', data: 'synthetic-credential-b' });
     report('destroyed', { keyAfter: 404, foreignKey: 200, restore: 'LIFECYCLE_KEYS_DESTROYED', artifactDecrypt: 'SECRETS_PROVIDER_REFUSED' });
   });

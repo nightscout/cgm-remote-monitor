@@ -1,7 +1,7 @@
 'use strict';
 
-// Index-bounded equality (postgres-filter INDEXED_COLUMNS) on the shipping
-// candidate schemas (migrations/candidates/postgres-<table>-v1.json):
+// Index-bounded equality (postgres-filter INDEXED_COLUMNS) on the baseline's
+// document tables (migrations/postgres/0004_documents.sql), as a login in nightscout_api:
 //   1. answers: eq/in/ne/nin on every bounded field, over strings, arrays that
 //      do and do not reach the operand, nested arrays, null, missing, numbers
 //      and the empty string, are what mongod answers (tenant B holds the same
@@ -14,9 +14,8 @@
 // identifier index is partial), since the array arm has no index.
 // Requires both disposable databases; skipped (not passed) otherwise.
 const assert = require('node:assert/strict');
-const { randomUUID, randomBytes } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const { EventEmitter } = require('node:events');
-const { Client } = require('pg');
 const { MongoClient } = require('mongodb');
 const MongoCollection = require('../lib/api3/storage/mongoCollection');
 const { and, or, cmp } = require('../lib/storage/filter');
@@ -24,8 +23,7 @@ const connect = require('../lib/storage/postgres-connection');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
 const entriesRead = require('../lib/storage/postgres-entries-read');
 const entriesWrite = require('../lib/storage/postgres-entries-write');
-const { run } = require('../lib/migrations/postgres');
-const grants = require('./fixtures/tenant-insertion-grants');
+const baseline = require('./support/postgres-baseline');
 const scope = require('../lib/storage/tenant-scope');
 const { optInSuite } = require('./support/opt-in');
 
@@ -93,60 +91,44 @@ function filters ({ text, number }) {
 }
 
 optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mongo')(
-  'PostgreSQL index-bounded equality on the candidate schemas', function () {
+  'PostgreSQL index-bounded equality on the baseline document tables', function () {
     this.timeout(60000);
     const name = 'ns_bound_' + randomUUID().replace(/-/g, '').slice(0, 16);
-    const role = name + '_app';
     const labs = {};
-    let admin, store, mongo, mode;
+    let lab, admin, role, store, mongo, mode;
+    const insert = (table, tenant, rows) => admin.query(`INSERT INTO nightscout."${table}" (tenant_id, id_kind, doc)
+      SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS row(kind, doc)`,
+    [tenant, rows.map(r => r.id_kind), rows.map(r => JSON.stringify(r.doc))]);
 
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      admin = new Client({ connectionString: pgURI });
-      await admin.connect();
-      const password = randomBytes(24).toString('hex');
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
+      lab = await baseline.open(pgURI);
+      admin = lab.admin;
+      const url = await lab.login('api');
+      role = lab.roleOf(url);
       mongo = new MongoClient(mongoURI);
       await mongo.connect();
       for (const table of Object.keys(TABLES)) {
-        const namespace = name + '_' + table.slice(0, 4);
-        // eslint-disable-next-line security/detect-non-literal-require -- fixed candidate names
-        const catalogue = require(`../migrations/candidates/postgres-${table}-v1.json`);
-        await run('up', { direct: true, connectionString: pgURI, namespace, catalogue });
-        await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO "${role}"`);
-        await grants.grant(admin, { namespace, domain: table, role, catalogue });
         const docs = documents(TABLES[table]);
-        for (const tenant of [A, B]) {
-          const rows = docs.map(doc => encodeDocument(doc));
-          await grants.withTenant(admin, tenant, () => admin.query(`INSERT INTO "${namespace}"."${table}" (tenant_id, id_kind, doc)
-            SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS row(kind, doc)`,
-          [tenant, rows.map(r => r.id_kind), rows.map(r => JSON.stringify(r.doc))]));
-        }
+        for (const tenant of [A, B]) await insert(table, tenant, docs.map(doc => encodeDocument(doc)));
         const collection = mongo.db().collection(name + '_' + table);
         await collection.insertMany(docs.map(doc => ({ ...doc })));
-        labs[table] = { namespace, qualified: namespace + '.' + table, collection,
+        labs[table] = { collection,
           mongo: new MongoCollection({ store: { collection: n => mongo.db().collection(n), db: mongo.db() }, bus: new EventEmitter() },
             { writeValidation: 'off' }, name + '_' + table, table, []) };
       }
-      const url = new URL(pgURI);
-      url.username = role;
-      url.password = password;
-      store = await connect({ connectionString: url.toString(), max: 2 });
+      store = await connect({ connectionString: url, max: 2 });
     });
 
     after(async function () {
       try {
         if (store) await store.end();
         if (mongo) {
-          for (const lab of Object.values(labs)) await lab.collection.drop().catch(() => {});
+          for (const entry of Object.values(labs)) await entry.collection.drop().catch(() => {});
           await mongo.close();
         }
-        if (admin) {
-          for (const lab of Object.values(labs)) await admin.query(`DROP SCHEMA IF EXISTS "${lab.namespace}" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          await admin.end();
-        }
+        if (lab) await lab.close();
       } finally {
         if (mode !== undefined) scope.setTenancyMode(mode);
       }
@@ -156,11 +138,10 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
 
     for (const table of Object.keys(TABLES)) {
       it(`answers what mongod answers for every bounded field of ${table}`, async function () {
-        const lab = labs[table];
-        const reader = entriesRead({ connection: store, table: lab.qualified });
+        const reader = entriesRead({ connection: store, table });
         let nonEmpty = 0;
         for (const ast of filters(TABLES[table])) {
-          const expected = await scope.withTenant(A, () => lab.mongo.findFiltered(ast, raw));
+          const expected = await scope.withTenant(A, () => labs[table].mongo.findFiltered(ast, raw));
           const actual = await store.withTenant(A, () => reader.findFiltered(ast, raw));
           assert.deepStrictEqual(actual, expected, `${table} ${JSON.stringify(ast)}`);
           const count = await store.withTenant(A, () => reader.count(ast));
@@ -183,17 +164,14 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
           food: k => ({ type: 'food', name: 'synthetic-' + k, carbs: 10 })
         };
         for (const [table, make] of Object.entries(history)) {
-          const lab = labs[table];
           // Half the history carries a string identifier (as API v3 writes
           // it), half none (as API v1 writes it). An identifier bound that
           // admitted every row whose identifier column is NULL would read the
           // v1 half; the array arm reads none of it.
           const rows = Array.from({ length: HISTORY }, (_, k) => encodeDocument({ _id: `${table}-h${k}`,
             ...(k % 2 ? { identifier: `${table}-id-${k}` } : {}), ...make(k) }));
-          await grants.withTenant(admin, A, () => admin.query(`INSERT INTO "${lab.namespace}"."${table}" (tenant_id, id_kind, doc)
-            SELECT $1, kind, doc FROM unnest($2::text[], $3::jsonb[]) AS row(kind, doc)`,
-          [A, rows.map(r => r.id_kind), rows.map(r => JSON.stringify(r.doc))]));
-          await admin.query(`ANALYZE "${lab.namespace}"."${table}"`);
+          await insert(table, A, rows);
+          await admin.query(`ANALYZE nightscout."${table}"`);
         }
       });
 
@@ -237,22 +215,21 @@ optInSuite(pgURI && mongoURI, 'NS_TEST_POSTGRES_ADMIN_URI and CUSTOMCONNSTR_mong
         // API v3 by identifier (create dedup, read, update, delete): the stored
         // identifier or any _id form, over history half without identifiers.
         ...['profile', 'food', 'activity'].flatMap(table => [
-          [`${table} v3 identifier read and create dedup (findOne)`, table, (lab, c) => entriesRead({ connection: c, table: lab.qualified })
+          [`${table} v3 identifier read and create dedup (findOne)`, table, c => entriesRead({ connection: c, table })
             .findOne(`${table}-id-1235`)],
-          [`${table} v3 identifier resolve (every form)`, table, (lab, c) => entriesWrite({ connection: c, table: lab.qualified })
+          [`${table} v3 identifier resolve (every form)`, table, c => entriesWrite({ connection: c, table })
             .resolveEveryForm(`${table}-id-1237`, 10)],
-          [`${table} v3 identifier update (locked, every form)`, table, (lab, c) => entriesWrite({ connection: c, table: lab.qualified })
+          [`${table} v3 identifier update (locked, every form)`, table, c => entriesWrite({ connection: c, table })
             .updateEveryForm(`${table}-id-1239`, { note: 'synthetic' })],
-          [`${table} v3 identifier delete (locked, every form)`, table, (lab, c) => entriesWrite({ connection: c, table: lab.qualified })
+          [`${table} v3 identifier delete (locked, every form)`, table, c => entriesWrite({ connection: c, table })
             .deleteEveryForm(`${table}-id-1241`)],
-          [`${table} identifier $in (v1 upload carrying identifiers)`, table, (lab, c) => entriesRead({ connection: c, table: lab.qualified })
+          [`${table} identifier $in (v1 upload carrying identifiers)`, table, c => entriesRead({ connection: c, table })
             .findFiltered(cmp('in', 'identifier', [`${table}-id-1243`, `${table}-id-1245`]), raw)]
         ])
       ];
       for (const [label, table, call] of cases) {
         it(label, async function () {
-          const lab = labs[table];
-          const statements = (await sent(c => call(lab, c))).filter(s => /^(WITH|SELECT)/.test(s.text));
+          const statements = (await sent(call)).filter(s => /^(WITH|SELECT)/.test(s.text));
           assert.ok(statements.length, label + ': a statement was sent');
           for (const statement of statements) bounded(label, await scans(table, statement));
         });

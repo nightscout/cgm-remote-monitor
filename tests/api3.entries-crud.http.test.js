@@ -208,7 +208,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     const other = lab.workers[1];
     const storage = other.collections.get(lab.A).storage;
     const original = storage.findMany;
-    const generic = require('../lib/storage/postgres-entries-read')({ connection: other.connection, table: lab.table });
+    const generic = require('../lib/storage/postgres-entries-read')({ connection: other.connection, table: 'entries', lean: lab.lean });
     const response = reply => ({ status: reply.status, body: reply.body, etag: reply.headers.etag,
       modified: reply.headers['last-modified'], warnings: reply.headers['nightscout-data-warnings'] });
     async function page (cursor, limit, status = 200) {
@@ -244,7 +244,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     const other = lab.workers[1];
     const storage = other.collections.get(lab.A).storage;
     const original = storage.findMany;
-    const generic = require('../lib/storage/postgres-entries-read')({ connection: other.connection, table: lab.table });
+    const generic = require('../lib/storage/postgres-entries-read')({ connection: other.connection, table: 'entries', lean: lab.lean });
     const response = reply => ({ status: reply.status, body: reply.body, etag: reply.headers.etag,
       modified: reply.headers['last-modified'], warnings: reply.headers['nightscout-data-warnings'] });
     const hex = n => new ObjectId(String(n).padStart(24, '0')).toHexString();
@@ -422,7 +422,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     }));
     await lab.seed(docs);
     const physical = async tenant => (await lab.admin.query(
-      `SELECT tenant_id, id_kind, doc FROM "${lab.name}".entries WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant])).rows;
+      `SELECT tenant_id, id_kind, doc FROM ${lab.table} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant])).rows;
     const before = { A: await physical(lab.A), B: await physical(lab.B) };
     console.log('M1_PAGING_FIXTURE ' + JSON.stringify(before));
     for (const rows of Object.values(before)) {

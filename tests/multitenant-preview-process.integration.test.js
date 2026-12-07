@@ -1,4 +1,7 @@
 'use strict';
+
+// Entries are lean only: their documents are the layout's projection of the typed rows.
+const ENTRIES = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
 // resend-match-declared-typed-key: multitenant entries hold one row per (date, type),
 // so each synthetic identifier gets a date of its own (a resend of it keeps it).
 const entryDates = new Map();
@@ -7,7 +10,6 @@ const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 179366400000
 // covers: lib/server/serve/preview-api.js, lib/server/serve/preview-config.js, lib/cli/commands/multitenant.js, lib/server/serve/index.js, lib/tenant-authorization/access-token.js, lib/tenant-authorization/access-postgres.js
 const assert = require('node:assert/strict');
 const net = require('node:net');
-const path = require('node:path');
 const { once } = require('node:events');
 const createFixture = require('./fixtures/multitenant-preview-replicas');
 const { optInSuite } = require('./support/opt-in');
@@ -46,7 +48,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       const first = start(), second = start();
       await ready(first); await ready(second);
       const a = await localToken(A), b = await localToken(B);
-      const auditBefore = Number((await admin.query('SELECT count(*) FROM preview_secrets.secret_audit')).rows[0].count);
+      const auditBefore = Number((await admin.query('SELECT count(*) FROM nightscout.secret_audit')).rows[0].count);
       for (const worker of [first, second]) {
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', a)).status, 200);
         assert.equal((await http(worker, B, 'GET', '/api/v3/entries', b)).status, 200);
@@ -62,7 +64,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal((await http(worker, A, 'GET', '/api/v1/entries', a)).status, 200);
         assert.equal((await http(worker, A, 'GET', '/api/v2/authorization/permissions', a)).status, 401);
       }
-      assert.equal(Number((await admin.query('SELECT count(*) FROM preview_secrets.secret_audit')).rows[0].count), auditBefore,
+      assert.equal(Number((await admin.query('SELECT count(*) FROM nightscout.secret_audit')).rows[0].count), auditBefore,
         'data JWT requests must never call the audited secrets component');
       const exchanged = await exchange(first, A);
       assert.equal(exchanged.status, 200); assert.equal(exchanged.body.exp - exchanged.body.iat, 28800);
@@ -84,7 +86,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         });
         assert.equal(result.status, 401, 'invalid new token must refuse: ' + JSON.stringify(result.body));
       }
-      assert.equal((await admin.query("SELECT count(*)::int n FROM preview_entries.entries WHERE doc->>'identifier'='must-not-write-local'")).rows[0].n, 0);
+      assert.equal((await admin.query("SELECT count(*)::int n FROM " + ENTRIES + " WHERE doc->>'identifier'='must-not-write-local'")).rows[0].n, 0);
       await stop(worker);
     });
 
@@ -97,13 +99,13 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       const token = await localToken(A);
       for (const worker of [first, second]) assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 200);
       await admin.query('BEGIN');
-      await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions=ARRAY['denied'] WHERE tenant_id=$1", [A]);
+      await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions=ARRAY['denied'] WHERE tenant_id=$1", [A]);
       assert.equal((await http(second, A, 'GET', '/api/v3/entries', token)).status, 200);
       await admin.query('COMMIT');
       try {
         for (const worker of [first, second]) assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 403);
       } finally {
-        await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions=ARRAY['api:entries:read','api:entries:create','api:entries:update'] WHERE tenant_id=$1", [A]);
+        await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions=ARRAY['api:entries:read','api:entries:create','api:entries:update'] WHERE tenant_id=$1", [A]);
       }
       for (const [table, change, restore, where] of [
         ['legacy_credential_subjects', 'credential_version=2', 'credential_version=1', ' AND subject_id=$2'],
@@ -112,7 +114,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       ]) {
         const values = where.includes('$2') ? [A, SUBJECT] : [A];
         for (const worker of [first, second]) assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 200);
-        await admin.query('UPDATE preview_legacy.' + table + ' SET ' + change + ' WHERE tenant_id=$1' + where, values);
+        await admin.query('UPDATE nightscout.' + table + ' SET ' + change + ' WHERE tenant_id=$1' + where, values);
         try {
           for (const worker of [first, second]) {
             assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 401, table);
@@ -120,8 +122,8 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
               identifier: 'local-revoked-' + table, date: dateFor('local-revoked-' + table), utcOffset: 0, type: 'sgv', sgv: 999, app: 'synthetic-local'
             })).status, 401, table + ' write');
           }
-          assert.equal((await admin.query("SELECT count(*)::int n FROM preview_entries.entries WHERE doc->>'identifier'=$1", ['local-revoked-' + table])).rows[0].n, 0);
-        } finally { await admin.query('UPDATE preview_legacy.' + table + ' SET ' + restore + ' WHERE tenant_id=$1' + where, values); }
+          assert.equal((await admin.query("SELECT count(*)::int n FROM " + ENTRIES + " WHERE doc->>'identifier'=$1", ['local-revoked-' + table])).rows[0].n, 0);
+        } finally { await admin.query('UPDATE nightscout.' + table + ' SET ' + restore + ' WHERE tenant_id=$1' + where, values); }
       }
       await stop(first); await stop(second);
     });
@@ -129,11 +131,11 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
     it('data JWT preserves default-role validation from the current authority', async function () {
       const worker = start(); await ready(worker);
       const local = await localToken(A), exchanged = (await exchange(worker, A)).body.token;
-      await admin.query("UPDATE preview_authorization.tenant_authorization_config SET anonymous_roles=ARRAY['readable','readable'] WHERE tenant_id=$1", [A]);
+      await admin.query("UPDATE nightscout.tenant_authorization_config SET anonymous_roles=ARRAY['readable','readable'] WHERE tenant_id=$1", [A]);
       try {
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', exchanged)).status, 503, 'existing authority rejects malformed defaults');
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', local)).status, 503, 'new snapshot must reject malformed defaults too');
-      } finally { await admin.query("UPDATE preview_authorization.tenant_authorization_config SET anonymous_roles=ARRAY['denied'] WHERE tenant_id=$1", [A]); }
+      } finally { await admin.query("UPDATE nightscout.tenant_authorization_config SET anonymous_roles=ARRAY['denied'] WHERE tenant_id=$1", [A]); }
       await stop(worker);
     });
 
@@ -143,19 +145,19 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       assert.equal((await http(worker, A, 'POST', '/api/v3/entries', local, {
         identifier: 'local-null-name', date: dateFor('local-null-name'), utcOffset: 0, type: 'sgv', sgv: 145, app: 'synthetic-local'
       })).status, 201);
-      await admin.query('UPDATE preview_authorization.tenant_authorization_subjects SET display_name=NULL WHERE tenant_id=$1', [A]);
+      await admin.query('UPDATE nightscout.tenant_authorization_subjects SET display_name=NULL WHERE tenant_id=$1', [A]);
       try {
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries/local-null-name', exchanged)).status, 200, 'existing read allows incomplete name metadata');
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries/local-null-name', local)).status, 200, 'new read preserves this metadata behavior');
         for (const credential of [exchanged, local]) assert.equal((await http(worker, A, 'PATCH', '/api/v3/entries/local-null-name', credential, { sgv: 999 })).status, 401);
-        const stored = await admin.query("SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'='local-null-name'", [A]);
+        const stored = await admin.query("SELECT doc FROM " + ENTRIES + " WHERE tenant_id=$1 AND doc->>'identifier'='local-null-name'", [A]);
         assert.equal(stored.rows[0].doc.sgv, 145);
-      } finally { await admin.query("UPDATE preview_authorization.tenant_authorization_subjects SET display_name='Synthetic Viewer 0' WHERE tenant_id=$1", [A]); }
+      } finally { await admin.query("UPDATE nightscout.tenant_authorization_subjects SET display_name='Synthetic Viewer 0' WHERE tenant_id=$1", [A]); }
       await stop(worker);
     });
 
     it('the registry rejects sharing a tenant signing key at the PostgreSQL write boundary', async function () {
-      const keys = 'preview_registry.tenant_registry_keys';
+      const keys = 'nightscout.tenant_registry_keys';
       await assert.rejects(admin.query(`UPDATE ${keys} SET public_key =
         (SELECT public_key FROM ${keys} WHERE tenant_id=$1 AND purpose='management')
         WHERE tenant_id=$2 AND purpose='management'`, [A, B]), { code: '23505' });
@@ -187,9 +189,9 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
           identifier: 'local-vault-down', date: dateFor('local-vault-down'), utcOffset: 0, type: 'sgv', sgv: 142, app: 'synthetic-local'
         })).status, 201);
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries', exchanged.body.token)).status, 200);
-        await admin.query('UPDATE preview_legacy.legacy_credential_subjects SET credential_version=2 WHERE tenant_id=$1 AND subject_id=$2', [A, SUBJECT]);
+        await admin.query('UPDATE nightscout.legacy_credential_subjects SET credential_version=2 WHERE tenant_id=$1 AND subject_id=$2', [A, SUBJECT]);
         try { assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 401); }
-        finally { await admin.query('UPDATE preview_legacy.legacy_credential_subjects SET credential_version=1 WHERE tenant_id=$1 AND subject_id=$2', [A, SUBJECT]); }
+        finally { await admin.query('UPDATE nightscout.legacy_credential_subjects SET credential_version=1 WHERE tenant_id=$1 AND subject_id=$2', [A, SUBJECT]); }
       });
       assert.equal((await http(worker, A, 'GET', '/api/v3/entries', token)).status, 200, 'established registry tenant is admitted immediately before PostgreSQL outage');
       process.stdout.write('PREVIEW_OUTAGE_STAGE PG_PREWARM_CONFIRMED\n');
@@ -242,11 +244,11 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       for (const management of ['/api/v1/tenant/settings', '/api/v1/operator/tenants/' + A + '/policy']) {
         assert.equal((await http(second, A, 'GET', management, credentials[0])).status, 404);
       }
-      await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions = ARRAY['denied'] WHERE tenant_id = $1", [A]);
+      await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['denied'] WHERE tenant_id = $1", [A]);
       try {
         assert.equal((await http(second, A, 'GET', '/api/v3/entries', credentials[0])).status, 403);
       } finally {
-        await admin.query(`UPDATE preview_authorization.tenant_authorization_roles SET permissions =
+        await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions =
           ARRAY['api:entries:read','api:entries:create','api:entries:update'] WHERE tenant_id = $1`, [A]);
       }
       await fixture.whilePaused('vault', async () => {
@@ -274,10 +276,10 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       }
 
       const rows = async tenant => (await admin.query(
-        `SELECT doc FROM preview_entries.entries WHERE tenant_id = $1 AND doc->>'identifier' = $2`,
+        `SELECT doc FROM ${ENTRIES} WHERE tenant_id = $1 AND doc->>'identifier' = $2`,
         [tenant, 'crud-overlap'])).rows.map(row => row.doc);
       const changeGrants = permissions => admin.query(
-        'UPDATE preview_authorization.tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2 AND name = $3',
+        'UPDATE nightscout.tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2 AND name = $3',
         [permissions, A, 'viewer']);
       const originalA = await rows(A);
       const originalB = await rows(B);
@@ -318,14 +320,14 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal(afterPatch.modifiedBy, 'Synthetic Viewer 0');
         assert.deepEqual(await rows(B), originalB);
 
-        await admin.query('UPDATE preview_authorization.tenant_authorization_subjects SET display_name = NULL WHERE tenant_id = $1 AND subject_id = $2',
+        await admin.query('UPDATE nightscout.tenant_authorization_subjects SET display_name = NULL WHERE tenant_id = $1 AND subject_id = $2',
           [A, SUBJECT]);
         try {
           const missingName = await http(worker, A, 'PATCH', '/api/v3/entries/crud-overlap', credentials[0], { sgv: 123 });
           assert.equal(missingName.status, 401);
           assert.deepEqual(await rows(A), [afterPatch]);
         } finally {
-          await admin.query('UPDATE preview_authorization.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2 AND subject_id = $3',
+          await admin.query('UPDATE nightscout.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2 AND subject_id = $3',
             ['Synthetic Viewer 0', A, SUBJECT]);
         }
         assert.equal((await http(worker, A, 'PATCH', '/api/v3/entries/crud-overlap', undefined, { sgv: 123 })).status, 403);
@@ -357,7 +359,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.deepEqual(await rows(B), originalB);
       } finally {
         await changeGrants(baseGrants);
-        await admin.query('UPDATE preview_authorization.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2 AND subject_id = $3',
+        await admin.query('UPDATE nightscout.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2 AND subject_id = $3',
           ['Synthetic Viewer 0', A, SUBJECT]);
       }
 
@@ -374,7 +376,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
     });
 
     it('serves legacy and API3 domains with real snapshots and tenant-local authority', async function () {
-      await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions = ARRAY['*']");
+      await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['*']");
       const worker = start();
       try {
         await ready(worker);
@@ -430,34 +432,34 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
           assert.equal((await http(worker, tenant, 'POST', '/api/v2/summary', credentials[i], {})).status, 405);
         }
         // Raw entry frames read the entries backend, independently of activity.
-        const entryCount = async () => (await admin.query('SELECT count(*)::int AS n FROM preview_entries.entries WHERE tenant_id=$1', [A])).rows[0].n;
+        const entryCount = async () => (await admin.query('SELECT count(*)::int AS n FROM ' + ENTRIES + ' WHERE tenant_id=$1', [A])).rows[0].n;
         const entriesBeforeFault = await entryCount();
-        await admin.query(`REVOKE SELECT ON preview_entries.entries_rows FROM ${fixture.platform.roles.api}`);
+        await admin.query(`REVOKE SELECT ON nightscout.entries_rows FROM nightscout_api`);
         try {
           const unavailable = await http(worker, A, 'GET', '/api/v1/entries', credentials[0]);
           assert.equal(unavailable.status, 503);
           assert.deepEqual(unavailable.body, { error: 'TENANT_SNAPSHOT_UNAVAILABLE' });
-        } finally { await admin.query(`GRANT SELECT ON preview_entries.entries_rows TO ${fixture.platform.roles.api}`); }
-        await admin.query('ALTER TABLE preview_entries.entries_rows RENAME TO entries_rows_fault_fixture');
+        } finally { await admin.query(`GRANT SELECT ON nightscout.entries_rows TO nightscout_api`); }
+        await admin.query('ALTER TABLE nightscout.entries_rows RENAME TO entries_rows_fault_fixture');
         try {
           const failed = await http(worker, A, 'GET', '/api/v2/entries', credentials[0]);
           assert.equal(failed.status, 500);
           assert.deepEqual(failed.body, { error: 'TENANT_SNAPSHOT_INTERNAL' });
-        } finally { await admin.query('ALTER TABLE preview_entries.entries_rows_fault_fixture RENAME TO entries_rows'); }
+        } finally { await admin.query('ALTER TABLE nightscout.entries_rows_fault_fixture RENAME TO entries_rows'); }
         assert.equal(await entryCount(), entriesBeforeFault, 'read backend faults have no clinical write effect');
         assert.equal((await http(worker, A, 'GET', '/api/v3/entries/' + id, credentials[0])).status, 200, 'restored entry backend serves addressed reads');
         assert.equal((await http(worker, B, 'GET', '/api/v2/entries', credentials[0])).status, 401);
-        await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions = ARRAY['denied'] WHERE tenant_id=$1", [A]);
+        await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['denied'] WHERE tenant_id=$1", [A]);
         assert.equal((await http(worker, A, 'POST', '/api/v1/entries', credentials[0], bodies.entries)).status, 401);
       } finally {
         if (worker.port) await stop(worker);
-        await admin.query(`UPDATE preview_authorization.tenant_authorization_roles SET permissions =
+        await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions =
           ARRAY['api:entries:read','api:entries:create','api:entries:update']`);
       }
     });
 
     it('reads tenant-specific display units through the common legacy status parent', async function () {
-      await admin.query("UPDATE preview_authorization.tenant_authorization_roles SET permissions = ARRAY['*']");
+      await admin.query("UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['*']");
       const worker = start();
       try {
         await ready(worker);
@@ -466,7 +468,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal(status.status, 200);
         assert.equal((await http(worker, A, 'GET', '/api/v1/status?count=invalid', credential)).status, 400);
         assert.equal(status.body.settings.units, 'mg/dl');
-        await admin.query('UPDATE preview_display_settings.tenant_settings SET version=version+1, values=$2 WHERE tenant_id=$1',
+        await admin.query('UPDATE nightscout.tenant_settings SET version=version+1, values=$2 WHERE tenant_id=$1',
           [A, { DISPLAY_UNITS: 'mmol' }]);
         const changed = await http(worker, A, 'GET', '/api/v2/status.json', credential);
         assert.equal(changed.status, 200);
@@ -479,9 +481,9 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal(issued.status, 200);
         assert.equal(issued.body.authorized.sub, 'Synthetic Viewer 0');
       } finally {
-        await admin.query("UPDATE preview_display_settings.tenant_settings SET version=version+1, values='{}' WHERE tenant_id=$1", [A]);
+        await admin.query("UPDATE nightscout.tenant_settings SET version=version+1, values='{}' WHERE tenant_id=$1", [A]);
         if (worker.port) await stop(worker);
-        await admin.query(`UPDATE preview_authorization.tenant_authorization_roles SET permissions =
+        await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions =
           ARRAY['api:entries:read','api:entries:create','api:entries:update']`);
       }
     });
@@ -489,31 +491,21 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
     it('refuses invalid deployment settings and unsafe database logins before binding', async function () {
       for (const [settings, expected] of [
         [{ NS_VAULT_ADDR: '' }, /NS_VAULT_ADDR/],
-        [{ NS_PG_PREFIX: 'invalid-prefix' }, /NS_PG_PREFIX/],
-        [{ NS_API_PG: '' }, /credential environment reference is missing/],
-        [{ NS_READINESS_PG: fixture.platform.urls.api }, /separate serving/],
+        [{ NS_API_PG: '' }, /same database|environment reference is missing/],
         [{ NS_TENANT_RESOLUTION: 'canonical-internal' }, /allowlist/],
         [{ NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'false' }, /provider or ingress configuration/]
       ]) {
         const worker = await refused(settings);
         assert.match(worker.stderr, expected);
       }
-      await refused({ NS_API_PG: fixture.adminConnectionString }, { code: 1 });
-    });
-
-    it('refuses a wrong backend catalogue before the preview listener binds', async function () {
-      // The child's catalogue differs from the applied ledger: its own start
-      // check finds the ledger not current for that catalogue.
-      await refused({
-        NODE_OPTIONS: '--require=' + path.join(__dirname, 'fixtures/preview-composition-control.cjs'),
-        NS_PREVIEW_COMPOSITION_FAULT: 'catalogue'
-      }, { code: 1 });
+      const unsafe = fixture.adminConnectionString;
+      await refused({ NS_API_PG: unsafe, NS_READINESS_PG: unsafe, NS_API_ROOT_WRITER_PG: unsafe, NS_ALARM_PG: unsafe, NS_DISPLAY_PG: unsafe }, { code: 1 });
     });
 
     it('cleans acquired pools after late initialization or listener failure', async function () {
-      const stale = await admin.query('DELETE FROM preview_authorization.schema_migrations WHERE name = (SELECT max(name) FROM preview_authorization.schema_migrations) RETURNING name, checksum');
+      const stale = await admin.query('DELETE FROM nightscout.schema_migrations WHERE name = (SELECT max(name) FROM nightscout.schema_migrations) RETURNING name, checksum');
       try { await refused({}, { code: 1 }); } finally {
-        await admin.query('INSERT INTO preview_authorization.schema_migrations(name,checksum) VALUES($1,$2)', [stale.rows[0].name, stale.rows[0].checksum]);
+        await admin.query('INSERT INTO nightscout.schema_migrations(name,checksum) VALUES($1,$2)', [stale.rows[0].name, stale.rows[0].checksum]);
       }
       const occupied = net.createServer();
       occupied.listen(0, '127.0.0.1');
@@ -529,7 +521,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
 
     it('requires an explicitly allowlisted immediate peer even for Host-only canonical requests', async function () {
       for (const [i, tenant] of [A, B].entries()) await admin.query(
-        'INSERT INTO preview_registry.tenant_registry_hosts(host,tenant_id,kind) VALUES($1,$2,$3)',
+        'INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES($1,$2,$3)',
         ['tenant-' + i + '.internal.test', tenant, 'internal']);
       async function listen (trustedPeer) {
         const worker = start({ NS_TENANT_RESOLUTION: 'canonical-internal', NS_TRUSTED_PEERS: trustedPeer });
