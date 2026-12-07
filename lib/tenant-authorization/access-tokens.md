@@ -15,8 +15,7 @@ legacy exchange/HS256 verification are unchanged. There is no second REST stack.
 
 ## Configuration and operator preparation
 
-In the explicit preview JSON, add `postgres.namespaces.access` naming a distinct
-operator-prepared namespace, and an `accessTokens` object:
+In the explicit preview JSON, add an `accessTokens` object:
 
 ```json
 {
@@ -35,19 +34,17 @@ not share signing keys. The loader never fetches a request-selected key URL.
 `accessTokens` absent preserves existing behavior. Invalid/partial configuration
 or unsafe/missing schema refuses before binding; boot is read-only.
 
-Apply the separate checksummed `access-candidate.json` through the existing
-operator migration runner before startup. It is a candidate schema, not automatic
-global migration discovery. The existing serving identity needs schema USAGE
-and SELECT on access_tenants, access_credentials, access_sessions and access_keys;
-it must not own tables, bypass RLS or mutate authority. Readiness needs its normal
-schema/ledger inspection grants in this additional namespace. The independently
+The access tables are in the baseline (`migrations/postgres/`, schema `nightscout`), applied by the operator's
+`migrate up` before startup. The serving group role holds SELECT on access_tenants,
+access_credentials, access_sessions and access_keys (`0008_grants.sql`);
+it must not own tables, bypass RLS or mutate authority. The independently
 provisioned issuer/operator writes state; the API authority reader stays read-only.
 
 Operator preparation binds tenant active status, a stable subject/credential ID,
 credential generation, session ID/subject/credential/generation/expiry/purpose,
 and accepted key ID/purpose. Credential and session generations must agree.
 Sessions cannot cross a tenant/credential/subject composite foreign key. Subject
-roles and current anonymous defaults stay in the existing authority namespace.
+roles and current anonymous defaults stay in the authorization tables.
 
 The new JWT contains `iss`, `aud`, `tid`, `purpose`, `sub`, `sid`, `cv`, `iat`,
 `nbf`, `exp`. The trusted issuer signs inside the secrets provider. It must persist

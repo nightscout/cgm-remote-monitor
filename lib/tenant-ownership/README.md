@@ -63,9 +63,7 @@ acts only for the listed tenants.
 
 ## Transactions and races
 
-PostgreSQL store `createPostgresOwnership({ connectionString, namespace,
-lifecycleNamespace })`, in the authorization namespace, reading the lifecycle
-control namespace. One transaction per operation, `synchronous_commit=on`:
+PostgreSQL store `createPostgresOwnership({ connectionString })`. One transaction per operation, `synchronous_commit=on`:
 
 1. current operator authority;
 2. for add, transfer and recover, the tenant's lifecycle phase
@@ -137,10 +135,9 @@ of its own (D7). It is composed when the admin process has `NS_OWNERSHIP_PG`
 
 ```json
 { "version": 1, "maxBytes": 65536, "timeoutMs": 10000,
-  "ownership": { "connectionEnv": "NS_OWNERSHIP_PG", "namespace": "<authorization namespace>",
-                 "lifecycleNamespace": "<lifecycle control namespace>",
+  "ownership": { "connectionEnv": "NS_OWNERSHIP_PG",
                  "operator": { "principal": "<operator>", "consumer": "<operator plane>" },
-                 "registry": { "namespace": "<registry namespace>" } } }
+                 "registry": {} } }
 ```
 
 The connection string is read from the named variable and must be the separate

@@ -1,7 +1,7 @@
-# Tenant authorization candidate
+# Tenant authorization
 
-This is a read-only persistence adapter and a separate, operator-run candidate
-migration. It is not registered with the server, does not enable a listener or
+This is a read-only persistence adapter over the authorization tables of
+the baseline (`migrations/postgres/`, schema `nightscout`). It is not registered with the server, does not enable a listener or
 role, and does not change single-tenant authorization.
 
 `postgres.js` accepts an immutable resolved tenant ID, an internal principal,
@@ -53,14 +53,10 @@ without an unhandled error.
 
 ## Current exchange metadata
 
-The appended `0002_subject_display_name` candidate migration adds nullable
-`display_name` to existing stable subjects. The first migration and checksum
-are unchanged. Apply through the operator-only migration runner, never from a
-serving process. Imported rows initially retain their IDs and have no invented
+Stable subjects carry a nullable `display_name`. Imported rows initially retain their IDs and have no invented
 name. Preserve the exact shipping subject name on import, and update it on
 rename together with the legacy presentation prefix (which still follows the
-shipping name transformation). Name is display metadata, not identity. When
-both namespaces use the same database, update both in one operator transaction.
+shipping name transformation). Name is display metadata, not identity.
 
 `subjectSnapshot({tenant,principal})` is a read-only exchange adapter for a
 verified subject. One fresh tenant-bound SQL statement reads current name,

@@ -78,7 +78,7 @@ No owner-configurable integration kind is supported in the first preview.
 
 The owner preview accepts optional `ownerCredentials` configuration parsed by
 [`owner-credential-config.js`](../server/serve/owner-credential-config.js). It has
-`connectionEnv`, a separate secrets `namespace`, a Vault configuration
+`connectionEnv`, a Vault configuration
 `{address,mount,allowInsecureLoopback}`, and one entry per configured tenant with
 `{id,tokenEnv,encryptionKey}` (no signing key: signing keys are derived, decision deployment-signing-secret). Database credentials and
 Vault tokens are environment references. The secrets identity must differ from
@@ -99,7 +99,7 @@ Apply/check the append-only authority `0005_owner_subject_creation`, secrets
 migration runner. Existing migration bytes/checksums are unchanged. Application
 startup never provisions schemas, default roles or credentials.
 
-`provision-default-roles(connection,{namespace,tenant})` prepares all shipping
+`provision-default-roles(connection,{tenant})` prepares all shipping
 roles inside the operator's tenant transaction. Existing identical rows are
 idempotent; changed definitions refuse for review instead of being overwritten.
 A selected owner writer requires SELECT/INSERT/UPDATE/DELETE on subjects and

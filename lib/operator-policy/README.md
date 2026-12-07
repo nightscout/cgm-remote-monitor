@@ -10,8 +10,7 @@ and full-document `replace(context, expectedGeneration, policy)`. A policy is
 a bounded JSON object. The first write uses generation 0 and creates generation
 1; later writes must match the current generation and increment it. The
 PostgreSQL adapter stores the current document and last writer for each tenant.
-Its separately reviewed schema is
-`lib/operator-policy/postgres-candidate.json`; it is not applied at startup.
+Its table is in the baseline (`migrations/postgres/`, schema `nightscout`); nothing is applied at startup.
 
 Settings and subject-grant services read the persisted document through their
 injected policy callbacks. The callback must return the generation with the
@@ -31,8 +30,7 @@ forced tenant RLS. Keep operator credentials off owner request paths. The
 injected service authorization is still required; PostgreSQL row privileges
 alone are not operator authentication.
 
-No product schema is enabled by this candidate. Operators must separately
-review and apply it, create isolated roles, and compose their trusted settings
+Operators compose their trusted settings
 and subject-grant callbacks from its current document. Code grant floors remain
 separate inputs. Deployment acceptance, route authentication, policy history
 and serving-role integration remain outside this slice.

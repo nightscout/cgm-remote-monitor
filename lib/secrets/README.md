@@ -156,7 +156,7 @@ distributed-authorization or production-Vault acceptance result.
 
 ## PostgreSQL persistence continuation
 
-`createPostgresSecrets({connectionString, namespace})` in `postgres.js` returns
+`createPostgresSecrets({connectionString})` in `postgres.js` returns
 `{store, audit, close}` for injection into `createSecrets`. This is an optional,
 dormant PostgreSQL adapter, not a requirement on every secrets provider.
 It requires explicit multitenant mode and canonical lowercase UUID tenant IDs.
@@ -188,40 +188,12 @@ relationship, server setting or migration checksum. Use the reviewed catalogue
 and least-privilege deployment review; the app must not control the schema,
 role grants or RLS policies.
 
-### Explicit operator migration candidate
+### Schema
 
-`postgres-candidate.json` is a checksummed **experimental** catalogue for a
-dedicated secrets namespace. It is not a production-approved catalogue or a
-global Nightscout schema baseline. It creates `secret_records` and
-`secret_audit` with forced tenant RLS, without granting an application role.
-Append-only `0003_secrets_legacy_issuance` admits the separate `issue-legacy`
-authorized-attempt audit operation and requires its encrypted root reference.
-Earlier migration bytes/checksums, rewrap target-version constraints, forced RLS
-and application grants remain unchanged. Apply it explicitly before composing
-owner credential issuance. The exact-reference subject policy also treats
-`issue-legacy` independently from `decrypt` and `reveal`.
-
-There is no boot migration. After reviewing this candidate, an operator can
-exercise it only against a disposable lab database:
-
-```sh
-# NS_SECRETS_MIGRATION_URI must be an explicit, direct operator connection.
-node bin/nightscout.js migrate up --backend postgres \
-  --namespace ns_secrets_lab --catalogue lib/secrets/postgres-candidate.json \
-  --connection-env NS_SECRETS_MIGRATION_URI --direct
-node bin/nightscout.js migrate check --backend postgres \
-  --namespace ns_secrets_lab --catalogue lib/secrets/postgres-candidate.json \
-  --connection-env NS_SECRETS_MIGRATION_URI --direct
-```
-
-Separately provision a non-owner `NOSUPERUSER NOBYPASSRLS` application login.
-Using its actual role name in place of `secrets_app`, grant only:
-
-```sql
-GRANT USAGE ON SCHEMA ns_secrets_lab TO secrets_app;
-GRANT SELECT, INSERT ON ns_secrets_lab.secret_records TO secrets_app;
-GRANT INSERT ON ns_secrets_lab.secret_audit TO secrets_app;
-```
+`secret_records` and `secret_audit`, with forced tenant RLS, are in the baseline (`migrations/postgres/`, schema `nightscout`);
+their grants to the group roles are in `0008_grants.sql`. There is no boot migration: an operator
+runs `nightscout migrate up --backend postgres --connection-env <VAR> --direct`. Serving logins are
+`NOSUPERUSER NOBYPASSRLS` members of their process's group role.
 
 The operator connection never belongs in the application pool. Grant review,
 schema ownership/default privileges, baseline/import, catalogue distribution,
@@ -287,11 +259,8 @@ no CAS method; maintenance stores have no insert method.
 
 Use `createPostgresSecretsMaintenance` with a **separate** non-owner login:
 
-```sql
-GRANT USAGE ON SCHEMA ns_secrets_lab TO secrets_maintenance;
-GRANT SELECT, UPDATE (ciphertext) ON ns_secrets_lab.secret_records TO secrets_maintenance;
-GRANT INSERT ON ns_secrets_lab.secret_audit TO secrets_maintenance;
-```
+Its grants (SELECT and UPDATE of `ciphertext` on `secret_records`, INSERT on `secret_audit`) are
+the operator group role's in `migrations/postgres/0008_grants.sql`.
 
 Do not grant INSERT on records, table-wide UPDATE or mutation of
 `tenant_id`, `id` or `format`. The adapter verifies its expected role shape,
@@ -329,8 +298,7 @@ codes. Deleting a Transit key is irreversible. The append-only
 audit records **authorized attempts**, including failed/conflicting/no-op
 rewraps, not an outcome or proof of fleet-wide completion.
 
-The candidate catalogue appends `0002_secrets_rewrap`, preserving `0001` and
-its checksum. It adds the `rewrap` audit operation and constrained
+The baseline has the `rewrap` audit operation and constrained
 `target_version` column. Run the existing explicit operator migration/check
 before this adapter version; it does not migrate at boot. Tests apply `0001`
 first and then upgrade through the actual runner, rather than silently
