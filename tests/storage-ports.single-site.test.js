@@ -11,7 +11,7 @@ const PAIRS = [
   ...['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'].flatMap(logical => [[logical, 'v1/internal'], [logical, 'socket']]),
   ...['entries', 'treatments', 'devicestatus', 'profile', 'food', 'settings'].map(logical => [logical, 'v3'])
 ];
-const RULES = ['idForm', 'socketId', 'entryKey', 'prepareEntry', 'v3EntriesMatch', 'socketEntryInsert', 'clientIds', 'statusWriteFailure'];
+const RULES = ['idForm', 'socketId', 'entryKey', 'prepareEntry', 'v3EntriesMatch', 'socketEntryInsert', 'clientIds'];
 
 describe('storage ports: single site', function () {
   this.timeout(15000);
@@ -28,10 +28,7 @@ describe('storage ports: single site', function () {
     for (const rule of RULES) assert.equal(typeof ctx.storagePorts.rules[rule], 'function', rule);
     for (const part of ['plan', 'reply', 'finalize']) assert.equal(typeof ctx.storagePorts.rules.serverDates[part], 'function', part);
     assert.equal(ctx.storagePorts.rules.canonicalDevicestatusCreatedAt, false);
-    // What the v1 modules and routes do with a failed write: today's single-site behaviour.
-    assert.equal(ctx.storagePorts.rules.activityDeleteFailureIsAnswered, false);
-    assert.equal(ctx.storagePorts.rules.failedWriteIsAnnounced, true);
-    assert.equal(ctx.storagePorts.rules.deleteFailureIsStorageError, false);
+    // The failed-write behaviours are not backend rules (BF-255, BF-256, BF-257; tests/converge-rules.test.js).
   });
 
   for (const [logical, source] of PAIRS) {

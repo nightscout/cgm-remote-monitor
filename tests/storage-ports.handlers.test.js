@@ -16,8 +16,7 @@ const failure = () => Object.assign(new Error('synthetic storage failure'), { co
 
 function stubPorts (classify, seen) {
   return {
-    rules: Object.assign({ }, mongoRules, { activityDeleteFailureIsAnswered: false, failedWriteIsAnnounced: true, deleteFailureIsStorageError: false
-      , statusWriteFailure: err => err.message }),
+    rules: mongoRules,
     resolve ({ logical, source }) {
       return { storage: { }, intentFactory () { throw new Error('no write in this test'); }, validate () { }
         , classify (err, context) { seen.push({ logical, source, read: context.read }); return classify(err, context); } };
@@ -40,8 +39,6 @@ function v1 (name, classify, seen) {
     activity: { list: failing, remove: failing, create: failing }
   };
   app.use('/api/v1', require('../lib/api/' + name)(app, require('../lib/middleware')(env), ctx, env));
-  // The single-site routes pass an unanswered delete failure on.
-  app.use((err, req, res, next) => { void next; res.status(500).json({ passed: err.message }); });
   return app;
 }
 
@@ -89,12 +86,12 @@ describe('storage ports: the handlers answer what the port classifies', function
   }
 
   for (const name of ['treatments', 'devicestatus']) {
-    it('API v1 ' + name + ' DELETE: the port\'s 503; unclassified, the failure is passed on as before', async function () {
+    it('API v1 ' + name + ' DELETE: the port\'s 503; unclassified, 500 "Storage Error" (converge rules, 2026-12-07)', async function () {
       const id = '0123456789abcdef01234567';
       assertRefused(await request(v1(name, refuse, [])).delete('/api/v1/' + name + '/' + id));
-      const passed = await request(v1(name, nothing, [])).delete('/api/v1/' + name + '/' + id);
-      assert.equal(passed.status, 500);
-      assert.deepEqual(passed.body, { passed: 'synthetic storage failure' });
+      const answered = await request(v1(name, nothing, [])).delete('/api/v1/' + name + '/' + id);
+      assert.equal(answered.status, 500);
+      assert.equal(answered.body.message, 'Storage Error');
     });
   }
 
