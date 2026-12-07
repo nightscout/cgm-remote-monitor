@@ -1,7 +1,10 @@
 -- Group roles and the one schema (C3(7), C6(3), amended 2026-12-07).
--- Squashed baseline: one transaction, applied once by lib/migrations/postgres.js as the installing superuser,
--- which has already created schema nightscout and its ledger. Roles are cluster-wide: a role that exists is
--- kept, so a second database in the same cluster installs the same baseline.
+-- Squashed baseline: one transaction, applied once by lib/migrations/postgres.js as the installer, which has
+-- already created schema nightscout and its ledger. Roles are cluster-wide: a role that exists is kept, so a
+-- second database in the same cluster installs the same baseline (by the same installer).
+--
+-- The installer needs no superuser. It needs CREATEROLE, CREATE on the database, BYPASSRLS (PostgreSQL lets
+-- only a BYPASSRLS role create one) and the ADMIN option on pg_use_reserved_connections and pg_read_all_stats.
 --
 -- Every grant goes to one NOLOGIN group role per process. The deploy creates the logins and grants each the
 -- group of its process; it grants nothing else. Owners own and never log in.
@@ -23,6 +26,9 @@
 --                                    BYPASSRLS is not inherited: the job's login sets this role
 
 SET LOCAL search_path TO pg_catalog;
+-- An installer that is not a superuser is granted the roles it creates, so it can create objects as their
+-- owners and read the schema it hands over. A superuser needs neither and is granted nothing.
+SET LOCAL createrole_self_grant TO 'set, inherit';
 
 DO $roles$
 DECLARE r text;

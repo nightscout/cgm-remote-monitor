@@ -87,8 +87,17 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     assert.equal((await observer.query("SELECT to_regnamespace('nightscout') AS schema")).rows[0].schema, null);
   });
 
-  it('installs the baseline through the operator CLI, then finds it current', async function () {
-    const { connectionString, observer } = await database();
+  it('installs the baseline through the operator CLI as a role that is not a superuser, then finds it current', async function () {
+    const { connectionString: superuser, observer } = await database();
+    // What a managed PostgreSQL gives its administrator: no SUPERUSER. The baseline needs CREATEROLE, CREATE on
+    // the database, BYPASSRLS and the ADMIN option on the two predefined roles it grants (0001_tenancy.sql).
+    const password = crypto.randomBytes(12).toString('hex');
+    await admin.query("CREATE ROLE installer LOGIN CREATEROLE NOSUPERUSER NOBYPASSRLS PASSWORD '" + password + "'");
+    await admin.query('GRANT pg_use_reserved_connections, pg_read_all_stats TO installer WITH ADMIN OPTION');
+    await admin.query('GRANT CREATE ON DATABASE ' + new URL(superuser).pathname.slice(1) + ' TO installer');
+    const target = new URL(superuser);
+    target.username = 'installer'; target.password = password;
+    const connectionString = target.toString();
     const cli = action => spawnSync(process.execPath, ['bin/nightscout.js', 'migrate', action, '--backend', 'postgres',
       '--connection-env', 'NS_OPERATOR_TEST_URL', '--direct'], {
       cwd: require('node:path').resolve(__dirname, '..'),
@@ -100,6 +109,12 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     const stale = cli('status');
     assert.equal(stale.status, 1, stale.stderr);
     assert.deepEqual(JSON.parse(stale.stdout).pending, names);
+    // Control: without BYPASSRLS the installer may not create the seal owner, and nothing is applied.
+    const refused = cli('up');
+    assert.equal(refused.status, 1, refused.stdout);
+    assert.match(refused.stderr, /MIG_FAILED/);
+    assert.deepEqual(JSON.parse(cli('status').stdout).applied, []);
+    await admin.query('ALTER ROLE installer BYPASSRLS');
     const applied = cli('up');
     assert.equal(applied.status, 0, applied.stderr);
     assert.deepEqual(JSON.parse(applied.stdout).done, names);
@@ -113,6 +128,7 @@ optInSuite(process.env.NS_MIGRATION_DOCKER_TEST === '1', 'NS_MIGRATION_DOCKER_TE
     // Objects belong to the NOLOGIN owners, never to the installer (C6(1)).
     const owners = await observer.query("SELECT DISTINCT pg_get_userbyid(relowner) AS owner FROM pg_class WHERE relnamespace = 'nightscout'::regnamespace AND relkind IN ('r','p','v') AND relname <> 'schema_migrations' ORDER BY 1");
     assert.deepEqual(owners.rows.map(r => r.owner), ['nightscout_devicestatus_owner', 'nightscout_owner']);
+    assert.equal((await observer.query("SELECT rolsuper FROM pg_roles WHERE rolname = 'installer'")).rows[0].rolsuper, false);
   });
 
   it('does not silently inherit ambient application or PG connection configuration', async function () {

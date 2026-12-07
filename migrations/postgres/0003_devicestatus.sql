@@ -213,7 +213,7 @@ ALTER TABLE nightscout.tenant_seal_lock ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_seal_lock_tenant ON nightscout.tenant_seal_lock USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)) WITH CHECK ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
 
--- The installing superuser adds what the owning role may not (cross-owner references, other owners).
+-- The installer adds what the owning role may not (cross-owner references, other owners).
 RESET ROLE;
 
 ALTER TABLE nightscout.devicestatus_days ADD CONSTRAINT devicestatus_days_tenant_fkey FOREIGN KEY (tenant) REFERENCES nightscout.storage_tenant_keys(tenant_key);

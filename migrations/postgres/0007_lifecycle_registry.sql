@@ -19,15 +19,12 @@ CREATE FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candid
     SET search_path TO 'nightscout', 'pg_catalog'
     AS $$ BEGIN IF after_revision IS NULL OR candidates IS NULL THEN RAISE EXCEPTION 'TENANT_REGISTRY_CHANGES_REFUSED'; END IF; RETURN QUERY WITH since AS MATERIALIZED (SELECT c.tenant_id FROM tenant_registry_changes c WHERE c.revision > after_revision) SELECT s.tenant_id FROM since s WHERE s.tenant_id = ANY(candidates) OR s.tenant_id = '00000000-0000-0000-0000-000000000000'::uuid; END $$;
 
--- A function that resets a custom setting is created by the superuser (PostgreSQL 15+), then owned.
-RESET ROLE;
+-- The two registry readers bind each tenant they look at and put the caller's binding back before they return
+-- (a function SET clause for a custom setting would need a superuser to create).
 CREATE FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) RETURNS TABLE(tenant_id uuid, state text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'nightscout', 'pg_catalog'
-    SET "app.current_tenant_id" TO ''
-    AS $$ DECLARE t uuid; BEGIN IF lookup_host IS NULL OR lookup_kind IS NULL OR length(lookup_host) > 259 THEN RAISE EXCEPTION 'TENANT_REGISTRY_LOOKUP_REFUSED'; END IF; SELECT h.tenant_id INTO t FROM tenant_registry_hosts h WHERE h.host = lookup_host AND h.kind = lookup_kind; IF t IS NULL THEN RETURN; END IF; PERFORM set_config('app.current_tenant_id', t::text, true); RETURN QUERY SELECT r.tenant_id, r.state FROM tenant_registry r WHERE r.tenant_id = t; END $$;
-ALTER FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) OWNER TO nightscout_owner;
-SET LOCAL ROLE nightscout_owner;
+    AS $$ DECLARE t uuid; caller text := coalesce(current_setting('app.current_tenant_id', true), ''); BEGIN IF lookup_host IS NULL OR lookup_kind IS NULL OR length(lookup_host) > 259 THEN RAISE EXCEPTION 'TENANT_REGISTRY_LOOKUP_REFUSED'; END IF; SELECT h.tenant_id INTO t FROM tenant_registry_hosts h WHERE h.host = lookup_host AND h.kind = lookup_kind; IF t IS NULL THEN RETURN; END IF; PERFORM set_config('app.current_tenant_id', t::text, true); RETURN QUERY SELECT r.tenant_id, r.state FROM tenant_registry r WHERE r.tenant_id = t; PERFORM set_config('app.current_tenant_id', caller, true); END $$;
 
 CREATE FUNCTION nightscout.tenant_registry_revision() RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER
@@ -39,15 +36,10 @@ CREATE FUNCTION nightscout.tenant_registry_stamp() RETURNS trigger
     SET search_path TO 'nightscout', 'pg_catalog'
     AS $$ DECLARE r bigint; BEGIN SELECT c.revision + 1 INTO r FROM tenant_registry_clock c WHERE c.singleton FOR UPDATE; IF r IS NULL THEN RETURN NULL; END IF; IF TG_OP = 'TRUNCATE' THEN INSERT INTO tenant_registry_changes (tenant_id, revision) VALUES ('00000000-0000-0000-0000-000000000000'::uuid, r) ON CONFLICT (tenant_id) DO UPDATE SET revision = excluded.revision; RETURN NULL; END IF; IF TG_OP <> 'INSERT' THEN INSERT INTO tenant_registry_changes (tenant_id, revision) VALUES (OLD.tenant_id, r) ON CONFLICT (tenant_id) DO UPDATE SET revision = excluded.revision; END IF; IF TG_OP <> 'DELETE' THEN INSERT INTO tenant_registry_changes (tenant_id, revision) VALUES (NEW.tenant_id, r) ON CONFLICT (tenant_id) DO UPDATE SET revision = excluded.revision; END IF; RETURN NULL; END $$;
 
--- A function that resets a custom setting is created by the superuser (PostgreSQL 15+), then owned.
-RESET ROLE;
 CREATE FUNCTION nightscout.tenant_registry_tenants(after_tenant uuid, page_size integer) RETURNS TABLE(tenant_id uuid)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'nightscout', 'pg_catalog'
-    SET "app.current_tenant_id" TO ''
-    AS $$ DECLARE t uuid; n integer := 0; BEGIN IF page_size IS NULL OR page_size < 1 OR page_size > 10000 THEN RAISE EXCEPTION 'TENANT_REGISTRY_PAGE_REFUSED'; END IF; FOR t IN SELECT DISTINCT h.tenant_id FROM tenant_registry_hosts h WHERE after_tenant IS NULL OR h.tenant_id > after_tenant ORDER BY 1 LOOP PERFORM set_config('app.current_tenant_id', t::text, true); IF EXISTS (SELECT 1 FROM tenant_registry r WHERE r.tenant_id = t AND r.state = 'active') THEN tenant_id := t; RETURN NEXT; n := n + 1; EXIT WHEN n >= page_size; END IF; END LOOP; RETURN; END $$;
-ALTER FUNCTION nightscout.tenant_registry_tenants(after_tenant uuid, page_size integer) OWNER TO nightscout_owner;
-SET LOCAL ROLE nightscout_owner;
+    AS $$ DECLARE t uuid; n integer := 0; caller text := coalesce(current_setting('app.current_tenant_id', true), ''); BEGIN IF page_size IS NULL OR page_size < 1 OR page_size > 10000 THEN RAISE EXCEPTION 'TENANT_REGISTRY_PAGE_REFUSED'; END IF; FOR t IN SELECT DISTINCT h.tenant_id FROM tenant_registry_hosts h WHERE after_tenant IS NULL OR h.tenant_id > after_tenant ORDER BY 1 LOOP PERFORM set_config('app.current_tenant_id', t::text, true); IF EXISTS (SELECT 1 FROM tenant_registry r WHERE r.tenant_id = t AND r.state = 'active') THEN tenant_id := t; RETURN NEXT; n := n + 1; EXIT WHEN n >= page_size; END IF; END LOOP; PERFORM set_config('app.current_tenant_id', caller, true); RETURN; END $$;
 
 CREATE FUNCTION nightscout.tenant_registry_touch() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER

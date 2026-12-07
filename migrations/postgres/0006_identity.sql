@@ -417,7 +417,10 @@ ALTER TABLE nightscout.tenant_subject_admin_audit ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_subject_admin_audit_tenant ON nightscout.tenant_subject_admin_audit USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)) WITH CHECK ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
 
--- The installing superuser adds what the owning role may not (cross-owner references, other owners).
+-- The installer adds what the owning role may not (cross-owner references, other owners).
 RESET ROLE;
 
+-- PostgreSQL gives a function only to a role that may create in its schema; the right lasts for this statement.
+GRANT CREATE ON SCHEMA nightscout TO nightscout_management_authority;
 ALTER FUNCTION nightscout.management_session_authority(target_tenant uuid, target_subject text, target_consumer text) OWNER TO nightscout_management_authority;
+REVOKE CREATE ON SCHEMA nightscout FROM nightscout_management_authority;
