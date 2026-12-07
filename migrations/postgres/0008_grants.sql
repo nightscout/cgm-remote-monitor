@@ -101,6 +101,7 @@ GRANT SELECT ON nightscout.tenant_settings TO nightscout_realtime;
 GRANT SELECT ON nightscout.tenant_write_clock TO nightscout_realtime;
 
 -- nightscout_realtime_window
+GRANT EXECUTE ON FUNCTION nightscout.clinical_instant_ms(v jsonb) TO nightscout_realtime_window;
 GRANT EXECUTE ON FUNCTION nightscout.entries_lean_iso_ms(ms bigint) TO nightscout_realtime_window;
 GRANT SELECT ON nightscout.storage_labels TO nightscout_realtime_window;
 GRANT EXECUTE ON FUNCTION nightscout.storage_label(label_kind text, wanted_key integer) TO nightscout_realtime_window;
