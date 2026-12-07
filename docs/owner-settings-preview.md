@@ -2,8 +2,7 @@
 
 An owner uses the private tenant-admin listener and the tenant's issued management bearer to
 read or replace their projected display settings. Compose and Kubernetes mount one service
-login as `ns_owner_settings_pg` under `NS_SECRETS_DIR`. Its namespaces come from the deployment's
-`NS_PG_PREFIX`. Each tenant's values, versions, history, policy and configure grants live in
+login as `ns_owner_settings_pg` under `NS_SECRETS_DIR`. Each tenant's values, versions, history, policy and configure grants live in
 PostgreSQL. The same deployment settings serve all tenants.
 
 The private operator's ownership add, transfer and recovery initialize configure authority for
@@ -14,14 +13,11 @@ with that owner and the current expected owner list. The operator can obtain tha
 ownership list. Repeating add preserves an existing inactive or denied grant. A DATA permission
 or the subject administration flag cannot grant configuration rights.
 
-The login differs from the subject writer and access reader and uses the same database. The
-deployment bootstrap installs the settings, operator policy and configuration authority
-catalogues. Serving processes check their grants and migration ledgers when starting.
-
-Grant settings identity SELECT/INSERT/UPDATE on tenant_settings, SELECT/INSERT on
-tenant_settings_history, SELECT ONLY on tenant_operator_policy, SELECT plus
-UPDATE(owner_fence) ONLY on tenant_owner_configuration_authority. Schema USAGE
-and migration-ledger SELECT support read-only checks. The sentinel permits row
+The login uses the same database as the subject writer and access reader and is a member of
+`nightscout_tenant_admin`, whose grants are in the baseline (`migrations/postgres/0008_grants.sql`):
+SELECT/INSERT/UPDATE on tenant_settings, SELECT/INSERT on tenant_settings_history, SELECT on
+tenant_operator_policy, SELECT plus UPDATE(owner_fence) on tenant_owner_configuration_authority.
+Serving processes check their identity and the migration ledger when starting. The sentinel permits row
 locks, not changing active/can_configure. Current-access reader needs no new
 authority-table grant. The owner plane never uses the operator-policy writer
 factory or receives operator-policy UPDATE authority.

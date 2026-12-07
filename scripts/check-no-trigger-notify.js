@@ -23,8 +23,8 @@ const SCOPE = ['lib', 'migrations', 'deploy', 'tools', 'bin', 'scripts'];
 const NOTIFIES = /\bNOTIFY\b|\bpg_notify\s*\(/i;
 const bare = name => name.replace(/"/g, '').split('.').pop().toLowerCase();
 
-// SQL text of a file: every string of a JSON catalogue, or the raw text of
-// any other file (SQL in JavaScript string literals reads the same way).
+// SQL text of a file: every string of a JSON file, or the raw text of any
+// other file (a .sql baseline file, SQL in JavaScript string literals).
 function sqlText (file, text) {
   if (!file.endsWith('.json')) {
     // A declaration prefix compared by JavaScript is not emitted SQL. Keep

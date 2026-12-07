@@ -365,7 +365,7 @@ Rows without an `address` keep the role's peer address, so a one-api
 configuration is unchanged.
 
 ```json
-{"id": "api-2", "roles": ["api"], "namespaces": ["..."], "maxMessageBytes": 1048576, "timeoutMs": 5000,
+{"id": "api-2", "roles": ["api"], "maxMessageBytes": 1048576, "timeoutMs": 5000,
  "address": {"url": "http://api-2:7001"}}
 ```
 
@@ -499,8 +499,7 @@ affected tenant proofs. API requests read the recorded result and current genera
 they do no floor scan or clock restoration. Settings invalidation, restore and
 datastore recovery discard disposable entries.
 
-Admin also verifies the presentation-settings catalogues and read privileges
-before issuing the API proof. The API opens presentation storage only on use,
+The API opens presentation storage only on use,
 without repeating those screens on recovery or failed-read reopen. Presentation
 read failures remain visible and fail that read; raw DATA readiness stays available.
 Legacy entry planning allocates no multitenant history cursor. A stored write and

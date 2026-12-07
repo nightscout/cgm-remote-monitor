@@ -10,32 +10,30 @@ existing socket composition.
 
 `config.js` validates the value the settings build, version 1 with these fields:
 
-- `postgres`: `connectionEnv` and `namespaces` containing `clock`, `checkpoint`,
-  the frame's collections (`entries`, `treatments`, `devicestatus`, `profile`) and
-  `storageKeys`.
+- `postgres`: `connectionEnv`. Every table is in schema `nightscout`
+  (`migrations/postgres/`); no field names a schema.
 - `consumer`: a `realtime-` name; `maxRows`, `maxBytes`, `maxTenants`,
   `maxMessageBytes` and `operationTimeoutMs` bound the selected capability.
-- `registry`: the admitted tenant registry; `tenantSettings`, `activity` and
-  `trustedWorker` identify the current presentation and control metadata.
-- `completedOutput`: the evaluator checkpoint namespace and consumer (the
-  evaluator's wake reaches realtime on that contract).
+- `registry`: the admitted tenant registry; `tenantSettings` names the
+  connection for the current presentation metadata.
+- `completedOutput`: the evaluator's consumer (the evaluator's wake reaches
+  realtime on that contract).
 
 `authorizationRecheckMs` and `unauthorizedDeadlineMs` are optional authority
 bounds. Configuration references environment variables for connection values.
 The settings carry process configuration; live tenant membership and settings
 come from the registry and committed presentation records. Static tenant lists,
-admission files, other clinical namespaces, `changeFeed`, `socketOrderDomains`,
+admission files, `changeFeed`, `socketOrderDomains`,
 `pageSize`, `recoveryIntervalMs` and `settingsRefreshMs` are refused. A file that
 sets `maxSockets` receives `REALTIME_CONFIG_MAX_SOCKETS_REMOVED`; deployment edge
 policies own connection flood limits.
 
-Provision the realtime checkpoint catalogue and consumer rows before boot.
-`pgstream/realtime-output.contractDigest(namespace, consumer)` supplies the
-immutable provisioning tag. Realtime is a reader (decision D23): its login reads
-the write clock and selected control/presentation metadata,
-inherits the read-only window role (`lib/storage/realtime-window-role.js`, C6(3))
-for the frame's collections, and holds no write right on any table. Readiness checks forced row security,
-installed catalogues and that the role can write nothing.
+Realtime keeps no checkpoint row (C2(2)). Realtime is a reader (decision D23):
+its login is a member of `nightscout_realtime`, which reads the write clock and
+selected control/presentation metadata, inherits the read-only window role
+`nightscout_realtime_window` (C6(3)) for the frame's collections, and holds no
+write right on any table. Readiness checks that the login is neither SUPERUSER
+nor BYPASSRLS and that the schema ledger is current.
 
 Delivery is level-triggered (`runtime.js`, `window-read.js`). Per tenant the
 process holds one cell: the frame it last read, the write clock it was read at,

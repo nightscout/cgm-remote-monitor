@@ -16,23 +16,21 @@ No interval/capacity default or performance acceptance target is implied.
 | Field | Required value |
 |---|---|
 | version | 1 |
-| postgres | connectionEnv naming an environment variable; namespaces containing distinct non-system names for entries, treatments, devicestatus, profile, food, activity, clock and checkpoint |
+| postgres | connectionEnv naming an environment variable; every table is in schema `nightscout` |
 | consumer | role-owned name beginning evaluator-, separate from realtime/other consumer checkpoints |
 | pageSize, maxRows, maxBytes | positive safe integers, pageSize no larger than maxRows; projection acquisition/retention limits |
 | maxTenants | explicit positive configured-tenant ceiling |
 | recoveryIntervalMs, timeIntervalMs | explicit positive integer milliseconds within Node's supported timer range; descriptive schedule configuration, not measured freshness/capacity |
 | tenants | unique canonical tenant IDs, bounded by maxTenants; each has string revision, safe settings and optional extendedSettings limited to the typed plugin settings in `lib/server/tenant-app/environment.js` (`EXTENDED`), for example `{"timeago": {"enableAlerts": true}}` for the stale-data alarm |
 
-The regular config file is bounded to one MiB. Unknown/mistyped fields, unsafe
-namespaces, missing credential reference and unsupported settings refuse,
+The regular config file is bounded to one MiB. Unknown/mistyped fields,
+missing credential reference and unsupported settings refuse,
 including an unknown or mistyped plugin extended setting.
-Credentials remain in the environment. The reader needs SELECT on six clinical
-tables, clock, owned checkpoints and their reviewed migration ledgers, plus only
-UPDATE(checkpoint,projection,contract_digest) on checkpoints. No clinical/clock
-write, schema creation, owner/operator authority or unrelated data read is
-admitted. Readiness screens effective and assumable-role privileges, forced RLS,
-provisioned per-tenant consumer/clock rows and reviewed current catalogues. Boot
-runs check only; operators own migrations and provisioning.
+Credentials remain in the environment. The evaluator's login is a member of
+`nightscout_evaluator` (`migrations/postgres/0008_grants.sql`): no clinical or clock
+write, schema creation, owner/operator authority or unrelated data read. Readiness
+checks the login's identity, the migration ledger and the provisioned per-tenant
+consumer and clock rows. Boot runs check only; operators own migrations and provisioning.
 
 Every cycle rereads the trusted operator file. Clinical context identity hashes
 declared revision **and effective settings/plugin content**; reusing a revision

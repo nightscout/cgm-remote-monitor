@@ -46,11 +46,10 @@ recovery of every intermediate transition, notification exactly-once delivery or
 cross-process evaluator acceptance. Hard deletes, raw writers, notification
 handoff/outboxes and retained transition history remain outside this slice.
 
-## Operator candidate and bookkeeping authority
+## Checkpoint table and bookkeeping authority
 
-`migrations/candidates/postgres-consumer-checkpoint-v1.json` is a new explicit
-candidate catalogue. It changes no prior migration bytes, runs no boot-time DDL,
-forces tenant RLS and revokes PUBLIC access. An operator provisions the checkpoint
+`nightscout.tenant_consumer_checkpoint` (`migrations/postgres/0005_evaluator.sql`)
+forces tenant RLS and revokes PUBLIC access; nothing runs DDL at boot. Provisioning writes the checkpoint
 row and expected digest; a missing row refuses. The projection starts SQL NULL to
 require bootstrap. Clock floors and imported stamping must be independently safe;
 missing/invalid/future source stamps or a rewound floor refuse.

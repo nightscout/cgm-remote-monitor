@@ -8,12 +8,12 @@ through the [operator REST API](internal-service-api.md#operator-rest-api-admin-
 or `nightscout admin provision`. A role configuration that selects `registry`
 refuses a tenant list beside it.
 
-## Catalogue
+## Tables
 
-[`lib/tenant-registry/postgres-candidate.json`](../lib/tenant-registry/postgres-candidate.json),
-migrations `0001_tenant_registry` and `0002_tenant_registry_human_keys`, in its own namespace. It is a deployment-operational
-catalogue in the census (`lib/tenant-operations/catalogues.js` `OPERATIONAL`):
-never part of a tenant artifact, export, erase or restore.
+The registry tables are in schema `nightscout`, installed by the baseline
+([`migrations/postgres/0007_lifecycle_registry.sql`](../migrations/postgres/0007_lifecycle_registry.sql)).
+They are deployment-operational: never part of a tenant artifact, export, erase
+or restore.
 
 | Object | Holds | Access |
 |---|---|---|
@@ -27,17 +27,13 @@ per request as before.
 
 ## Database functions
 
-Each is `SECURITY DEFINER`, `plpgsql`, owned by the NOLOGIN catalogue owner, with
-`search_path` pinned to the registry namespace by the deployment grants,
-`EXECUTE` revoked from `PUBLIC`, and granted only as listed
-(`require('lib/tenant-registry/postgres').grants(...)`). The functions that bind a
-tenant reset `app.current_tenant_id` on exit, so no binding reaches the caller.
-Every call made by the reader (`lib/tenant-registry/postgres.js`) also returns the
-three functions' catalogue version (`pg_proc` row version and owner attributes);
-a version the reader has not admitted runs the full attribute check (owner,
-security mode, language, result type, body, pinned settings, no `PUBLIC` execute)
-before any row is used, and an altered function is refused with
-`TENANT_REGISTRY_FUNCTION_UNSAFE` (the pattern of decision `change-stamp-definer-function`).
+Each is `SECURITY DEFINER`, `plpgsql`, owned by the NOLOGIN owner
+`nightscout_owner`, with `search_path` pinned in its definition, `EXECUTE`
+revoked from `PUBLIC`, and granted to the group roles listed in
+`migrations/postgres/0008_grants.sql`. The functions that bind a tenant put the
+caller's `app.current_tenant_id` back before they return, so no binding reaches
+the caller. The reader (`lib/tenant-registry/postgres.js`) refuses an answer of
+another shape than the functions return with `TENANT_REGISTRY_FUNCTION_UNSAFE`.
 
 | Function | Returns | Executable by | Never reveals |
 |---|---|---|---|
@@ -84,8 +80,8 @@ Nothing per tenant is stored to find these (`lib/tenant-registry/rules.js`):
   mode has one Vault credential (`vault.tokenFile` or `vault.tokenEnv`).
 - The operation-window advisory lock key: 1 + the first 62 bits of
   `sha256('nightscout-tenant-lock-v1:' + id)`, written into
-  `tenant_lifecycle_windows.lock_key` at provisioning; an operation configuration
-  with `registry: { namespace }` in place of `locks` derives it. The window row,
+  `tenant_lifecycle_windows.lock_key` at provisioning; the operation
+  configuration derives it. The window row,
   read inside every transaction, remains the fence.
 
 ## Provisioning
@@ -149,7 +145,7 @@ request.
 |---|---|---|
 | `TENANT_PROVISION_VAULT_UNAVAILABLE` (503), `TENANT_PROVISION_FAILED` (503) | Vault or PostgreSQL did not answer, or the transaction did not commit (including the admin role stopping mid-request) | retry the same request; `inspect` shows `absent` or `residue` meanwhile |
 | `TENANT_PROVISION_VAULT_REFUSED` (502) | Vault refused the provisioning credential (policy, expiry) | correct the credential, then retry |
-| `TENANT_PROVISION_STORE_UNPREPARED` (500) | PostgreSQL reported a missing table, column, function or schema, or an insufficient privilege: the catalogues or the deployment grants are not prepared (apply both `registry.grants(...)`, which pins the registry functions' `search_path`, and `provisionerGrants(...)`) | correct the deployment, then retry |
+| `TENANT_PROVISION_STORE_UNPREPARED` (500) | PostgreSQL reported a missing table, column, function or schema, or an insufficient privilege: the baseline is not installed or the login is not a member of `nightscout_admin` | correct the deployment, then retry |
 | `TENANT_PROVISION_VAULT_KEY_MISMATCH` (409) | a Vault key with the tenant's fixed name exists with another type or as exportable; it is never adopted | operator |
 | `TENANT_PROVISION_CONFLICT` (409) | the id is registered with other hosts, or a host belongs to another tenant (also the loser of two concurrent requests for one alias) | choose another alias or id |
 | `TENANT_PROVISION_INCOMPLETE` (409) | the id is registered without every structural record, or tenant rows exist with no registry entry | operator; `inspect` names the records |
@@ -185,7 +181,7 @@ per-tenant key list:
 ```
 
 The deployment still supplies issuer/client configuration, the cookie key and
-human-store PostgreSQL identity/namespaces. `OIDC_ORIGIN` is not needed in registry
+human-store PostgreSQL identity. `OIDC_ORIGIN` is not needed in registry
 mode and `OIDC_TENANT_ORIGINS` is refused. Human and headless verification
 issuer/audience namespaces remain disjoint. Human signing keys are derived in
 process from the deployment signing secret (`NS_SIGNING_SECRET_FILE`) per tenant
@@ -208,8 +204,8 @@ tenant settings and uses the registry as its tenant roster.
 
 ## Realtime effective settings
 
-Registry realtime requires `tenantSettings` with a separate read-only connection
-and the D15 settings/operator-policy namespaces, as API and evaluator do. The
+Registry realtime requires `tenantSettings` with its read-only connection, as API
+and evaluator do. The
 shared presentation reader supplies committed units, plugins and thresholds to
 `readCurrent`/`readAll`; a missing or unsafe settings store refuses instead of
 substituting server defaults. The current identity incorporates settings version

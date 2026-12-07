@@ -14,10 +14,11 @@ node bin/nightscout.js migrate status --backend postgres --connection-env OPERAT
 ```
 
 `up` applies the pending files, `check` refuses a stale schema, `status` prints JSON and exits 1 if files
-are pending. The installing identity is a superuser (or the cluster's equivalent): the files create roles,
-grant `pg_use_reserved_connections` and `pg_read_all_stats`, and two registry functions set a custom
-parameter, which PostgreSQL 15+ allows only a superuser to create. Each file sets its own owner with
-`SET LOCAL ROLE`, so the installer owns nothing but the schema ledger.
+are pending. The installer needs no superuser. It needs `CREATEROLE`, `CREATE` on the database, `BYPASSRLS`
+(PostgreSQL lets only a `BYPASSRLS` role create one, and the seal owner is one) and the `ADMIN` option on
+`pg_use_reserved_connections` and `pg_read_all_stats`, which the baseline grants. An installer that is not a
+superuser is granted the roles it creates. Each file sets its own owner with `SET LOCAL ROLE`, so the
+installer owns nothing but the schema ledger.
 
 Each file runs in one transaction with its ledger row; a failed or interrupted file leaves neither. The
 checksum is the SHA-256 of the file's bytes. The applied history must be a prefix of the files with equal
@@ -34,9 +35,9 @@ Ambient application/PG settings are not used; credentials never go in arguments;
 printed. `--direct` asserts a direct endpoint, not a transaction-pooling proxy. `--namespace` and
 `--catalogue` are refused for PostgreSQL.
 
-Acceptance: a fresh install's `pg_dump --schema-only` equals the reduced lab schema (phase B1 of the
-schema reduction, red control by dropping one statement); `tests/postgres-migrations.integration.test.js`
-(`NS_MIGRATION_DOCKER_TEST=1`) covers the runner's properties and one baseline install through the CLI.
+Acceptance: `tests/postgres-migrations.integration.test.js` (`NS_MIGRATION_DOCKER_TEST=1`) covers the
+runner's properties and one baseline install through the CLI as a role that is not a superuser, with a
+control that refuses without `BYPASSRLS`.
 
 ## MongoDB transactional operator slice
 
