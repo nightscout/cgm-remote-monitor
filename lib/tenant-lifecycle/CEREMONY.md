@@ -111,11 +111,6 @@ ciphertext/recovery references. Execution records the retention window in the
 same transaction as the deletes; provider key destruction happens only through
 the separate operator `destroyRetainedKeys` call after the window.
 
-The ledger namespace admission (`ready`) lists every table the lifecycle
-candidate creates (`LEDGER_TABLES` in key-retention.js), not only the request
-and ceremony tables: a namespace migrated with the full candidate otherwise
-refused every ceremony call (`LIFECYCLE_RELATION_UNADMITTED`).
-
 ## Verification and native plan
 
 Source recording-client tests cover operator/current-authority/confirmation guards,
@@ -143,44 +138,11 @@ run with single-tenant/multitenant behavior comparisons, including recovery and
 deleted-tenant refusal. This source package does not claim that comparison ran.
 
 
-Current lifecycle admission requires the **full exact selected catalogue ledger**
-for export, artifact import and destructive admission. Unknown, stale, drifted or
-reordered rows refuse; artifact/live agreement is not catalogue authority. A known
-prefix requires an explicitly selected older inventory rather than current tables.
-Identity-bearing tenant import is unsupported and refuses before any INSERT or
-sequence effect. Same-ID TENANT restore remains OPEN: whole-deployment rollback can
-revert foreign B and global API namespaces cannot transparently split A/B routing.
-See `lib/tenant-lifecycle/IDENTITY-IMPORT-REVIEW.md` for the source-only maintenance
-contract proposal and compatibility implications. No allocator workaround is enabled.
-
-
-Physical relation admission: within every explicitly selected owned namespace,
-lifecycle export, import and destructive preflight
-compare live `pg_class` metadata against the exact reviewed ordinary tables plus
-the ordinary `schema_migrations` ledger. Agreement of ledgers alone is insufficient.
-Unlisted ordinary/partitioned/foreign/materialized/view relations refuse; listed
-partition parents/children or nonordinary relation kinds are unsupported. No unknown
-relation is adopted, read for data, exported, dropped or granted permissions by the
-guard. Indexes and sequences are not independent dataset entries in this guard;
-known identity allocator contracts remain separate. There is no explicit allowance
-for unlisted tenant tables in the selected namespace contract.
-
-This is a read-only snapshot/transaction guard, not a namespace DDL fence. The
-private operator must coordinate a stable no-DDL window with privileged migration/
-maintenance jobs; restricted serving roles already lack schema DDL. Concurrent
-privileged DDL exclusion has not been proved by this metadata query. Configured
-37-table census is not a measurement of the database until live admission passes.
-Same-ID identity tenant restore remains unsupported; this check does not close it.
-
-
-Ordinary inheritance is also unsupported. A selected ordinary relation can have
-parents or descendants in another namespace while remaining `relkind=r` and not
-a partition. Admission therefore checks both `pg_inherits.inhrelid` and
-`inhparent` for each selected relation, including the migration ledger, and refuses
-any participation. It does not adopt foreign descendants or substitute `ONLY` to
-silently narrow the operation. This remains metadata-only point-in-time admission,
-not a concurrent privileged-DDL fence. The configured 37-table selection and
-same-ID tenant-restore gap retain their prior scope.
+Export records the one migration ledger (`nightscout.schema_migrations`). A
+deletion requires the artifact's ledger and columns to equal the database's
+(`LIFECYCLE_LEDGER_MISMATCH`, `LIFECYCLE_COLUMNS_MISMATCH`); a restore requires
+the artifact's ledger to be a prefix of the database's. The schema itself is
+checked at role start (`lib/migrations/postgres-check.js`), not per operation.
 
 
 Execute, confirm, cancel and claim acquire current authority (including the

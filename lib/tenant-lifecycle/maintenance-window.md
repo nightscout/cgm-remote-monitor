@@ -4,7 +4,7 @@ Restore suspends one tenant, drains its open database transactions, replaces its
 
 ## Interface and authority
 
-`create({namespace,locks,pool,drainTimeoutMs})` takes the provisioned tenant keys and a positive timeout of at most 2147483647 milliseconds. The caller owns the pool. The controller uses one private backend per restore and destroys it on completion.
+`create({locks,pool,drainTimeoutMs})` takes the provisioned tenant keys and a positive timeout of at most 2147483647 milliseconds. The caller owns the pool. The controller uses one private backend per restore and destroys it on completion.
 
 `withRestore(tenant,{artifactDigest},fn)` gives the callback a tenant-bound connection and an opaque maintenance claim. The connection joins the open transaction. The controller rejects independent transaction control and closes callback access when the transaction ends. `assertHeld` verifies the backend PID, birth and role, current operator authority, phase, generation, claim, artifact digest, audit state and exclusive lock. Selected native controllers require a verifier for the deployed selection. The paired deployment checks the evaluator contract published by admin on this database and current verification epoch.
 
@@ -18,12 +18,10 @@ revoked tenant too. The retired candidate catalogue (no native selection) keeps 
 an active row is required. The deployment admin API revokes and restores authority
 (`PUT /v1/tenants/{id}/restore-authority/{role}`, body `{"active": false|true}`; C6(3) admin
 bullet, ruled 2026-12-01): its provisioning login holds SELECT, INSERT and UPDATE(`active`) on the
-table under three tenant-bound policies that name that login only (`restore-authority.js`
-`adminGrants`, applied with `provisionerGrants`), and `{role}` must be an operator role (it holds
-the window UPDATE grants below, is not elevated and is not a member of the catalogue owner).
-Readiness admits exactly those three policies beside the catalogue's read policy. The controller
-reads only its own row and has no grant to modify it. `operatorGrants({namespace,role})`
-returns bounded control-table column grants; it does not provision authority,
+table under tenant-bound policies (`migrations/postgres/0008_grants.sql`), and `{role}` must be an
+operator role (it holds the window UPDATE grants, is not elevated and is not a member of the table's
+owner). The controller reads only its own row and has no grant to modify it. The operator grants are
+bounded control-table column grants; they do not provision authority,
 clinical restore rights, schema ownership or backend-statistics visibility. Role
 readiness rejects superuser/bypass, owner/elevated membership and unsafe control
 rights.

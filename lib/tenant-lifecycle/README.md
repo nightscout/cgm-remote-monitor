@@ -10,30 +10,26 @@ window ([key retention](#post-deletion-key-retention)).
 
 ## Export and restore
 
-`exportTenant(connection,{tenant,namespaces,sourceCommit,keyNames})` captures one
-`REPEATABLE READ` snapshot of the complete selected reviewed catalogue. It preserves
-PostgreSQL CSV bytes for each admitted table in `<kind>.<table>.csv`. The
-`manifest.json` records column types, table counts, SHA-256 file digests, the
-original tenant and retained ciphertext key references. Publication verifies
-every file before exposing the digest-named directory. Previously retained v1
-tenant artifacts can still be read by digest. This inventory preserves typed
-`id_kind`, public documents, private insertion ordinals and tenant counter
-floors. Secret records remain ciphertext with recovery references, never plaintext
-or provider keys. Export requires current exact migration ledgers and physical
-relation inventory; agreement between unknown artifact/database schemas is insufficient.
+`exportTenant(connection,{tenant,sourceCommit,keyNames})` captures one
+`REPEATABLE READ` snapshot of every table in `TABLES` (index.js), all in schema
+`nightscout`. It preserves PostgreSQL CSV bytes for each table in `<table>.csv`. The
+`manifest.json` (format version 3) records the one migration ledger, column types,
+table counts, SHA-256 file digests, the original tenant and retained ciphertext key
+references. Publication verifies every file before exposing the digest-named
+directory. This inventory preserves typed `id_kind`, public documents, private
+insertion ordinals and tenant counter floors. Secret records remain ciphertext with
+recovery references, never plaintext or provider keys.
 
-`createLifecycle({catalogues}).importArtifact(connection,artifact,{tenant,namespaces,
-ledgerNamespace,maintenanceClaim,onRow,onCommitted,now})` selects logical reconciliation when the
-selected catalogue contains the current tenant-local insertion schema and clock.
-`restoreLogical(connection,artifact,options)` exposes that operation explicitly
-with the same options and constructor-owned catalogue selection. Obtain its
-connection and opaque claim from the actual controller:
+`restoreLogical(connection,artifact,{tenant,maintenanceClaim,onRow,onCommitted,now})`
+is the restore: a logical reconciliation of the clinical tables. The artifact's
+ledger must be a prefix of the database's. Obtain its connection and opaque claim
+from the actual controller:
 
 ```js
 await controller.withRestore(tenant, { artifactDigest: artifact.digest },
-  async ({ connection, maintenanceClaim }) => lifecycle.importArtifact(
+  async ({ connection, maintenanceClaim }) => lifecycle.restoreLogical(
     connection, artifact, {
-      tenant, namespaces, ledgerNamespace, maintenanceClaim,
+      tenant, maintenanceClaim,
       onCommitted: summary => publishCommittedSummary(summary)
     }));
 ```
@@ -51,12 +47,11 @@ existing history protocol: changed captured records receive forward `srvModified
 missing captured records receive normal new-record server dates, and current-only
 records become forward soft-deletion records. Existing changed records retain their
 live `srvCreated`; unchanged public documents retain live server metadata. Clinical
-fields come from the artifact. A catalogue with resend ordering exports each
+fields come from the artifact. Treatments, profile and device status export each
 row's relative rank. Restore inserts in that order and the destination sequence
 allocates fresh values.
 
-For lean entries and treatments, configure the same `namespaces.storageKeys`
-for both domains. The tenant export carries the public UUID, typed identity,
+For entries and treatments the tenant export carries the public UUID, typed identity,
 document, first-receipt time and relative rank. Restore resolves the UUID and
 label strings in the destination installation. A whole-database backup also
 includes the installation's physical key tables. Tenant erasure removes the
@@ -136,16 +131,15 @@ Release decision `tenant-deletion-key-retention` (option (a), 30 days), in
 - **Retention.** The same transaction records `tenant_lifecycle_key_retention`
   (`retained`, `retain_until = executed_at + 30 days`, key names and the count of
   key references; never ciphertext). Provider keys are not touched.
-- **Restore gate.** `importArtifact` and `restoreLogical` require `ledgerNamespace`
-  and, inside their own transaction before the first write, refuse a tenant with a
+- **Restore gate.** `restoreLogical`, inside its own transaction before the first
+  write, refuses a tenant with a
   record in `destroying`/`destroyed` (`LIFECYCLE_KEYS_DESTROYED`) or a `retained`
   record whose window has ended (`LIFECYCLE_RETENTION_EXPIRED`). Inside the window
   the restore proceeds and marks the record `restored`. A tenant never deleted has
   no record and is unaffected.
-- **Destroy.** `destroyRetainedKeys(connection,{tenant,requestId,ledgerNamespace,
-  namespaces,intent,now})` requires the operator plane through `authorize`, the
+- **Destroy.** `destroyRetainedKeys(connection,{tenant,requestId,intent,now})` requires the operator plane through `authorize`, the
   exact intent string `destroy-retained-keys:<tenant>:<requestId>`, an ended
-  window, and zero rows for the tenant in every admitted table (a same-ID tenant
+  window, and zero rows for the tenant in every listed table (a same-ID tenant
   that is live again keeps its keys). It commits `destroying` with the actor, asks
   the `keyCustodian` capability to delete and confirm absence of each key
   (`lib/secrets/vault-transit-custodian.js`), then commits `destroyed` with the
