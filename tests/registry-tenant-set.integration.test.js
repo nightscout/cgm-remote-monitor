@@ -27,8 +27,6 @@ optInSuite(!!ADMIN, 'NS_TEST_POSTGRES_ADMIN_URI')('registry tenant set (actual P
   before(async function () {
     prior = scope.getTenancyMode(); scope.setTenancyMode('multi');
     lab = await baseline.open(); admin = lab.admin;
-    // TEMP-SEED (as tests/fixtures/tenant-registry-lab.js): the baseline holds no tenant_registry_clock row, so the revision is NULL.
-    await q('INSERT INTO nightscout.tenant_registry_clock (singleton, revision) VALUES (true, 0) ON CONFLICT DO NOTHING');
     url = await lab.login('realtime');
   });
   after(async function () {

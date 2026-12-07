@@ -448,3 +448,7 @@ CREATE POLICY tenant_restore_windows_update ON nightscout.tenant_lifecycle_windo
   WHERE ((a.tenant_id = tenant_lifecycle_windows.tenant_id) AND (a.role_oid = ((CURRENT_USER)::regrole)::oid) AND (NOT a.active))))))) WITH CHECK (((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (NOT (EXISTS ( SELECT 1
    FROM nightscout.tenant_lifecycle_restore_authority a
   WHERE ((a.tenant_id = tenant_lifecycle_windows.tenant_id) AND (a.role_oid = ((CURRENT_USER)::regrole)::oid) AND (NOT a.active)))))));
+
+-- The two clocks are one row each; their readers treat a missing row as unavailable.
+INSERT INTO nightscout.tenant_registry_clock (singleton, revision) VALUES (true, 0);
+INSERT INTO nightscout.legacy_move_route_clock (singleton, generation) VALUES (true, 0);
