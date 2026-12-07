@@ -2,45 +2,25 @@
 
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
-const { checksum, validateCatalogue } = require('../lib/migrations/catalogue');
 const { run } = require('../lib/migrations/postgres');
+const { files } = require('../lib/migrations/postgres-check');
 const { parse } = require('../lib/cli/commands/migrate');
 const mongoCatalogue = require('../lib/migrations/mongo-catalogue');
 const mongo = require('../lib/migrations/mongodb');
+const { checksum } = mongoCatalogue;
 
-const up = ['CREATE TABLE sample (id integer)'];
-const catalogue = () => ({ version: 1, migrations: [{ name: '0001_sample', up, checksum: checksum(up) }] });
-const args = ['up', '--backend', 'postgres', '--namespace', 'reviewed', '--catalogue', 'reviewed.json',
+const args = ['up', '--backend', 'postgres', '--connection-env', 'OPERATOR_DATABASE', '--direct'];
+const mongoArgs = ['up', '--backend', 'mongodb', '--namespace', 'reviewed', '--catalogue', 'reviewed.json',
   '--connection-env', 'OPERATOR_DATABASE', '--direct'];
 
 describe('operator migration foundation', function () {
-  it('binds the reviewed lean operation name and exact SQL before rendering', function () {
-    const source = require('../lib/storage/lean-storage-keys').domainCatalogue('entries');
-    const entry = source.migrations[0];
-    const up = [...entry.up, 'CREATE TABLE extra (id integer)'];
-    assert.throws(() => validateCatalogue({ ...source, migrations: [{ ...entry, up, checksum: checksum(up) }] }),
-      { code: 'MIG_OPERATION_SQL' });
-    assert.throws(() => validateCatalogue({ ...source, migrations: [{ ...entry, name: '0001_other' }] }),
-      { code: 'MIG_OPERATION' });
-  });
-
-  it('requires a nonempty ordered catalogue with exact SQL checksums', function () {
-    assert.equal(validateCatalogue(catalogue())[0].name, '0001_sample');
-    for (const bad of [null, {}, { version: 1, migrations: [] },
-      { version: 1, migrations: [...catalogue().migrations, ...catalogue().migrations] },
-      { version: 1, migrations: [{ ...catalogue().migrations[0], checksum: '0'.repeat(64) }] }]) {
-      assert.throws(() => validateCatalogue(bad), /catalogue|checksum|ordered/);
-    }
-  });
-
-  it('takes an immutable SQL snapshot and refuses direct transaction control', function () {
-    const input = catalogue();
-    const result = validateCatalogue(input);
-    input.migrations[0].up = ['DROP TABLE sample'];
-    assert.deepEqual(result[0].up, up);
-    for (const text of ['COMMIT', 'BEGIN', 'ROLLBACK', 'SET search_path TO public', '-- leading\nCREATE TABLE t(id int)']) {
-      const bad = { version: 1, migrations: [{ name: '0001_bad', up: [text], checksum: checksum([text]) }] };
-      assert.throws(() => validateCatalogue(bad), /individual DDL\/DML/);
+  it('reads the baseline as ordered plain SQL files checksummed by their bytes (C3(7))', function () {
+    const baseline = files();
+    assert.ok(baseline.length >= 8);
+    assert.deepEqual(baseline.map(m => m.name), baseline.map(m => m.name).slice().sort());
+    for (const m of baseline) {
+      assert.match(m.name, /^\d{4}_[a-z0-9_]+$/);
+      assert.equal(m.checksum, require('node:crypto').createHash('sha256').update(m.sql).digest('hex'));
     }
   });
 
@@ -51,17 +31,18 @@ describe('operator migration foundation', function () {
     assert.throws(() => parse(args.slice(0, -1), env), /Usage/);
     assert.throws(() => parse([...args, '--backend', 'postgres'], env), /Usage/);
     assert.throws(() => parse([...args, '--bogus'], env), /Usage/);
+    assert.throws(() => parse([...args, '--namespace', 'reviewed'], env), /Usage/);
     assert.throws(() => parse(['up', '--backend', 'mongo'], env), /Usage/);
-    assert.equal(parse(args.map(arg => arg === 'postgres' ? 'mongodb' : arg), env).backend, 'mongodb');
+    assert.equal(parse(mongoArgs, env).backend, 'mongodb');
+    assert.throws(() => parse(mongoArgs.filter(arg => !['--catalogue', 'reviewed.json'].includes(arg)), env), /Usage/);
   });
 
-  it('refuses pooler ambiguity, incomplete connection URLs, system namespaces and rollback before connecting', async function () {
-    const base = { direct: true, connectionString: 'postgres://operator:secret@localhost/db', namespace: 'reviewed', catalogue: catalogue() };
-    for (const change of [{ direct: false }, { namespace: 'public' }, { namespace: 'pg_catalog' },
-      { namespace: 'unsafe";' }, { connectionString: 'postgres:///db' },
+  it('refuses pooler ambiguity, incomplete connection URLs and rollback before connecting', async function () {
+    const base = { direct: true, connectionString: 'postgres://operator:secret@localhost/db' };
+    for (const change of [{ direct: false }, { connectionString: 'postgres:///db' },
       { connectionString: 'postgres://operator@localhost/db' },
       { connectionString: base.connectionString + '?options=-csearch_path=public' }]) {
-      await assert.rejects(run('up', { ...base, ...change }), /explicit|connection|namespace/);
+      await assert.rejects(run('up', { ...base, ...change }), /explicit|connection/);
     }
     await assert.rejects(run('down', base), /rollback is not enabled/);
   });
@@ -69,13 +50,13 @@ describe('operator migration foundation', function () {
   it('dispatches migrate visibly without leaking supplied credentials', function () {
     const result = spawnSync(process.execPath, ['bin/nightscout.js', ...['migrate', ...args]], {
       cwd: require('node:path').resolve(__dirname, '..'),
-      env: { ...process.env, OPERATOR_DATABASE: 'postgres://operator:do-not-print-me@localhost/db' },
+      env: { ...process.env, OPERATOR_DATABASE: 'postgres://operator:do-not-print-me@127.0.0.1:1/db' },
       encoding: 'utf8'
     });
     assert.ifError(result.error);
     assert.equal(result.status, 1);
     assert.match(result.stderr, /MIG_FAILED/);
-    assert.doesNotMatch(result.stdout + result.stderr, /do-not-print-me|postgres:\/\/|reviewed\.json|ENOENT/);
+    assert.doesNotMatch(result.stdout + result.stderr, /do-not-print-me|postgres:\/\/|ECONNREFUSED/);
     const unsupported = spawnSync(process.execPath, ['bin/nightscout.js', 'migrate', 'up', '--backend', 'mongodb'], { encoding: 'utf8' });
     assert.ifError(unsupported.error);
     assert.equal(unsupported.status, 64);

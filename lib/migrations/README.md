@@ -1,81 +1,46 @@
-# Operator migration foundation
+# Operator migrations
 
-This is a **bounded PostgreSQL and MongoDB replica-set foundation**, not completion of MIG-RUNNER. There
-is no shipped/deployed migration catalogue and no startup integration. Default
-single-process MongoDB and v16 startup behavior are unchanged. Standalone
-MongoDB mutation, MongoDB DDL/index steps and all rollback requests remain
-explicitly unsupported.
+## PostgreSQL: one schema, one ledger, plain SQL files
 
-An operator supplies a separately reviewed JSON catalogue, a dedicated
-non-system schema namespace, and the name of an environment variable holding
-the migration identity's connection URL:
+The multitenant PostgreSQL schema is the numbered files in
+[`migrations/postgres/`](../../migrations/postgres/) (contracts C3(7) and C6(3), amended 2026-12-07).
+Everything lives in schema `nightscout`; the ledger is `nightscout.schema_migrations` (name, checksum,
+applied_at). The files are plain SQL: tables, indexes, functions, policies, the NOLOGIN group roles
+(`0001_tenancy.sql`) and their grants (`0008_grants.sql`). A deploy creates only login roles and
+their memberships in these group roles.
 
 ```sh
-node bin/nightscout.js migrate status --backend postgres \
-  --namespace hosted_schema --catalogue reviewed-catalogue.json \
-  --connection-env OPERATOR_DATABASE_URL --direct
+node bin/nightscout.js migrate status --backend postgres --connection-env OPERATOR_DATABASE_URL --direct
 ```
 
-Use the same explicit options with `up` to mutate, or `check` to require exact
-compatibility. `status` prints JSON and exits 1 if pending migrations exist;
-`check` refuses a stale schema. Unknown applied migrations, checksum drift and
-non-prefix histories fail every operation. Status/check open a read-only,
-repeatable-read transaction; they never create a namespace, ledger or lock.
-Serving identities can be given only schema `USAGE` and ledger `SELECT` for
-compatibility checking. No serving-role boot hook is installed by this slice.
+`up` applies the pending files, `check` refuses a stale schema, `status` prints JSON and exits 1 if files
+are pending. The installing identity is a superuser (or the cluster's equivalent): the files create roles,
+grant `pg_use_reserved_connections` and `pg_read_all_stats`, and two registry functions set a custom
+parameter, which PostgreSQL 15+ allows only a superuser to create. Each file sets its own owner with
+`SET LOCAL ROLE`, so the installer owns nothing but the schema ledger.
 
-The multitenant lean entries and treatments catalogues share one operator-installed key schema.
-Install `postgres-lean-storage-keys-v1.json` in that schema first. Supply its name with
-`--storage-keys-namespace NAME` on each `up`, `check` and `status` for
-`postgres-entries-lean-v1.json` or `postgres-treatments-lean-v1.json`. Each clinical domain has
-its own schema. API and evaluator processes use `NS_STORAGE_KEYS_NAMESPACE` for the same binding.
-The runner checks the installed foreign key, view and policy dependencies against that schema.
+Each file runs in one transaction with its ledger row; a failed or interrupted file leaves neither. The
+checksum is the SHA-256 of the file's bytes. The applied history must be a prefix of the files with equal
+checksums: unknown names, drift and gaps fail every operation (`MIG_UNKNOWN`, `MIG_DRIFT`, `MIG_HISTORY`).
+`status` and `check` read in a read-only transaction and never create the schema, ledger or lock; a serving
+identity needs only schema `USAGE` and ledger `SELECT` to check. One session advisory lock covers `up`;
+lock acquisition has a 30-second deadline and statements a 60-second server timeout (`waitMs`,
+`statementTimeoutMs` for library callers, 1 to 600000). A forward change is a new numbered file; an applied
+file is never edited. There is no rollback.
 
-The connection URL must explicitly contain host, username, password and
-database. Port defaults to 5432. The only supported query parameter is
-`sslmode=verify-full` (TLS with certificate validation) or `sslmode=disable`.
-Without it TLS is disabled: use only trusted/local links or explicitly select
-verified TLS. Ambient application/PG connection settings are not used. Do not
-put credentials in command arguments. Driver errors are intentionally not
-printed because they may contain credentials, SQL data or paths.
+The connection URL must explicitly contain host, username, password and database; port defaults to 5432.
+The only supported query parameter is `sslmode=verify-full` or `sslmode=disable` (default: TLS disabled).
+Ambient application/PG settings are not used; credentials never go in arguments; driver errors are not
+printed. `--direct` asserts a direct endpoint, not a transaction-pooling proxy. `--namespace` and
+`--catalogue` are refused for PostgreSQL.
 
-`--direct` is an operator assertion that this is a direct PostgreSQL endpoint,
-**not a transaction-pooling proxy**; the runner cannot detect an intermediary.
-Every run owns one `pg.Client`, never an application pool. A namespace-specific
-session advisory lock covers initialization, validation and all migrations.
-Lock acquisition has a 30-second deadline; statements have a 60-second server
-timeout. Library callers may explicitly set `waitMs` and `statementTimeoutMs`
-between 1 and 600000. Each migration's SQL and its ledger row commit in the same
-transaction on that pinned client. Connection closure releases the lock, and
-an interrupted transaction rolls back. The migration role needs DDL permission;
-the application role should not receive it.
-
-## Reviewed catalogue contract
-
-The injected JSON has `version: 1` and a **nonempty**, lexically ordered
-`migrations` array. Every migration has:
-
-- `name`: unique `NNNN_lowercase_name`;
-- `up`: a nonempty array of individual SQL statements;
-- `checksum`: lowercase SHA-256 of UTF-8 `JSON.stringify(up)`.
-
-The exported `checksum(up)` helper computes that checksum. It detects release
-drift; it is **not** a signature or proof of review. Review and distribution of
-an authoritative catalogue remain operator/release responsibilities.
-
-Statements must start with CREATE, ALTER, DROP, INSERT, UPDATE, DELETE, GRANT,
-REVOKE or COMMENT (no leading comments). Extended-query mode rejects multiple
-statements in an entry; transaction/session-control statements are not allowed.
-This intentionally bounded format is not a general SQL parser or a sandbox
-for untrusted migrations. Each migration gets a transaction-local search path
-of its namespace followed by `pg_catalog`. Reviewed SQL must not alter the
-ledger, weaken transaction boundaries, bypass the lock, or rely on row counts
-hidden by FORCE RLS. Existing tenant schemas are not automatically baselined or
-imported into this ledger.
+Acceptance: a fresh install's `pg_dump --schema-only` equals the reduced lab schema (phase B1 of the
+schema reduction, red control by dropping one statement); `tests/postgres-migrations.integration.test.js`
+(`NS_MIGRATION_DOCKER_TEST=1`) covers the runner's properties and one baseline install through the CLI.
 
 ## MongoDB transactional operator slice
 
-Use the same explicit subcommand/options with `--backend mongodb`. The URL must
+Use `--backend mongodb` with `--namespace NAME --catalogue FILE`. The URL must
 name one direct writable MongoDB 5+ replica-set primary, explicit username,
 password and database; only `authSource` and `tls=true|false` query options are
 accepted. Use `tls=true` for verified TLS outside the disposable loopback lab.
@@ -83,7 +48,7 @@ SRV discovery, sharded clusters, secondary endpoints and standalone servers
 are not supported. Direct connection is operator-attested; this does not prove
 the absence of a proxy. No application connection environment is consulted.
 
-MongoDB uses a **separate** JSON catalogue grammar:
+MongoDB uses a reviewed JSON catalogue:
 
 ```json
 {
@@ -161,9 +126,6 @@ reviewed operation/quiescence contract.
 
 ```sh
 node_modules/.bin/mocha tests/migrations.test.js
-NS_MIGRATION_DOCKER_TEST=1 node_modules/.bin/mocha --timeout 30000 \
-  tests/migrations.test.js tests/postgres-migrations.integration.test.js \
-  tests/nightscout-cli.test.js
 NS_MIGRATION_DOCKER_TEST=1 NS_MIGRATION_MONGO_DOCKER_TEST=1 \
 NS_MIGRATION_MONGO_IMAGE=mongo:8 node_modules/.bin/mocha --fail-zero --timeout 40000 \
   tests/migrations.test.js tests/postgres-migrations.integration.test.js \
@@ -175,12 +137,6 @@ node_modules/.bin/eslint lib/migrations lib/cli/commands/migrate.js \
   tests/fixtures/migrations/mongo-worker.js
 npm run test:tiers
 ```
-
-The integration suite owns a disposable PostgreSQL 16 container with random
-credentials and a random loopback-only port, no volume, and guaranteed teardown.
-It exercises overlapping connections, bounded contention, failed transactions,
-SIGKILL/restart, drift/unknown/history refusal, read-only inspection, a restricted
-checking identity, and the unsafe split-commit control.
 
 The MongoDB suite owns authenticated disposable single-node replica-set and
 standalone containers, random synthetic credentials delivered through

@@ -6,7 +6,7 @@ const { execFileSync, fork, spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { MongoClient } = require('mongodb');
 const { run } = require('../lib/migrations/mongodb');
-const { checksum } = require('../lib/migrations/catalogue');
+const { checksum } = require('../lib/migrations/mongo-catalogue');
 const { optInSuite } = require('./support/opt-in');
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
