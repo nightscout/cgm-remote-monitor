@@ -197,7 +197,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 entries resend key', fu
     const carbs = [{ created_at: at, eventType: 'Carb Correction', carbs: 10 }, { created_at: at, eventType: 'Carb Correction', carbs: 20 }];
     for (const doc of carbs) {
       // treatment-fallback-key with amounts: the second differs in carbs, so it is stored.
-      const filter = fromMongo(require('../lib/server/treatment-fallback-key').fallbackQuery(doc, at, { withAmounts: true }));
+      const filter = fromMongo(require('../lib/server/treatment-fallback-key').fallbackQuery(doc, at, { withAmounts: true, clientIds: require('../lib/storage/postgres-write-rules').clientIds() }));
       await tx(() => port().replaceFiltered(filter, { ...doc }, { upsert: true }));
     }
     const stored = (await tx(() => conn.query('SELECT doc FROM ' + ns + '.treatments'))).rows;

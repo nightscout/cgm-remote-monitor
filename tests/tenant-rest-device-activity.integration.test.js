@@ -119,7 +119,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
         for (const logical of domains) {
           ports.set(logical, factories[logical]({ connection: writeClock.clocked(connection, name + '_clock'), table: tables[logical], catalogue: catalogues[logical], env, bus: ctx.bus, source: 'v1/internal' }));
         }
-        ctx.storagePorts = { resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
+        ctx.storagePorts = { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
         for (const domain of domains) ctx[domain] = constructors[domain](env, ctx);
         const legacyApp = legacy(ctx, env);
         legacyRouter.use((req, res, next) => scope.requireTenant('domain HTTP fixture') === tenant
@@ -290,6 +290,7 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       mongoContext.language = { translate: value => value };
       mongoContext.moment = require('moment');
       mongoContext.settings = env.settings;
+      mongoContext.storagePorts = require('../lib/storage/ports').mongo({ ctx: mongoContext, env });
       await mongo.db().collection(name + '_oracle_roles').insertOne({ name: 'writer', permissions: GRANTS });
       await mongo.db().collection(name + '_oracle_subjects').insertOne({
         _id: new ObjectId(SUBJECT), name: 'Current Exact Name', roles: ['writer']
@@ -986,6 +987,6 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       assert.equal(foreignActivity.body[0].tenantMarker, 'two');
       assert.deepEqual(await rows('activity'), activityBefore);
       assert.deepEqual(await rows('activity', B), activityForeign);
-      for (const domain of domains) assert.throws(() => contexts.get(A)[domain](), /no driver accessor/);
+      for (const domain of domains) assert.throws(() => contexts.get(A)[domain](), TypeError, 'a tenant context has no driver handle');
     });
   });

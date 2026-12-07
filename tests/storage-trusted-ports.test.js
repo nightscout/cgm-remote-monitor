@@ -14,28 +14,18 @@ describe('trusted legacy storage ports', function () {
       return { storage, intentFactory (actual) { assert.equal(actual, options); return step; } };
     } } };
     assert.equal(reads.collection(ctx, {}, 'ignored', 'entries'), storage);
-    assert.equal(reads.intent(ctx, 'entries', 'v1/internal', options, () => {
-      throw new Error('Mongo fallback reached');
-    }), step);
-    assert.deepEqual(calls, [
+    assert.equal(reads.intent(ctx, 'entries', 'v1/internal', options), step);
+    assert.deepEqual(calls.map(({ logical, source }) => ({ logical, source })), [
       { logical: 'entries', source: 'v1/internal' },
       { logical: 'entries', source: 'v1/internal' }
     ]);
   });
 
-  it('refuses incomplete tenant ports instead of falling back', function () {
-    for (const storagePorts of [null, {}, { resolve: () => null },
-      { resolve: () => ({ storage: { findFiltered () {} } }) }]) {
+  it('has no fallback: a context without storage ports, or a port set that offers no port, is refused', function () {
+    for (const storagePorts of [undefined, null, {}, { resolve: () => null }]) {
       assert.throws(() => reads.collection({ storagePorts }, {}, 'entries', 'entries'), TypeError);
-      assert.throws(() => reads.intent({ storagePorts }, 'entries', 'v1/internal', {}, () => {
-        throw new Error('Mongo fallback reached');
-      }), TypeError);
+      assert.throws(() => reads.intent({ storagePorts }, 'entries', 'v1/internal', {}), TypeError);
     }
-  });
-
-  it('retains the single application intent factory when injection is absent', function () {
-    const expected = {};
-    assert.equal(reads.intent({}, 'entries', 'v1/internal', {}, () => expected), expected);
   });
 });
 
@@ -107,9 +97,9 @@ describe('preview domain and storage failure boundaries', function () {
     new Collection({ ctx: {}, env: {}, app, colName: 'food', storageColName: 'food', ...options }).mapRoutes();
     const read = await request(app).get('/food').expect(400);
     assert.deepEqual(read.body, { status: 400, message: 'Query cannot be answered by this storage' });
-    const send = require('../lib/server/tenant-app/storage-unavailable');
+    const port = require('../lib/server/tenant-app/storage-unavailable');
     const reply = method => { const res = { req: { method }, status (code) { this.code = code; return this; }, json (body) { this.body = body; return this; } };
-      assert.equal(send(databaseError('54000', 'index row size exceeds maximum'), res), true); return res.body; };
+      assert.equal(require('../lib/api/shared/storage-failure').answer(res, port, databaseError('54000', 'index row size exceeds maximum')), true); return res.body; };
     assert.deepEqual(reply('POST'), { status: 400, message: 'Document cannot be represented by this storage' });
     assert.deepEqual(reply('HEAD'), { status: 400, message: 'Query cannot be answered by this storage' });
   });

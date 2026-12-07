@@ -163,7 +163,7 @@ describe('canonical socket DATA extraction and dormant API executor', function (
   it('uses the trusted storage port intentFactory and refuses a port without one', async function () {
     const fixture = context();
     let writes = 0;
-    fixture.ctx.storagePorts = { resolve: ({ logical, source }) => {
+    fixture.ctx.storagePorts = { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => {
       assert.equal(logical, 'treatments'); assert.equal(source, 'socket');
       return { storage: { findFiltered: async () => [] }, intentFactory: () => ({ write: async () => {
         writes++; return { removed: 0 };

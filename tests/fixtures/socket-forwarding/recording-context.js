@@ -122,6 +122,19 @@ function context () {
     bus: new EventEmitter(), ddata: { clone: () => ({}), processRawDataForRuntime: docs => docs },
     purifier: require('../../../lib/server/purifier')(),
     store: { collection: name => collections[name] } };
+  ctx.storagePorts = require('../../../lib/storage/ports').mongo({ ctx, env });
   return { env, ctx, collections };
 }
-module.exports = { context };
+
+// The same recording MongoDB storage written with another backend's rules: a
+// rule test's stand-in for that backend's ports (lib/storage/ports.js).
+function withRules (storagePorts, rules) {
+  const writeIntent = require('../../../lib/storage/write-intent');
+  return { rules, resolve (request) {
+    const port = storagePorts.resolve(request);
+    return { get storage () { return port.storage; }, validate: port.validate, classify: port.classify,
+      intentFactory: (options = {}) => writeIntent.forCollectionIntent(options.storage || (() => port.storage),
+        request.logical, request.source, { env: options.env, bus: options.bus, rules }) };
+  } };
+}
+module.exports = { context, withRules };

@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var should = require('should');
 var ObjectId = require('mongodb').ObjectId;
 var storageFactories = {
@@ -34,7 +36,7 @@ function cursorOf (docs) {
 
 function fakeContext (collection, includePurifier) {
   var writes = 0;
-  var ctx = {
+  var ctx = withPorts({
     store: {
       collection: function () {
         writes += 1;
@@ -47,7 +49,7 @@ function fakeContext (collection, includePurifier) {
         return documents;
       }
     }
-  };
+  });
 
   if (includePurifier !== false) ctx.purifier = noopPurifier();
   ctx.collectionAccesses = function () { return writes; };

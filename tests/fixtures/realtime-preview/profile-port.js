@@ -23,7 +23,7 @@ module.exports = async function profilePort ({ env, config }) {
       : require('../../../lib/server/serve/postgres-domains').get('profile').factory({ connection,
       table: config.profileNamespace + '.profile', bus, env: fixture.env, source: 'socket' });
     const ctx = { ...fixture.ctx, store: { collection: () => { throw new Error('EARLY_PROFILE_MONGO_FALLBACK_FORBIDDEN'); } },
-      storagePorts: { resolve ({ logical, source }) { assert.equal(logical, 'profile'); assert.equal(source, 'socket'); return port; } } };
+      storagePorts: { rules: require('../../../lib/storage/postgres-write-rules'), resolve ({ logical, source }) { assert.equal(logical, 'profile'); assert.equal(source, 'socket'); return port; } } };
     const execute = require('../../../lib/server/tenant-socket-write-executor').createExecutor({ contextForOperation: () => ({
       env: fixture.env, ctx, clientId: 'synthetic-preauthorized-profile', authorizationFor: () => ({ read: true, write: true, write_treatment: true }) }) });
     let replyMetadata;

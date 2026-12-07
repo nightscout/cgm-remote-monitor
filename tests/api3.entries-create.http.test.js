@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { EventEmitter } = require('node:events');
@@ -41,8 +43,8 @@ describe('API3 entries create actual Mongo HTTP reference', function () {
       entries_collection: name,
       api3: { API3_SECURITY_ENABLE: true, API3_DEDUP_FALLBACK_ENABLED: true }
     };
-    const api = configureApi3(env, { store: { db, collection: n => db.collection(n), ensureIndexes () {} },
-      purifier: purifier({}, {}), bus });
+    const api = configureApi3(env, withPorts({ store: { db, collection: n => db.collection(n), ensureIndexes () {} },
+      purifier: purifier({}, {}), bus }));
     col = api.get('collections').entries;
     app.use(api);
   });

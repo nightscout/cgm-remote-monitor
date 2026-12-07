@@ -235,7 +235,8 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
         const mongoStorage = backend === 'mongo' ? new MongoCollection(ctx, env, 'settings', 'settings', []) : undefined;
         const col = new Collection({ ctx, env, app: routeApp, colName: 'settings', storageColName: 'settings',
           ...(backend === 'pg' ? settingsOptions({ connection: writeClock.clocked(connection, prefix + '_clock'), table: namespaces.data + '.settings', bus, env }) : {
-            storage: mongoStorage, intentFactory: () => writeIntent.forCollectionResolved(mongoStorage, 'settings', 'v3', { env })
+            storage: mongoStorage, intentFactory: () => writeIntent.forCollectionResolved(mongoStorage, 'settings', 'v3', { env }),
+            validate () {}, classify: () => null
           }) });
         col.mapRoutes();
         collections[backend][tenant] = col;
@@ -295,6 +296,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
       const env = { settings, extendedSettings: {}, enclave, authentication_collections_prefix: 'auth_', trustProxy: false };
       const ctx = { store: { db, collection: name => db.collection(name) }, bus: new EventEmitter(), language,
         settings, moment: require('moment') };
+      ctx.storagePorts = require('../lib/storage/ports').mongo({ ctx, env });
       ctx.authorization = require('../lib/authorization')(env, ctx);
       await scope.withTenant(tenant, () => new Promise((resolve, reject) =>
         ctx.authorization.storage.reload(error => error ? reject(error) : resolve())));

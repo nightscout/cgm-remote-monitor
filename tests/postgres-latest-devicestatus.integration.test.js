@@ -47,7 +47,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('indexed v1 latest device status
       query (text, values) { (SEALED.test(text) ? sealed : seen).push({ text, values }); return reader.query(text, values); }
     };
     const port = createPort({ connection, table, catalogue, env, bus, source });
-    return deviceStatus(env, { bus, storagePorts: { resolve: () => port } });
+    return deviceStatus(env, { bus, storagePorts: { rules: require('../lib/storage/postgres-write-rules'), resolve: () => port } });
   }
 
   async function list (tenant, options = {}, api = current) {

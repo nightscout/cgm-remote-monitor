@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { ObjectId } = require('mongodb');
@@ -116,12 +118,12 @@ async function observe (make, envExtra, cfg, act) {
   for (const name of ['storage-write-committed', 'data-update', 'data-received']) {
     bus.on(name, e => timeline.push([name, e]));
   }
-  const ctx = {
+  const ctx = withPorts({
     bus,
     store: { collection: ( ) => driver(calls, cfg), ensureIndexes: ( ) => { } },
     ddata: { processRawDataForRuntime: x => JSON.parse(JSON.stringify(x)) },
     purifier: { purifyObject: ( ) => { } }
-  };
+  });
   const env = Object.assign({ treatments_collection: 'treatments', entries_collection: 'entries'
     , devicestatus_collection: 'devicestatus' }, envExtra);
   const saved = { };
@@ -392,7 +394,7 @@ describe('write(intent): the treatments rule table (slice 5)', function ( ) {
   function step (env, calls, cfg) {
     const bus = new EventEmitter();
     const MongoCollection = require('../lib/api3/storage/mongoCollection');
-    const ctx = { bus, store: { collection: ( ) => driver(calls, cfg || { }) } };
+    const ctx = withPorts({ bus, store: { collection: ( ) => driver(calls, cfg || { }) } });
     const storage = new MongoCollection(ctx, env, 'treatments', 'treatments', [ ], { source: 'v1/internal' });
     return writeIntent.forCollection(storage, 'treatments', 'v1/internal', { env });
   }
@@ -525,7 +527,7 @@ describe('write(intent): entries from API v1 and in-process callers (equal to db
 describe('write(intent): the entries rule table (slice 5)', function ( ) {
   function step (env, calls, cfg) {
     const MongoCollection = require('../lib/api3/storage/mongoCollection');
-    const ctx = { bus: new EventEmitter(), store: { collection: ( ) => driver(calls, cfg || { }) } };
+    const ctx = withPorts({ bus: new EventEmitter(), store: { collection: ( ) => driver(calls, cfg || { }) } });
     const storage = new MongoCollection(ctx, env, 'entries', 'entries', [ ], { source: 'v1/internal' });
     return writeIntent.forCollection(storage, 'entries', 'v1/internal', { env });
   }

@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var EventEmitter = require('events');
 var http = require('http');
 var ioClient = require('socket.io-client');
@@ -154,7 +156,7 @@ describe('WebSocket database input validation', function () {
       version: '0.0.0'
     };
 
-    ctx = {
+    ctx = withPorts({
       authorization: {
         checkMultiple: function (permission, shiros) {
           return permission !== 'api:*:read' || shiros.indexOf('write-no-read') === -1;
@@ -176,7 +178,7 @@ describe('WebSocket database input validation', function () {
           return collections[name];
         }
       }
-    };
+    });
 
     resetStorage();
     server = http.createServer();

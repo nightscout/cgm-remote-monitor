@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const humanAccessFixture = require('./fixtures/human-access-issuer');
@@ -129,14 +131,14 @@ describe('human sessions consumed by existing authentication factories (source d
       settings: { authDefaultRoles: 'denied', authFailDelay: 0 },
       enclave: { isApiKeySet: () => false } };
     let active = true;
-    const ctx = { store: { collection: () => ({}) }, bus: new EventEmitter(), settings: {},
+    const ctx = withPorts({ store: { collection: () => ({}) }, bus: new EventEmitter(), settings: {},
       moment: require('moment'), language: { translate: value => value },
       humanSessions: { credential, accepts: value => profile.access.accepts(value), async authenticate (input) {
         assert.equal(input.tenant, 'single');
         assert.equal(input.purpose, 'data');
         if (!active) throw Object.assign(new Error(), { code: 'HUMAN_SESSION_REFUSED' });
         return { actor: { subject: 'reader', permissionGroups: [['api:entries:read']] } };
-      } } };
+      } } });
     const auth = require('../lib/authorization')(env, ctx);
     auth.resolve = () => { throw new Error('legacy fallback forbidden'); };
     const resolve = req => new Promise((done, reject) => auth.resolveWithRequest(req, (err, result) => err ? reject(err) : done(result)));
@@ -161,13 +163,13 @@ describe('human sessions consumed by existing authentication factories (source d
     const calls = [];
     const env = { trustProxy: false, authentication_collections_prefix: 'synthetic_',
       settings: { authDefaultRoles: 'denied', authFailDelay: 0 }, enclave: { isApiKeySet: () => false } };
-    const ctx = { store: { collection: () => ({}) }, bus: new EventEmitter(), settings: {},
+    const ctx = withPorts({ store: { collection: () => ({}) }, bus: new EventEmitter(), settings: {},
       moment: require('moment'), language: { translate: value => value },
       humanSessions: { credential, accepts: value => profile.access.accepts(value), async authenticate (input) {
         calls.push(input);
         assert.equal(input.purpose, 'management');
         return { actor: { subject: 'owner', permissionGroups: [['admin:api:roles:read']] } };
-      } } };
+      } } });
     const auth = require('../lib/authorization')(env, ctx);
     const req = request({ cookie: MANAGEMENT_COOKIE + '=' + token });
     const sent = [];

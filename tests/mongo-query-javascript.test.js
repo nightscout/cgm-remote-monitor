@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 // BF-04. API v1 has no operator allowlist: `find[...]` is parsed by qs,
 // type-walked by lib/server/query.js and handed to the driver as a MongoDB
 // filter document, so whatever operator a caller names travels with it.
@@ -178,7 +180,7 @@ describe('MongoDB query JavaScript boundary', function ( ) {
       const wares = require('../lib/middleware/')(env);
       const permit = {isPermitted: function ( ) { return function (req, res, next) { next(); }; }};
       const entriesList = stubList({dateField: 'date', useEpoch: true, walker: { }});
-      const ctx = {
+      const ctx = withPorts({
         authorization: permit
         // Non-type filters must bypass the entries cache and reach query.js.
         , cache: {
@@ -205,7 +207,7 @@ describe('MongoDB query JavaScript boundary', function ( ) {
         , devicestatus: {list: stubList({dateField: 'created_at', walker: { }})}
         , activity: {list: stubList({dateField: 'created_at', walker: { }})}
         , profile: {list_query: stubList({dateField: 'startDate', walker: { }})}
-      };
+      });
       app.enable('api');
       app.use('/api/v1', require('../lib/api/entries')(app, wares, ctx, env));
       app.use('/api/v1', require('../lib/api/treatments')(app, wares, ctx, env));

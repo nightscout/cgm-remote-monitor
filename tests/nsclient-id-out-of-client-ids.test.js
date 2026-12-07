@@ -17,6 +17,9 @@ const scope = require('../lib/storage/tenant-scope');
 const writeIntent = require('../lib/storage/write-intent');
 const fallbackKey = require('../lib/server/treatment-fallback-key');
 const srvDates = require('../lib/server/srv-dates');
+// The rules follow the backend: the multitenant binding writes with the
+// PostgreSQL rules, single site with MongoDB's (the step's default).
+const postgresRules = require('../lib/storage/postgres-write-rules');
 
 const A = '11111111-1111-4111-8111-111111111111';
 const T = '2021-06-01T10:00:00.000Z';
@@ -91,7 +94,7 @@ const CASES = {
 
 async function socketAdd (collection, sent, binding) {
   const store = memory([CASES[collection].stored]);
-  const step = writeIntent.forCollection(store.storage, collection, 'socket', { env: { } });
+  const step = writeIntent.forCollection(store.storage, collection, 'socket', binding === 'multitenant' ? { env: { }, rules: postgresRules } : { env: { } });
   const run = () => step.write({ op: 'create', docs: [Object.assign({}, sent)] });
   // Multitenant writes stamp from the tenant's database clock; a counter stands in.
   let floor = 0;
@@ -147,12 +150,12 @@ describe('nsclient-id-out-of-client-ids: NSCLIENT_ID is not a resend key on the 
     assert.deepEqual(single.NSCLIENT_ID, { $eq: 'nsc-1' });
     assert.equal(single.insulin, undefined, 'a client identity replaces the amounts');
     scope.setTenancyMode('multi');
-    const multi = scope.withTenant(A, () => fallbackKey.fallbackQuery(sent, T, { withAmounts: true }));
+    const multi = scope.withTenant(A, () => fallbackKey.fallbackQuery(sent, T, { withAmounts: true, clientIds: postgresRules.clientIds() }));
     assert.equal(multi.NSCLIENT_ID, undefined);
     assert.deepEqual(multi.insulin, { $eq: 1 });
     assert.deepEqual(multi.carbs, { $eq: null });
     assert.deepEqual(multi.syncIdentifier, { $in: [null, ''], $not: { $type: 'array' } });
-    assert.deepEqual(scope.withTenant(A, () => fallbackKey.clientIds()), ['syncIdentifier', 'id', 'uuid']);
+    assert.deepEqual(scope.withTenant(A, () => postgresRules.clientIds()), ['syncIdentifier', 'id', 'uuid']);
   });
 
   it('accepted by the ruling: a multitenant write without client ids may match a stored AndroidAPS 2.8 record', function () {
@@ -163,7 +166,7 @@ describe('nsclient-id-out-of-client-ids: NSCLIENT_ID is not a resend key on the 
     assert.equal(test(single, stored), false, 'single site: a record with NSCLIENT_ID is not taken');
     scope.setTenancyMode('multi');
     const multi = scope.withTenant(A, () => require('../lib/server/storage-reads').toFilter(
-      fallbackKey.fallbackQuery({ eventType: stored.eventType, insulin: 1 }, T, { withAmounts: true })));
+      fallbackKey.fallbackQuery({ eventType: stored.eventType, insulin: 1 }, T, { withAmounts: true, clientIds: postgresRules.clientIds() })));
     assert.equal(test(multi, stored), true, 'multitenant: the same time, type and amounts match');
   });
 });

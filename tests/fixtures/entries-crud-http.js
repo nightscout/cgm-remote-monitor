@@ -123,7 +123,7 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
         if (legacy) {
           const port = entriesOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: lab.table, lean, env, bus, source: 'v1/internal' });
           const ctx = { bus, purifier: purifier({}, {}), ddata: require('../../lib/data/ddata')(),
-            storagePorts: { resolve: selection => selection.logical === 'entries' ? port : null } };
+            storagePorts: { rules: require('../../lib/storage/postgres-write-rules'), resolve: selection => selection.logical === 'entries' ? port : null } };
           ctx.cache = require('../../lib/server/cache')(env, ctx);
           worker.legacy.set(tenant, require('../../lib/server/tenant-app/legacy-domains')({ env, ctx, domains: ['entries'] }));
         }
@@ -162,8 +162,8 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
     for (const event of EVENTS) bus.on(event, value => lab.mongoEvents.push({ event, value }));
     const api = configureApi3({
       entries_collection: name, api3: { API3_SECURITY_ENABLE: true, API3_DEDUP_FALLBACK_ENABLED: true }
-    }, { store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
-      purifier: purifier({}, {}), bus });
+    }, require('./storage-ports')({ store: { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} },
+      purifier: purifier({}, {}), bus }));
     lab.mongoCol = api.get('collections').entries;
     app.use(api);
     lab.mongoApp = app;
@@ -174,6 +174,7 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
         bus, purifier: purifier({}, {}), ddata: require('../../lib/data/ddata')(),
         authorization: require('../../lib/server/tenant-app/legacy-authorization')(),
         wares: require('../../lib/middleware')(env) };
+      require('./storage-ports')(ctx, env);
       ctx.cache = require('../../lib/server/cache')(env, ctx);
       ctx.entries = require('../../lib/server/entries')(env, ctx);
       const v1 = require('../../lib/api')(env, ctx, { domains: ['entries'], apiEnabled: true });

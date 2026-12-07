@@ -179,7 +179,7 @@ describe('storage intent event payload: tenant and stamp', function () {
   it('a direct multitenant history write without an allocator refuses before publishing an event', async function () {
     const bus = new EventEmitter(), events = listen(bus);
     const storage = { findFiltered: async () => [], bulkUpsert: async () => { throw new Error('UNALLOCATED_WRITE_MUST_NOT_REACH_STORAGE'); } };
-    const step = intent.forCollectionIntent(storage, 'entries', 'v1/internal', { env: {}, bus });
+    const step = intent.forCollectionIntent(storage, 'entries', 'v1/internal', { env: {}, bus, rules: require('../lib/storage/postgres-write-rules') });
     const doc = { identifier: 'synthetic-no-clock', type: 'sgv', sgv: 100, dateString: '2026-11-06T01:00:00+01:00' };
     await scope.withTenant(A, () => assert.rejects(step.write({ op: 'create', docs: [doc] }),
       error => error.code === 'TENANT_WRITE_CLOCK_REQUIRED'));

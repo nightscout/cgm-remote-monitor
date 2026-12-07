@@ -9,7 +9,8 @@ const express = require('express');
 const request = require('supertest');
 const fixture = require('./fixtures/operation-window-runtime-protocol');
 const windows = require('../lib/tenant-lifecycle/generation-scope');
-const sendUnavailable = require('../lib/server/tenant-app/storage-unavailable');
+// The PostgreSQL ports' classification, written by the shared helper (lib/api/shared/storage-failure.js).
+const sendUnavailable = (error, res) => require('../lib/api/shared/storage-failure').answer(res, require('../lib/server/tenant-app/storage-unavailable'), error);
 const { createTenantApp } = require('../lib/server/tenant-app');
 const scope = require('../lib/storage/tenant-scope');
 const A = '11111111-1111-4111-8111-111111111111';

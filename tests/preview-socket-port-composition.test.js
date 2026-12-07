@@ -97,7 +97,7 @@ describe('actual preview six-domain trusted socket port composition', function (
         assert.equal(typeof port.intentFactory, raw ? 'undefined' : 'function', logical);
         if (raw) {
           assert.equal(typeof port.plan, 'function'); assert.equal(typeof port.write, 'function');
-          assert.throws(() => reads.intent({ storagePorts: { resolve: () => port } }, logical, 'socket', {}, () => assert.fail('no fallback')), /Trusted storage port is unavailable/);
+          assert.throws(() => reads.intent({ storagePorts: { resolve: () => port } }, logical, 'socket', {}), TypeError, 'a raw step is not a storage port');
         }
       }
       assert.equal(checks.length, 0, 'SOCKET_PORT_BUILD_MUST_NOT_REVERIFY_PLATFORM');
@@ -112,7 +112,7 @@ describe('actual preview six-domain trusted socket port composition', function (
       for (const logical of names) {
         const op = operation(logical), context = await graph.socketContextFor(op);
         assert.equal(context.authorizationFor(), op.actor.permissions, 'COMPOSED_CURRENT_SOCKET_AUTHORITY_' + logical);
-        const step = reads.intent(context.ctx, logical, 'socket', {}, () => assert.fail('no Mongo fallback'));
+        const step = reads.intent(context.ctx, logical, 'socket', {});
         assert.equal(typeof step.plan, 'function', 'COMPOSED_SOCKET_STEP_' + logical);
         assert.equal(step.storage, reads.collection(context.ctx, context.env, logical, logical, { source: 'socket' }));
         const before = conn.events.length, reply = await execute(op);
@@ -123,7 +123,7 @@ describe('actual preview six-domain trusted socket port composition', function (
       }
       assert.equal(checks.length, 0, 'SOCKET_OPERATIONS_MUST_NOT_REVERIFY_PLATFORM');
       const context = await graph.socketContextFor(operation('entries'));
-      assert.throws(() => reads.intent(context.ctx, 'unknown', 'socket', {}, () => assert.fail('no fallback')), /Trusted storage port is unavailable/);
+      assert.throws(() => reads.intent(context.ctx, 'unknown', 'socket', {}), /Trusted storage port is unavailable/);
       await assert.rejects(graph.socketContextFor({ ...operation('entries'), actor: { tenant: 'foreign' } }), /Socket context refused/);
       // One record insert per domain, plus the sealed device-status catalogue's seal-lock row
       // (devicestatus-days keyShare: a write takes FOR KEY SHARE on it); every one tenant-bound.

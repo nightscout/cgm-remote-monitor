@@ -5,7 +5,6 @@
 const assert = require('node:assert/strict');
 const chunks = require('../lib/server/batch-chunks');
 const batchDeadline = require('../lib/storage/batch-deadline');
-const scope = require('../lib/storage/tenant-scope');
 
 const STEP = 300000, T0 = 1780000000000;
 // Sent newest first, as Share catch-up and LibreLinkUp send.
@@ -33,15 +32,17 @@ describe('batch-partial-commit chunks', function () {
     const docs = [{ eventType: 'Note', created_at: '2026-01-01T00:10:00Z' }, { eventType: 'Note', created_at: '2026-01-01T00:00:00Z' }];
     assert.deepEqual(chunks.chunksOf(docs, 'treatments', 1), [[1], [0]]);
   });
-  it('applies only to an array of more than one on the multitenant path', function () {
-    const mode = scope.getTenancyMode();
-    try {
-      scope.setTenancyMode('single');
-      assert.equal(chunks.applies(entries(3)), false);
-      scope.setTenancyMode('multi');
-      assert.equal(chunks.applies(entries(3)), true);
-      assert.equal(chunks.applies(entries(1)), false);
-    } finally { scope.setTenancyMode(mode); }
+  it('the PostgreSQL step chunks only an array of more than one; the MongoDB step plans every array whole', async function () {
+    const intentOf = docs => ({ op: 'create', docs });
+    const pg = fakeStep();
+    await chunks.chunked(pg.step(), 'entries').planBatch(entries(120), intentOf).write();
+    assert.equal(pg.writes.length, 3);
+    const one = fakeStep();
+    await chunks.chunked(one.step(), 'entries').planBatch(entries(1), intentOf).write();
+    assert.deepEqual(one.writes.map(w => w.deadline), [undefined], 'a single document is one write, outside the batch deadline');
+    const mongo = fakeStep();
+    await require('../lib/storage/ports').wholeBatch(mongo.step()).planBatch(entries(120), intentOf).write();
+    assert.deepEqual(mongo.writes.map(w => w.dates.length), [120]);
   });
 
   function fakeStep (failAt) {

@@ -46,7 +46,7 @@ function fixture ({ wrongBinding = false } = {}) {
       return [{ _id: tenant, marker: tenant, srvModified: 1 }];
     } };
     const ctx = { bus: new EventEmitter(), purifier: {} }, env = { apiV3DataWarnings: false };
-    const col = new Collection({ ctx, env, app, colName: 'food', storage, intentFactory: () => null });
+    const col = new Collection({ ctx, env, app, colName: 'food', storage, intentFactory: () => null, validate () {}, classify: () => null });
     bindings.set(tenant, { ctx, env, app, col });
   }
   const app = express(); app.use(router.router);
@@ -131,12 +131,12 @@ describe('shared multitenant v3 routes', function () {
     }
   });
 
-  it('preserves selected collection error hooks and forwards binding failures', async function () {
+  it('answers a failure as the selected collection classifies it and forwards binding failures', async function () {
     const f = fixture();
     for (const tenant of ['a', 'b']) {
       const col = f.bindings.get(tenant).col;
       col.storage.findMany = async () => { throw new Error('synthetic failure'); };
-      col.storageError = (error, res) => { res.status(503).json({ tenant, message: error.message }); return true; };
+      col.classify = error => ({ status: 503, body: { tenant, message: error.message } });
     }
     const log = console.error; console.error = () => {};
     try {

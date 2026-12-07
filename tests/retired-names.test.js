@@ -20,7 +20,7 @@ const RETIRED = [
   { word: 'NSCLIENT_ID', scope: 'lib', cite: 'C4(3): NSCLIENT_ID is not a client-id field for resend matching; live only in the listed files',
     allowIn: ['lib/client/treatmenttime.js', 'lib/server/batch-chunks.js', 'lib/server/clinical-fields.js', 'lib/server/devicestatus.js',
       'lib/server/profile.js', 'lib/server/socket-write-handlers.js', 'lib/server/treatment-fallback-key.js', 'lib/server/treatments.js',
-      'lib/storage/devicestatus-days.js', 'lib/storage/write-intent.js'] },
+      'lib/storage/devicestatus-days.js', 'lib/storage/postgres-write-rules.js', 'lib/storage/write-intent.js'] },
   // legacy-topology-retirement (2026-11-17), completed by round-4 lane PT: the pool and
   // fixed intake path is gone; nativeSelection is the only lifecycle selection. The
   // modules intake-profile.js (constants), pool-authority.js (READS) and

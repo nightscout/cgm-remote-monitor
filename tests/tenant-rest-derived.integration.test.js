@@ -161,6 +161,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       const ctx = { store: { db: mongo.db(), collection: n => mongo.db().collection(n) }, bus: new EventEmitter(),
         settings: env.settings, language, levels: require('../lib/levels'), moment: require('moment-timezone'),
         ddata: require('../lib/data/ddata')(), wares: require('../lib/middleware')(env) };
+      ctx.storagePorts = require('../lib/storage/ports').mongo({ ctx, env });
       ctx.cache = require('../lib/server/cache')(env, ctx);
       for (const logical of catalogue.legacyNames) {
         env[logical + '_collection'] = name + '_' + logical;

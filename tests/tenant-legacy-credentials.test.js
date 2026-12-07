@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { ObjectId } = require('mongodb');
@@ -36,8 +38,8 @@ describe('tenant legacy credentials against shipping authentication', function (
     }));
     storage = require('../lib/authorization/storage')({
       authentication_collections_prefix: 'auth_', enclave
-    }, { store: { collection: () => ({}) }, settings: {}, moment: require('moment'),
-      language: { translate: value => value } });
+    }, withPorts({ store: { collection: () => ({}) }, settings: {}, moment: require('moment'),
+      language: { translate: value => value } }));
     storage.listRoles = (options, callback) => callback(null, []);
     storage.listSubjects = (options, callback) => callback(null, docs.map(doc => ({ ...doc })));
     await new Promise((resolve, reject) => storage.reload(error => error ? reject(error) : resolve()));
@@ -147,8 +149,8 @@ describe('tenant legacy credentials against shipping authentication', function (
     assert.equal(storage.findSubject(enclave.verifyJWT(shippingJWT).accessToken).name, 'Renamed Display');
     const shipping = require('../lib/authorization')({
       enclave, settings: { authDefaultRoles: 'denied', authFailDelay: 0 }, trustProxy: false
-    }, { store: { collection: () => ({}) }, settings: {}, moment: require('moment'),
-      language: { translate: value => value } });
+    }, withPorts({ store: { collection: () => ({}) }, settings: {}, moment: require('moment'),
+      language: { translate: value => value } }));
     shipping.storage.subjects = storage.subjects;
     shipping.storage.roles = storage.roles;
     const exchanged = shipping.authorize(shippingJWT);

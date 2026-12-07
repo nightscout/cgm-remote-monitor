@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 // covers: lib/server/tenant-app/environment.js, lib/server/devicestatus.js, lib/server/env.js
 
 // PREDICTIONS_MAX_SIZE parity. A single site caps each OpenAPS prediction
@@ -53,8 +55,8 @@ function store (inserted) {
 
 async function writeV1 (env) {
   const inserted = [];
-  const ctx = { bus: new EventEmitter(), store: store(inserted), purifier: { purifyObject: () => {} },
-    ddata: { processRawDataForRuntime: x => JSON.parse(JSON.stringify(x)) } };
+  const ctx = withPorts({ bus: new EventEmitter(), store: store(inserted), purifier: { purifyObject: () => {} },
+    ddata: { processRawDataForRuntime: x => JSON.parse(JSON.stringify(x)) } });
   const api = createDeviceStatus(Object.assign({ devicestatus_collection: 'devicestatus' }, env), ctx);
   await new Promise((resolve, reject) => api.create([status()], err => err ? reject(err) : resolve()));
   assert.equal(inserted.length, 1);

@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var request = require('supertest');
 var should = require('should');
 var Stream = require('stream');
@@ -21,7 +23,7 @@ describe('Notifications API', function ( ) {
     env.enclave.isApiKey(known).should.equal(true);
     env.testMode = true;
 
-    var ctx = {
+    var ctx = withPorts({
       bus: new Stream
       , ddata: {
         lastUpdated: Date.now()
@@ -33,7 +35,7 @@ describe('Notifications API', function ( ) {
       }
       , levels: levels
       , language: language
-    };
+    });
 
     ctx.authorization = require('../lib/authorization')(env, ctx);
 
@@ -107,7 +109,7 @@ describe('Notifications API', function ( ) {
 
   it('acknowledges a known receipt once and answers 200 to its repeated callback', async function () {
     var acks = [];
-    var ctx = {
+    var ctx = withPorts({
       bus: new Stream
       , levels: levels
       , notifications: { ack: function () { acks.push(Array.from(arguments)); } }
@@ -116,7 +118,7 @@ describe('Notifications API', function ( ) {
           callback(null, JSON.stringify({ receipt: 'known' }));
         }
       }
-    };
+    });
     var env = {
       settings: {
         isAlarmEventEnabled: function () { return true; }

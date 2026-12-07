@@ -9,7 +9,8 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
 const metrics = require('../lib/metrics');
-const sendUnavailable = require('../lib/server/tenant-app/storage-unavailable');
+// The PostgreSQL ports' classification, written by the shared helper (lib/api/shared/storage-failure.js).
+const sendUnavailable = (error, res) => require('../lib/api/shared/storage-failure').answer(res, require('../lib/server/tenant-app/storage-unavailable'), error);
 const { createTenantApp } = require('../lib/server/tenant-app');
 
 const A = '11111111-1111-4111-8111-111111111111';

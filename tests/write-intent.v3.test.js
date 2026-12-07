@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { ObjectId } = require('mongodb');
@@ -157,14 +159,14 @@ function harness (colName, stored, options) {
   const Wrapper = opts.wrapper || MongoCachedCollection;
   const storage = new Wrapper(ctx, { }, colName, baseStorage(calls, state));
   let pruned = 0;
-  const col = {
+  const col = withPorts.collection({
     colName,
     storage,
     autoPrune: function ( ) { pruned++; },
     resolveDates: function (doc) { return new Date(doc.srvModified); },
     parseDate: function ( ) { },
     dedupFallbackFields: [ ]
-  };
+  }, ctx);
   const res = {
     statusCode: null, body: null, headers: { }, headersSent: false,
     setHeader: function (key, value) { this.headers[key] = value; },

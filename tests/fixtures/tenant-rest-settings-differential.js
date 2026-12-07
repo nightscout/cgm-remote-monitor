@@ -126,9 +126,12 @@ module.exports = function settingsFixture () {
       };
       for (const method of ['post', 'put', 'patch', 'delete']) app[method] = routes[method].bind(routes);
       for (const logical of Object.keys(factories)) {
-        const options = reference ? {} : factories[logical]({
-          connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env
-        });
+        // The reference is the MongoDB adapter's port, as a single site resolves it.
+        const options = reference
+          ? require('../../lib/storage/ports').mongo({ ctx, env }).resolve({ logical, source: 'v3', physical: env[logical + '_collection'] })
+          : factories[logical]({
+            connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env
+          });
         const col = new Collection({
           ctx, env, app, colName: logical, storageColName: env[logical + '_collection'], ...options
         });

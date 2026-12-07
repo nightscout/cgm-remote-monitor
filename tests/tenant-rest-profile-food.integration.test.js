@@ -117,6 +117,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
       const ports = {};
       if (reference) {
         ctx.store = { db: mongo.db(), collection: n => mongo.db().collection(n), ensureIndexes () {} };
+        ctx.storagePorts = require('../lib/storage/ports').mongo({ ctx, env });
         ctx.authorization = {
           isPermitted: permission => (req, res, next) => {
             if (ctx.authorization.checkMultiple(permission, authentication.get(req).shiros)) return next();
@@ -133,7 +134,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
             source: 'v1/internal'
           });
         }
-        ctx.storagePorts = { resolve: ({ logical, source }) => source === 'v1/internal' ? ports[logical] : undefined };
+        ctx.storagePorts = { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => source === 'v1/internal' ? ports[logical] : undefined };
         for (const event of committedEvents) ctx.bus.on(event, value => {
           worker.events.push({ tenant, event, value });
           if (event === 'storage-intent-committed') {
@@ -154,19 +155,13 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
       };
       for (const method of ['post', 'put', 'patch', 'delete']) app[method] = routes[method].bind(routes);
       for (const logical of Object.keys(factories)) {
-        const options = reference ? {
-          ...factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical }),
-          storage: new (require('../lib/api3/storage/mongoCollection'))(ctx, env, env[logical + '_collection'], logical),
-          intentFactory: undefined
-        } : factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env });
-        if (reference) {
-          delete options.storage;
-          delete options.intentFactory;
-          delete options.validateCreate;
-          delete options.validatePatch;
-          delete options.createError;
-          delete options.storageError;
-        }
+        // The reference keeps the factory's collection options over the MongoDB
+        // adapter's port, as a single site resolves it.
+        const options = reference
+          ? { ...factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical }),
+            ...ctx.storagePorts.resolve({ logical, source: 'v3', physical: env[logical + '_collection'] }), rules: ctx.storagePorts.rules }
+          : { ...factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env }),
+            rules: require('../lib/storage/postgres-write-rules') };
         const col = new Collection({
           ctx, env, app, colName: logical, storageColName: env[logical + '_collection'], ...options
         });

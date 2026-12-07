@@ -7,6 +7,8 @@ const scope = require('../lib/storage/tenant-scope');
 const dates = require('../lib/server/srv-dates');
 const decorate = require('../lib/storage/postgres-write-clock');
 const intent = require('../lib/storage/write-intent');
+// The rules these tests exercise are the PostgreSQL backend's.
+const postgresRules = require('../lib/storage/postgres-write-rules');
 const { withCommitEvents } = require('../lib/storage/postgres-intent-common');
 const { EventEmitter } = require('node:events');
 const TENANT = '11111111-1111-4111-8111-111111111111';
@@ -99,7 +101,7 @@ describe('tenant commit clock source protocol', function () {
     const batches = [];
     const storage = { findFiltered: async () => [],
       bulkUpsert: async ops => { batches.push(ops); return {}; } };
-    const step = intent.forCollection(storage, 'entries', 'v1/internal', { env: {} });
+    const step = intent.forCollection(storage, 'entries', 'v1/internal', { env: {}, rules: postgresRules });
     await scope.withTenant(TENANT, async () => {
       const docs = [0, 1].map(i => ({ identifier: 'synthetic-clock-' + i, type: 'sgv', sgv: 100 + i,
         dateString: '2026-11-06T01:00:00+01:00', extra: { srvModified: 7 } }));
@@ -123,9 +125,9 @@ describe('tenant commit clock source protocol', function () {
     });
   });
 
-  function implementation (mutate) {
+  function implementation (mutate, module = '../lib/storage/write-intent') {
     const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
-    const file = require.resolve('../lib/storage/write-intent'), result = { exports: {} };
+    const file = require.resolve(module), result = { exports: {} };
     vm.runInThisContext('(function(require,module,exports){' + mutate(fs.readFileSync(file, 'utf8')) + '\n})', { filename: file })(createRequire(file), result, result.exports);
     return result.exports;
   }
@@ -133,7 +135,7 @@ describe('tenant commit clock source protocol', function () {
   async function finalizationCriterion (library = intent) {
     const f = fixture(), batches = [];
     const storage = { findFiltered: async () => [], bulkUpsert: async ops => { batches.push(ops); return {}; } };
-    const step = library.forCollection(storage, 'entries', 'v1/internal', { env: {} });
+    const step = library.forCollection(storage, 'entries', 'v1/internal', { env: {}, rules: postgresRules });
     await scope.withTenant(TENANT, async () => {
       const doc = { identifier: 'synthetic-finalization', type: 'sgv', sgv: 111, date: 1793664000000, srvModified: 1234, srvCreated: 1234 };
       const planned = step.plan({ op: 'create', docs: [doc] });
@@ -147,15 +149,15 @@ describe('tenant commit clock source protocol', function () {
     });
   }
 
-  async function acknowledgeCriterion (library = intent) {
+  async function acknowledgeCriterion (rules = postgresRules) {
     for (const datesPresent of [true, false]) {
       const stored = { _id: 'synthetic-stored', identifier: 'synthetic-ack', ...(datesPresent ? { srvModified: 200, srvCreated: 100 } : {}) };
       const storage = { findFiltered: async () => [{ ...stored }] };
-      const step = library.forCollection(storage, 'entries', 'v1/internal', { env: { write: { resend: 'acknowledge' } } });
+      const step = intent.forCollection(storage, 'entries', 'v1/internal', { env: { write: { resend: 'acknowledge' } }, rules });
       await scope.withTenant(TENANT, async () => {
         const doc = { identifier: stored.identifier, type: 'sgv', sgv: 123, date: 1793664000000 };
         const planned = step.plan({ op: 'create', docs: [doc] });
-        const probe = library.entryResendProbe(storage, planned);
+        const probe = rules.entryResendProbe(storage, planned);
         assert.equal((await probe()).items[0].outcome, 'unchanged');
         for (const field of ['srvModified', 'srvCreated']) {
           assert.equal(doc[field], stored[field], 'ACK_REPLY_MUST_USE_STORED_HISTORY_METADATA');
@@ -169,7 +171,7 @@ describe('tenant commit clock source protocol', function () {
   it('a read-only acknowledge returns stored history dates or their absence', () => acknowledgeCriterion());
   it('red/restored: skipping finalization exposes a cursor that was never committed', async function () {
     const broken = implementation(source => {
-      const needle = '  finalizeEntryServerDates(plan);';
+      const needle = '  rules.serverDates.finalize(plan, entryServerDates.get(plan));';
       assert(source.includes(needle), 'FINALIZATION_CONTROL_MUST_CHANGE_ACTUAL_WRITE');
       return source.replace(needle, '  // finalization removed by semantic control');
     });
@@ -178,10 +180,10 @@ describe('tenant commit clock source protocol', function () {
   });
   it('red/restored: skipping stored-date binding makes an acknowledge invent or omit its cursor', async function () {
     const broken = implementation(source => {
-      const needle = '      entryReplyDates(plan.docs[i], row);';
+      const needle = '      serverDates.reply(plan.docs[i], row);';
       assert(source.includes(needle), 'ACK_CONTROL_MUST_CHANGE_ACTUAL_PROBE');
       return source.replace(needle, '      // stored-date binding removed by semantic control');
-    });
+    }, '../lib/storage/postgres-write-rules');
     await assert.rejects(acknowledgeCriterion(broken), /ACK_REPLY_MUST_USE_STORED_HISTORY_METADATA/);
     await acknowledgeCriterion();
   });
@@ -194,7 +196,7 @@ describe('tenant commit clock source protocol', function () {
         sysTime: '2026-11-06T00:00:00.000Z', type: 'sgv', srvCreated: 100, srvModified: 200 };
       const storage = { findFiltered: async () => [{ ...stored }],
         bulkUpsert: async () => { assert.fail('No operation may reach the writer'); } };
-      const step = intent.forCollection(storage, 'entries', 'v1/internal', { env: { write: { resend: mode } } });
+      const step = intent.forCollection(storage, 'entries', 'v1/internal', { env: { write: { resend: mode } }, rules: postgresRules });
       await scope.withTenant(TENANT, async () => {
         const doc = { identifier: stored.identifier, type: 'sgv', sgv: 123,
           dateString: '2026-11-06T01:00:00+01:00' };

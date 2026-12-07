@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('assert');
 const express = require('express');
 const request = require('supertest');
@@ -18,7 +20,7 @@ describe('Treatment API query errors', function () {
     storageError = null;
     lastQuery = null;
     const env = { settings: {} };
-    ctx = {
+    ctx = withPorts({
       authorization: { isPermitted: () => (req, res, next) => next() },
       cache: { treatments: [] },
       treatments: {
@@ -28,7 +30,7 @@ describe('Treatment API query errors', function () {
           return [];
         }, callback)
       }
-    };
+    });
     app.use('/api/v1', require('../lib/api/treatments')(app,
       require('../lib/middleware')(env), ctx, env));
   });

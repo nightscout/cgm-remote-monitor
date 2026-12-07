@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient} = require('mongodb');
@@ -19,7 +21,7 @@ describe('Complete authorization reload boundary', function () {
       if (event.commandName === 'find' && event.command.find.startsWith(prefix)) commands.push(event.command);
     });
     storage = require('../lib/authorization/storage')({authentication_collections_prefix:prefix,
-      enclave:{isApiKeySet:() => false}}, {store:db, settings:{}, moment:require('moment'), language:{translate:v => v}});
+      enclave:{isApiKeySet:() => false}}, withPorts({store:db, settings:{}, moment:require('moment'), language:{translate:v => v}}));
     await roles.insertMany([{name:'zulu', permissions:['api:entries:read']}, {name:'alpha', permissions:['api:profile:read']}]);
     await subjects.insertMany([{name:'second', roles:['zulu']}, {name:'first', roles:['alpha']}]);
   });
@@ -61,7 +63,7 @@ describe('Complete authorization reload boundary', function () {
     const enclave = {isApiKeySet:() => true,
       getSubjectHash:id => crypto.createHash('sha1').update('synthetic-' + id).digest('hex')};
     const keyed = require('../lib/authorization/storage')({authentication_collections_prefix:prefix, enclave},
-      {store:client.db(), settings:{}, moment:require('moment'), language:{translate:v => v}});
+      withPorts({store:client.db(), settings:{}, moment:require('moment'), language:{translate:v => v}}));
     await new Promise((resolve, reject) => keyed.reload(error => error ? reject(error) : resolve()));
     const first = keyed.subjects.find(s => s.name === 'first');
     assert.equal(keyed.findSubject(first.accessToken).name, 'first');

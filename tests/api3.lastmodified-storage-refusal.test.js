@@ -1,9 +1,9 @@
 'use strict';
 
 // GET /api/v3/lastModified answers a storage refusal as the other v3
-// operations do: through the failing collection's storageError hook (in
-// multitenant mode tenant-app/storage-unavailable.js, a typed 503 with
-// Retry-After). A collection without the hook (single site) keeps the 500.
+// operations do: as the failing collection's storage port classifies it (the
+// PostgreSQL ports' tenant-app/storage-unavailable.js: a typed 503 with
+// Retry-After). A port that classifies nothing (MongoDB's) keeps the 500.
 
 const assert = require('node:assert/strict');
 const http = require('node:http');
@@ -12,7 +12,6 @@ const express = require('express');
 const shiro = require('shiro-trie');
 const authentication = require('../lib/api3/tenant-authentication');
 const lastModified = require('../lib/api3/specific/lastModified');
-const sendUnavailable = require('../lib/server/tenant-app/storage-unavailable');
 
 function busy () {
   // The shape postgres-connection.js storageRefusal gives a pool checkout timeout.
@@ -43,22 +42,23 @@ function get (handler) {
 }
 
 const fine = name => ({ colName: name, storage: { async getLastModified () { return { srvModified: 5 }; } } });
-const failing = (name, hook) => Object.assign({ colName: name, storage: { async getLastModified () { throw busy(); } } },
-  hook ? { storageError: sendUnavailable } : {});
+const classify = require('../lib/server/tenant-app/storage-unavailable').classify;
+const failing = (name, hook) => ({ colName: name, storage: { async getLastModified () { throw busy(); } },
+  classify: hook ? classify : () => null });
 
 describe('API3 lastModified storage refusal', function () {
   let log;
   beforeEach(function () { log = console.error; console.error = () => {}; });
   afterEach(function () { console.error = log; });
 
-  it('answers a refused collection read with the collection hook: 503 STORAGE_BUSY and Retry-After', async function () {
+  it('answers a refused collection read as the collection\'s port classifies it: 503 STORAGE_BUSY and Retry-After', async function () {
     const r = await get(app({ entries: fine('entries'), devicestatus: failing('devicestatus', true) }));
     assert.equal(r.status, 503);
     assert.deepEqual(r.body, { error: 'STORAGE_BUSY' });
     assert.ok(['1', '2'].includes(r.retryAfter), 'Retry-After from 1 to 2 s (retry-after.js), got ' + r.retryAfter);
   });
 
-  it('single site: a collection without a storageError hook keeps the 500', async function () {
+  it('single site: a collection whose port classifies nothing keeps the 500', async function () {
     const r = await get(app({ entries: fine('entries'), devicestatus: failing('devicestatus', false) }));
     assert.equal(r.status, 500);
   });

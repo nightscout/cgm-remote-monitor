@@ -72,7 +72,7 @@ describe('tenant logical restore forward history', function () {
     const selected = await scope.withTenant(A, () => require('../lib/server/storage-reads').findOne(port.storage, { NSCLIENT_ID: 'synthetic' }));
     assert.equal(selected._id, 'stable'); assert.equal(selected.store.Synthetic.dia, 3);
     const activityPort = require('../lib/server/tenant-app/activity')({ connection: f.connection, table: 'logical_activity.activity' });
-    const activity = require('../lib/server/activity')({}, { storagePorts: { resolve: () => activityPort } });
+    const activity = require('../lib/server/activity')({}, { storagePorts: { rules: require('../lib/storage/postgres-write-rules'), resolve: () => activityPort } });
     const visible = await scope.withTenant(A, () => activity.list({ count: 10 }));
     assert.deepEqual(visible.map(doc => doc._id), ['activity-old']); assert.equal(visible[0].value, 'old');
     assert(!visible.some(doc => doc.isValid === false || doc.srvModified !== undefined));

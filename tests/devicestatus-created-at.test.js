@@ -17,16 +17,18 @@ describe('multitenant device-status created_at', function () {
 
   it('stores created_at on API v3 multitenant device status even with the created_at fallback off', function () {
     const app = { get: name => name === 'API3_CREATED_AT_FALLBACK_ENABLED' ? false : undefined, setENVTruthy: () => false };
-    const make = colName => new Collection({ ctx: { bus: { on () {} } }, env: {}, app, colName, storageColName: colName, fallbackGetDate: () => null, storage: {}, intentFactory: () => ({}) });
+    // The rule follows the backend: `rules` are the storage ports' (MongoDB's when not given).
+    const make = (colName, rules) => new Collection({ ctx: { bus: { on () {} } }, env: {}, app, colName, storageColName: colName, fallbackGetDate: () => null, storage: {}, intentFactory: () => ({}), ...(rules ? { rules } : {}) });
+    const postgresRules = require('../lib/storage/postgres-write-rules');
     const previous = scope.getTenancyMode();
     try {
       scope.setTenancyMode('multi');
       const ds = { date: Date.UTC(2026, 0, 1), created_at: 'ignored' };
-      make('devicestatus').parseDate(ds);
+      make('devicestatus', postgresRules).parseDate(ds);
       assert.equal(ds.created_at, '2026-01-01T00:00:00.000Z');
       // Control: another collection keeps the setting's rule (created_at removed).
       const food = { date: Date.UTC(2026, 0, 1), created_at: 'x' };
-      make('food').parseDate(food);
+      make('food', postgresRules).parseDate(food);
       assert.equal(food.created_at, undefined);
       scope.setTenancyMode('single');
       const single = { date: Date.UTC(2026, 0, 1), created_at: 'x' };

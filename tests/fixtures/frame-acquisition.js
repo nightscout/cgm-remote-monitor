@@ -161,7 +161,7 @@ module.exports = function frameAcquisition () {
       for (const logical of DOMAINS) ports.set(logical, postgresDomains.get(logical).factory({
         connection, table: namespaces[logical] + '.' + logical, bus, env, source: 'v1/internal',
         catalogue: catalogueOf(logical), lean: leanOf(logical) }));
-      ctx.storagePorts = { resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
+      ctx.storagePorts = { rules: require('../../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => source === 'v1/internal' ? ports.get(logical) : undefined };
       ctx.store = { db: { async stats () {
         let dataSize = 0;
         for (const logical of DOMAINS) dataSize += Number((await connection.query(

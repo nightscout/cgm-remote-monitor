@@ -83,7 +83,9 @@ describe('six-domain socket timestamp/physical oracle',function(){
   });
   it('characterizes the six actual handler/write-intent timestamp paths, first write for each and the retry where a client resends, with constrained storage/allocator protocols (not native DB)',async function(){
     const scope=require('../lib/storage/tenant-scope'),srv=require('../lib/server/srv-dates'),old=scope.getTenancyMode(),A='11111111-1111-4111-8111-111111111111';
-    const contexts=[0,1].map(()=>{const f=require('./fixtures/socket-forwarding/recording-context').context();
+    const recording=require('./fixtures/socket-forwarding/recording-context');
+    // Both sides are written with the PostgreSQL backend's rules, as the multi tenancy mode selected them before the rules were the backend's.
+    const contexts=[0,1].map(()=>{const f=recording.context();f.ctx.storagePorts=recording.withRules(f.ctx.storagePorts,require('../lib/storage/postgres-write-rules'));
       for(const store of Object.values(f.collections)){const insert=store.insertOne;store.insertOne=function(doc,...args){
         if(store.documents.some(row=>row._id===doc._id))throw Object.assign(new Error('synthetic unique constraint'),{code:11000});return insert.call(this,doc,...args);
       };}return {f,allocator:{active:true,tenant:A,floor:0,next(at){this.floor=Math.max(at,this.floor+1);return this.floor;}}};});

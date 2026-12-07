@@ -88,6 +88,8 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       const ctx = { bus, authorization, store, ...(ports ? { storagePorts: ports } : {}),
         cache: { treatments: [] }, ddata: require('../lib/data/ddata')(),
         purifier: require('../lib/server/purifier')({}, {}), properties: express.Router() };
+      // The MongoDB reference resolves its ports as a single site does.
+      if (!ports) ctx.storagePorts = require('../lib/storage/ports').mongo({ ctx, env });
       ctx.wares = require('../lib/middleware')(env);
       ctx.treatments = require('../lib/server/treatments')(env, ctx);
       return ctx;
@@ -116,7 +118,10 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
           const date = require('../lib/api3/shared/dateTools').parseToMoment(doc.created_at);
           return date && date.isValid() ? date.toDate() : null;
         },
-        fallbackDateField: 'created_at', dedupFallbackFields: ['created_at', 'eventType'], ...options
+        fallbackDateField: 'created_at', dedupFallbackFields: ['created_at', 'eventType'],
+        // The MongoDB reference takes its v3 port as a single site does.
+        ...(options ? { ...options, rules: ctx.storagePorts.rules }
+          : { ...ctx.storagePorts.resolve({ logical: 'treatments', source: 'v3', physical: name }), rules: ctx.storagePorts.rules })
       });
       col.mapRoutes();
       return { app, col };
@@ -217,6 +222,7 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
         ]));
         worker.ports.set(tenant, options);
         const ctx = graph(env, bus, require('../lib/server/tenant-app/legacy-authorization')(), undefined, {
+          rules: require('../lib/storage/postgres-write-rules'),
           resolve ({ logical, source }) {
             assert.equal(logical, 'treatments');
             return options[source];

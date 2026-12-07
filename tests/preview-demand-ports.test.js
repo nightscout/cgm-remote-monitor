@@ -50,7 +50,7 @@ describe('per-process domain ports',function(){
  let prior;beforeEach(()=>{prior=scope.getTenancyMode();scope.setTenancyMode('multi');});afterEach(()=>scope.setTenancyMode(prior));
  it('builds each source/domain port once at startup, for any number of tenants and requests',()=>criterion());
  it('control: a second port for one collection and source is caught',async()=>{
-  const transform=text=>text.replace("ports.set(logical + ':v3', port);","ports.set(logical + ':v3', port); factory(options('v3'));");transform.required=true;
+  const transform=text=>text.replace("ports.set(logical + ':v3', factory(options('v3')));","ports.set(logical + ':v3', factory(options('v3'))); factory(options('v3'));");transform.required=true;
   await assert.rejects(criterion(transform),/ONE_PORT_PER_COLLECTION_AND_SOURCE_AT_STARTUP/);await criterion();
  });
  it('refuses a write to the shared environment instead of carrying it to another tenant',async()=>{

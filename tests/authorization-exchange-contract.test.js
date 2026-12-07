@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
@@ -43,10 +45,10 @@ describe('shipping authorization exchange compatibility boundary', function () {
       enclave, authentication_collections_prefix: prefix, trustProxy: false,
       settings: { authDefaultRoles: 'readable', authFailDelay: 0 }
     };
-    authorization = require('../lib/authorization')(env, {
+    authorization = require('../lib/authorization')(env, withPorts({
       store: db, bus: new EventEmitter(), settings: {}, moment: require('moment'),
       language: { translate: value => value }
-    });
+    }));
     const app = express();
     app.use(require('../lib/middleware/send-json-status')());
     app.use(express.json());
@@ -140,10 +142,10 @@ describe('shipping authorization exchange compatibility boundary', function () {
     for (const mode of ['denied', 'readable', 'status-only']) {
       const instance = require('../lib/authorization')({ ...env, settings: {
         ...env.settings, authDefaultRoles: mode
-      } }, {
+      } }, withPorts({
         store: client.db(), bus: new EventEmitter(), settings: {}, moment: require('moment'),
         language: { translate: value => value }
-      });
+      }));
       await new Promise((resolve, reject) => instance.storage.reload(error => error ? reject(error) : resolve()));
       const anonymous = await instance.resolve({ ip: '127.0.0.1' });
       assert.equal(anonymous.defaults, true);

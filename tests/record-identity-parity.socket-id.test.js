@@ -18,7 +18,10 @@
 
 const assert = require('node:assert/strict');
 const { ObjectId } = require('mongodb');
-const { context } = require('./fixtures/socket-forwarding/recording-context');
+const { context, withRules } = require('./fixtures/socket-forwarding/recording-context');
+// The rules follow the backend: the multitenant arm writes with the PostgreSQL
+// rules, single site with MongoDB's.
+const postgresRules = require('../lib/storage/postgres-write-rules');
 const { createHandlers } = require('../lib/server/socket-write-handlers');
 const objectIdValidation = require('../lib/api/shared/objectid-validation');
 const writeIntent = require('../lib/storage/write-intent');
@@ -101,6 +104,7 @@ function v1Outcome (collection, id) {
 async function socketAdd (mode, collection, id) {
   const fixture = context();
   fixture.env.uuidHandling = true;
+  if (mode === 'multitenant') fixture.ctx.storagePorts = withRules(fixture.ctx.storagePorts, postgresRules);
   const handlers = createHandlers({ ...fixture, authorizationFor: () => grants });
   const sent = withShape(collection, id);
   const add = () => new Promise(resolve => handlers.dbAdd({ collection, data: sent }, (...args) => resolve(args[0])));
@@ -138,7 +142,7 @@ describe('record-identity-parity: a bad _id over the socket gets the collection\
       const storage = { findFiltered: async () => [], replaceFiltered: async () => ({ upsertedId: null, matchedCount: 0 }),
         bulkWrite: async () => ({}), deleteMany: async () => ({ deletedCount: 0 }) };
       scope.setTenancyMode('multi');
-      const step = writeIntent.forCollection(storage, collection, 'v1/internal', { env: {} });
+      const step = writeIntent.forCollection(storage, collection, 'v1/internal', { env: {}, rules: postgresRules });
       await assert.rejects(scope.withTenant(A, () => clocked(() => step.write({ op: 'create', docs: [withShape(collection, 'synthetic-custom-id')] }))),
         err => writeIntent.isIdRefused(err) && err.code === 'IDENTITY_UNSUPPORTED' && err.status === 400);
       const hex = withShape(collection, HEX);

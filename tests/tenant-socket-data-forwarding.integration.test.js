@@ -106,7 +106,7 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
         readinessConnectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: lab.namespaces[logical],
         connection: lab.clocks[0], logical, env, bus, lean: lab.lean(logical), catalogue: lab.lean(logical) ? lab.catalogues[logical] : undefined })])));
       const ctx = { ...fixture.ctx, bus, store: { collection: () => { throw new Error('Realtime/Mongo write forbidden'); } },
-        storagePorts: { resolve: ({ logical, source }) => {
+        storagePorts: { rules: require('../lib/storage/postgres-write-rules'), resolve: ({ logical, source }) => {
           assert(['treatments', 'devicestatus'].includes(logical)); assert.equal(source, 'socket');
           return { storage: ports[logical].storage, intentFactory: () => ports[logical] };
         } } };
