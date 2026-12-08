@@ -181,4 +181,24 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal(await vaultKey(id), null);
     assert.equal((await call('DELETE', '/v1/tenants/' + id)).status, 200);
   });
+
+  it('DEL_ROLE: the deletion runs as the operator role; the admin login holds no erase privilege of its own, and revoking the operator role for a tenant refuses its deletion until restored', async function () {
+    const id = await tenant(), key = randomUUID(), base = '/v1/tenants/' + id + '/deletions';
+    const held = (await lab.admin.query(`SELECT has_table_privilege($1, 'nightscout.food', 'DELETE') AS clinical, has_table_privilege($1, 'nightscout.tenant_owner_actors', 'DELETE') AS owners,
+      has_column_privilege($1, 'nightscout.tenant_lifecycle_windows', 'phase', 'UPDATE') AS fence, pg_has_role($1, 'nightscout_operator', 'SET') AS may_set`, [lab.roles.provisioner])).rows[0];
+    assert.deepEqual(held, { clinical: false, owners: false, fence: false, may_set: true });
+    const put = active => fetch(origin + '/v1/tenants/' + id + '/restore-authority/nightscout_operator', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ active }) });
+    assert.equal((await put(false)).status, 200);
+    const before = await erasable(id);
+    assert.equal((await call('POST', base, { 'idempotency-key': key })).status, 201);
+    assert.equal((await call('POST', base + '/' + key + '/confirm')).status, 202);
+    const stopped = await executed(id, key);
+    assert.deepEqual([stopped.phase, stopped.erased], ['executing', false]); assert.match(stopped.failure, /_AUTHORITY_REFUSED$/);
+    assert.deepEqual(await erasable(id), before);
+    assert.ok(await vaultKey(id));
+    assert.equal((await put(true)).status, 200);
+    assert.equal((await call('POST', base + '/' + key + '/confirm')).status, 202);
+    assert.equal((await executed(id, key)).phase, 'executed');
+    assert.equal(await vaultKey(id), null);
+  });
 });

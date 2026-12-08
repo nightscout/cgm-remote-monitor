@@ -239,47 +239,6 @@ GRANT INSERT, SELECT (tenant_id) ON nightscout.tenant_settings_history TO nights
 GRANT INSERT, SELECT (tenant_id) ON nightscout.tenant_subject_admin_audit TO nightscout_admin;
 GRANT SELECT, INSERT ON nightscout.tenant_write_clock TO nightscout_admin;
 
--- Tenant deletion (decision tenant-deletion-irreversible, C6(5)): lib/tenant-lifecycle/deletion.js, driven by the
--- admin REST API. The admin role is a member of the operator role, whose window, audit, activity and clinical
--- privileges give the suspend, drain and erase under the restore fence; the grants below are the request record and
--- the erase of the tenant tables the operator role cannot delete from.
-GRANT nightscout_operator TO nightscout_admin;
-GRANT INSERT (request_id, tenant_id, phase, requested_at), UPDATE (phase, executed_at) ON nightscout.tenant_lifecycle_requests TO nightscout_admin;
-GRANT INSERT (request_id, tenant_id, phase, requested_by, requested_consumer), UPDATE (phase, confirmed_by, confirmed_consumer, confirmed_at, cancelled_by, cancelled_consumer, cancelled_at, claim_id, started_by, started_consumer, started_at, executed_by, executed_consumer, executed_at) ON nightscout.tenant_lifecycle_ceremony TO nightscout_admin;
-GRANT DELETE ON nightscout.storage_labels TO nightscout_admin;
-GRANT DELETE ON nightscout.storage_tenant_keys TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_write_clock TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_consumer_checkpoint TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_authorization_config TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_authorization_roles TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_authorization_subjects TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_authorization_subject_roles TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_subject_admin_audit TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_owner_policy TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_owner_actors TO nightscout_admin;
-GRANT DELETE ON nightscout.access_tenants TO nightscout_admin;
-GRANT DELETE ON nightscout.access_credentials TO nightscout_admin;
-GRANT DELETE ON nightscout.access_sessions TO nightscout_admin;
-GRANT DELETE ON nightscout.access_keys TO nightscout_admin;
-GRANT DELETE ON nightscout.management_session_requests TO nightscout_admin;
-GRANT DELETE ON nightscout.human_identities TO nightscout_admin;
-GRANT DELETE ON nightscout.human_sessions TO nightscout_admin;
-GRANT DELETE ON nightscout.human_access_tokens TO nightscout_admin;
-GRANT DELETE ON nightscout.human_logout_events TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_operator_policy TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_settings TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_settings_history TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_connector_sources TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_owner_configuration_authority TO nightscout_admin;
-GRANT DELETE ON nightscout.legacy_credential_config TO nightscout_admin;
-GRANT DELETE ON nightscout.legacy_credential_subjects TO nightscout_admin;
-GRANT DELETE ON nightscout.legacy_data_keys TO nightscout_admin;
-GRANT DELETE ON nightscout.secret_records TO nightscout_admin;
-GRANT DELETE ON nightscout.secret_audit TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_alarm_suppression TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_notification_state TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_notification_heads TO nightscout_admin;
-GRANT DELETE ON nightscout.tenant_notification_requests TO nightscout_admin;
 
 -- nightscout_ui
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_ui;
@@ -366,6 +325,46 @@ GRANT SELECT ON nightscout.tenant_owner_actors TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_owner_configuration_authority TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_owner_policy TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_registry TO nightscout_operator;
+-- Tenant deletion (decision tenant-deletion-irreversible, C6(5)): lib/tenant-lifecycle/deletion.js, driven by the
+-- admin REST API, runs as this role (the admin role may SET ROLE to it, 0001; it inherits nothing from it). The
+-- window, audit, activity and clinical privileges above give the suspend, drain and erase under the restore fence;
+-- the grants below are the request record and the erase of the tenant tables a restore never deletes from.
+GRANT SELECT, INSERT (request_id, tenant_id, phase, requested_at), UPDATE (phase, executed_at) ON nightscout.tenant_lifecycle_requests TO nightscout_operator;
+GRANT SELECT, INSERT (request_id, tenant_id, phase, requested_by, requested_consumer), UPDATE (phase, confirmed_by, confirmed_consumer, confirmed_at, cancelled_by, cancelled_consumer, cancelled_at, claim_id, started_by, started_consumer, started_at, executed_by, executed_consumer, executed_at) ON nightscout.tenant_lifecycle_ceremony TO nightscout_operator;
+GRANT DELETE ON nightscout.storage_labels TO nightscout_operator;
+GRANT DELETE ON nightscout.storage_tenant_keys TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_write_clock TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_consumer_checkpoint TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_authorization_config TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_authorization_roles TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_authorization_subjects TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_authorization_subject_roles TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_subject_admin_audit TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_owner_policy TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_owner_actors TO nightscout_operator;
+GRANT DELETE ON nightscout.access_tenants TO nightscout_operator;
+GRANT DELETE ON nightscout.access_credentials TO nightscout_operator;
+GRANT DELETE ON nightscout.access_sessions TO nightscout_operator;
+GRANT DELETE ON nightscout.access_keys TO nightscout_operator;
+GRANT DELETE ON nightscout.management_session_requests TO nightscout_operator;
+GRANT DELETE ON nightscout.human_identities TO nightscout_operator;
+GRANT DELETE ON nightscout.human_sessions TO nightscout_operator;
+GRANT DELETE ON nightscout.human_access_tokens TO nightscout_operator;
+GRANT DELETE ON nightscout.human_logout_events TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_operator_policy TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_settings TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_settings_history TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_connector_sources TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_owner_configuration_authority TO nightscout_operator;
+GRANT DELETE ON nightscout.legacy_credential_config TO nightscout_operator;
+GRANT DELETE ON nightscout.legacy_credential_subjects TO nightscout_operator;
+GRANT DELETE ON nightscout.legacy_data_keys TO nightscout_operator;
+GRANT DELETE ON nightscout.secret_records TO nightscout_operator;
+GRANT DELETE ON nightscout.secret_audit TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_alarm_suppression TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_notification_state TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_notification_heads TO nightscout_operator;
+GRANT DELETE ON nightscout.tenant_notification_requests TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_registry_changes TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_registry_clock TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_registry_hosts TO nightscout_operator;

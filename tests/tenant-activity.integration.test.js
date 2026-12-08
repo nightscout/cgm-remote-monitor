@@ -29,7 +29,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       // The reader is a login in the api group role, the owner a login in tenant-admin (UPDATE (version, paused)
       // only) and the operator a login in the operator group role (migrations/postgres/0008_grants.sql).
       urls.reader = await lab.db.login('api');
-      urls.owner = await lab.db.login('tenant_admin'); urls.operator = await lab.db.login('operator'); urls.ceremony = await lab.db.login('operator');
+      urls.owner = await lab.db.login('tenant_admin'); urls.operator = await lab.db.login('operator'); urls.ceremony = await lab.db.login('admin');
       for (const kind of ['reader', 'owner', 'operator']) stores[kind] = await activityStore.create({ connectionString: urls[kind], capability: kind,
         ...(kind === 'reader' ? {} : { pending: lab.pendingBinding }) });
     });
@@ -307,26 +307,20 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       lab.traceConsumer('activity-shared-schema-refusal', { startup: worker.startup, outputsUnchanged: true, effects: lab.sinkEffects.length });
     });
 
-    it('a deletion request pauses A now; owner may pause/unpause while pending; cancel restores; operator execution suspends', async function () {
-      const artifacts = require('../lib/tenant-lifecycle/artifact');
-      const artifactFor = tenant => { const manifest = { format: artifacts.FORMAT, version: artifacts.VERSION, tenant, ledger: [], tables: [] };
-        return { format: artifacts.FORMAT, version: artifacts.VERSION, manifest, tables: {}, copies: {}, digest: artifacts.manifestDigest(manifest) }; };
-      const connection = await require('../lib/storage/postgres-connection')({ connectionString: urls.ceremony, max: 2, statement_timeout: 5000 });
-      let clock = 1000;
-      const ceremony = require('../lib/tenant-lifecycle/ceremony')({
-        authorize: async ({ tenant, action }) => ({ allowed: true, current: true, tenant, consumer: 'synthetic-console',
-          ...(['request', 'cancel'].includes(action) ? { plane: 'owner', principal: 'owner' } : { plane: 'operator', principal: 'synthetic-operator' }) }),
-        verifyDurableArtifact: async ({ tenant, artifact }) => ({ verified: true, tenant, digest: artifact.digest }),
-        executionWindow: async ({ tenant }) => ({ current: true, quiesced: true, tenant }),
-        timestamp: () => ++clock, verifyRows: async () => [], eraseRows: async () => ({}),
-        });
-      const base = tenant => ({ tenant, artifact: artifactFor(tenant) });
+    it('a deletion request pauses A now; owner may pause/unpause while pending; cancel restores; confirmation suspends', async function () {
+      // The admin API's deletion (lib/tenant-lifecycle/deletion.js) on an admin login's operator-role session; the erase and the key are stubs here
+      // (tests/tenant-deletion-rest.integration.test.js measures them).
+      const { Pool } = require('pg'), { randomUUID } = require('node:crypto');
+      const pool = new Pool(require('../lib/tenant-lifecycle/deletion').operatorSession({ connectionString: urls.ceremony, max: 3, statement_timeout: 5000 }));
+      const keys = Object.fromEntries((await lab.admin.query(`SELECT tenant_id, lock_key::text AS key FROM ${namespace}.tenant_lifecycle_windows`)).rows.map(row => [row.tenant_id, row.key]));
+      const deletion = require('../lib/tenant-lifecycle/deletion').create({ pool, actor: { principal: 'synthetic-operator', consumer: 'synthetic-console' },
+        lockKey: tenant => keys[tenant], eraseTenant: async () => ({}), destroyKey: async () => ({}), drainTimeoutMs: 5000 });
       const state = async tenant => (await stores.reader.read(tenant));
       try {
         await reading(50, lab.A); await reading(50, lab.B);
         const worker = await boot();
-        const request = await ceremony.requestDeletion(connection, base(lab.A));
-        assert.match(request.notice, /Alarms stop now/, 'deletion confirmation says alarms stop now');
+        const request = randomUUID();
+        assert.equal((await deletion.request(lab.A, request)).outcome, 'created');
         assert.equal((await state(lab.A)).state, 'paused', 'ACTIVITY_DELETION_REQUEST_PAUSES');
         assert.equal((await state(lab.B)).state, 'active');
         await worker.call('acquire', lab.A);
@@ -341,29 +335,32 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
         const v = (await state(lab.A)).version;
         assert.equal((await stores.owner.transition(ownerActor(lab.A), 'unpause', { expectedVersion: v })).state, 'active');
         assert.equal((await stores.owner.transition(ownerActor(lab.A), 'pause')).state, 'paused');
-        await ceremony.cancelDeletion(connection, { ...base(lab.A), requestId: request.requestId });
+        assert.equal((await deletion.cancel(lab.A, request)).outcome, 'cancelled');
         assert.equal((await state(lab.A)).state, 'active', 'ACTIVITY_DELETION_CANCEL_RESTORES the pre-request state (active)');
         // Paused before the request: cancel leaves it paused.
         await stores.owner.transition(ownerActor(lab.A), 'pause');
-        const second = await ceremony.requestDeletion(connection, base(lab.A));
-        await ceremony.cancelDeletion(connection, { ...base(lab.A), requestId: second.requestId });
+        const second = randomUUID();
+        await deletion.request(lab.A, second);
+        await deletion.cancel(lab.A, second);
         assert.equal((await state(lab.A)).state, 'paused', 'ACTIVITY_DELETION_CANCEL_RESTORES the pre-request state (paused)');
         await stores.owner.transition(ownerActor(lab.A), 'unpause');
-        // Operator execution (claim) suspends.
-        const third = await ceremony.requestDeletion(connection, base(lab.A));
-        await ceremony.confirmDeletion(connection, { ...base(lab.A), requestId: third.requestId });
-        await ceremony.claimDeletion(connection, { ...base(lab.A), requestId: third.requestId });
+        // Confirmation suspends.
+        const third = randomUUID();
+        await deletion.request(lab.A, third);
+        assert.equal((await deletion.confirm(lab.A, third)).outcome, 'accepted');
+        await deletion.settled(lab.A);
+        assert.equal((await deletion.status(lab.A, third)).phase, 'executed');
         assert.equal((await state(lab.A)).state, 'suspended', 'ACTIVITY_DELETION_EXECUTION_SUSPENDS');
         await assert.rejects(stores.owner.transition(ownerActor(lab.A), 'unpause'), { code: 'ACTIVITY_SUSPENDED' });
         await worker.call('acquire', lab.A);
         await lab.wait(async () => tenantHealth(await worker.call('health'), lab.A).code === 'EVALUATOR_TENANT_SUSPENDED');
         assert.equal(tenantHealth(await worker.call('health'), lab.A).code, 'EVALUATOR_TENANT_SUSPENDED');
         const audit = (await lab.admin.query(`SELECT verb,authority FROM ${namespace}.tenant_activity_audit WHERE tenant_id=$1 ORDER BY version`, [lab.A])).rows;
-        assert.deepEqual(audit.map(row => row.verb + ':' + row.authority), ['deletion-request:owner', 'unpause:owner', 'pause:owner', 'deletion-cancel:owner',
-          'pause:owner', 'deletion-request:owner', 'deletion-cancel:owner', 'unpause:owner', 'deletion-request:owner', 'deletion-execute:operator']);
+        assert.deepEqual(audit.map(row => row.verb + ':' + row.authority), ['deletion-request:operator', 'unpause:owner', 'pause:owner', 'deletion-cancel:operator',
+          'pause:owner', 'deletion-request:operator', 'deletion-cancel:operator', 'unpause:owner', 'deletion-request:operator', 'deletion-execute:operator']);
         assert.equal((await state(lab.B)).state, 'active');
         await lab.stopConsumer(worker);
-      } finally { await connection.end(); }
+      } finally { await deletion.close(); await pool.end(); }
     });
 
     it('HTTP admission: paused A refuses reads and admits uploads; suspended A refuses both; B unaffected', async function () {

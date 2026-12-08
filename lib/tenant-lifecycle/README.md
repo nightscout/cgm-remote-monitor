@@ -4,9 +4,8 @@ Explicit private-plane library. Serving roles do not expose a restore endpoint o
 CLI through this module. The caller
 supplies a lower-port PostgreSQL connection for a `NOSUPERUSER NOBYPASSRLS`
 private role; tenant binding and forced row-level security bound data access.
-Vault provider keys are never exported. They are deleted only by the explicit
-operator `destroyRetainedKeys` call after the 30-day post-deletion retention
-window ([key retention](#post-deletion-key-retention)).
+Vault provider keys are never exported. A tenant's key is destroyed only as the
+last step of its confirmed [deletion](#deletion).
 
 ## Export and restore
 
@@ -108,67 +107,45 @@ Logical reconciliation advances public history metadata. The platform operator
 owns whole-database backup and recovery, including private control state and the
 corresponding Vault keys. A database-wide recovery point covers all tenants.
 
-Deletion retains its distinct current-authorized request/confirm/cancel/claim/execute
-ceremony. The complete capability and recoverable-key contract is in
-[CEREMONY.md](CEREMONY.md). Compose the census-selected lifecycle through
-`admission.lifecycle.withCapabilities(...)`; do not substitute an old static list.
-Private control relations remain outside ordinary tenant artifact/deletion data.
-No retention expiry or provider key destruction is automatic.
+Private control relations remain outside ordinary tenant artifact data.
 
-## Post-deletion key retention
+## Deletion
 
-Release decision `tenant-deletion-key-retention` (option (a), 30 days), in
-`key-retention.js` and lifecycle migration `0005_tenant_lifecycle_key_retention`:
+Decision `tenant-deletion-irreversible` (contracts C6(5)), in `deletion.js`, driven
+by the admin REST API (`lib/tenant-registry/rest.js`, `/v1/tenants/{id}/deletions`):
 
-- **Completeness before removal.** Inside the destructive transaction, before any
-  row is deleted, the artifact must name every provider key the trusted
-  `keyInventory({tenant})` capability returns (`[{mount,name}]`, names only) and
-  hold every live ciphertext with its key reference. Otherwise deletion refuses
-  (`LIFECYCLE_KEY_NAMES_MISSING`, `LIFECYCLE_KEY_REFERENCE_MISSING`,
-  `LIFECYCLE_KEY_REFERENCE_UNKNOWN`, `LIFECYCLE_KEY_MATERIAL_UNVERIFIED`) and
-  nothing is removed. `exportTenant` fills `keyNames` from the inventory when the
-  caller does not supply them.
-- **Retention.** The same transaction records `tenant_lifecycle_key_retention`
-  (`retained`, `retain_until = executed_at + 30 days`, key names and the count of
-  key references; never ciphertext). Provider keys are not touched.
-- **Restore gate.** `restoreLogical`, inside its own transaction before the first
-  write, refuses a tenant with a
-  record in `destroying`/`destroyed` (`LIFECYCLE_KEYS_DESTROYED`) or a `retained`
-  record whose window has ended (`LIFECYCLE_RETENTION_EXPIRED`). Inside the window
-  the restore proceeds and marks the record `restored`. A tenant never deleted has
-  no record and is unaffected.
-- **Destroy.** `destroyRetainedKeys(connection,{tenant,requestId,intent,now})` requires the operator plane through `authorize`, the
-  exact intent string `destroy-retained-keys:<tenant>:<requestId>`, an ended
-  window, and zero rows for the tenant in every listed table (a same-ID tenant
-  that is live again keeps its keys). It commits `destroying` with the actor, asks
-  the `keyCustodian` capability to delete and confirm absence of each key
-  (`lib/secrets/vault-transit-custodian.js`), then commits `destroyed` with the
-  actor. A provider failure leaves `destroying` (restore still refuses) for an
-  explicit retry. Destruction cannot be undone: ciphertext under those keys, in
-  the database or any retained artifact, no longer decrypts.
-- **Export file removal.** In the same step, after the provider confirms the keys
-  gone, the `removeArtifact` capability removes the export artifact the retention
-  record knows by digest (`tenant-artifact-<digest>`;
-  `createFilesystemArtifactRemover({ directory })`). The path is built only from
-  the configured private directory and the recorded 64-hex digest; a symlink or
-  non-directory with that name is refused, never followed. The outcome is written
-  in the same row that records `destroyed` (`artifact_removal`: `removed`,
-  `absent` or `failed`, plus a fixed `artifact_removal_code` when failed; never a
-  path) and returned as `artifact`. A missing file (`absent`) or a file that
-  cannot be removed (`failed`) never blocks key destruction. `destroyRetainedKeys`
-  refuses with `LIFECYCLE_ARTIFACT_REMOVER_REQUIRED` before any state change when
-  the capability is absent. A repeat call on a `destroyed` record reports the
-  recorded outcome and does not retry the removal. Only the file this module
-  knows is removed: copies made elsewhere (backups, downloads, other hosts) are
-  the operator's responsibility.
-- **Time** is the injected `now` of each call; the window constant is not
-  configurable. The record's CHECK constraints also refuse a `restored_at` outside
-  the window and a destroy start before `retain_until`.
+- **Request** records the request (`tenant_lifecycle_requests`,
+  `tenant_lifecycle_ceremony`) and pauses the site. While a site is paused, alarms
+  are not computed or delivered and the site cannot be viewed; uploads are still
+  stored. Nothing is erased. The time until confirmation is the grace period.
+- **Cancel**, until confirmation, restores the pause state from before the request.
+- **Confirm** cannot be undone. One transaction marks the request `executing` and
+  suspends the site. The long-running step then takes the tenant's maintenance
+  window (`maintenance-window.js`: suspend, drain writes under the restore
+  generation fence), erases every tenant row of the table list in `index.js` and
+  the tenant's storage dictionaries in one transaction, destroys the tenant's
+  Vault key, and marks the request `executed`. The registry entry is then removed
+  by `DELETE /v1/tenants/{id}`.
+- **Resume.** A step that stops is resumed by confirming again: a window the step
+  left suspended is reopened (`restore-resume.js`), an erase that committed is not
+  repeated, and key destruction is idempotent.
 
-The export file is removed by the destroy step above, not by a timer: nothing deletes it before an operator runs destroy after the window.
+There is no undo after confirmation and no retention window: the rows are gone
+when the erase commits and the secrets are unreadable when the key is destroyed.
+An export (`exportTenant`) is a separate, optional operator step before the
+request and is not bound to the deletion. Recommission and post-deletion key
+retention are retired.
+
+Every statement of a deletion runs as the operator role restore uses: the admin
+login opens sessions with `role=nightscout_operator` (`operatorSession`), which its
+group role may set and from which it inherits nothing
+(`migrations/postgres/0001_tenancy.sql`, `0008_grants.sql`). The window applies the
+per-tenant restore-authority check to that role, so revoking `nightscout_operator`
+for a tenant also refuses its deletion. The lifecycle window, the activity row and the request record
+stay after a deletion.
 
 The catalogue admits validated typed migration table descriptors, with counters
-before clinical rows and reverse deletion order. Physical admission compares live
+before clinical rows. Physical admission compares live
 `pg_class` against the exact selected ordinary tables plus `schema_migrations`.
 Unknown relations, partitions and inheritance refuse. This is a point-in-time
 metadata check, not exclusion of concurrent privileged DDL: the operator must

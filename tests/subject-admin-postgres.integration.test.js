@@ -219,12 +219,14 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
   });
 
   it('prevents raw serving-role mutations of every authority table', async function () {
-    // The operator group role reads these tables and writes none of them.
+    // The operator group role reads these tables and neither inserts nor updates them. It holds DELETE for a
+    // confirmed tenant deletion (decision tenant-deletion-irreversible), under each table's tenant binding:
+    // with no tenant bound it removes nothing.
     const reader = new Client({ connectionString: await lab.login('operator') });
     await reader.connect();
     try {
       for (const table of [S, R, L, AUDIT, namespace + '.tenant_authorization_config']) {
-        await assert.rejects(reader.query('DELETE FROM ' + table), { code: '42501' });
+        assert.equal((await reader.query('DELETE FROM ' + table)).rowCount, 0, table);
         await assert.rejects(reader.query('UPDATE ' + table + ' SET tenant_id = tenant_id'), { code: '42501' });
         await assert.rejects(reader.query('INSERT INTO ' + table + ' DEFAULT VALUES'), { code: '42501' });
       }

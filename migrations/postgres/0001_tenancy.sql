@@ -53,6 +53,9 @@ GRANT pg_use_reserved_connections TO nightscout_realtime, nightscout_evaluator;
 GRANT pg_read_all_stats TO nightscout_operator;
 GRANT nightscout_realtime_window TO nightscout_realtime WITH INHERIT TRUE, SET FALSE;
 GRANT nightscout_devicestatus_owner TO nightscout_seal_owner WITH INHERIT TRUE, SET TRUE;
+-- A confirmed tenant deletion runs as the operator role restore uses (decision tenant-deletion-irreversible, C6(5));
+-- the admin role may SET ROLE to it and inherits none of its privileges.
+GRANT nightscout_operator TO nightscout_admin WITH INHERIT FALSE, SET TRUE;
 
 ALTER SCHEMA nightscout OWNER TO nightscout_owner;
 -- The device-status owner creates its day partitions in the schema.

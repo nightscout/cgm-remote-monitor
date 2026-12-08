@@ -405,12 +405,12 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     });
   }
 
-  // A deletion ceremony that has executed, written as the superuser with the
-  // shapes lib/tenant-lifecycle/ceremony.js writes (synthetic).
+  // A deletion that has executed, written as the superuser with the shapes
+  // lib/tenant-lifecycle/deletion.js writes (synthetic).
   async function executedDeletion (tenant) {
     const request = randomUUID(), at = Date.now();
-    await lab.admin.query(`INSERT INTO nightscout.tenant_lifecycle_requests (request_id, tenant_id, artifact_digest, phase, requested_at, executed_at)
-      VALUES ($1, $2, $3, 'executed', $4, $4)`, [request, tenant, 'b'.repeat(64), at]);
+    await lab.admin.query(`INSERT INTO nightscout.tenant_lifecycle_requests (request_id, tenant_id, phase, requested_at, executed_at)
+      VALUES ($1, $2, 'executed', $3, $3)`, [request, tenant, at]);
     await lab.admin.query(`INSERT INTO nightscout.tenant_lifecycle_ceremony (request_id, tenant_id, phase, requested_by, requested_consumer,
       confirmed_by, confirmed_consumer, confirmed_at, claim_id, started_by, started_consumer, started_at, executed_by, executed_consumer, executed_at)
       VALUES ($1, $2, 'executed', 'owner', 'owner', 'op', 'admin', $3, $4, 'op', 'admin', $3, 'op', 'admin', $3)`, [request, tenant, at, randomUUID()]);

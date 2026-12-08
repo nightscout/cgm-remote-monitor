@@ -236,24 +236,14 @@ These are persistence and boundary checks, not distributed authorization,
 owner-policy API, HTTP/socket consumers, human identity, evaluator/events,
 MIG-RUNNER MongoDB support, or production-Vault acceptance.
 
-## Post-deletion key destruction custodian
+## Key destruction
 
-`createVaultTransitCustodian({address,getToken,keyAllowed})` is the operator
-credential the tenant lifecycle uses after the 30-day retention window
-([lifecycle README](../tenant-lifecycle/README.md#post-deletion-key-retention)). It
-sets `deletion_allowed`, deletes each key, and confirms absence by a lookup that
-distinguishes 404 from 403. `keyAllowed({tenant,mount,name})` must admit each key
-from trusted provisioning before any provider call. Its policy names only the
-tenant's keys:
-
-```text
-path "<mount>/keys/<tenant-key>/config" { capabilities = ["update"] }
-path "<mount>/keys/<tenant-key>"        { capabilities = ["read", "delete"] }
-```
-
-The serving credential never holds these capabilities. Errors carry only fixed
-codes. Deleting a Transit key is irreversible. The append-only
-audit records **authorized attempts**, not an outcome.
+A tenant's Transit key is destroyed only as the last step of its confirmed
+deletion (`lib/tenant-lifecycle/README.md`), by the admin role's provisioning
+credential (`lib/tenant-registry/vault-keys.js` `destroy`: set `deletion_allowed`,
+delete, confirm absence). The serving credential never holds that capability.
+Deleting a Transit key is irreversible. The append-only audit records
+**authorized attempts**, not an outcome.
 
 To replace a connector's actual credential, call `encrypt` with a
 **new reference ID** and new plaintext, then use the consuming configuration

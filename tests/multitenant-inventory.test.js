@@ -52,18 +52,6 @@ describe('multitenant inventory executable environment consumption', function ()
     for (const file of ['tests/fixtures/pgstream-native.js', 'tests/fixtures/realtime-sharding-native.js']) assert.equal(fs.existsSync(path.join(root, file)), false, file + ' is deleted');
     for (const row of INVENTORY) assert(!Object.keys(row.flags).includes('NS_PGSTREAM_RECOVERY_TEST'), row.file + ' needs no stream recovery capability');
   });
-  it('binds exact recovery source before allocation and refuses a caller mismatch', function () {
-    const selected = select(['tenant-native-recommission.integration']);
-    assert.equal(selected.length, 1);
-    assert.deepEqual(selected[0].shared, []);
-    assert.deepEqual(selected[0].own, ['postgres', 'vault']);
-    const head = 'a'.repeat(40);
-    assert.equal(needs.recommissionSelection(selected, {}, () => head), head);
-    assert.equal(needs.recommissionSelection(selected, { NS_TENANT_RECOMMISSION_SOURCE_COMMIT: head }, () => head), head);
-    assert.throws(() => needs.recommissionSelection(selected, { NS_TENANT_RECOMMISSION_SOURCE_COMMIT: 'b'.repeat(40) }, () => head), /RECOMMISSION_SOURCE_COMMIT_MISMATCH/);
-    assert.throws(() => needs.recommissionSelection(selected, {}, () => 'bad'), /RECOMMISSION_SOURCE_COMMIT_MISMATCH/);
-    assert.equal(needs.recommissionSelection([], {}, () => { throw new Error('unselected'); }), null);
-  });
 
   it('accepts the actual source-only bootstrap test without hiding its synthetic admin URI document', function () {
     const file = 'tests/realtime-bootstrap.test.js', source = readSource(file);

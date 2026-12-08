@@ -155,10 +155,27 @@ request.
 A root secret is returned once, on `created`. If that answer is lost, the retry
 answers `existing` without it.
 
-`DELETE /v1/tenants/{id}` removes host aliases and marks the registry tenant
-removed only after its deletion ceremony has executed. Repeating removal is
-idempotent; a removed id cannot be re-provisioned. Data deletion, key retention
-and ceremony confirmation keep their existing contracts.
+## Deleting a tenant
+
+Deletion cannot be undone once it is confirmed (decision
+`tenant-deletion-irreversible`): there is no restore of a deleted tenant and no
+retention window. Take an export first if one is wanted; it is not part of the
+deletion.
+
+| request | answer | effect |
+|---|---|---|
+| `POST /v1/tenants/{id}/deletions` with `Idempotency-Key: <uuid>` | 201, `Location`; 200 on a repeat | records the request (the key is its id) and pauses the site: from now on alarms are not computed or delivered and the site cannot be viewed; uploads are still stored. Anyone who relies on the site's alarms needs another way to be alerted |
+| `GET /v1/tenants/{id}/deletions/{request}` | 200 | `phase`: `requested`, `cancelled`, `executing`, `executed`; `erased`; `failure` when a step stopped |
+| `POST /v1/tenants/{id}/deletions/{request}/cancel` | 200 | until confirmation: the site goes back to how it was before the request |
+| `POST /v1/tenants/{id}/deletions/{request}/confirm` | 202, `Location`; 200 once executed | suspends the site, waits for writes in flight under the restore fence, erases every tenant row, destroys the tenant's Vault key, records completion. Poll the request until `executed`. Confirming again resumes a step that stopped |
+| `DELETE /v1/tenants/{id}` | 200 | after `executed`: removes host aliases and marks the registry tenant removed. Idempotent; a removed id cannot be re-provisioned |
+
+Refusals: `TENANT_DELETION_INVALID` (422), `TENANT_DELETION_NOT_FOUND` (404), and
+409 for `TENANT_DELETION_PENDING` (another request is open), `TENANT_DELETION_EXECUTED`,
+`TENANT_DELETION_KEY_REUSED`, `TENANT_DELETION_CONFIRMED` (cancel after confirm),
+`TENANT_DELETION_CANCELLED` (confirm after cancel) and
+`TENANT_REMOVAL_REQUIRES_DELETION` (removal before `executed`). The schema is in
+`lib/tenant-registry/openapi.json`.
 
 ## Human OIDC in registry mode
 

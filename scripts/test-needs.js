@@ -202,16 +202,6 @@ function runMocha (name, files, grep, env, signal) {
   });
 }
 
-function recommissionSelection (suites, env, readHead = () => execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()) {
-  if (!suites.some(suite => suite.flags?.NS_TENANT_RECOMMISSION_PG_VAULT_TEST === '1')) return null;
-  const head = readHead();
-  const requested = env.NS_TENANT_RECOMMISSION_SOURCE_COMMIT;
-  if (!/^[a-f0-9]{40}$/.test(head) || (requested !== undefined && requested !== head)) {
-    throw new Error('RECOMMISSION_SOURCE_COMMIT_MISMATCH');
-  }
-  return head;
-}
-
 
 // options: { names: [tier], needs: Set(service), only: [text], files: [path]|null,
 // grep: string|null, list: bool, record: path|null }
@@ -233,7 +223,6 @@ async function runNeeds (options) {
     log('no opt-in suite matches the selection (--needs ' + [...needs].join(',') + (options.only.length ? ', --only ' + options.only.join(',') : '') + '); nothing ran');
     return 2;
   }
-  const recommission = recommissionSelection(suites, process.env);
   if (dockerFails(['version', '--format', '{{.Server.Version}}'])) {
     log('docker is not available; every suite in the corpus needs it');
     return 2;
@@ -250,7 +239,6 @@ async function runNeeds (options) {
   // wherever the machine's zone points, so a zone-dependent suite fails
   // the same way locally as it would in CI.
   env.TZ = 'UTC';
-  if (recommission) env.NS_TENANT_RECOMMISSION_SOURCE_COMMIT = recommission;
   for (const suite of suites) Object.assign(env, suite.flags);
 
   const signal = { child: null };
@@ -348,4 +336,4 @@ async function runNeeds (options) {
   return status;
 }
 
-module.exports = { SERVICES, select, recommissionSelection, runNeeds };
+module.exports = { SERVICES, select, runNeeds };

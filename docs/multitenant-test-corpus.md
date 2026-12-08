@@ -88,7 +88,6 @@ inventory before starting a resource.
 | `tests/platform-verification.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | strict admin verification and serving contract binding, expiry, revocation and broken/restored controls |
 | `tests/tenant-floor-verification.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | tenant floor proofs during migration, provisioning, restore and resume |
 | `tests/stateless-api-ports.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | one API process: a port call with no tenant bound is refused before any SQL; one port instance serves two tenants, each with only its own rows (v3, v1, socket) |
-| `tests/tenant-native-recommission.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | Vault | native source/generation, typed checkpoint and durable recommission link; ordinary restore and deletion/recommission semantics |
 | `tests/evaluator-recovery.integration.test.js` | `NS_EVALUATOR_RECOVERY_TEST=1` | PostgreSQL | | writer-driven recovery on the actual role: held-tenant isolation, pending mark across process-group death, recovered due work, unstamped activity mark, generation-advance refusal; `NS_EVALUATOR_LAB_CONTROL=no-mark` is the negative control |
 | `tests/evaluator-statements.integration.test.js` | `NS_EVALUATOR_STATEMENTS_TEST=1` | PostgreSQL | | statements per accepted write and per time-only cycle on the actual evaluator role, by pool and kind; `NS_EVALUATOR_STATEMENTS_BOUND` asserts a ceiling |
 | `tests/evaluator-consumer-statements.integration.test.js` | `NS_EVALUATOR_CONSUMERS_TEST=1` | PostgreSQL | | statements per quiet and per alarming accepted write on the actual evaluator role with its notification consumer; requires explicit pinned producer inputs |
@@ -145,7 +144,6 @@ inventory before starting a resource.
 | `tests/postgres-migrations.integration.test.js` | `NS_MIGRATION_DOCKER_TEST=1` | | PostgreSQL | |
 | `tests/postgres-secrets.integration.test.js` | `NS_SECRETS_POSTGRES_DOCKER_TEST=1`, `NS_VAULT_DOCKER_TEST=1` | | PostgreSQL, Vault | the second flag enables its one backup-restore case, which starts raft Vaults |
 | `tests/vault-secrets.integration.test.js` | `NS_VAULT_DOCKER_TEST=1` | | Vault | |
-| `tests/tenant-key-retention.integration.test.js` | `NS_KEY_RETENTION_DOCKER_TEST=1` | | PostgreSQL, Vault | post-deletion 30-day key retention: destroys Transit keys in its own Vault dev |
 | `tests/tenant-entries-http.integration.test.js` | `NS_TENANT_HTTP_DOCKER_TEST=1` | | PostgreSQL | |
 | `tests/tenant-socket-data-forwarding.integration.test.js` | `NS_SOCKET_DATA_FORWARDING_TEST=1` | PostgreSQL, MongoDB | | real sockets and canonical forwarded PG DATA writes; pinned AAPS pattern replay, not binary |
 | `tests/tenant-socket-order-capability.integration.test.js` | `NS_SOCKET_ORDER_CAPABILITY_TEST=1` | PostgreSQL | | prototype optional successor: old/new ledger matrix, populated refusal, fresh insertion order |

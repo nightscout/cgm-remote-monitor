@@ -70,7 +70,7 @@
     "/v1/tenants/{id}/deletions": {
       "post": {
         "operationId": "requestTenantDeletion",
-        "description": "Records a request to delete the tenant and pauses its site (decisions tenant-deletion-irreversible, deletion-request-auto-pauses). Nothing is erased: the time until confirmation is the grace period, and the request can be cancelled until then. The Idempotency-Key header is required and becomes the request id; the same key again answers the request's current state. An export, if wanted, is the operator's separate step before this request. No body.",
+        "description": "Records a request to delete the tenant and pauses its site (decisions tenant-deletion-irreversible, deletion-request-auto-pauses). Alarms stop now: from the request on, alarms are not computed or delivered for the site and the site and its data cannot be viewed, so anyone who relies on its alarms needs another way to be alerted; uploads are still stored. Cancelling puts the site back as it was. Nothing is erased: the time until confirmation is the grace period, and the request can be cancelled until then. The Idempotency-Key header is required and becomes the request id; the same key again answers the request's current state. An export, if wanted, is the operator's separate step before this request. No body.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } },
           { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "responses": {

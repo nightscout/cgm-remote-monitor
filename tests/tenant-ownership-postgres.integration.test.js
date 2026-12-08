@@ -97,7 +97,7 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
   // 16.0.0 decision restore-census-and-ownership-phase: add, transfer and recover
   // refuse unless the tenant is active. Every refusal: no ownership row changes,
   // one refused audit row naming the lifecycle state.
-  it('refuses add, transfer and recover on a tenant that is suspended, held by a restore, in a deletion ceremony or unprovisioned', async function () {
+  it('refuses add, transfer and recover on a tenant that is suspended, held by a restore, with a deletion pending or unprovisioned', async function () {
     const ops = operatorFor([A, B]);
     const attempts = [
       ['add', { tenant: A, owner: ref('s_owner2'), delegable: [], expectedOwners: [ref('s_owner1')] }],
@@ -129,7 +129,7 @@ optInSuite(process.env.NS_TENANT_OWNERSHIP_DOCKER_TEST === '1',
     } finally { await holder.end(); }
     // A pending deletion request, then the same request cancelled (active again).
     const request = crypto.randomUUID();
-    await admin.query(`INSERT INTO ${c('tenant_lifecycle_requests')} (request_id,tenant_id,artifact_digest,phase,requested_at) VALUES ($1,$2,$3,'requested',1)`, [request, A, 'b'.repeat(64)]);
+    await admin.query(`INSERT INTO ${c('tenant_lifecycle_requests')} (request_id,tenant_id,phase,requested_at) VALUES ($1,$2,'requested',1)`, [request, A]);
     await admin.query(`INSERT INTO ${c('tenant_lifecycle_ceremony')} (request_id,tenant_id,phase) VALUES ($1,$2,'requested')`, [request, A]);
     await refusedAll('deletion');
     await admin.query(`UPDATE ${c('tenant_lifecycle_ceremony')} SET phase='cancelled',cancelled_by='x',cancelled_consumer='y',cancelled_at=2 WHERE request_id=$1`, [request]);

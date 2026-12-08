@@ -58,8 +58,6 @@ function fixture (options = {}, mutate) {
     if (text.startsWith('INSERT INTO ') && text.includes('tenant_lifecycle_operation_clearance')) {
       target().clearance.push({ operation_id: values[1], generation: values[2], marker_pid: values[3], marker_birth: values[4] }); return { rows: [], rowCount: 1 };
     }
-    // No recommission link for this claim: activation writes nothing.
-    if (text.includes('/* recommission-activate */')) return { rows: [], rowCount: 0 };
     throw new Error('Unexpected simulated query: ' + text);
   };
   client.release = error => { m.released = true; m.releaseError = error; };

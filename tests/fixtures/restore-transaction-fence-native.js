@@ -339,7 +339,7 @@ module.exports = function register (fixture) {
           return owner.withTenantTransaction(fixture.A, async () => { entered = true; await marker('stale-completion'); });
         });
         const oldGeneration = await reached(captured, work, 'captured evaluator generation');
-        const result = await restore('recommissioned');
+        const result = await restore('restored-again');
         assert.notEqual(result.generation, oldGeneration);
         complete.resolve();
         await assert.rejects(work, retryable);

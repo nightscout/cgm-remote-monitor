@@ -4,8 +4,8 @@
 // The load step's generation advance with the migration role's grants of the baseline
 // (migrations/postgres/0008_grants.sql, nightscout_migration). Lab L-COH (2026-11-30) found every
 // controller load refused at the generation row, LIFECYCLE_WINDOW_SCHEMA_UNSAFE, so a loaded tenant's served
-// window stayed empty until its next write. Ruling C6(3): the migration role carries the recommission
-// readiness grants and still no UPDATE on the recommission columns of tenant_activity.
+// window stayed empty until its next write. Ruling C6(3): the migration role holds the window grants
+// and no UPDATE on the deletion columns of tenant_activity.
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { Pool } = require('pg');
@@ -42,12 +42,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('legacy move load: generation ad
     assert.deepEqual(await windowRow(), { phase: 'active', generation: '2' });
   });
 
-  it('LMGN_PRIVILEGES: the migration role holds the recommission readiness grants and no recommission write on tenant_activity (C6(3))', async function () {
+  it('LMGN_PRIVILEGES: the migration role holds no write on the deletion columns of tenant_activity (C6(3))', async function () {
     const role = db.roleOf(login);
     const has = async (table, column, privilege) => (await admin.query('SELECT has_column_privilege($1,$2,$3,$4) AS ok', [role, 'nightscout.' + table, column, privilege])).rows[0].ok;
     for (const column of ['deletion_request_id', 'paused_before_deletion']) assert.equal(await has('tenant_activity', column, 'UPDATE'), false, column);
-    assert.equal(await has('tenant_lifecycle_recommission', 'activated', 'UPDATE'), true);
-    assert.equal(await has('tenant_lifecycle_recommission', 'request_id', 'INSERT'), true);
-    assert.equal(await has('tenant_lifecycle_key_retention', 'artifact_digest', 'SELECT'), true);
   });
 });

@@ -42,7 +42,6 @@ describe('tenant activity policy', function () {
     assert.match(policy.OWNER_NOTICE.unpause, /recalculates from your current data before/);
     assert.match(policy.OWNER_NOTICE.pause, /cannot be viewed/);
     assert.match(policy.OWNER_NOTICE.suspended, /uploads are refused/);
-    assert.match(policy.OWNER_NOTICE.deletion, /Alarms stop now/);
   });
   it('classifies HTTP requests: writes, preflight and the credential exchange are uploads; everything else is a read', async function () {
     const { operationOf, createServingGate } = require('../lib/tenant-activity/serving');

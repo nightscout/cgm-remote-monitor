@@ -13,7 +13,7 @@ native catalogue (migration `0013_restore_authority_revocation`, `restore-author
 that holds the operator grants below is admitted to a tenant's window unless the tenant has an
 inactive `tenant_lifecycle_restore_authority` row for that role: an inactive row is a revocation,
 and an active row is harmless. Nothing grants authority per tenant or per cohort. The window,
-resume, clearance and recommission policies apply the same rule, so a direct write is refused for a
+resume policies apply the same rule, so a direct write is refused for a
 revoked tenant too. The retired candidate catalogue (no native selection) keeps the earlier rule:
 an active row is required. The deployment admin API revokes and restores authority
 (`PUT /v1/tenants/{id}/restore-authority/{role}`, body `{"active": false|true}`; C6(3) admin
