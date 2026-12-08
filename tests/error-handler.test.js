@@ -95,6 +95,36 @@ describe('final error handler (BF-73)', function () {
     });
 
     it('answers a storage fault with a generic 500, hiding the message and stack', async function () {
+      // Entries DELETE still hands a storage fault to the final handler with
+      // next(err). Treatments DELETE answers its own fault since CONVERGE-RULES
+      // (maintainer 2026-12-07); that case is checked below.
+      const entries = self.ctx.entries;
+      const original = entries.remove;
+      self.restoreRemove = function () { entries.remove = original; };
+      entries.remove = function (query, fn) {
+        const err = new Error('driver failure at ' + path.join(REPO_ROOT, 'lib', 'server', 'entries.js'));
+        fn(err);
+      };
+
+      const json = await request(self.app)
+        .delete('/api/v1/entries/?find[type]=bf73-none')
+        .set('api-secret', KNOWN_KEY)
+        .set('Accept', 'application/json')
+        .expect(500);
+      shouldBeErrorJson(json, 500);
+      json.body.error.message.should.equal('Internal Server Error');
+      shouldNotLeak(json.text);
+
+      const html = await request(self.app)
+        .delete('/api/v1/entries/?find[type]=bf73-none')
+        .set('api-secret', KNOWN_KEY)
+        .set('Accept', 'text/html')
+        .expect(500);
+      html.text.should.not.containEql('driver failure');
+      shouldNotLeak(html.text);
+    });
+
+    it('a treatments delete fault answers 500 "Storage Error" without the message or stack', async function () {
       const treatments = self.ctx.treatments;
       const original = treatments.remove;
       self.restoreRemove = function () { treatments.remove = original; };
@@ -108,17 +138,9 @@ describe('final error handler (BF-73)', function () {
         .set('api-secret', KNOWN_KEY)
         .set('Accept', 'application/json')
         .expect(500);
-      shouldBeErrorJson(json, 500);
-      json.body.error.message.should.equal('Internal Server Error');
+      json.body.message.should.equal('Storage Error');
+      json.text.should.not.containEql('driver failure');
       shouldNotLeak(json.text);
-
-      const html = await request(self.app)
-        .delete('/api/v1/treatments?find[eventType]=bf73-none')
-        .set('api-secret', KNOWN_KEY)
-        .set('Accept', 'text/html')
-        .expect(500);
-      html.text.should.not.containEql('driver failure');
-      shouldNotLeak(html.text);
     });
   });
 
