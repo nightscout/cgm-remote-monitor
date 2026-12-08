@@ -150,7 +150,6 @@ ALTER TABLE ONLY nightscout.tenant_activity_audit FORCE ROW LEVEL SECURITY;
 CREATE TABLE nightscout.tenant_lifecycle_requests (
     request_id uuid NOT NULL,
     tenant_id uuid NOT NULL,
-    artifact_digest text NOT NULL,
     phase text NOT NULL,
     requested_at bigint NOT NULL,
     executed_at bigint,
@@ -193,39 +192,6 @@ CREATE TABLE nightscout.tenant_lifecycle_ceremony (
     CONSTRAINT tenant_lifecycle_ceremony_request_id_tenant_id_fkey FOREIGN KEY (request_id, tenant_id) REFERENCES nightscout.tenant_lifecycle_requests(request_id, tenant_id)
 );
 ALTER TABLE ONLY nightscout.tenant_lifecycle_ceremony FORCE ROW LEVEL SECURITY;
-
-CREATE TABLE nightscout.tenant_lifecycle_key_retention (
-    request_id uuid NOT NULL,
-    tenant_id uuid NOT NULL,
-    artifact_digest text NOT NULL,
-    key_names jsonb NOT NULL,
-    key_references integer NOT NULL,
-    phase text NOT NULL,
-    retained_at bigint NOT NULL,
-    retain_until bigint NOT NULL,
-    restored_at bigint,
-    destroy_started_by text,
-    destroy_started_consumer text,
-    destroy_started_at bigint,
-    destroyed_by text,
-    destroyed_consumer text,
-    destroyed_at bigint,
-    artifact_removal text,
-    artifact_removal_code text,
-    CONSTRAINT tenant_lifecycle_key_retention_artifact_removal CHECK ((((phase = 'destroyed'::text) = (artifact_removal IS NOT NULL)) AND ((artifact_removal IS NULL) OR (artifact_removal = ANY (ARRAY['removed'::text, 'absent'::text, 'failed'::text]))) AND (COALESCE((artifact_removal = 'failed'::text), false) = (artifact_removal_code IS NOT NULL)) AND ((artifact_removal_code IS NULL) OR (artifact_removal_code ~ '^[A-Z][A-Z0-9_]{0,63}$'::text)))),
-    CONSTRAINT tenant_lifecycle_key_retention_check CHECK ((retain_until > retained_at)),
-    CONSTRAINT tenant_lifecycle_key_retention_check1 CHECK (((phase = 'restored'::text) = (restored_at IS NOT NULL))),
-    CONSTRAINT tenant_lifecycle_key_retention_check2 CHECK (((restored_at IS NULL) OR ((restored_at >= retained_at) AND (restored_at < retain_until)))),
-    CONSTRAINT tenant_lifecycle_key_retention_check3 CHECK ((((phase = ANY (ARRAY['destroying'::text, 'destroyed'::text])) = (destroy_started_at IS NOT NULL)) AND ((destroy_started_at IS NULL) = (destroy_started_by IS NULL)) AND ((destroy_started_at IS NULL) = (destroy_started_consumer IS NULL)))),
-    CONSTRAINT tenant_lifecycle_key_retention_check4 CHECK ((((phase = 'destroyed'::text) = (destroyed_at IS NOT NULL)) AND ((destroyed_at IS NULL) = (destroyed_by IS NULL)) AND ((destroyed_at IS NULL) = (destroyed_consumer IS NULL)))),
-    CONSTRAINT tenant_lifecycle_key_retention_check5 CHECK (((destroy_started_at IS NULL) OR (destroy_started_at >= retain_until))),
-    CONSTRAINT tenant_lifecycle_key_retention_check6 CHECK (((destroyed_at IS NULL) OR (destroyed_at >= destroy_started_at))),
-    CONSTRAINT tenant_lifecycle_key_retention_key_references_check CHECK ((key_references >= 0)),
-    CONSTRAINT tenant_lifecycle_key_retention_phase_check CHECK ((phase = ANY (ARRAY['retained'::text, 'restored'::text, 'destroying'::text, 'destroyed'::text]))),
-    CONSTRAINT tenant_lifecycle_key_retention_pkey PRIMARY KEY (request_id),
-    CONSTRAINT tenant_lifecycle_key_retention_request_id_tenant_id_fkey FOREIGN KEY (request_id, tenant_id) REFERENCES nightscout.tenant_lifecycle_requests(request_id, tenant_id)
-);
-ALTER TABLE ONLY nightscout.tenant_lifecycle_key_retention FORCE ROW LEVEL SECURITY;
 
 CREATE TABLE nightscout.tenant_lifecycle_restore_authority (
     tenant_id uuid NOT NULL,
@@ -278,22 +244,6 @@ CREATE TABLE nightscout.tenant_lifecycle_restore_resume (
 );
 ALTER TABLE ONLY nightscout.tenant_lifecycle_restore_resume FORCE ROW LEVEL SECURITY;
 
-CREATE TABLE nightscout.tenant_lifecycle_recommission (
-    tenant_id uuid NOT NULL,
-    request_id uuid NOT NULL,
-    claim_id uuid NOT NULL,
-    generation bigint NOT NULL,
-    artifact_digest text NOT NULL,
-    activated boolean DEFAULT false NOT NULL,
-    CONSTRAINT tenant_lifecycle_recommission_generation_check CHECK ((generation > 0)),
-    CONSTRAINT tenant_lifecycle_recommission_claim_id_key UNIQUE (claim_id),
-    CONSTRAINT tenant_lifecycle_recommission_pkey PRIMARY KEY (request_id),
-    CONSTRAINT tenant_lifecycle_recommission_claim_id_fkey FOREIGN KEY (claim_id) REFERENCES nightscout.tenant_lifecycle_restore_audit(claim_id),
-    CONSTRAINT tenant_lifecycle_recommission_request_id_fkey FOREIGN KEY (request_id) REFERENCES nightscout.tenant_lifecycle_requests(request_id),
-    CONSTRAINT tenant_lifecycle_recommission_tenant_id_fkey FOREIGN KEY (tenant_id) REFERENCES nightscout.tenant_lifecycle_windows(tenant_id)
-);
-ALTER TABLE ONLY nightscout.tenant_lifecycle_recommission FORCE ROW LEVEL SECURITY;
-
 CREATE TABLE nightscout.legacy_moves (
     tenant_id uuid NOT NULL,
     hostname text NOT NULL,
@@ -333,10 +283,6 @@ CREATE TABLE nightscout.legacy_move_route_clock (
     CONSTRAINT legacy_move_route_clock_pkey PRIMARY KEY (singleton)
 );
 
-CREATE INDEX tenant_lifecycle_key_retention_tenant ON nightscout.tenant_lifecycle_key_retention USING btree (tenant_id, retained_at);
-
-CREATE INDEX tenant_lifecycle_recommission_tenant ON nightscout.tenant_lifecycle_recommission USING btree (tenant_id) WHERE activated;
-
 CREATE INDEX tenant_lifecycle_requests_tenant ON nightscout.tenant_lifecycle_requests USING btree (tenant_id, requested_at);
 
 CREATE INDEX tenant_registry_changes_revision ON nightscout.tenant_registry_changes USING btree (revision);
@@ -373,12 +319,6 @@ ALTER TABLE nightscout.tenant_lifecycle_ceremony ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_lifecycle_ceremony_tenant ON nightscout.tenant_lifecycle_ceremony USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)) WITH CHECK ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
 
-ALTER TABLE nightscout.tenant_lifecycle_key_retention ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY tenant_lifecycle_key_retention_tenant ON nightscout.tenant_lifecycle_key_retention USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)) WITH CHECK ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
-
-ALTER TABLE nightscout.tenant_lifecycle_recommission ENABLE ROW LEVEL SECURITY;
-
 ALTER TABLE nightscout.tenant_lifecycle_requests ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_lifecycle_requests_tenant ON nightscout.tenant_lifecycle_requests USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid)) WITH CHECK ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
@@ -394,30 +334,6 @@ ALTER TABLE nightscout.tenant_lifecycle_windows ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_lifecycle_windows_provision ON nightscout.tenant_lifecycle_windows FOR INSERT WITH CHECK (((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (phase = 'active'::text) AND (generation = 1) AND (claim_id IS NULL) AND (artifact_digest IS NULL)));
 
 CREATE POLICY tenant_lifecycle_windows_read ON nightscout.tenant_lifecycle_windows FOR SELECT USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
-
-CREATE POLICY tenant_recommission_activate ON nightscout.tenant_lifecycle_recommission FOR UPDATE USING (((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (activated = false) AND (NOT (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_restore_authority a
-  WHERE ((a.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (a.role_oid = ((CURRENT_USER)::regrole)::oid) AND (NOT a.active))))))) WITH CHECK (((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (activated = true) AND (NOT (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_restore_authority a
-  WHERE ((a.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (a.role_oid = ((CURRENT_USER)::regrole)::oid) AND (NOT a.active))))) AND (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_windows w
-  WHERE ((w.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (w.phase = 'active'::text) AND (w.generation = tenant_lifecycle_recommission.generation)))) AND (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_restore_audit r
-  WHERE ((r.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (r.claim_id = tenant_lifecycle_recommission.claim_id) AND (r.generation = tenant_lifecycle_recommission.generation) AND (r.artifact_digest = tenant_lifecycle_recommission.artifact_digest) AND (r.role_oid = ((CURRENT_USER)::regrole)::oid) AND (((r.state = 'activated'::text) AND (r.owner_pid = pg_backend_pid()) AND (r.owner_birth = nightscout.tenant_lifecycle_backend_birth())) OR ((r.state = 'restored'::text) AND (EXISTS ( SELECT 1
-           FROM nightscout.tenant_lifecycle_restore_resume s
-          WHERE ((s.tenant_id = r.tenant_id) AND (s.claim_id = r.claim_id) AND (s.generation = r.generation) AND (s.artifact_digest = r.artifact_digest) AND (s.interrupted = 'data-replaced'::text) AND (s.role_oid = ((CURRENT_USER)::regrole)::oid) AND (s.owner_pid = pg_backend_pid()) AND (s.owner_birth = nightscout.tenant_lifecycle_backend_birth())))))))))));
-
-CREATE POLICY tenant_recommission_insert ON nightscout.tenant_lifecycle_recommission FOR INSERT WITH CHECK (((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid) AND (activated = false) AND (NOT (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_restore_authority a
-  WHERE ((a.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (a.role_oid = ((CURRENT_USER)::regrole)::oid) AND (NOT a.active))))) AND (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_requests d
-  WHERE ((d.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (d.request_id = tenant_lifecycle_recommission.request_id) AND (d.artifact_digest = tenant_lifecycle_recommission.artifact_digest) AND (d.phase = 'executed'::text) AND (EXISTS ( SELECT 1
-           FROM nightscout.tenant_lifecycle_key_retention k
-          WHERE ((k.tenant_id = d.tenant_id) AND (k.request_id = d.request_id) AND (k.artifact_digest = d.artifact_digest) AND (k.phase = 'retained'::text))))))) AND (EXISTS ( SELECT 1
-   FROM nightscout.tenant_lifecycle_restore_audit r
-  WHERE ((r.tenant_id = tenant_lifecycle_recommission.tenant_id) AND (r.claim_id = tenant_lifecycle_recommission.claim_id) AND (r.generation = tenant_lifecycle_recommission.generation) AND (r.artifact_digest = tenant_lifecycle_recommission.artifact_digest) AND (r.role_oid = ((CURRENT_USER)::regrole)::oid) AND (r.state = 'suspended'::text) AND (r.owner_pid = pg_backend_pid()) AND (r.owner_birth = nightscout.tenant_lifecycle_backend_birth()))))));
-
-CREATE POLICY tenant_recommission_read ON nightscout.tenant_lifecycle_recommission FOR SELECT USING ((tenant_id = (NULLIF(current_setting('app.current_tenant_id'::text, true), ''::text))::uuid));
 
 ALTER TABLE nightscout.tenant_registry ENABLE ROW LEVEL SECURITY;
 

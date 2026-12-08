@@ -55,7 +55,7 @@
       },
       "delete": {
         "operationId": "removeTenant",
-        "description": "Remove a tenant from the registry after its deletion ceremony has executed (owner request, operator confirmation, execution). Deletes its host rows and marks it removed; serving roles stop within one registry refresh interval. A removed id is never provisioned again. A retry returns outcome 'existing'. Pause and suspend are activity operations, not removal.",
+        "description": "Remove a tenant from the registry after its deletion has executed (request, confirmation, completion: the deletions resources). Deletes its host rows and marks it removed; serving roles stop within one registry refresh interval. A removed id is never provisioned again. A retry returns outcome 'existing'. Pause and suspend are activity operations, not removal.",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } },
           { "name": "Idempotency-Key", "in": "header", "required": false, "schema": { "$ref": "#/components/schemas/TenantId" } }],
         "responses": {
@@ -64,6 +64,50 @@
           "409": { "$ref": "#/components/responses/Problem" },
           "422": { "$ref": "#/components/responses/Problem" },
           "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/tenants/{id}/deletions": {
+      "post": {
+        "operationId": "requestTenantDeletion",
+        "description": "Records a request to delete the tenant and pauses its site (decisions tenant-deletion-irreversible, deletion-request-auto-pauses). Nothing is erased: the time until confirmation is the grace period, and the request can be cancelled until then. The Idempotency-Key header is required and becomes the request id; the same key again answers the request's current state. An export, if wanted, is the operator's separate step before this request. No body.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } },
+          { "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "201": { "description": "Requested; Location names the request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } },
+          "200": { "description": "The same key again: the request as it is now", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } },
+          "404": { "$ref": "#/components/responses/Problem" },
+          "409": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/tenants/{id}/deletions/{request}": {
+      "get": {
+        "operationId": "readTenantDeletion",
+        "description": "The state of one deletion request: phase (requested, cancelled, executing, executed), whether the tenant's rows are erased, the times, and, while executing with no step running in this process, the code the last attempt stopped on (confirm again to resume).",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } }, { "name": "request", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "The request", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } }, "404": { "$ref": "#/components/responses/Problem" }, "422": { "$ref": "#/components/responses/Problem" }, "503": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/tenants/{id}/deletions/{request}/cancel": {
+      "post": {
+        "operationId": "cancelTenantDeletion",
+        "description": "Cancels a deletion request that has not been confirmed and restores the pause state the site had before the request. Idempotent. Refused once confirmed (409 TENANT_DELETION_CONFIRMED). No body.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } }, { "name": "request", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": { "200": { "description": "Cancelled, or already cancelled", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } }, "404": { "$ref": "#/components/responses/Problem" }, "409": { "$ref": "#/components/responses/Problem" }, "422": { "$ref": "#/components/responses/Problem" }, "503": { "$ref": "#/components/responses/Problem" } }
+      }
+    },
+    "/v1/tenants/{id}/deletions/{request}/confirm": {
+      "post": {
+        "operationId": "confirmTenantDeletion",
+        "description": "Confirms the deletion. This cannot be undone. The site is suspended at once; the long-running step then drains in-flight writes under the restore fence (contracts C6(5)), erases every row the tenant holds, destroys its Vault key and records completion. Poll the status resource named by Location until phase is executed; then DELETE /v1/tenants/{id} removes the registry entry. Confirming again while executing resumes a step that stopped. No body.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } }, { "name": "request", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "responses": {
+          "202": { "description": "Executing; Location names the status resource", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } },
+          "200": { "description": "Already executed", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Deletion" } } } },
+          "404": { "$ref": "#/components/responses/Problem" }, "409": { "$ref": "#/components/responses/Problem" }, "422": { "$ref": "#/components/responses/Problem" }, "503": { "$ref": "#/components/responses/Problem" }
         }
       }
     },
@@ -475,6 +519,13 @@
         "type": "object", "required": ["id", "role", "active"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "role": { "type": "string" }, "active": { "type": "boolean" } }
       },
+      "Deletion": {
+        "type": "object", "required": ["id", "request", "phase", "erased", "requestedAt"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "request": { "type": "string", "format": "uuid" },
+          "phase": { "enum": ["requested", "cancelled", "executing", "executed"] }, "erased": { "type": "boolean" },
+          "requestedAt": { "type": "integer" }, "confirmedAt": { "type": "integer" }, "cancelledAt": { "type": "integer" }, "executedAt": { "type": "integer" },
+          "failure": { "type": "string", "description": "The stable code the last execution attempt stopped on." } }
+      },
       "Removal": {
         "type": "object", "required": ["id", "outcome", "state"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "outcome": { "enum": ["removed", "existing"] }, "state": { "const": "removed" } }
@@ -484,6 +535,7 @@
           "TENANT_PROVISION_BATCH_DUPLICATE", "TENANT_PROVISION_BOOTSTRAP_INVALID", "TENANT_PROVISION_BOOTSTRAP_FORBIDDEN", "TENANT_PROVISION_BOOTSTRAP_CONFLICT", "TENANT_PROVISION_CONFLICT", "TENANT_PROVISION_INCOMPLETE", "TENANT_PROVISION_REMOVED", "TENANT_PROVISION_LOCK_COLLISION",
           "TENANT_PROVISION_VAULT_KEY_MISMATCH", "TENANT_REMOVAL_REQUIRES_DELETION", "TENANT_PROVISION_STORE_UNPREPARED", "TENANT_PROVISION_VAULT_REFUSED", "TENANT_PROVISION_VAULT_UNAVAILABLE", "TENANT_PROVISION_FAILED",
           "TENANT_RESTORE_AUTHORITY_INVALID", "TENANT_RESTORE_AUTHORITY_ROLE_REFUSED",
+          "TENANT_DELETION_INVALID", "TENANT_DELETION_NOT_FOUND", "TENANT_DELETION_PENDING", "TENANT_DELETION_EXECUTED", "TENANT_DELETION_KEY_REUSED", "TENANT_DELETION_CONFIRMED", "TENANT_DELETION_CANCELLED",
           "TENANT_NOT_FOUND", "ROUTE_NOT_FOUND", "METHOD_NOT_ALLOWED", "UNSUPPORTED_MEDIA_TYPE", "PAYLOAD_TOO_LARGE", "BODY_INVALID", "SERVICE_CLOSED",
           "CONNECTOR_DEFINITION_INVALID", "CONNECTOR_GENERATION_CONFLICT", "CONNECTOR_SECRET_REFERENCE_REFUSED", "CONNECTOR_TENANT_REFUSED", "CONNECTOR_SOURCE_NOT_FOUND", "LIFECYCLE_WINDOW_SUSPENDED", "CONNECTOR_DEFINITION_UNAVAILABLE", "CONNECTOR_DEFINITION_UNSAFE"]
       },

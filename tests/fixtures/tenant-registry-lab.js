@@ -62,9 +62,9 @@ async function createLab ({ servingApi = false, database = process.env.NS_TEST_P
     return response.status === 204 || response.status === 404 ? null : response.json().catch(() => null);
   };
   await vaultRequest('sys/mounts/' + mount, { type: 'transit' });
-  // The provisioning token: create/read tenant keys, encrypt with tenant data keys.
+  // The admin token: create, read and destroy tenant keys, encrypt with tenant data keys.
   await vaultRequest('sys/policies/acl/' + mount + '_provision', { policy: [
-    `path "${mount}/keys/tenant-data-*" { capabilities = ["create", "read", "update"] }`,
+    `path "${mount}/keys/tenant-data-*" { capabilities = ["create", "read", "update", "delete"] }`,
     `path "${mount}/encrypt/tenant-data-*" { capabilities = ["update"] }`].join('\n') });
   const provisionToken = (await vaultRequest('auth/token/create', { policies: [mount + '_provision'], no_default_policy: true, ttl: '1h' })).auth.client_token;
   const consumers = deployment.checkpoints();

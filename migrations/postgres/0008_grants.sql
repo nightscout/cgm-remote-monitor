@@ -71,7 +71,6 @@ GRANT SELECT, INSERT, DELETE, UPDATE (permissions, owner_fence) ON nightscout.te
 GRANT SELECT, INSERT, DELETE ON nightscout.tenant_authorization_subject_roles TO nightscout_api;
 GRANT SELECT, INSERT, DELETE, UPDATE ON nightscout.tenant_authorization_subjects TO nightscout_api;
 GRANT SELECT (tenant_id, consumer, work_version, work_observed, work_completed, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments), UPDATE (work_observed, work_observed_at, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments) ON nightscout.tenant_consumer_checkpoint TO nightscout_api;
-GRANT SELECT (tenant_id, request_id, generation, artifact_digest, activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_api;
 GRANT SELECT ON nightscout.tenant_lifecycle_windows TO nightscout_api;
 GRANT SELECT ON nightscout.tenant_notification_state TO nightscout_api;
 GRANT SELECT ON nightscout.tenant_operator_policy TO nightscout_api;
@@ -100,7 +99,6 @@ GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_tenants(after_tenant uuid, 
 GRANT SELECT ON nightscout.schema_migrations TO nightscout_realtime;
 GRANT SELECT (tenant_id, version, paused, suspended) ON nightscout.tenant_activity TO nightscout_realtime;
 GRANT SELECT ON nightscout.tenant_consumer_checkpoint TO nightscout_realtime;
-GRANT SELECT (tenant_id, request_id, generation, artifact_digest, activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_realtime;
 GRANT SELECT ON nightscout.tenant_lifecycle_windows TO nightscout_realtime;
 GRANT SELECT ON nightscout.tenant_operator_policy TO nightscout_realtime;
 GRANT SELECT ON nightscout.tenant_settings TO nightscout_realtime;
@@ -149,7 +147,6 @@ GRANT SELECT ON nightscout.schema_migrations TO nightscout_evaluator;
 GRANT SELECT ON nightscout.tenant_activity TO nightscout_evaluator;
 GRANT SELECT ON nightscout.tenant_alarm_suppression TO nightscout_evaluator;
 GRANT SELECT, UPDATE (contract_digest, checkpoint, projection, work_version, work_observed, work_completed, work_observed_at, work_pending_at, work_due_at, work_enabled, work_activity_enabled, work_lifecycle_enabled, output_identity, output_digest, output_revision, output_restore_generation, notification_work_pending) ON nightscout.tenant_consumer_checkpoint TO nightscout_evaluator;
-GRANT SELECT (tenant_id, request_id, generation, artifact_digest, activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_evaluator;
 GRANT SELECT ON nightscout.tenant_lifecycle_windows TO nightscout_evaluator;
 GRANT SELECT, INSERT, DELETE, UPDATE (request_id) ON nightscout.tenant_notification_heads TO nightscout_evaluator;
 GRANT SELECT, INSERT, DELETE, UPDATE (state, next_at, attempt, attempt_token, attempt_until, accepted_at) ON nightscout.tenant_notification_requests TO nightscout_evaluator;
@@ -181,7 +178,6 @@ GRANT SELECT, INSERT, UPDATE (owner_fence) ON nightscout.tenant_authorization_ro
 GRANT SELECT, INSERT, DELETE ON nightscout.tenant_authorization_subject_roles TO nightscout_tenant_admin;
 GRANT SELECT, INSERT, DELETE, UPDATE ON nightscout.tenant_authorization_subjects TO nightscout_tenant_admin;
 GRANT SELECT (tenant_id, consumer, work_version, work_observed, work_completed, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments), UPDATE (work_observed, work_observed_at, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments) ON nightscout.tenant_consumer_checkpoint TO nightscout_tenant_admin;
-GRANT SELECT (tenant_id, request_id, generation, artifact_digest, activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_tenant_admin;
 GRANT SELECT ON nightscout.tenant_lifecycle_windows TO nightscout_tenant_admin;
 GRANT SELECT ON nightscout.tenant_operator_policy TO nightscout_tenant_admin;
 GRANT SELECT, UPDATE (owner_fence) ON nightscout.tenant_owner_actors TO nightscout_tenant_admin;
@@ -225,7 +221,6 @@ GRANT SELECT, INSERT ON nightscout.tenant_authorization_subjects TO nightscout_a
 GRANT SELECT, INSERT, UPDATE (generation, enabled, deleted, definition) ON nightscout.tenant_connector_sources TO nightscout_admin;
 GRANT SELECT, INSERT ON nightscout.tenant_consumer_checkpoint TO nightscout_admin;
 GRANT SELECT ON nightscout.tenant_lifecycle_ceremony TO nightscout_admin;
-GRANT SELECT (tenant_id) ON nightscout.tenant_lifecycle_key_retention TO nightscout_admin;
 GRANT SELECT ON nightscout.tenant_lifecycle_requests TO nightscout_admin;
 GRANT SELECT (tenant_id) ON nightscout.tenant_lifecycle_restore_audit TO nightscout_admin;
 GRANT SELECT, INSERT, UPDATE (active) ON nightscout.tenant_lifecycle_restore_authority TO nightscout_admin;
@@ -244,6 +239,48 @@ GRANT INSERT, SELECT (tenant_id) ON nightscout.tenant_settings_history TO nights
 GRANT INSERT, SELECT (tenant_id) ON nightscout.tenant_subject_admin_audit TO nightscout_admin;
 GRANT SELECT, INSERT ON nightscout.tenant_write_clock TO nightscout_admin;
 
+-- Tenant deletion (decision tenant-deletion-irreversible, C6(5)): lib/tenant-lifecycle/deletion.js, driven by the
+-- admin REST API. The admin role is a member of the operator role, whose window, audit, activity and clinical
+-- privileges give the suspend, drain and erase under the restore fence; the grants below are the request record and
+-- the erase of the tenant tables the operator role cannot delete from.
+GRANT nightscout_operator TO nightscout_admin;
+GRANT INSERT (request_id, tenant_id, phase, requested_at), UPDATE (phase, executed_at) ON nightscout.tenant_lifecycle_requests TO nightscout_admin;
+GRANT INSERT (request_id, tenant_id, phase, requested_by, requested_consumer), UPDATE (phase, confirmed_by, confirmed_consumer, confirmed_at, cancelled_by, cancelled_consumer, cancelled_at, claim_id, started_by, started_consumer, started_at, executed_by, executed_consumer, executed_at) ON nightscout.tenant_lifecycle_ceremony TO nightscout_admin;
+GRANT DELETE ON nightscout.storage_labels TO nightscout_admin;
+GRANT DELETE ON nightscout.storage_tenant_keys TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_write_clock TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_consumer_checkpoint TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_authorization_config TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_authorization_roles TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_authorization_subjects TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_authorization_subject_roles TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_subject_admin_audit TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_owner_policy TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_owner_actors TO nightscout_admin;
+GRANT DELETE ON nightscout.access_tenants TO nightscout_admin;
+GRANT DELETE ON nightscout.access_credentials TO nightscout_admin;
+GRANT DELETE ON nightscout.access_sessions TO nightscout_admin;
+GRANT DELETE ON nightscout.access_keys TO nightscout_admin;
+GRANT DELETE ON nightscout.management_session_requests TO nightscout_admin;
+GRANT DELETE ON nightscout.human_identities TO nightscout_admin;
+GRANT DELETE ON nightscout.human_sessions TO nightscout_admin;
+GRANT DELETE ON nightscout.human_access_tokens TO nightscout_admin;
+GRANT DELETE ON nightscout.human_logout_events TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_operator_policy TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_settings TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_settings_history TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_connector_sources TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_owner_configuration_authority TO nightscout_admin;
+GRANT DELETE ON nightscout.legacy_credential_config TO nightscout_admin;
+GRANT DELETE ON nightscout.legacy_credential_subjects TO nightscout_admin;
+GRANT DELETE ON nightscout.legacy_data_keys TO nightscout_admin;
+GRANT DELETE ON nightscout.secret_records TO nightscout_admin;
+GRANT DELETE ON nightscout.secret_audit TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_alarm_suppression TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_notification_state TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_notification_heads TO nightscout_admin;
+GRANT DELETE ON nightscout.tenant_notification_requests TO nightscout_admin;
+
 -- nightscout_ui
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_ui;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) TO nightscout_ui;
@@ -260,7 +297,6 @@ GRANT INSERT ON nightscout.secret_audit TO nightscout_vcpool;
 GRANT SELECT ON nightscout.secret_records TO nightscout_vcpool;
 GRANT SELECT ON nightscout.tenant_activity TO nightscout_vcpool;
 GRANT SELECT ON nightscout.tenant_connector_sources TO nightscout_vcpool;
-GRANT SELECT (tenant_id, request_id, generation, artifact_digest, activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_vcpool;
 GRANT SELECT ON nightscout.tenant_lifecycle_windows TO nightscout_vcpool;
 GRANT SELECT ON nightscout.tenant_registry TO nightscout_vcpool;
 GRANT SELECT ON nightscout.tenant_registry_keys TO nightscout_vcpool;
@@ -318,8 +354,6 @@ GRANT SELECT ON nightscout.tenant_authorization_subject_roles TO nightscout_oper
 GRANT SELECT ON nightscout.tenant_authorization_subjects TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_connector_sources TO nightscout_operator;
 GRANT SELECT, UPDATE (work_observed, work_observed_at, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments) ON nightscout.tenant_consumer_checkpoint TO nightscout_operator;
-GRANT SELECT (request_id, tenant_id, artifact_digest, phase, retained_at, retain_until), UPDATE (phase, restored_at) ON nightscout.tenant_lifecycle_key_retention TO nightscout_operator;
-GRANT SELECT, INSERT (tenant_id, request_id, claim_id, generation, artifact_digest), UPDATE (activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_operator;
 GRANT SELECT, INSERT (tenant_id, claim_id, generation, artifact_digest), UPDATE (state, restored_at, activated_at) ON nightscout.tenant_lifecycle_restore_audit TO nightscout_operator;
 GRANT SELECT ON nightscout.tenant_lifecycle_restore_authority TO nightscout_operator;
 GRANT SELECT, INSERT (tenant_id, resume_id, claim_id, generation, artifact_digest, interrupted) ON nightscout.tenant_lifecycle_restore_resume TO nightscout_operator;
@@ -370,8 +404,6 @@ GRANT SELECT ON nightscout.schema_migrations TO nightscout_migration;
 GRANT SELECT, INSERT, UPDATE (version, paused, suspended) ON nightscout.tenant_activity TO nightscout_migration;
 GRANT SELECT, INSERT ON nightscout.tenant_activity_audit TO nightscout_migration;
 GRANT SELECT (tenant_id, consumer, work_version, work_observed, work_completed, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments), UPDATE (work_observed, work_observed_at, work_pending_at, window_mark_version, window_mark_full, window_mark_profile, window_mark_entries, window_mark_devicestatus, window_mark_treatments) ON nightscout.tenant_consumer_checkpoint TO nightscout_migration;
-GRANT SELECT (artifact_digest) ON nightscout.tenant_lifecycle_key_retention TO nightscout_migration;
-GRANT SELECT, INSERT (tenant_id, request_id, claim_id, generation, artifact_digest), UPDATE (activated) ON nightscout.tenant_lifecycle_recommission TO nightscout_migration;
 GRANT SELECT, INSERT (tenant_id, claim_id, generation, artifact_digest), UPDATE (state, restored_at, activated_at) ON nightscout.tenant_lifecycle_restore_audit TO nightscout_migration;
 GRANT SELECT ON nightscout.tenant_lifecycle_restore_authority TO nightscout_migration;
 GRANT SELECT, INSERT (tenant_id, resume_id, claim_id, generation, artifact_digest, interrupted) ON nightscout.tenant_lifecycle_restore_resume TO nightscout_migration;
