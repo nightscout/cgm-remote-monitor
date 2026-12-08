@@ -105,6 +105,23 @@ optInSuite(process.env.NS_OWNER_CONFIGURATION_DOCKER_TEST === '1', 'NS_OWNER_CON
       await lab.configure(A, true, true);
       assert.equal((await owner(left, A, 'GET')).status, 200);
     });
+    it('serves owner pause and unpause from the deployment configuration, refusing another tenant\'s owner (owner-may-pause)', async function () {
+      const activity = '/api/v1/tenant/activity';
+      const stateOf = async tenant => (await lab.data.admin.query('SELECT paused,suspended FROM nightscout.tenant_activity WHERE tenant_id=$1', [tenant])).rows[0];
+      const read = await owner(left, A, 'GET', undefined, undefined, activity);
+      assert.equal(read.status, 200, 'the owner activity route is mounted: ' + JSON.stringify(read.body));
+      assert.equal(read.body.state, 'active');
+      const paused = await owner(right, A, 'POST', { expectedVersion: read.body.version }, undefined, activity + '/pause');
+      assert.equal(paused.status, 200, JSON.stringify(paused.body)); assert.equal(paused.body.state, 'paused');
+      assert.deepEqual(await stateOf(A), { paused: true, suspended: false });
+      // The owner of B holds a token for B: it is refused on A's host, and A and B stay as they were.
+      const foreign = await owner(left, A, 'POST', { expectedVersion: paused.body.version }, await lab.token(B), activity + '/unpause');
+      assert.equal(foreign.status, 401, JSON.stringify(foreign.body));
+      assert.deepEqual(await stateOf(A), { paused: true, suspended: false }); assert.deepEqual(await stateOf(B), { paused: false, suspended: false });
+      const resumed = await owner(left, A, 'POST', { expectedVersion: paused.body.version }, undefined, activity + '/unpause');
+      assert.equal(resumed.status, 200, JSON.stringify(resumed.body)); assert.equal(resumed.body.state, 'active');
+      assert.equal((await owner(left, A, 'POST', { expectedVersion: resumed.body.version }, undefined, activity + '/suspend')).status, 404);
+    });
     it('persists typed CAS/history through two actual workers with exactly one same-version winner', async function () {
       const responses = await Promise.all([left, right].map(worker => owner(worker, A, 'PUT', {
         expectedVersion: 1, values: { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true }

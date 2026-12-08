@@ -45,6 +45,14 @@ describe('deployment settings: the environment builds the deployment\'s document
     }
   });
 
+  it('DS_OWNER_ACTIVITY: a tenant-admin with the owner settings connection serves the owner pause (decisions owner-may-pause, deletion-request-auto-pauses)', function () {
+    const withSettings = { ...env, NS_OWNER_SETTINGS_PG: url('owner_settings') };
+    const built = settings.configuration('tenant-admin', withSettings);
+    assert.deepStrictEqual(built.ownerActivity, { connectionEnv: 'NS_OWNER_SETTINGS_PG' });
+    // The owner activity rides on owner settings: without them, neither is configured.
+    assert.strictEqual(settings.configuration('tenant-admin', env).ownerActivity, undefined);
+  });
+
   it('DS_ADMIN: the admin configuration equals the deployment document; the completed checkpoint carries the native contract digest', function () {
     const expected = unschemed(golden.admin), built = settings.configuration('admin', env);
     // Realtime keeps no checkpoint row; the two evaluator rows carry the digests the role computes itself.
