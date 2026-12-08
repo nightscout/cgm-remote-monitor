@@ -6,7 +6,7 @@
   'use strict';
   const C = window.CGMHubCore;
   if (!C) return;
-  const { $, el, MIN, DAY } = C;
+  const { $, el, MIN, HOUR, DAY } = C;
   const TYPE = 'CGMHub Settings Change';
   const r1 = (v) => Math.round(Number(v) * 10) / 10;
   const KINDS = {
@@ -36,6 +36,11 @@
     return { units: C.S.units, ratio: sched('ratio'), isf: sched('isf'), target: sched('target'), dia: C.S.dia ?? '', basal: C.S.basalUnits ?? '' };
   }
 
+  // the Why-it-happens summary of the last 14 days, saved with a change (never blocks saving the change)
+  async function evidencePacket () {
+    try { return window.CGMHubWhy ? await window.CGMHubWhy.packet() : null; } catch (e) { return null; }
+  }
+
   // ---------- automatic logging: compare with the last saved snapshot ----------
   let checking = false;
   async function check () {
@@ -50,9 +55,12 @@
     try { const hist = await list(true); diffs = diffs.filter((k) => { const last = hist.find((x) => x.what === k); return !(last && valKey(last.raw.toVal, last.to) === valKey(cur[k], describe(k, cur[k]))); }); } catch (e) { /* offline: fall through */ }
     if (!diffs.length) { C.S.changeSnap = cur; C.saveSettings(); checking = false; return; }
     const note = C.S.changeNote || ''; // e.g. "Meal tuner experiment"
+    const evidence = await evidencePacket(); // what the last 14 days looked like when this was changed
     try {
       for (const k of diffs) {
-        await C.apiPostTreatment({ eventType: TYPE, created_at: new Date().toISOString(), enteredBy: 'CGM Hub', what: k, from: describe(k, prev[k]), to: describe(k, cur[k]), fromVal: prev[k], toVal: cur[k], auto: true, notes: KINDS[k][1] + ': ' + describe(k, prev[k]) + ' → ' + describe(k, cur[k]) + (note ? ' (' + note + ')' : '') });
+        const rec = { eventType: TYPE, created_at: new Date().toISOString(), enteredBy: 'CGM Hub', what: k, from: describe(k, prev[k]), to: describe(k, cur[k]), fromVal: prev[k], toVal: cur[k], auto: true, notes: KINDS[k][1] + ': ' + describe(k, prev[k]) + ' → ' + describe(k, cur[k]) + (note ? ' (' + note + ')' : '') };
+        if (evidence) rec.evidence = evidence;
+        await C.apiPostTreatment(rec);
       }
       C.S.changeSnap = cur; delete C.S.changeNote; C.saveSettings();
       cache = null; render();
@@ -160,6 +168,8 @@
     if (!out.length || out[0].t !== '00:00') out.unshift({ t: '00:00', v: valAt('00:00') });
     return out.filter((x, i, arr) => i === 0 || Number(x.v) !== Number(arr[i - 1].v));
   }
+  let evTimer = null;
+  function winText () { const r = winRange(); return r ? r[0] + '–' + (r[1] || '24:00') : 'all day'; }
   function paint () {
     const set = (id, v) => document.querySelectorAll('#' + id + ' .chip').forEach((c) => { const on = c.dataset.v === String(v); c.classList.toggle('on', on); c.setAttribute('aria-checked', String(on)); });
     set('sc-what', sc.what); set('sc-win', sc.win); set('sc-check', sc.check);
@@ -167,6 +177,7 @@
     $('sc-when-wrap').hidden = !schedKind();
     $('sc-custom').hidden = sc.win !== 'custom';
     $('sc-apply-l').hidden = sc.what === 'other';
+    if (window.CGMHubWhy && $('sc-evidence')) { clearTimeout(evTimer); evTimer = setTimeout(() => window.CGMHubWhy.renderEvidence($('sc-evidence'), schedKind() ? winText() : ''), 250); }
     const unit = { ratio: 'g per unit (1:__)', isf: C.unitLabel() + ' per unit', target: C.unitLabel(), basal: 'units', dia: 'hours', other: '' }[sc.what];
     $('sc-from-l').textContent = 'From' + (unit ? ' (' + unit + ')' : '');
     $('sc-to-l').textContent = 'To' + (unit ? ' (' + unit + ')' : '');
@@ -206,6 +217,7 @@
         rec.fromVal = setWindow(sched(sc.what), r, Number(String(from).replace(/^1:/, ''))); rec.toVal = setWindow(sched(sc.what), r, num);
       }
       if (sc.check) rec.checkAt = when.getTime() + sc.check * DAY;
+      if (Math.abs(Date.now() - when.getTime()) <= 6 * HOUR) { const ev = await evidencePacket(); if (ev) rec.evidence = ev; }
       rec.notes = KINDS[sc.what][1] + (winTxt && winTxt !== 'all day' ? ' (' + winTxt + ')' : '') + ': ' + rec.from + ' → ' + rec.to + (sc.why.length ? ' · ' + sc.why.join(', ') : '') + (note ? ' · ' + note : '');
       $('sc-save').disabled = true;
       try {
@@ -239,7 +251,10 @@
     see.addEventListener('click', () => { if (window.CGMHubExplore && window.CGMHubExplore.focusChange) window.CGMHubExplore.focusChange(due); });
     const ok = el('button', 'btn slim', 'Done'); ok.type = 'button';
     ok.addEventListener('click', () => { try { localStorage.setItem(DONE_KEY, JSON.stringify(done.concat([due._id]).slice(-100))); } catch (e) { /* ignore */ } card.hidden = true; });
-    row.append(see, ok); card.appendChild(row);
+    const why = el('button', 'btn slim', '🔬 Spikes & dips'); why.type = 'button';
+    const whyBox = el('div', 'why-evidence'); whyBox.hidden = true;
+    why.addEventListener('click', () => { whyBox.hidden = !whyBox.hidden; if (!whyBox.hidden && window.CGMHubWhy) window.CGMHubWhy.renderCompare(whyBox, due); });
+    row.append(see, why, ok); card.appendChild(row); card.appendChild(whyBox);
   }
 
   wireLog();

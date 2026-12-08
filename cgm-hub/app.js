@@ -30,6 +30,8 @@
   const hooks = { render: [], view: [], logSaved: [], beforeLogSave: [] };
   const runHooks = (name, arg) => hooks[name].forEach((fn) => { try { fn(arg); } catch (e) { console.error(e); } });
   let rangeH = 6;
+  let chartFilter = 'all'; // 'all' or 'active' (only what is still working: insulin, food, long-acting, a workout that just ended)
+  try { if (localStorage.getItem('cgmhub.chartFilter') === 'active') chartFilter = 'active'; } catch (e) { /* storage blocked */ }
   let lastLongFetch = 0;
   let timer = null;
   let demoStore = null;
@@ -623,7 +625,21 @@
       const g = out.find((e) => e.kind === 'med' && m.t - e.start <= 30 * MIN);
       if (g) { g.group.push(m); g.label = '×' + g.group.length; } else out.push({ kind: 'med', icon: '💊', label: '', t: m, group: [m], start: m.t, end: m.t });
     }
-    return out.sort((a, b) => a.start - b.start);
+    // recorded workouts (Galaxy Watch via Health Connect). Treated as "active" for 2 h after they end,
+    // because that is when glucose most often drops after exercise.
+    const H = window.CGMHubHealth;
+    if (H && H.cachedRange) {
+      for (const day of H.cachedRange(t0, t1)) {
+        for (const x of day.exercise || []) {
+          if (x.end < t0 || x.start > t1) continue;
+          const info = H.exInfo(x.type);
+          out.push({ kind: 'ex', icon: info[0], label: H.exLabel(x.min), t: x, ex: x, start: x.start, end: x.end, activeUntil: x.end + 2 * HOUR });
+        }
+      }
+    }
+    out.sort((a, b) => a.start - b.start);
+    if (chartFilter === 'active') { const now = Date.now(); return out.filter((e) => e.start <= now && (e.activeUntil || e.end) >= now); }
+    return out;
   }
   function renderChart () {
     const svg = $('chart');
@@ -665,6 +681,11 @@
 
     const lo = toMg(S.low), hi = toMg(S.high);
     svg.appendChild(sv('rect', { class: 'band', x: padL, y: y(hi), width: W - padL - padR, height: y(lo) - y(hi) }));
+    for (const e of evs) { // the time you were active, so you can see what your sugar did during and after
+      if (e.kind !== 'ex') continue;
+      const xa = Math.max(padL, x(e.start)), xb = Math.min(W - padR, x(Math.min(e.end, t1)));
+      if (xb > xa) svg.appendChild(sv('rect', { class: 'ex-band', x: xa, y: padT, width: xb - xa, height: plotH }));
+    }
     const ticks = mmol() ? [3, 6, 9, 12, 15, 18, 21] : [54, 108, 162, 216, 270, 324, 378];
     for (const tv of ticks) {
       const mg = mmol() ? tv * MGDL_PER_MMOL : tv;
@@ -703,7 +724,7 @@
     evs.forEach((e, i) => {
       const cy = e.side === 'top' ? 8 + e.lane * LANE + 9 : padT + plotH + 4 + e.lane * LANE + 9;
       const grp = sv('g', { class: 'ev ev-' + e.kind, 'data-i': i, role: 'button', tabindex: '0' });
-      grp.setAttribute('aria-label', ({ ins: 'Insulin', basal: 'Long-acting', carb: 'Food', treat: 'Low treat', med: 'Meds' })[e.kind] + ' ' + e.label + ' at ' + clockTime(e.start));
+      grp.setAttribute('aria-label', ({ ins: 'Insulin', basal: 'Long-acting', carb: 'Food', treat: 'Low treat', med: 'Meds', ex: 'Workout' })[e.kind] + ' ' + e.label + ' at ' + clockTime(e.start));
       if (e.tailEnd > e.cx + e.w + 2) {
         const x2 = e.tailEnd;
         grp.appendChild(sv('line', { class: 'ev-tail', x1: e.cx + e.w - 2, x2, y1: cy, y2: cy }));
@@ -1084,6 +1105,15 @@
       document.querySelectorAll('.chart-head .seg button').forEach((x) => x.classList.toggle('on', x === b));
       renderChart();
     }));
+    document.querySelectorAll('#chart-filter button').forEach((b) => {
+      b.classList.toggle('on', b.dataset.f === chartFilter);
+      b.addEventListener('click', () => {
+        chartFilter = b.dataset.f === 'active' ? 'active' : 'all';
+        try { localStorage.setItem('cgmhub.chartFilter', chartFilter); } catch (e) { /* storage blocked */ }
+        document.querySelectorAll('#chart-filter button').forEach((x) => x.classList.toggle('on', x === b));
+        renderChart();
+      });
+    });
     const wrap = $('chart-wrap');
     wrap.addEventListener('pointermove', chartHover);
     wrap.addEventListener('pointerdown', chartHover);

@@ -61,15 +61,18 @@
     if (r.top < top) card.scrollTop -= top - r.top;
     else if (r.bottom > bottom) card.scrollTop += Math.min(r.bottom - bottom, r.top - top);
   }
-  let focused = null;
+  let focused = null, typing = null;
   document.addEventListener('focusin', (e) => {
     const t = e.target;
-    if (!t.matches || !t.matches('input, textarea, select') || !t.closest('.sheet-card')) return;
+    if (!t.matches || !t.matches('input, textarea')) return;
+    if (t.matches('input[type=checkbox], input[type=radio], input[type=range], input[type=color], input[type=file], input[type=button], input[type=submit]')) return;
+    typing = t;
+    document.body.classList.add('typing'); // any text box, in a sheet or in Settings: the tab bar steps aside while you type
+    if (!t.closest('.sheet-card')) return;
     focused = t;
-    document.body.classList.add('typing');
     for (const ms of [50, 350, 700]) setTimeout(() => unhide(t), ms);
   });
-  document.addEventListener('focusout', () => { focused = null; setTimeout(() => { if (!focused) document.body.classList.remove('typing'); }, 150); });
+  document.addEventListener('focusout', () => { focused = null; typing = null; setTimeout(() => { if (!typing) document.body.classList.remove('typing'); }, 150); });
   const onResize = () => { if (focused) setTimeout(() => unhide(focused), 60); };
   if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
   window.addEventListener('resize', onResize);

@@ -50,7 +50,13 @@
           <button class="chart-info" id="chart-info" type="button" aria-label="What the chart shows">ⓘ</button>
           <div class="tooltip" id="chart-tip" hidden></div>
         </div>
-        <p class="chart-hint">Tap a bubble for details</p>
+        <div class="chart-foot">
+          <p class="chart-hint">Tap a bubble for details</p>
+          <div class="seg" id="chart-filter" role="group" aria-label="Which logs to show on the chart">
+            <button type="button" data-f="all" class="on">All</button>
+            <button type="button" data-f="active">Active now</button>
+          </div>
+        </div>
       </div>
 
       <div class="ob-card" id="ob-card">
@@ -155,6 +161,7 @@
         <button class="hub-tile t-mood" data-sheet="mood" type="button"><span class="hub-ic">😶</span><span class="hub-txt"><b>Mood</b><small id="st-mood">How do you feel?</small></span></button>
         <button class="hub-tile t-bg" data-sheet="bg" type="button"><span class="hub-ic">👆</span><span class="hub-txt"><b>BG</b><small>Manual reading</small></span></button>
         <button class="hub-tile t-note" data-sheet="note" type="button"><span class="hub-ic">📝</span><span class="hub-txt"><b>Note</b><small>Extra info to log</small></span></button>
+        <button class="hub-tile wide t-diary" data-goto="food" type="button"><span class="hub-ic">📖</span><span class="hub-txt"><b>Food diary</b><small>Meals, carbs and nutrients by day</small></span></button>
         <button class="hub-tile wide t-set" data-sheet="setting" type="button"><span class="hub-ic">⚙️</span><span class="hub-txt"><b>Setting Adjustment</b><small>Log a change to ICR, ISF, Target BG, etc.</small></span></button>
       </div>
 
@@ -429,6 +436,7 @@
             <div class="chips sc-chips" id="sc-check" role="radiogroup">
               <button class="chip" type="button" data-v="0">No reminder</button><button class="chip on" type="button" data-v="3">In 3 days</button><button class="chip" type="button" data-v="7">In 7 days</button>
             </div>
+            <div class="why-evidence" id="sc-evidence"></div>
             <button class="btn primary" id="sc-save" type="button">Save setting change</button>
             <div class="notice" id="sc-msg" hidden></div>
           </div>
@@ -439,6 +447,7 @@
     <!-- ============ GAME ============ -->
     <section class="view" id="view-food" data-view="food" hidden>
       <div class="ft-nav">
+        <button class="nav-btn ft-back" type="button" data-goto="log" aria-label="Back to Log">←</button>
         <button class="nav-btn" id="ft-prev" type="button" aria-label="Previous day">‹</button>
         <b id="ft-label">Today</b>
         <button class="nav-btn" id="ft-next" type="button" aria-label="Next day">›</button>
@@ -579,6 +588,8 @@
         <div id="ins-list"></div>
         <p class="muted small">Only things that happened more than once are shown. These are patterns, not diagnoses. Check anything involving insulin doses with your care team.</p>
       </div>
+
+      <div class="card mode-hist" id="why-card"></div>
 
       <div class="card mode-hist" id="lows-card">
         <div class="card-head"><h2>🥴 Lows</h2></div>
@@ -950,6 +961,7 @@
   <script src="calendar.js"></script>
   <script src="settings.js"></script>
   <script src="journey.js"></script>
+  <script src="why.js"></script>
   <script src="tune.js"></script>
   <script src="prebolus.js"></script>
   <script src="homesheets.js"></script>

@@ -356,28 +356,28 @@
     }
   }
 
-  // ---------- 🔬 scientist lab: tag spikes & dips, 3-hour post-meal checks ----------
-  const TAGS = [['highfat', '🍕', 'High-fat meal'], ['stress', '😰', 'Stress'], ['luteal', '🌙', 'Luteal phase'], ['follicular', '🌸', 'Follicular phase'], ['exercise', '🏃', 'Exercise'],
-    ['latebolus', '⏰', 'Late bolus'], ['sick', '🤒', 'Sick'], ['alcohol', '🍷', 'Alcohol'], ['sleep', '😴', 'Poor sleep'], ['veggies', '🥦', 'Veggies first'], ['unknown', '❓', 'Not sure']];
+  // ---------- 🔬 scientist lab: the app notes the context by itself, you only add what it cannot know ----------
+  // (the engine lives in why.js: cycle phase, meal, bolus timing, insulin, exercise, sleep are filled in automatically)
+  const Wh = () => window.CGMHubWhy;
+  const labSel = {}, labMore = {}; // chips picked so far / "More" opened, per swing
   function swings () {
+    const W = Wh();
+    if (!W) return [];
     const pts = C.entries.filter((e) => Date.now() - e.t < 12 * HOUR).slice().sort((a, b) => a.t - b.t);
-    const out = [];
-    let run = null;
-    const close = () => { if (run && run.pts.length >= 2) { const ext = run.kind === 'spike' ? run.pts.reduce((a, p) => (p.mg > a.mg ? p : a)) : run.pts.reduce((a, p) => (p.mg < a.mg ? p : a)); out.push({ id: run.kind + ':' + Math.round(run.pts[0].t / (5 * MIN)), kind: run.kind, t: ext.t, mg: ext.mg, start: run.pts[0].t }); } run = null; };
-    for (const p of pts) {
-      const kind = p.mg > 180 ? 'spike' : p.mg < 72 ? 'dip' : null;
-      if (!kind || (run && run.kind !== kind)) close();
-      if (kind) { if (!run) run = { kind, pts: [] }; run.pts.push(p); }
-    }
-    close();
-    return out.reverse();
+    return W.detect(pts).reverse();
   }
-  async function tag (sw, t) {
-    const [key, ic, label] = t;
-    J.tags.push({ id: sw.id, t: sw.t, tag: key, kind: sw.kind, mg: sw.mg }); save();
-    const xp = award({ id: 'tag:' + sw.id, label: 'Tagged a ' + sw.kind + ': ' + label.toLowerCase(), xp: 15, icon: '🔬', sci: true });
-    Gm.toast('🔬 Noted: ' + ic + ' ' + label + (xp ? ' · +' + xp + ' Scientist XP' : ''));
-    try { await C.apiPostTreatment({ eventType: 'Note', created_at: new Date(sw.start).toISOString(), enteredBy: 'CGM Hub', notes: '🏷️ ' + label + ' (' + sw.kind + ' to ' + C.fmtBG(sw.mg) + ')', ctxTag: key, ctxFor: sw.kind }); } catch (e) { /* kept locally */ }
+  async function logSwing (sw, picks, ctx) {
+    const W = Wh();
+    const tags = picks.length ? picks : ['unknown'];
+    // phases were noted automatically: keep them counting for the cycle chapter and badges
+    const auto = ((ctx && ctx.flags) || []).filter((k) => ['luteal', 'follicular', 'ovulation', 'menstrual'].includes(k));
+    for (const tg of tags.concat(auto)) if (!J.tags.some((x) => x.id === sw.id && x.tag === tg)) J.tags.push({ id: sw.id, t: sw.t, tag: tg, kind: sw.kind, mg: sw.mg, auto: auto.includes(tg) && !tags.includes(tg) });
+    save();
+    const names = tags.map((k) => W.labelOf(k)[1].toLowerCase()).join(', ');
+    const xp = award({ id: 'tag:' + sw.id, label: 'Looked into a ' + sw.kind, xp: 15, icon: '🔬', sci: true });
+    Gm.toast('🔬 Noted: ' + names + (xp ? ' · +' + xp + ' Scientist XP' : ''));
+    try { await C.apiPostTreatment({ eventType: 'Note', created_at: new Date(sw.start).toISOString(), enteredBy: 'CGM Hub', notes: '🏷️ ' + names + ' (' + sw.kind + ' to ' + C.fmtBG(sw.mg) + ')', ctxTag: tags[0], ctxTags: tags, ctxFlags: (ctx && ctx.flags) || [], ctxFor: sw.kind }); } catch (e) { /* kept locally */ }
+    W.bust(); delete labSel[sw.id]; delete labMore[sw.id];
     checkChapters(); save(); Gm.render();
   }
   function nearMg (t) { let best = null; for (const e of C.entries) { const d = Math.abs(e.t - t); if (d <= 10 * MIN && (!best || d < Math.abs(best.t - t))) best = e; } return best; }
@@ -411,27 +411,49 @@
       });
       row.appendChild(b); card.appendChild(row);
     }
-    // spikes & dips to explain
-    let phase = null;
-    try { const F = window.CGMHubFeatures; const mdl = F.cycleModel(); const p = mdl.cycles.length && F.phaseAt(Date.now(), mdl); if (p) phase = p.phase; } catch (e) { /* no cycle data */ }
+    // spikes & dips to look into: the app has already noted what it can see
+    const W = Wh();
     const tagged = new Set(J.tags.map((t) => t.id));
-    const open = swings().filter((s) => !tagged.has(s.id)).slice(0, 2);
+    const open = W ? swings().filter((s) => !tagged.has(s.id)).slice(0, 2) : [];
     for (const sw of open) {
       any = true;
+      const ctx = W.liveContext(sw);
       const box = el('div', 'lab-sw');
-      box.appendChild(el('div', 'q-text', (sw.kind === 'spike' ? '📈 Spike to ' : '📉 Dip to ') + C.fmtBG(sw.mg) + ' at ' + C.clockTime(sw.t) + '. What was going on?'));
-      const chips = el('div', 'lab-chips');
-      const order = TAGS.slice().sort((a, b) => (b[0] === phase) - (a[0] === phase));
-      for (const t of order) { const c = el('button', 'chip', t[1] + ' ' + t[2]); c.type = 'button'; c.addEventListener('click', () => tag(sw, t)); chips.appendChild(c); }
+      box.appendChild(el('div', 'q-text', (sw.kind === 'spike' ? '📈 Spike to ' : '📉 Dip to ') + C.fmtBG(sw.mg) + ' at ' + C.clockTime(sw.t)));
+      const auto = W.flagLines(ctx);
+      box.appendChild(el('div', 'lab-auto small', auto.length ? 'Auto-noted: ' + auto.join(' · ') : 'Nothing unusual in your logs around this one.'));
+      box.appendChild(el('div', 'muted small', 'Anything else going on? Pick any that fit.'));
+      const sel = labSel[sw.id] || (labSel[sw.id] = new Set());
+      const chips = el('div', 'lab-chips chips');
+      const chip = (k) => {
+        const l = W.labelOf(k);
+        const c = el('button', 'chip' + (sel.has(k) ? ' on' : ''), l[0] + ' ' + l[1]); c.type = 'button'; c.setAttribute('aria-pressed', String(sel.has(k)));
+        c.addEventListener('click', () => { if (sel.has(k)) sel.delete(k); else sel.add(k); renderLab(); });
+        return c;
+      };
+      const P = W.PICKS[sw.kind];
+      P.main.forEach((k) => chips.appendChild(chip(k)));
+      if (labMore[sw.id]) P.more.filter((k) => !ctx.flags.includes(k)).forEach((k) => chips.appendChild(chip(k)));
+      else { const m = el('button', 'chip', 'More…'); m.type = 'button'; m.addEventListener('click', () => { labMore[sw.id] = true; renderLab(); }); chips.appendChild(m); }
       box.appendChild(chips);
+      const row = el('div', 'lab-row');
+      const none = el('button', 'btn slim', '❓ Nothing I can think of'); none.type = 'button'; none.addEventListener('click', () => logSwing(sw, [], ctx)); row.appendChild(none);
+      if (sel.size) { const sv = el('button', 'btn slim primary', 'Save · +15 XP'); sv.type = 'button'; sv.addEventListener('click', () => logSwing(sw, Array.from(sel), ctx)); row.appendChild(sv); }
+      box.appendChild(row);
       box.appendChild(el('div', 'muted small', '+15 Scientist XP · saved as a note in Nightscout'));
       card.appendChild(box);
     }
-    if (!any) card.appendChild(el('p', 'muted small', 'Nothing to look into right now. When you go over ' + C.fmtBG(180) + ' or under ' + C.fmtBG(72) + ', tag what was going on for +15 XP. A 3-hour check pops up after meals (+20).'));
-    const recent = J.tags.slice(-3).reverse();
-    if (recent.length) {
-      const d = el('details', 'lab-log'); d.appendChild(el('summary', null, 'Your observations (' + J.tags.length + ')'));
-      for (const t of recent) { const tt = TAGS.find((x) => x[0] === t.tag) || ['', '🏷️', t.tag]; d.appendChild(el('div', 'small', tt[1] + ' ' + tt[2] + ' · ' + t.kind + ' to ' + C.fmtBG(t.mg) + ' · ' + new Date(t.t).toLocaleDateString([], { month: 'short', day: 'numeric' }))); }
+    if (!any) card.appendChild(el('p', 'muted small', 'Nothing to look into right now. When you go over ' + C.fmtBG(180) + ' or under ' + C.fmtBG(72) + ', the app notes what it can see and you add the rest for +15 XP. A 3-hour check pops up after meals (+20).'));
+    if (J.tags.length) { const go = el('button', 'link small', 'See what keeps causing these in Trends →'); go.type = 'button'; go.addEventListener('click', () => C.go('trends')); card.appendChild(go); }
+    const ids = [];
+    for (let i = J.tags.length - 1; i >= 0 && ids.length < 3; i--) if (!ids.includes(J.tags[i].id)) ids.push(J.tags[i].id);
+    if (ids.length) {
+      const d = el('details', 'lab-log'); d.appendChild(el('summary', null, 'Your observations (' + new Set(J.tags.map((t) => t.id)).size + ')'));
+      for (const id of ids) {
+        const rows = J.tags.filter((t) => t.id === id), f = rows[0];
+        const picked = rows.filter((r) => !r.auto).map((r) => { const l = W ? W.labelOf(r.tag) : ['🏷️', r.tag]; return l[0] + ' ' + l[1]; }).join(', ');
+        d.appendChild(el('div', 'small', picked + ' · ' + f.kind + ' to ' + C.fmtBG(f.mg) + ' · ' + new Date(f.t).toLocaleDateString([], { month: 'short', day: 'numeric' })));
+      }
       card.appendChild(d);
     }
   }
@@ -485,7 +507,7 @@
     const exps = experiments().filter((e) => e.finished || Object.keys(e.days || {}).length);
     out.sections.push(['🧪 Experiments', exps.length ? exps.slice(-5).map((e) => e.title + ' (' + Object.keys(e.days || {}).length + '/7 days' + (e.finished ? '' : ', running') + ')' + (e.score && e.score.exp && e.score.exp.n ? ': peak ' + (e.score.base.peak != null ? fmtD(e.score.base.peak) : '–') + ' → ' + (e.score.exp.peak != null ? fmtD(e.score.exp.peak) : '–') + ', post-meal lows ' + pct(e.score.base.lowRate) + ' → ' + pct(e.score.exp.lowRate) + ', TIR ' + (e.score.base.tir != null ? pct(e.score.base.tir) : '–') + ' → ' + (e.score.exp.tir != null ? pct(e.score.exp.tir) : '–') : '')) : ['None yet.']]);
     const tags = J.tags.filter((t) => t.t >= a);
-    if (tags.length) { const c = {}; tags.forEach((t) => { c[t.tag] = (c[t.tag] || 0) + 1; }); out.sections.push(['🏷️ What I noticed (tags)', [Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => { const tt = TAGS.find((x) => x[0] === k) || ['', '', k]; return tt[2] + ' ×' + n; }).join(' · ')]]); }
+    if (tags.length) { const c = {}; tags.forEach((t) => { c[t.tag] = (c[t.tag] || 0) + 1; }); out.sections.push(['🏷️ What I noticed (tags)', [Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => { const tt = window.CGMHubWhy ? window.CGMHubWhy.labelOf(k) : ['', k]; return tt[1] + ' ×' + n; }).join(' · ')]]); }
     out.text = 'CGM Hub summary (' + out.range + ')\n\n' + out.sections.map(([h, lines]) => h + '\n' + lines.map((l) => '• ' + l).join('\n')).join('\n\n') + '\n\nUnits: ' + C.unitLabel() + '. Made with CGM Hub. Not medical advice.';
     return out;
   }
@@ -538,7 +560,7 @@
     ['prebolus', '⏱️', 'Pre-Bolus Pro', '5 dinners with a 1 h peak under ' + fmtD(54) + ' ' + C.unitLabel(), () => Object.values(J.meals).filter((m) => m.slot === 'dinner' && m.peak1 != null && m.peak1 < 54).length >= 5],
     ['synced', '🌸', 'Cycle Synced', 'Tag luteal + follicular shifts across a full cycle', () => J.tags.some((t) => t.tag === 'luteal') && J.tags.some((t) => t.tag === 'follicular') && periodsN() >= 2],
     ['datasci', '🔬', 'Data Scientist', 'Finish 3 seven-day experiments', () => doneExps() >= 3],
-    ['curious', '🧐', 'Curious mind', 'Tag 10 spikes or dips', () => J.tags.length >= 10],
+    ['curious', '🧐', 'Curious mind', 'Tag 10 spikes or dips', () => new Set(J.tags.map((t) => t.id)).size >= 10],
     ['careteam', '🩺', 'Care team ready', 'Build a care team summary', () => !!J.prep],
     ['summit', '🏔️', 'Summit', 'Finish all 5 journey chapters', () => doneN() >= CH.length],
   );

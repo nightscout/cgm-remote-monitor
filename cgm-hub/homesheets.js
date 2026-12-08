@@ -135,7 +135,7 @@
   function legend () {
     open('Chart legend', (c) => {
       const g = el('div', 'hs-legend');
-      [['ev-med', '💊', 'Pill / meds'], ['ev-treat', '🍬', 'Low treat'], ['ev-ins', '💉', 'Bolus (rapid insulin)'], ['ev-carb', '🍽️', 'Food'], ['ev-basal', '🌙', 'Long-acting']]
+      [['ev-med', '💊', 'Pill / meds'], ['ev-treat', '🍬', 'Low treat'], ['ev-ins', '💉', 'Bolus (rapid insulin)'], ['ev-carb', '🍽️', 'Food'], ['ev-basal', '🌙', 'Long-acting'], ['ev-ex', '🏃', 'Workout from your watch']]
         .forEach(([k, ic, t]) => { const r = el('div', 'hs-leg'); r.appendChild(el('span', 'hs-chip ' + k, ic)); r.appendChild(el('span', null, t)); g.appendChild(r); });
       [['seg-low', 'Low'], ['seg-in', 'In range'], ['seg-high', 'High']]
         .forEach(([k, t]) => { const r = el('div', 'hs-leg'); r.appendChild(el('span', 'hs-sw ' + k)); r.appendChild(el('span', null, t)); g.appendChild(r); });
@@ -270,8 +270,76 @@
       else c.appendChild(el('p', 'muted small', 'To change one, tap it in Log → today’s list.'));
     }, 'hs-med');
   }
+  // a recorded workout: what your glucose did during it and in the 4 hours after, and how your earlier ones went
+  function exercise (e) {
+    const x = e.ex || e.t, H = window.CGMHubHealth;
+    const info = H && H.exInfo ? H.exInfo(x.type) : ['🏃', 'Workout'];
+    const now = Date.now();
+    const LOW = C.toMg(C.S.low);
+    const ents = C.entries.slice().sort((a, b) => a.t - b.t);
+    const near = (t) => { let best = null, bd = 12 * MIN + 1; for (const r of ents) { const d = Math.abs(r.t - t); if (d < bd) { bd = d; best = r; } } return best; };
+    const swing = (s) => {
+      const a = near(s.start), b = near(Math.min(s.end, now));
+      const after = ents.filter((r) => r.t >= s.start && r.t <= Math.min(s.end + 4 * HOUR, now));
+      if (!a || !after.length) return null;
+      return { a, b, low: after.reduce((m, r) => (r.mg < m.mg ? r : m), after[0]), done: s.end + 4 * HOUR <= now };
+    };
+    open(info[0] + ' ' + (x.title || info[1]) + ' · ' + x.min + ' min', (c) => {
+      c.appendChild(line('🕒 ' + at(x.start) + ' to ' + at(x.end) + ' · recorded by your watch'));
+      // same strip as the meal cards: starting BG, the workout, then readings 15 min / 30 min / 1 h / 2 h after it ended
+      const isTreat = (t) => t.carbs > 0 && !(t.insulin > 0) && ((t.raw && t.raw.lowTreat) || /low|treat|juice|glucose|tab|hypo/i.test(t.notes || ''));
+      const treats = C.treatments || [];
+      const inRange = (t, a2, b2) => t.t >= a2 && t.t <= b2;
+      const meals = treats.filter((t) => t.carbs > 0 && !isTreat(t));
+      const e0 = near(x.start);
+      const box = el('div', 'ft-tl ex-tl');
+      box.setAttribute('aria-label', 'Glucose around this workout');
+      const cell = (label, value, cls, sub) => {
+        const d = el('div', 'tl-cell' + (cls ? ' ' + cls : ''));
+        d.appendChild(el('small', null, label)); d.appendChild(el('b', null, value)); d.appendChild(el('i', null, sub || ''));
+        box.appendChild(d);
+      };
+      cell(info[0] + ' Start', e0 ? C.fmtBG(e0.mg) + (C.ARROWS && C.ARROWS[e0.dir] ? ' ' + C.ARROWS[e0.dir] : '') : '–', e0 ? 'bg-' + C.statusOf(e0.mg) : '', C.clockTime(x.start));
+      cell('⏱️ Workout', x.min + ' min', 'tl-dose', 'ended ' + C.clockTime(x.end));
+      const lowTreatsAll = treats.filter((t) => isTreat(t) && t.t > x.start && t.t <= x.end + 2 * HOUR).sort((p1, p2) => p1.t - p2.t);
+      const firstLow = ents.filter((r) => r.t > x.start + 5 * MIN && r.t <= x.end + 2 * HOUR && r.mg < LOW)[0];
+      const eatenAfter = meals.filter((t) => t.t >= x.start && t.t <= x.end + 2 * HOUR).sort((p1, p2) => p1.t - p2.t);
+      let flagged = false;
+      [[15, '15 min'], [30, '30 min'], [60, '1 h'], [120, '2 h']].forEach(([m, lab]) => {
+        const at2 = x.end + m * MIN;
+        if (at2 > now + 2 * MIN) { cell(lab, '…', 'tl-wait', C.clockTime(at2)); return; }
+        const r = near(at2);
+        if (!r) { cell(lab, '–', 'tl-none', 'no reading'); return; }
+        const ate = eatenAfter.find((t) => t.t < at2), treated = lowTreatsAll.find((t) => t.t < at2);
+        const flag = treated ? '🍬 +' + Math.round(treated.carbs) + ' g' : ate ? '🍽️ +' + Math.round(ate.carbs) + ' g' : '';
+        if (flag) flagged = true;
+        const d = e0 ? r.mg - e0.mg : null;
+        cell(lab, C.fmtBG(r.mg) + (flag ? '*' : ''), 'bg-' + C.statusOf(r.mg) + (flag ? ' tl-flag' : ''), flag || (d == null ? '' : Math.abs(d) < 3 ? '±0' : (d > 0 ? '+' : '−') + C.fmtBG(Math.abs(d))));
+      });
+      c.appendChild(box);
+      const bits = [];
+      const before = meals.filter((t) => inRange(t, x.start - 3 * HOUR, x.start)).sort((p1, p2) => p2.t - p1.t)[0];
+      bits.push(before ? '🍽️ Ate ' + C.durText(x.start - before.t) + ' before (' + Math.round(before.carbs) + ' g)' : '🥣 No meal in the 3 h before');
+      const during = meals.find((t) => inRange(t, x.start, x.end));
+      if (during) bits.push('🍽️ Ate during (' + Math.round(during.carbs) + ' g)');
+      const nextMeal = meals.filter((t) => inRange(t, x.end, x.end + 2 * HOUR))[0];
+      if (nextMeal) bits.push('🍽️ Meal ' + C.durText(nextMeal.t - x.end) + ' after (' + Math.round(nextMeal.carbs) + ' g)');
+      if (firstLow) bits.push('⬇️ Went low at ' + C.clockTime(firstLow.t) + ' (' + C.fmtBG(firstLow.mg) + ')');
+      if (lowTreatsAll.length) bits.push('🍬 Treated a low: ' + lowTreatsAll.map((t) => Math.round(t.carbs) + ' g at ' + C.clockTime(t.t)).join(', '));
+      const rapid = treats.filter((t) => t.insulin > 0 && !C.isBasal(t) && inRange(t, x.start - 2 * HOUR, x.end + 2 * HOUR));
+      if (rapid.length) bits.push('💉 Rapid insulin nearby: ' + rapid.map((t) => Math.round(t.insulin * 10) / 10 + ' u at ' + C.clockTime(t.t)).join(', '));
+      c.appendChild(el('p', 'small ex-notes', bits.join(' · ')));
+      if (flagged || during) c.appendChild(el('p', 'muted small', '* Food or a low treatment changes the curve, so readings after it are not just the workout.'));
+      else if (e0) c.appendChild(el('p', 'muted small', 'Changes are from your starting BG. Nothing eaten or treated after, so this is a clean look at the workout.'));
+      if (!e0) c.appendChild(line('No glucose reading around the start of this workout.', 'muted small'));
+      const lowest = ents.filter((r) => r.t >= x.start && r.t <= Math.min(x.end + 4 * HOUR, now)).reduce((m, r) => (!m || r.mg < m.mg ? r : m), null);
+      if (lowest && lowest.mg < LOW) c.appendChild(el('div', 'hs-tip', '⚠️ Dipped below ' + C.S.low + ' about ' + C.durText(Math.max(0, lowest.t - x.end)) + ' ' + (lowest.t >= x.end ? 'after you finished' : 'in') + '. Workouts can keep pulling sugar down for hours.'));
+      else if (x.end + 4 * HOUR > now) c.appendChild(el('div', 'hs-tip', '💡 Still inside the 4 hours after. Keep fast sugar close until about ' + at(x.end + 4 * HOUR) + '.'));
+    }, 'hs-ex');
+  }
   function event (e) {
     if (!e) return;
+    if (e.kind === 'ex') { exercise(e); return; }
     if (e.kind === 'ins') bolus(e);
     else if (e.kind === 'carb' || e.kind === 'treat') food(e);
     else if (e.kind === 'basal') basal(e);

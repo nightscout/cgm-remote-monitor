@@ -1178,6 +1178,18 @@ button.cal-tip { color: var(--accent); cursor: pointer; }
 .pa-blanket { animation: none; }
 .lab-chips .chip { margin-left: 0; }
 
+/* 🔬 Why it happens (why.js): auto-noted context in the lab, pattern groups in Trends, evidence in the setting-change form */
+.lab-auto { margin: 4px 0 2px; }
+.lab-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.why-days { display: flex; gap: 6px; }
+.why-days .chip { margin: 0; padding: 4px 10px; }
+.why-group { background: var(--card-2); border-radius: 14px; padding: 10px; margin: 8px 0; display: flex; flex-direction: column; gap: 4px; }
+.why-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.why-hyp { border-left: 3px solid var(--accent); padding-left: 8px; margin-top: 2px; }
+.why-more summary { cursor: pointer; color: var(--muted); font-size: .9rem; margin-top: 4px; }
+.why-ex { padding: 3px 0; border-bottom: 1px solid var(--line); }
+.why-evidence { margin: 10px 0; }
+
 /* typing in a sheet: no native search-field drawing, header and tab bar step aside so nothing covers the box */
 input[type=search], input[inputmode=search] { -webkit-appearance: none; appearance: none; }
 input[type=search]::-webkit-search-decoration, input[type=search]::-webkit-search-cancel-button { -webkit-appearance: none; }
@@ -1195,7 +1207,7 @@ body.typing .tabbar { display: none; }
 :root {
   --hm-card: #00343d; --hm-line: #175873; --hm-teal: #1695a0; --hm-in: #00bf63; --hm-red: #c23331;
   --hm-chart: #191917; --hm-tile: #313d39; --hm-ins: #3787e1; --hm-carb: #ba5a87; --hm-basal: #7e6597;
-  --hm-med: #a6a6a6; --hm-ins-t: #6d9bff; --hm-carb-t: #e07fae; --hm-on: #ffffff;
+  --hm-med: #a6a6a6; --hm-ins-t: #6d9bff; --hm-carb-t: #e07fae; --hm-on: #ffffff; --hm-ex: #2e9d6b;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
@@ -1258,6 +1270,12 @@ body.typing .tabbar { display: none; }
 #chart .ev-treat .ev-pill { fill: var(--hm-red); } #chart .ev-treat .ev-tail, #chart .ev-treat .ev-cap { stroke: var(--hm-red); }
 #chart .ev-basal .ev-pill { fill: var(--hm-basal); } #chart .ev-basal .ev-tail, #chart .ev-basal .ev-cap { stroke: var(--hm-basal); }
 #chart .ev-med .ev-pill { fill: var(--hm-med); } #chart .ev-med .ev-t { fill: #222; }
+#chart .ev-ex .ev-pill { fill: var(--hm-ex); } #chart .ev-ex .ev-tail, #chart .ev-ex .ev-cap { stroke: var(--hm-ex); }
+#chart .ex-band { fill: var(--hm-ex); opacity: .16; pointer-events: none; }
+.chart-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.chart-foot .chart-hint { margin: 0; }
+.chart-card .chart-foot .seg { background: var(--hm-teal); }
+.chart-card .chart-foot .seg button { min-width: 0; }
 
 .ob-card { background: var(--hm-card); border: 2px solid var(--hm-line); border-radius: 20px; overflow: hidden; margin-bottom: 14px; color: var(--hm-on); }
 .ob-head { display: flex; align-items: center; gap: 10px; width: 100%; border: 0; background: var(--hm-line); color: var(--hm-on); font: inherit; padding: 12px 16px; cursor: pointer; text-align: left; }
@@ -1330,7 +1348,17 @@ body.typing .tabbar { display: none; }
 .hs-leg { display: flex; align-items: center; gap: 8px; }
 .hs-chip { display: inline-grid; place-items: center; width: 36px; height: 22px; border-radius: 11px; font-size: .85rem; }
 .hs-chip.ev-ins { background: var(--hm-ins); } .hs-chip.ev-carb { background: var(--hm-carb); } .hs-chip.ev-treat { background: var(--hm-red); }
-.hs-chip.ev-basal { background: var(--hm-basal); } .hs-chip.ev-med { background: var(--hm-med); }
+.hs-chip.ev-basal { background: var(--hm-basal); } .hs-chip.ev-med { background: var(--hm-med); } .hs-chip.ev-ex { background: var(--hm-ex); }
 .hs-sw { display: inline-block; width: 28px; height: 6px; border-radius: 3px; }
 .hs-sw.seg-in { background: #1fbf3a; } .hs-sw.seg-low { background: #e03a3a; } .hs-sw.seg-high { background: #f0b429; }
 .hs-sw.sw-fc { height: 10px; width: 28px; background: radial-gradient(circle, transparent 2px, #c9c9c3 2.5px, transparent 3.5px) 0 0 / 9px 10px repeat-x; border: 0; }
+
+/* Food diary entry on the Log page, and the back arrow on the diary */
+.log-hub .t-diary { background: #3f8f6b; }
+.ft-nav .ft-back { margin-right: 4px; }
+.hs-ex .ex-tbl tr.ex-cur td { background: var(--card-2); font-weight: 700; }
+.hs-ex .ex-tbl td.ex-note { text-align: left; white-space: normal; min-width: 170px; }
+.hs-ex .ex-tbl td.muted { color: var(--muted); }
+.ex-tl { grid-template-columns: repeat(6, 1fr); }
+.ex-tl .tl-cell b { font-size: .92rem; }
+.ex-notes { margin: 6px 0; line-height: 1.5; }

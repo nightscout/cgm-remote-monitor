@@ -320,5 +320,14 @@
     document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(false); });
   }
 
-  window.CGMHubHealth = { native, load, cachedDay, cachedRange, refreshCache, sync, summarize, groupFood, mealOf, importFood, IMPORTER, words };
+  // Health Connect exercise type numbers -> icon + name (anything else is just "Workout")
+  const EX = { 0: ['🏃', 'Workout'], 2: ['🏸', 'Badminton'], 5: ['🏀', 'Basketball'], 8: ['🚴', 'Biking'], 9: ['🚴', 'Stationary bike'], 10: ['🏋️', 'Boot camp'], 11: ['🥊', 'Boxing'], 13: ['🤸', 'Calisthenics'],
+    16: ['💃', 'Dancing'], 25: ['🏃', 'Elliptical'], 26: ['🏃', 'Exercise class'], 32: ['⛳', 'Golf'], 36: ['🔥', 'HIIT'], 37: ['🥾', 'Hiking'], 39: ['⛸️', 'Ice skating'], 44: ['🥋', 'Martial arts'],
+    48: ['🧘', 'Pilates'], 51: ['🧗', 'Climbing'], 53: ['🚣', 'Rowing'], 54: ['🚣', 'Rowing machine'], 56: ['🏃', 'Running'], 57: ['🏃', 'Treadmill'], 61: ['⛷️', 'Skiing'], 62: ['🏂', 'Snowboarding'],
+    63: ['🥾', 'Snowshoeing'], 64: ['⚽', 'Soccer'], 68: ['🪜', 'Stair climbing'], 69: ['🪜', 'Stair machine'], 70: ['🏋️', 'Strength training'], 71: ['🧘', 'Stretching'], 72: ['🏄', 'Surfing'],
+    73: ['🏊', 'Open water swim'], 74: ['🏊', 'Swimming'], 76: ['🎾', 'Tennis'], 78: ['🏐', 'Volleyball'], 79: ['🚶', 'Walking'], 81: ['🏋️', 'Weightlifting'], 83: ['🧘', 'Yoga'] };
+  const exInfo = (type) => EX[type] || EX[0];
+  const exLabel = (min) => (min >= 60 ? Math.floor(min / 60) + 'h' + (min % 60 ? String(min % 60).padStart(2, '0') : '') : min + 'm');
+
+  window.CGMHubHealth = { exInfo, exLabel, native, load, cachedDay, cachedRange, refreshCache, sync, summarize, groupFood, mealOf, importFood, IMPORTER, words };
 })();

@@ -901,6 +901,10 @@
     if (ins.tune) G.experiment.tune = ins.tune;
     if (ins.boss) G.experiment.boss = ins.boss;
     save();
+    try { // remember what the last 14 days of spikes and dips looked like (filled in a moment later, never blocks starting)
+      const W = window.CGMHubWhy, exId = G.experiment.id;
+      if (W) W.packet().then((p) => { if (G.experiment && G.experiment.id === exId && !G.experiment.evidence) { G.experiment.evidence = p; save(); render(); } }).catch(() => {});
+    } catch (e) { /* the experiment still starts */ }
     toast('🧪 Experiment started! Check in each day.');
     C.go('game');
     render();
@@ -974,6 +978,10 @@
       dots.appendChild(d);
     }
     card.appendChild(dots);
+    if (ex.evidence && window.CGMHubWhy) {
+      const L = window.CGMHubWhy.evidenceLines(ex.evidence);
+      if (L.length) { const d = el('details', 'why-more'); d.appendChild(el('summary', null, '🔬 What you were looking at when you started')); L.forEach((x) => d.appendChild(el('div', 'small', x))); card.appendChild(d); }
+    }
     const n = Object.keys(ex.days).length;
     if (!ex.finished) {
       card.appendChild(el('div', 'muted small', `Day ${Math.min(idx, EXP_DAYS)} of ${EXP_DAYS} · ${n} done · do it on ${EXP_NEED} days for +${ex.boss ? 250 : 150} XP${ex.boss ? ' and the 🧪 Scientist badge' : ''} (missing a day or two is fine)`));

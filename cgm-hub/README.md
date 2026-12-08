@@ -12,6 +12,7 @@ A personal phone web app that reads your Nightscout site and shows:
   - **Period**: log start/end days
 - **Trends** (14 / 30 / 90 days):
   - 💡 **Insights** with possible causes and ideas to try: overnight lows, early-morning rises, big rises or lows after meals, rebound highs, stacked corrections, unlogged rises, toughest time of day, low time, variability, weekday vs weekend, foods that spike you most, meds/supplements, week-over-week progress
+  - 🔬 **Why it happens**: every spike (over 10.0 / 180) and dip (under 4.0 / 72) is stamped automatically with cycle phase and day, time of day, the meal before it (carbs, fat), how long after eating the bolus went in, extra insulin on board, exercise, short sleep, low mood, a recent setting change and rebounds after a low treatment. The pattern finder groups them by time of day and shows what keeps showing up (with counts and a confidence note), what is true of *all* your swings (so it doesn't count as a cause), and, only when nothing else explains a group, a *question* about a setting (carb ratio, correction factor, long-acting insulin) for your care team. Needs 3+ swings at a similar time.
   - **Your typical day** (AGP-style chart), time-of-day breakdown, meals & foods
   - your cycle day and phase, and glucose by cycle phase (period, follicular, ovulation, luteal)
 
@@ -64,6 +65,10 @@ Needs `PUSHOVER_API_TOKEN` and `PUSHOVER_ALARM_KEY` in the project's `nightscout
 ### Nutrient quests and 7-day experiments
 
 - **Nutrient quest**: once you have full-nutrition meals on 3+ of the last 7 days, one daily quest targets your lowest "aim for" nutrient (vitamin D excluded, since it usually comes from a supplement). The goal is halfway between your average and your target, and it checks itself as you log food. If nothing is low but a "limit" nutrient (e.g. sodium) runs high, the quest is to stay under it (checked after 8 PM).
+- **🏃 Workouts on the glucose chart**: workouts recorded by your Galaxy Watch (via Health Connect) show as a green bubble with a bar for how long you went, and a soft green band behind the glucose line for that time. Tap one to see start, end and lowest glucose in the 4 hours after, plus how your last few workouts went. Steps stay a daily summary.
+- **All / Active now toggle** under the chart: *Active now* hides everything that has finished working (old boluses, absorbed food, meds) and keeps insulin still acting, food still absorbing, long-acting, and a workout for 2 hours after it ends. Your choice is remembered.
+- **🔬 Scientist lab** (Goals): when you spike or dip, the app has already noted what it can see; you only tap what it can't know (stress, sick, alcohol, ate extra, ate less than dosed for) or *Nothing I can think of*, for +15 XP. Several can be picked. Your picks are saved as a note in Nightscout and feed 🔬 Why it happens in Trends.
+- **⚙️ Evidence with every change**: the setting-change form shows what the last 14 days of spikes and dips look like for the window you're changing, and saves a short summary with the change. The "did it help?" check on Home has a *Spikes & dips* button with before vs after per day for that window (and a confidence note while it's still early). Starting a 7-day experiment saves the same summary on the experiment card.
 - **🧪 Experiments**: every pattern with an experiment has a *Start this 7-day experiment* button. Tap *I did it today* each day (+40 XP). Doing it on 5 of 7 days earns +150 XP and the 🧪 Scientist badge, then the app compares how often the pattern happened in the 14 days before vs the experiment week.
 
 ## Android app + Health Connect

@@ -31,6 +31,9 @@ public class MainActivity extends BridgeActivity {
      * and colour the bars to match the app (dark or light, following the phone).
      * Capacitor's own SystemBars inset handling is turned off in capacitor.config.json:
      * it also padded the screen by the keyboard height, so the keyboard space was counted twice.
+     * The keyboard is deliberately NOT added to the margin here either: Chromium's web view already
+     * shrinks the page by the keyboard height itself. Adding it here as well took it off twice, which
+     * squeezed the whole app into a thin strip at the top (tab bar included) whenever a text box was tapped.
      */
     private void keepContentClearOfSystemBars() {
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
@@ -42,14 +45,13 @@ public class MainActivity extends BridgeActivity {
         View web = getBridge().getWebView();
         ViewCompat.setOnApplyWindowInsetsListener(web, (v, insets) -> {
             Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
-            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
             ViewGroup.LayoutParams lp = v.getLayoutParams();
             if (lp instanceof ViewGroup.MarginLayoutParams) {
                 ViewGroup.MarginLayoutParams m = (ViewGroup.MarginLayoutParams) lp;
                 m.topMargin = sys.top;
                 m.leftMargin = sys.left;
                 m.rightMargin = sys.right;
-                m.bottomMargin = Math.max(sys.bottom, ime.bottom);
+                m.bottomMargin = sys.bottom; // not the keyboard: the web view already shrinks its page for it (see comment above)
                 v.setLayoutParams(m);
             }
             return WindowInsetsCompat.CONSUMED;
