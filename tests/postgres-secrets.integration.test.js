@@ -2,12 +2,11 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { execFileSync, fork } = require('node:child_process');
-const { once } = require('node:events');
+const { execFileSync } = require('node:child_process');
 const { Client } = require('pg');
 const { run } = require('../lib/migrations/postgres');
 const baseline = require('./support/postgres-baseline');
-const { createPostgresSecrets, createPostgresSecretsMaintenance } = require('../lib/secrets/postgres');
+const { createPostgresSecrets } = require('../lib/secrets/postgres');
 const { createSecrets } = require('../lib/secrets/component');
 const { createVaultTransit } = require('../lib/secrets/vault-transit');
 const scope = require('../lib/storage/tenant-scope');
@@ -22,41 +21,11 @@ const C = '33333333-3333-4333-8333-333333333333';
 const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function rewrapWorker (options) {
-  const child = fork(require.resolve('./fixtures/secrets-rewrap-worker'), [], {
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc']
-  });
-  try {
-    const message = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Secrets worker checkpoint timeout')), 15000);
-      child.once('error', error => { clearTimeout(timer); reject(error); });
-      child.once('exit', () => { clearTimeout(timer); reject(new Error('Secrets worker exited before reply')); });
-      child.once('message', reply => { clearTimeout(timer); resolve(reply); });
-      child.send(options);
-    });
-    const exited = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
-    if (options.pauseAt) {
-      assert.deepEqual(message, { checkpoint: options.pauseAt });
-      assert.equal(child.kill('SIGKILL'), true);
-      assert.deepEqual(await exited, [null, 'SIGKILL']);
-    } else {
-      assert.deepEqual(message, { reference: { tenant: options.tenant, id: options.id } });
-      assert.deepEqual(await exited, [0, null]);
-    }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, 'exit');
-      child.kill('SIGKILL');
-      await exited;
-    }
-  }
-}
-
 optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI')('secrets persistence (disposable PostgreSQL)', function () {
   this.timeout(30000);
   const records = 'nightscout.secret_records';
   const audits = 'nightscout.secret_audit';
-  let lab, admin, appRole, appURI, maintenanceURI, tenantAdminURI, persistence, previousMode;
+  let lab, admin, appRole, appURI, tenantAdminURI, persistence, previousMode;
 
   async function connectApp () {
     const client = new Client({ connectionString: appURI });
@@ -75,8 +44,6 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
     appURI = await lab.login('api');
     appRole = decodeURIComponent(new URL(appURI).username);
     tenantAdminURI = await lab.login('tenant_admin');
-    // The group role that holds the ciphertext maintenance privileges, if any (see the report).
-    maintenanceURI = await lab.login('operator');
     persistence = await open();
   });
 
@@ -402,29 +369,6 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
     } finally { await client.end(); }
   });
 
-  it('uses a separate ciphertext-only maintenance role with compare-and-swap protection', async function () {
-    const maintenance = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI });
-    const client = new Client({ connectionString: maintenanceURI });
-    await client.connect();
-    try {
-      assert.equal(maintenance.store.insert, undefined);
-      assert.equal(persistence.store.compareAndSwapCiphertext, undefined);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'stale', 'replacement'), false);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'opaque-a', 'wrapped-a'), true);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'opaque-a', 'lost-update'), false);
-      assert.equal((await persistence.store.get(B, 'same')).ciphertext, 'opaque-b');
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'wrapped-a', 'opaque-a'), true);
-      for (const sql of [`INSERT INTO ${records} VALUES ($1,'forged',1,'opaque')`,
-        `UPDATE ${records} SET id = 'forged'`, `UPDATE ${records} SET tenant_id = $1`,
-        `DELETE FROM ${records}`, `SELECT * FROM ${audits}`]) {
-        await assert.rejects(client.query(sql, sql.includes('$1') ? [A] : []), { code: '42501' });
-      }
-    } finally {
-      await client.end();
-      await maintenance.close();
-    }
-  });
-
   it('fails before decryption when the audit insert is refused', async function () {
     let providerCalled = false;
     const component = createSecrets({
@@ -616,7 +560,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
     }
   });
 
-  (process.env.NS_VAULT_DOCKER_TEST === '1' ? it : it.skip)('persists real Vault ciphertext and retries scoped rewrap across races, failures and SIGKILL', async function () {
+  (process.env.NS_VAULT_DOCKER_TEST === '1' ? it : it.skip)('persists real Vault ciphertext without plaintext in the database', async function () {
     const vaultName = 'ns-secrets-pg-vault-' + crypto.randomBytes(8).toString('hex');
     const root = crypto.randomBytes(32).toString('hex');
     let vaultOwned = false;
@@ -681,102 +625,6 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
       const audited = await admin.query(`SELECT * FROM ${audits} WHERE secret_id = 'real-vault' ORDER BY event_time`);
       assert.deepEqual(audited.rows.map(row => row.operation), ['encrypt', 'reveal']);
       assert.doesNotMatch(JSON.stringify([stored.rows, audited.rows]), /synthetic-persisted-secret/);
-      await provision('sys/policies/acl/rewrapper', {
-        policy: 'path "transit/rewrap/tenant-a-data" { capabilities = ["update"] }'
-      });
-      const wrapperToken = (await provision('auth/token/create', {
-        policies: ['rewrapper'], no_default_policy: true, ttl: '5m', renewable: false
-      })).auth.client_token;
-      const wrapper = createVaultTransit({
-        address, mount: 'transit', encryptionKey: 'tenant-a-data', signingKey: 'tenant-a-signing',
-        signingVersion: 1, getToken: async () => wrapperToken, allowInsecureLoopback: true
-      });
-      const original = (await persistence.store.get(A, ref.id)).ciphertext;
-      await assert.rejects(wrapper.decrypt(original), { code: 'SECRETS_PROVIDER_REFUSED' });
-      await assert.rejects(provider.rewrap(original, 2), { code: 'SECRETS_PROVIDER_REFUSED' });
-      await provision('transit/keys/tenant-a-data/rotate', {});
-      const maintenance = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI });
-      const secondWorker = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI });
-      const wrapComponent = (p, cryptoProvider = wrapper, store = p.store) => createSecrets({
-        store, audit: p.audit, providerFor: async tenant => { assert.equal(tenant, A); return cryptoProvider; },
-        authorize: async (ctx, action) => ctx.tenant === A && ctx.consumer === 'maintenance' &&
-          ctx.principal === 'operator' && action.operation === 'rewrap',
-        maxTokenLifetimeSeconds: 30
-      });
-      const operator = { tenant: A, principal: 'operator', consumer: 'maintenance' };
-      try {
-        let arrived = 0, release;
-        const barrier = new Promise(resolve => { release = resolve; });
-        const synchronized = { ...wrapper, async rewrap (...args) {
-          if (++arrived === 2) release();
-          await barrier;
-          return wrapper.rewrap(...args);
-        } };
-        const races = await Promise.allSettled([maintenance, secondWorker].map(p =>
-          wrapComponent(p, synchronized).rewrap(operator, ref, 2)));
-        assert.equal(races.filter(result => result.status === 'fulfilled').length, 1);
-        assert.equal(races.find(result => result.status === 'rejected').reason.code, 'SECRETS_REWRAP_CONFLICT');
-        const wrapped = (await persistence.store.get(A, ref.id)).ciphertext;
-        assert.match(wrapped, /^vault:v2:/);
-        await wrapComponent(maintenance).rewrap(operator, ref, 2);
-        assert.equal((await persistence.store.get(A, ref.id)).ciphertext, wrapped);
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-
-        await provision('transit/keys/tenant-a-data/rotate', {});
-        await admin.query(`REVOKE UPDATE (ciphertext) ON ${records} FROM nightscout_operator`);
-        try {
-          await assert.rejects(wrapComponent(maintenance).rewrap(operator, ref, 3),
-            { code: 'SECRETS_STORE_UNAVAILABLE' });
-          assert.equal((await persistence.store.get(A, ref.id)).ciphertext, wrapped);
-        } finally { await admin.query(`GRANT UPDATE (ciphertext) ON ${records} TO nightscout_operator`); }
-        const lostReply = {
-          ...maintenance.store,
-          async compareAndSwapCiphertext (...args) {
-            assert.equal(await maintenance.store.compareAndSwapCiphertext(...args), true);
-            throw new Error('simulated lost reply after commit');
-          }
-        };
-        await assert.rejects(wrapComponent(maintenance, wrapper, lostReply).rewrap(operator, ref, 3), /lost reply/);
-        const committed = (await persistence.store.get(A, ref.id)).ciphertext;
-        assert.match(committed, /^vault:v3:/);
-        await wrapComponent(secondWorker).rewrap(operator, ref, 3);
-        assert.equal((await persistence.store.get(A, ref.id)).ciphertext, committed);
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-        await assert.rejects(wrapComponent(maintenance).rewrap(operator, ref, 2), /downgrade/);
-        const attempts = await admin.query(`SELECT target_version FROM ${audits}
-          WHERE secret_id = 'real-vault' AND operation = 'rewrap'`);
-        assert.deepEqual(attempts.rows.map(row => row.target_version).sort(), ['2', '2', '2', '2', '3', '3', '3']);
-        await provision('transit/keys/tenant-a-data/config', { min_decryption_version: 3 });
-        await assert.rejects(provider.decrypt(original), { code: 'SECRETS_PROVIDER_REFUSED' });
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-
-        for (const [pauseAt, targetVersion] of [['before-cas', 4], ['after-commit', 5]]) {
-          await provision('transit/keys/tenant-a-data/rotate', {});
-          const before = (await persistence.store.get(A, ref.id)).ciphertext;
-          const count = async () => (await admin.query(`SELECT count(*)::int AS n FROM ${audits}
-            WHERE secret_id = $1 AND operation = 'rewrap'`, [ref.id])).rows[0].n;
-          const attemptsBefore = await count();
-          const workerOptions = {
-            connectionString: maintenanceURI, address, token: wrapperToken,
-            tenant: A, id: ref.id, targetVersion
-          };
-          await rewrapWorker({ ...workerOptions, pauseAt });
-          const afterKill = (await persistence.store.get(A, ref.id)).ciphertext;
-          if (pauseAt === 'before-cas') assert.equal(afterKill, before);
-          else assert.match(afterKill, /^vault:v5:/);
-          assert.equal(await count(), attemptsBefore + 1, 'audit survives actual worker termination');
-          assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-          await rewrapWorker(workerOptions);
-          const retried = (await persistence.store.get(A, ref.id)).ciphertext;
-          assert.ok(retried.startsWith('vault:v' + targetVersion + ':'));
-          if (pauseAt === 'after-commit') assert.equal(retried, afterKill, 'retry preserves committed bytes');
-          assert.equal(await count(), attemptsBefore + 2);
-          assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-        }
-      } finally {
-        await maintenance.close();
-        await secondWorker.close();
-      }
       docker(['rm', '-f', '-v', vaultName]);
       vaultOwned = false;
       await assert.rejects(makeComponent().decrypt(c, ref), { code: 'SECRETS_PROVIDER_UNAVAILABLE' });

@@ -185,7 +185,7 @@ Recovery is checked on subsequent requests, not hidden by an availability cache.
 
 The API's private process capability is restricted to configured tenants,
 their fixed provider keys, current legacy root references and
-decrypt/sign/verify operations. It cannot encrypt/reveal/rewrap or be selected
+decrypt/sign/verify operations. It cannot encrypt/reveal or be selected
 by client principal/consumer strings. Current data grants are read on every
 operation; exchanged eight-hour credentials do not freeze grants. Anonymous
 writes are never enabled.

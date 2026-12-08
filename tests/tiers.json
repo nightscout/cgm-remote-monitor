@@ -133,7 +133,7 @@
     "tests/tenant-rest-settings-differential.integration.test.js": {"flags": {"NS_SETTINGS_DIFFERENTIAL_TEST": "1"}, "shared": ["postgres", "mongo", "vault"], "own": [], "vaultEnv": {"address": "NS_SETTINGS_VAULT_ADDRESS", "token": "NS_SETTINGS_VAULT_TOKEN"}},
     "tests/postgres-migrations.integration.test.js": {"flags": {"NS_MIGRATION_DOCKER_TEST": "1"}, "shared": [], "own": ["postgres"]},
     "tests/mongodb-migrations.integration.test.js": {"flags": {"NS_MIGRATION_MONGO_DOCKER_TEST": "1"}, "shared": [], "own": ["mongo"], "note": "mongo:8.0.34 replica set"},
-    "tests/postgres-secrets.integration.test.js": {"flags": {"NS_VAULT_DOCKER_TEST": "1"}, "shared": ["postgres"], "own": ["vault"], "note": "NS_VAULT_DOCKER_TEST=1 enables its two Vault cases (backup-restore, rewrap), which start their own Vaults"},
+    "tests/postgres-secrets.integration.test.js": {"flags": {"NS_VAULT_DOCKER_TEST": "1"}, "shared": ["postgres"], "own": ["vault"], "note": "NS_VAULT_DOCKER_TEST=1 enables its two Vault cases (backup-restore, real Vault persistence), which start their own Vaults"},
     "tests/vault-secrets.integration.test.js": {"flags": {"NS_VAULT_DOCKER_TEST": "1"}, "shared": [], "own": ["vault"]},
     "tests/tenant-key-retention.integration.test.js": {"flags": {"NS_KEY_RETENTION_DOCKER_TEST": "1"}, "shared": [], "own": ["postgres", "vault"], "note": "post-deletion 30-day key retention: destroys Transit keys in its own Vault dev"},
     "tests/tenant-native-recommission.integration.test.js": {"flags": {"NS_TENANT_RECOMMISSION_PG_VAULT_TEST": "1"}, "shared": [], "own": ["postgres", "vault"], "note": "native typed source restore and seven-domain exact recommission without pool intake machinery"},

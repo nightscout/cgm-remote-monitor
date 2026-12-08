@@ -299,12 +299,9 @@ CREATE TABLE nightscout.secret_audit (
     secret_id text,
     phase text NOT NULL,
     event_time bigint NOT NULL,
-    target_version bigint,
-    CONSTRAINT secret_audit_check CHECK (((operation = ANY (ARRAY['encrypt'::text, 'decrypt'::text, 'reveal'::text, 'rewrap'::text, 'issue-legacy'::text])) = (secret_id IS NOT NULL))),
-    CONSTRAINT secret_audit_operation_check CHECK ((operation = ANY (ARRAY['encrypt'::text, 'decrypt'::text, 'reveal'::text, 'sign'::text, 'verify'::text, 'rewrap'::text, 'issue-legacy'::text]))),
+    CONSTRAINT secret_audit_check CHECK (((operation = ANY (ARRAY['encrypt'::text, 'decrypt'::text, 'reveal'::text, 'issue-legacy'::text])) = (secret_id IS NOT NULL))),
+    CONSTRAINT secret_audit_operation_check CHECK ((operation = ANY (ARRAY['encrypt'::text, 'decrypt'::text, 'reveal'::text, 'sign'::text, 'verify'::text, 'issue-legacy'::text]))),
     CONSTRAINT secret_audit_phase_check CHECK ((phase = 'authorized'::text)),
-    CONSTRAINT secret_audit_target_check CHECK (((operation = 'rewrap'::text) = (target_version IS NOT NULL))),
-    CONSTRAINT secret_audit_target_version_check CHECK ((target_version > 0)),
     CONSTRAINT secret_audit_pkey PRIMARY KEY (event_id)
 );
 ALTER TABLE ONLY nightscout.secret_audit FORCE ROW LEVEL SECURITY;

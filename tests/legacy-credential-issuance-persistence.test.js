@@ -40,8 +40,8 @@ function persistenceConnection () {
       if (sql.startsWith('INSERT INTO nightscout.secret_audit')) {
         assert.equal(currentTenant, values[1]);
         if (fail) throw new Error('synthetic insert refusal');
-        const [, tenant, principal, consumer, operation, secret_id, phase, event_time, target_version] = values;
-        rows.push({ tenant, principal, consumer, operation, secret_id, phase, event_time, target_version });
+        const [, tenant, principal, consumer, operation, secret_id, phase, event_time] = values;
+        rows.push({ tenant, principal, consumer, operation, secret_id, phase, event_time });
         return { rows: [], rowCount: 1 };
       }
       throw new Error('Unexpected synthetic SQL');
@@ -71,7 +71,7 @@ describe('legacy issuance source persistence integration', function () {
       assert.equal(connection.committed.length, 1, 'audit transaction resolved before crypto');
       assert.deepEqual(connection.committed[0], { tenant, principal: 'owner', consumer: 'issuer',
         operation: 'issue-legacy', secret_id: 'legacy-root', phase: 'authorized',
-        event_time: connection.committed[0].event_time, target_version: null });
+        event_time: connection.committed[0].event_time });
     });
     const result = await component.issueLegacyCredential(actor, 'subject', async (target, issue) => issue());
     assert.equal(typeof result.token, 'string');
