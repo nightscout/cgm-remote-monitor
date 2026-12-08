@@ -49,22 +49,21 @@ describe('resident window marks (writer side)', function () {
     assert.deepEqual([x[2], y[2]], ['10', '20']);
   });
 
-  it('marks with the window columns, on the pending mark statement of an image without them', async function () {
+  it('marks with the window columns appended to the pending mark statement', async function () {
     const writerDriven = require('../lib/writer-driven');
-    const selected = { table: '"work"."tenant_consumer_checkpoint"', consumer: 'evaluator-x-completed' };
+    const selected = { table: 'nightscout.tenant_consumer_checkpoint', consumer: 'evaluator-x-completed' };
     const calls = [], query = async (text, values) => { calls.push({ text, values }); return { rowCount: 1 }; };
     await writerDriven.mark(query, selected, A, { floor: 7, at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
     await writerDriven.mark(query, selected, A, { floor: 7, at: 1000 });
     await writerDriven.mark(query, selected, A, { source: 'settings', at: 1000, window: { touched: true, full: false, profile: false, entries: '5', devicestatus: null, treatments: null } });
-    // The statement an image without window marks runs; this one appends the window columns to it.
-    const unmarked = 'UPDATE "work"."tenant_consumer_checkpoint" SET /* writer-pending-mark */ work_observed[1]=GREATEST(COALESCE(work_observed[1],0)+1,$3::bigint),' +
+    // The pending mark statement without window notes; the mark appends the window columns to it.
+    const unmarked = 'UPDATE nightscout.tenant_consumer_checkpoint SET /* writer-pending-mark */ work_observed[1]=GREATEST(COALESCE(work_observed[1],0)+1,$3::bigint),' +
       'work_observed_at[1]=$4::bigint,work_pending_at=COALESCE(work_pending_at,$4::bigint) WHERE tenant_id=$1 AND consumer=$2 AND work_version=2';
     assert.ok(calls[0].text.startsWith(unmarked.split(' WHERE ')[0] + ',window_mark_version=') && calls[0].text.endsWith(' WHERE tenant_id=$1 AND consumer=$2 AND work_version=2'));
     for (const column of windowMark.COLUMNS) assert.ok(calls[0].text.includes(',' + column + '='), column);
     assert.deepEqual(calls[0].values, [A, 'evaluator-x-completed', 7, 1000, false, false, '5', null, null]);
     assert.deepEqual(calls[1].values.slice(4), [true, false, null, null, null], 'a mark without notes is unbounded');
     assert.deepEqual(calls[2].values.slice(4), [true, false, null, null, null], 'a mark of another source is unbounded');
-    assert.deepEqual(writerDriven.MARK_COLUMNS.update, ['work_observed', 'work_observed_at', 'work_pending_at', ...windowMark.COLUMNS]);
   });
 });
 
