@@ -32,9 +32,7 @@ function run (name, mutation) {
       fs.mkdirSync(path.dirname(path.join(scratch, 'tests', file)), { recursive: true });
       fs.copyFileSync(path.join(root, 'tests', file), path.join(scratch, 'tests', file));
     }
-    fs.mkdirSync(path.join(scratch, 'migrations/candidates'), { recursive: true });
-    fs.copyFileSync(path.join(root, 'migrations/candidates/postgres-consumer-checkpoint-v1.json'),
-      path.join(scratch, 'migrations/candidates/postgres-consumer-checkpoint-v1.json'));
+    fs.cpSync(path.join(root, 'migrations/postgres'), path.join(scratch, 'migrations/postgres'), { recursive: true });
     fs.symlinkSync(fs.realpathSync(path.join(root, 'node_modules')), path.join(scratch, 'node_modules'), 'dir');
     if (mutation) {
       const [, file, from, to] = mutation;

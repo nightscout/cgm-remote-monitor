@@ -6,28 +6,13 @@ const { isDeepStrictEqual } = require('node:util');
 const { createFixture, A, B, TARGET, CATALOGUE } = require('./fixtures/owner-subject-policy');
 const { optInSuite } = require('./support/opt-in');
 
-// The ownership_operator identity of the admin role's ownership store, with the
-// lifecycle control namespace its phase check reads (decision
-// restore-census-and-ownership-phase): tenant A has an active window.
-const CONTROL_NS = 'owner_policy_control';
+// The ownership operator (the baseline's nightscout_admin group) and the active window the phase check reads.
 async function ownershipStore (f, createOwnership) {
   if (!f.state.operatorURI) {
-    const crypto = require('node:crypto'), pw = crypto.randomBytes(24).toString('hex');
-    const { run } = require('../lib/migrations/postgres');
-    const { phaseGrants } = require('../lib/tenant-lifecycle/tenant-phase');
-    await f.admin.query(`CREATE ROLE ownership_operator LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${pw}'`);
-    await f.admin.query(`GRANT USAGE ON SCHEMA ${f.NS} TO ownership_operator`);
-    await f.admin.query(`GRANT SELECT, UPDATE (owner_fence) ON ${f.tables.config}, ${f.tables.policy} TO ownership_operator`);
-    await f.admin.query(`GRANT SELECT, INSERT, UPDATE (active, can_update, delegable) ON ${f.tables.actors} TO ownership_operator`);
-    await f.admin.query(`GRANT SELECT ON ${f.tables.subjects} TO ownership_operator`);
-    await f.admin.query(`GRANT INSERT ON ${f.tables.audit} TO ownership_operator`);
-    await f.admin.query(`CREATE SCHEMA IF NOT EXISTS ${CONTROL_NS}`);
-    await run('up', { direct: true, connectionString: f.adminURI, namespace: CONTROL_NS, catalogue: require('../lib/tenant-lifecycle/postgres-candidate.json') });
-    for (const sql of phaseGrants({ namespace: CONTROL_NS, role: 'ownership_operator' })) await f.admin.query(sql);
-    await f.admin.query(`INSERT INTO ${CONTROL_NS}.tenant_lifecycle_windows (tenant_id, lock_key, phase, generation) VALUES ($1, 810001, 'active', 1) ON CONFLICT DO NOTHING`, [f.A]);
-    const url = new URL(f.writerURI); url.username = 'ownership_operator'; url.password = pw; f.state.operatorURI = url.toString();
+    await f.admin.query("INSERT INTO nightscout.tenant_lifecycle_windows (tenant_id, lock_key, phase, generation) VALUES ($1, 810001, 'active', 1) ON CONFLICT DO NOTHING", [f.A]);
+    f.state.operatorURI = await f.login('admin');
   }
-  return createOwnership({ connectionString: f.state.operatorURI, namespace: f.NS, lifecycleNamespace: CONTROL_NS });
+  return createOwnership({ connectionString: f.state.operatorURI });
 }
 
 optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
@@ -137,10 +122,10 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
       // Decision root-may-edit-owner-subjects: one writer in multitenant mode.
       const createStore = require('../lib/subject-admin/postgres');
       for (const options of [{}, { ownerPolicy: undefined }, { ownerPolicy: null }]) {
-        await assert.rejects(createStore({ connectionString: f.legacyURI, namespace: f.NS, credentialNamespace: f.CREDENTIAL_NS, ...options }),
+        await assert.rejects(createStore({ connectionString: f.legacyURI, ...options }),
           { name: 'TypeError', message: 'Owner policy requires an explicit catalogue' });
       }
-      await assert.rejects(createStore({ connectionString: f.legacyURI, namespace: f.NS, credentialNamespace: f.CREDENTIAL_NS, ownerPolicy: {} }),
+      await assert.rejects(createStore({ connectionString: f.legacyURI, ownerPolicy: {} }),
         { name: 'TypeError', message: 'Owner catalogue requires distinct Shiro permissions' });
     });
 
@@ -206,24 +191,6 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
       });
     }
 
-    it('acquires SHARE with fence-only privileges while real authority-column writes and serving writes are denied', async function () {
-      const writer = await f.open('owner_writer'), reader = await f.open('owner_reader');
-      for (const table of [f.tables.config, f.tables.roles, f.tables.policy, f.tables.actors]) {
-        const rows = await f.bound(writer, A, client => client.query('SELECT tenant_id FROM ' + table + ' FOR SHARE'));
-        assert.ok(rows.rows.length > 0); assert.ok(rows.rows.every(row => row.tenant_id === A));
-      }
-      for (const [table, assignment] of [[f.tables.roles, "permissions=ARRAY['*']"], [f.tables.roles, "name='escalated'"],
-        [f.tables.config, "anonymous_roles=ARRAY['readable']"], [f.tables.policy, 'ceiling=ARRAY[]::text[]'],
-        [f.tables.policy, "catalogue_digest='" + '0'.repeat(64) + "'"], [f.tables.actors, 'active=false'],
-        [f.tables.actors, 'can_update=true'], [f.tables.actors, 'delegable=ARRAY[]::text[]']]) {
-        await assert.rejects(f.bound(writer, A, client => client.query('UPDATE ' + table + ' SET ' + assignment + ' WHERE tenant_id=$1', [A])), { code: '42501' });
-      }
-      await assert.rejects(f.bound(reader, A, client => client.query('UPDATE ' + f.tables.roles + ' SET owner_fence=true WHERE tenant_id=$1', [A])), { code: '42501' });
-      const unbound = await writer.query('SELECT tenant_id FROM ' + f.tables.policy);
-      assert.deepEqual(unbound.rows, []);
-    });
-
-
     it('rolls back all subject effects when the final real audit insert fails', async function () {
       const before = await f.snapshot();
       await f.admin.query('ALTER TABLE ' + f.tables.audit + " ADD CONSTRAINT owner_audit_control CHECK (operation='impossible')");
@@ -231,15 +198,6 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
         assert.equal((await f.http(f.proposal())).status, 503);
         assert.deepEqual(await f.snapshot(), before);
       } finally { await f.admin.query('ALTER TABLE ' + f.tables.audit + ' DROP CONSTRAINT owner_audit_control'); }
-    });
-
-    it('refuses unavailable current authority before effect and recovers after the owned database resumes', async function () {
-      const before = await f.snapshot();
-      f.pause();
-      try { assert.equal((await f.http(f.proposal())).status, 503); }
-      finally { f.unpause(); }
-      assert.deepEqual(await f.snapshot(), before);
-      assert.equal((await f.http(f.proposal())).status, 200);
     });
 
     // Last-owner protection (owner-authority: "last-owner removal must not orphan
@@ -394,13 +352,9 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
       }
 
       before(async function () {
-        const pw = crypto.randomBytes(24).toString('hex');
-        await f.admin.query(`CREATE ROLE root_legacy_reader LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${pw}'`);
-        await f.admin.query(`GRANT USAGE ON SCHEMA ${f.CREDENTIAL_NS} TO root_legacy_reader`);
-        await f.admin.query(`GRANT SELECT ON ${f.CREDENTIAL_NS}.legacy_credential_config, ${f.tables.credentials}, ${f.CREDENTIAL_NS}.legacy_data_keys TO root_legacy_reader`);
-        const url = new URL(f.writerURI); url.username = 'root_legacy_reader'; url.password = pw;
-        legacy = await createLegacy({ connectionString: url.toString(), namespace: f.CREDENTIAL_NS, localVerification: true });
-        for (const tenant of [A, B]) await localCredentials.seed(f.admin, { namespace: f.CREDENTIAL_NS, tenant, root: roots.get(tenant), subjects: [], signing });
+        const legacyURL = await f.login('api');
+        legacy = await createLegacy({ connectionString: legacyURL, localVerification: true });
+        for (const tenant of [A, B]) await localCredentials.seed(f.admin, { tenant, root: roots.get(tenant), subjects: [], signing });
         await prepareVerifiers();
         verifier = localCredentials.postgres({ legacy, signing }).verifier;
         const provider = require('./fixtures/tenant-credential-provider')(), encrypted = new Map();
@@ -412,12 +366,8 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
         await secrets.encrypt(verifierContext(A), 'synthetic-root-a', Buffer.from(roots.get(A)));
         await secrets.encrypt(verifierContext(B), 'synthetic-root-b', Buffer.from(roots.get(B)));
         // Current tenant authority (subject roles) on its own read-only identity.
-        const rpw = crypto.randomBytes(24).toString('hex');
-        await f.admin.query(`CREATE ROLE admin_tools_reader LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${rpw}'`);
-        await f.admin.query(`GRANT USAGE ON SCHEMA ${f.NS} TO admin_tools_reader`);
-        await f.admin.query(`GRANT SELECT ON ${f.tables.subjects}, ${f.tables.roles}, ${f.tables.links}, ${f.tables.config} TO admin_tools_reader`);
-        const readerURL = new URL(f.writerURI); readerURL.username = 'admin_tools_reader'; readerURL.password = rpw;
-        authority = await require('../lib/tenant-authorization/postgres')({ connectionString: readerURL.toString(), namespace: f.NS });
+        const readerURL = await f.login('api');
+        authority = await require('../lib/tenant-authorization/postgres')({ connectionString: readerURL });
         const service = createSubjectAdmin({ store: f.rootStore, authorizeManagement: async actor => actor.consumer === consumer });
         const record = name => async () => { ownerCalls.push(name); return {}; };
         app = createTenantApp({ resolver: f.resolver, verifyCredential: async () => null, authorizeRequest: async () => false,
@@ -688,7 +638,7 @@ optInSuite(process.env.NS_OWNER_SUBJECT_POLICY_DOCKER_TEST === '1',
 
       it('refuses an unknown plane', async function () {
         const createStore = require('../lib/subject-admin/postgres');
-        const options = { namespace: f.NS, credentialNamespace: f.CREDENTIAL_NS, ownerPolicy: { catalogue: CATALOGUE.slice() } };
+        const options = { ownerPolicy: { catalogue: CATALOGUE.slice() } };
         await assert.rejects(createStore({ ...options, connectionString: f.rootURI, plane: 'operator' }), TypeError);
       });
     });

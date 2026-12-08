@@ -29,21 +29,6 @@ describe('parent-owned realtime bootstrap source contract',function(){
     assert.throws(()=>require('../lib/tenant-resolution')({aliases:[{host:'127.0.0.1',tenant:plan.A}]}),error=>error.code==='TENANT_HOST_INVALID','BOOTSTRAP_NUMERIC_HOST_REFUSED');
     fs.chmodSync(dir,0o755);assert.throws(()=>plan.parse(input),/INPUT_REFUSED/);
   });
-  it('grants only reader activity access to both the shared API and dedicated activity identities, with omission control',function(){
-    const layout=plan.layout('0123456789abcdef'),module=require('./fixtures/realtime-preview/bootstrap-grants');
-    const criterion=grants=>{
-      const statements=grants.grants(layout);
-      for(const who of ['api','activity_reader']){
-        const role=' TO "'+layout.roles[who]+'"',schema='"'+layout.namespaces.control+'"';
-        for(const sql of ['GRANT USAGE ON SCHEMA '+schema+role,'GRANT SELECT ON '+schema+'.schema_migrations'+role,'GRANT SELECT ON '+schema+'.tenant_activity'+role])assert(statements.includes(sql),'ACTUAL_ACTIVITY_READER_GRANT_REQUIRED: '+sql);
-        assert.equal(statements.some(sql=>sql.endsWith(role)&&sql.includes(schema+'.tenant_activity')&&!sql.startsWith('GRANT SELECT ON ')),false,'ACTIVITY_READER_MUST_NOT_GAIN_WRITE_OR_OWNER_GRANTS');
-      }
-    };
-    criterion(module);
-    const broken=require('./lib/clinical-working-set/control')('./fixtures/realtime-preview/bootstrap-grants',"for(const who of ['api','activity_reader'])","for(const who of ['activity_reader'])");
-    assert.throws(()=>criterion(broken),/ACTUAL_ACTIVITY_READER_GRANT_REQUIRED/);
-    criterion(module);
-  });
   it('feeds actual API RT and evaluator parsers with one metadata-linked config and no worker credentials in API',function(){
     const selected=plan.parse(input),layout=plan.layout('0123456789abcdef'),paths=Object.fromEntries(['api','realtime','evaluator','tenant-admin'].map(n=>[n,path.join(dir,n+'.json')]));
     const publicKeys=[plan.A,plan.B].map(tenant=>({tenant,kid:'key1',publicKey:Buffer.from(crypto.generateKeyPairSync('ed25519').publicKey.export({format:'jwk'}).x,'base64url').toString('base64')}));
@@ -58,24 +43,18 @@ describe('parent-owned realtime bootstrap source contract',function(){
     // configuration from the environment (lib/server/serve/deployment-settings.js).
     const previewConfig=require('../lib/server/serve/preview-config'),evaluatorConfig=require('../lib/server/serve/evaluator-config');
     const accepted=previewConfig.parse(docs.api,api);
-    assert.deepEqual(docs.api.activity,{namespace:layout.namespaces.control},'API_ACTIVITY_USES_SHARED_SERVING_CONNECTION');
-    assert.deepEqual(accepted.activity,docs.api.activity);
-    assert.throws(()=>previewConfig.parse({...docs.api,activity:{...docs.api.activity,connectionEnv:'RT_BOOTSTRAP_ACTIVITY_PG'}},api),/invalid preview configuration fields/,'OBSOLETE_API_ACTIVITY_CONNECTION_REFUSED');
-    assert.deepEqual(previewConfig.parse(docs.api,api).activity,accepted.activity,'RESTORED_SHARED_ACTIVITY_PARSER');
+    assert.equal(docs.api.activity,true,'API_ACTIVITY_USES_SHARED_SERVING_CONNECTION');
+    assert.equal(accepted.activity,true);
+    assert.throws(()=>previewConfig.parse({...docs.api,activity:{connectionEnv:'RT_BOOTSTRAP_ACTIVITY_PG'}},api),/invalid API activity selection/,'OBSOLETE_API_ACTIVITY_CONNECTION_REFUSED');
     const evaluated=evaluatorConfig.parse(docs.evaluator,worker);
     const delivered=require('../lib/server/realtime/config').parse(docs.realtime,realtime);
-    assert.equal(delivered.registry.namespace,evaluated.registry.namespace,'BOOTSTRAP_SHARED_REGISTRY');
-    assert.equal(delivered.completedOutput.namespace,evaluated.namespaces.checkpoint,'BOOTSTRAP_ACTUAL_COMPLETED_SOURCE');
-    assert.equal(delivered.completedOutput.consumer,evaluated.consumer);
-    // C2(5), C6(3): realtime reads the frame's window (devicestatus, entries, profile, treatments, storage keys).
-    assert.deepEqual(Object.keys(delivered.namespaces).sort(),['checkpoint','clock','devicestatus','entries','profile','storageKeys','treatments']);
+    assert.deepEqual(delivered.tenantIds,evaluated.tenantIds,'BOOTSTRAP_SHARED_REGISTRY');
+    assert.equal(delivered.completedOutput.consumer,evaluated.consumer,'BOOTSTRAP_ACTUAL_COMPLETED_SOURCE');
     assert.equal(evaluated.tenants.size,0,'registry parser does not fabricate tenant work');
     assert.deepEqual(Object.keys(evaluated.pgstream).filter(key=>!['outputPeer','outputPeers'].includes(key)),['bounds'],'EVALUATOR_HAS_NO_STREAM_SOURCE');
     for(const key of ['changeFeed','recoveryIntervalMs','settingsRefreshMs','tenants'])assert.equal(Object.hasOwn(docs.evaluator,key),false);
-    assert.notEqual(evaluated.namespaces.checkpoint,delivered.namespaces.checkpoint);
     assert.equal(Object.keys(api).some(key=>/EVAL_PG|OUTBOX_PG|SUPPRESSION_PG|STREAM_RECOVERY_PG/.test(key)),false,'BOOTSTRAP_API_NO_WORKER_CREDENTIALS');
     assert.equal(Object.keys(realtime).some(key=>/VAULT|SIGN|DECRYPT|SECRET/.test(key)),false);
-    assert.deepEqual(Object.keys(require('./fixtures/realtime-preview/bootstrap-grants').catalogues()).sort(),Object.keys(layout.namespaces).sort());
     const ownerSource={...common,NS_SERVE_INTERNAL_SOCKET:common.NS_TENANT_ADMIN_INTERNAL_SOCKET,NS_OWNER_CREDENTIALS_PG:url('owner-credentials'),NS_OWNER_WRITER_PG:url('owner-writer'),NS_OWNER_READER_PG:url('owner-reader')};
     require('../lib/server/serve/owner-preview-config').parse(docs['tenant-admin'],ownerSource);
 
@@ -125,90 +104,4 @@ describe('parent-owned realtime bootstrap source contract',function(){
   });
   // The socket ns-access+jwt status-credential check is retired with that verifier
   // (decision deployment-signing-secret).
-
-  it('preflights the explicit owned reset against every actual selected catalogue table and FK edge',function(){
-    const catalogues=require('./fixtures/realtime-preview/bootstrap-grants').catalogues(),layout=plan.layout('0123456789abcdef');
-    const reset=plan.resetPlan(layout,catalogues);
-    for(const table of ['tenant_owner_policy','tenant_owner_actors','tenant_subject_admin_audit'])assert(reset.reset.some(row=>row.domain==='authorization'&&row.table===table),'RESET_INCLUDES_'+table);
-    assert(reset.reset.some(row=>row.domain==='secrets'&&row.table==='secret_audit'));
-    assert.deepEqual(reset.preserved,[{domain:'secrets',namespace:layout.namespaces.secrets,table:'secret_records'}]);
-    // The local-data signer migration adds one child table and one FK edge;
-    // the registry change stamps add one table.
-    // Tenant-day sealing drops the devicestatus_rows -> devicestatus_day edge and
-    // adds the storage keys namespace (two tables, one edge).
-    assert.equal(reset.reset.length,55);assert.equal(reset.foreignKeys.length,26);
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='legacy').map(row=>row.table),['legacy_data_keys','legacy_credential_subjects','legacy_credential_config']);
-    assert(reset.reset.some(row=>row.domain==='registry'&&row.table==='tenant_registry_keys'));
-    assert(reset.reset.some(row=>row.domain==='control'&&row.table==='tenant_lifecycle_key_retention'));
-    assert(reset.reset.some(row=>row.domain==='access'&&row.table==='management_session_requests'));
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='devicestatus').map(row=>row.table).sort(), ['devicestatus_days','devicestatus_rows','tenant_seal_lock']);
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='entries').map(row=>row.table),['entries_rows']);
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='treatments').map(row=>row.table),['treatments_rows']);
-    assert.deepEqual(reset.reset.filter(row=>row.domain==='storageKeys').map(row=>row.table).sort(), ['storage_labels','storage_tenant_keys']);
-    assert(reset.foreignKeys.some(row=>row.domain==='storageKeys'&&row.from==='storage_labels'&&row.to==='storage_tenant_keys'));
-    assert(reset.foreignKeys.some(row=>row.from==='tenant_owner_actors'&&row.to==='tenant_owner_policy'));
-    assert(reset.foreignKeys.some(row=>row.from==='tenant_owner_policy'&&row.to==='tenant_authorization_config'));
-    assert(reset.reset.every(row=>row.namespace===layout.namespaces[row.domain]&&row.table!=='schema_migrations'));
-  });
-  it('accepts compact PostgreSQL foreign-key syntax while preserving exact reset closure', function () {
-    const catalogues=require('./fixtures/realtime-preview/bootstrap-grants').catalogues(),layout=plan.layout('0123456789abcdef');
-    const compact=structuredClone(catalogues);
-    for(const catalogue of Object.values(compact))for(const migration of catalogue.migrations) {
-      if(migration.up)migration.up=migration.up.map(sql=>sql.replace(/REFERENCES ([a-z][a-z0-9_]*)\s*\(/g,'REFERENCES $1('));
-    }
-    assert.deepEqual(plan.resetPlan(layout,compact).foreignKeys,plan.resetPlan(layout,catalogues).foreignKeys);
-    const omitted=plan.resetTables();omitted.access=omitted.access.filter(name=>name!=='management_session_requests');
-    assert.throws(()=>plan.resetPlan(layout,compact,omitted),/RESET_FK_CLOSURE/);
-  });
-  it('rejects omitted FK referencers and incomplete audit coverage before any SQL or foreign-schema adoption',function(){
-    const catalogues=require('./fixtures/realtime-preview/bootstrap-grants').catalogues(),layout=plan.layout('0123456789abcdef');
-    for(const table of ['tenant_owner_policy','tenant_owner_actors']) {
-      const tables=plan.resetTables();tables.authorization=tables.authorization.filter(name=>name!==table);
-      assert.throws(()=>plan.resetPlan(layout,catalogues,tables),/RESET_FK_CLOSURE/);
-    }
-    for(const mutate of [tables=>{tables.authorization=tables.authorization.filter(name=>name!=='tenant_subject_admin_audit');},
-      tables=>tables.authorization.push('foreign_owned_elsewhere'),tables=>tables.secrets.push('secret_records')]) {
-      const tables=plan.resetTables();mutate(tables);assert.throws(()=>plan.resetPlan(layout,catalogues,tables),/RESET_TABLE_COVERAGE/);
-    }
-    const missingKeys=plan.resetTables();missingKeys.legacy=missingKeys.legacy.filter(name=>name!=='legacy_data_keys');
-    assert.throws(()=>plan.resetPlan(layout,catalogues,missingKeys),/RESET_FK_CLOSURE/,'the old pre-signer inventory must refuse before SQL');
-    const missingLock=plan.resetTables();missingLock.devicestatus=missingLock.devicestatus.filter(name=>name!=='tenant_seal_lock');
-    assert.throws(()=>plan.resetPlan(layout,catalogues,missingLock),/RESET_TABLE_COVERAGE/);
-    const alteredOperation = structuredClone(catalogues);
-    const operation = alteredOperation.food.migrations.find(row => row.name === '0098_food_identifier_arrays');
-    assert.equal(operation?.operation?.kind, 'identifier-array-index-v1');
-    operation.up.push('SET LOCAL row_security = on');operation.checksum=require('../lib/migrations/catalogue').checksum(operation.up);
-    assert.throws(()=>plan.resetPlan(layout,alteredOperation),error=>error.code==='MIG_OPERATION_SQL','rehashed unknown typed SQL never becomes reset inventory');
-    const changed=structuredClone(catalogues);changed.authorization.migrations[0].up.push('CREATE TABLE unknown_new_table (tenant_id uuid)');
-    assert.throws(()=>plan.resetPlan(layout,changed),/RESET_TABLE_COVERAGE/,'new catalogue data table needs explicit review, never dynamic adoption');
-    changed.authorization.migrations[0].up.push('ALTER TABLE unknown_new_table ADD FOREIGN KEY (tenant_id) REFERENCES foreign_schema.foreign_table (tenant_id)');
-    assert.throws(()=>plan.resetPlan(layout,changed),/RESET_DDL_UNREVIEWED/);
-  });
-
-  it('actual private API boot checks the installed alarm catalogue with BOTH readiness and selected ACK identities (source protocol only)',async function(){
-    const layout=plan.layout('0123456789abcdef'),grants=require('./fixtures/realtime-preview/bootstrap-grants').grants(layout);
-    const quote=name=>'"'+name+'"',ledger=quote(layout.namespaces.alarm)+'."schema_migrations"';
-    const expected='GRANT SELECT ON '+ledger+' TO '+quote(layout.roles.alarm);
-    const migrations=require('../lib/migrations/postgres'),original=migrations.run,boot=require('../lib/server/realtime/private-api').boot;
-    const config={registry:{namespace:layout.namespaces.registry},resolver:{resolve:async()=>plan.A},prepareRegistryTenant:async()=>({}),readinessConnectionString:'synthetic-readiness',socketForwarding:{maxTenants:1,
-      alarm:{namespace:layout.namespaces.alarm,connectionString:'synthetic-ack-writer'}}};
-    try {
-      for(const selected of [grants,grants.filter(sql=>sql!==expected)]) {
-        const calls=[],afterLedger=new Error('SOURCE_PROTOCOL_STOP_AFTER_LEDGER'),denied=Object.assign(new Error('synthetic denied ledger'),{code:'42501'});
-        migrations.run=async(action,options)=>{
-          calls.push({action,principal:options.connectionString,namespace:options.namespace});
-          assert.equal(action,'check');assert.equal(options.catalogue,require('../migrations/candidates/postgres-alarm-suppression-v1.json'));
-          const who=options.connectionString==='synthetic-readiness'?'readiness':'alarm';
-          if(!selected.includes('GRANT SELECT ON '+ledger+' TO '+quote(layout.roles[who])))throw denied;
-          if(calls.length===2)throw afterLedger; // no connection/listener beyond actual ledger boundary
-        };
-        await assert.rejects(boot({config}),error=>error===(selected===grants?afterLedger:denied));
-        assert.deepEqual(calls,[{action:'check',principal:'synthetic-readiness',namespace:layout.namespaces.alarm},
-          {action:'check',principal:'synthetic-ack-writer',namespace:layout.namespaces.alarm}]);
-      }
-      assert(grants.includes(expected),'BOOTSTRAP_SELECTED_ALARM_LEDGER_SELECT');
-      assert.equal(grants.filter(sql=>sql.includes(ledger)&&sql.endsWith('TO '+quote(layout.roles.alarm))).length,1);
-    } finally { migrations.run=original; }
-  });
-
 });

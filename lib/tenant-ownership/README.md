@@ -56,16 +56,13 @@ credential, through the existing paths.
 called inside the store transaction before any read of ownership rows. It must
 return exactly `{ allowed: true, current: true, tenant, plane: 'operator',
 principal, consumer }` for the requested tenant and actor; any other answer,
-including one naming a different tenant, refuses `OWNERSHIP_FORBIDDEN`. This is
-the shape the deletion ceremony's `authorize` uses. `service.tenantSetAuthority({
+including one naming a different tenant, refuses `OWNERSHIP_FORBIDDEN`. `service.tenantSetAuthority({
 principal, consumer, tenants })` is the shipped adapter: the composed operator
 acts only for the listed tenants.
 
 ## Transactions and races
 
-PostgreSQL store `createPostgresOwnership({ connectionString, namespace,
-lifecycleNamespace })`, in the authorization namespace, reading the lifecycle
-control namespace. One transaction per operation, `synchronous_commit=on`:
+PostgreSQL store `createPostgresOwnership({ connectionString })`. One transaction per operation, `synchronous_commit=on`:
 
 1. current operator authority;
 2. for add, transfer and recover, the tenant's lifecycle phase
@@ -73,7 +70,7 @@ control namespace. One transaction per operation, `synchronous_commit=on`:
    operation-window lock is taken SHARED and nonblocking for the transaction,
    then `tenant_lifecycle_windows.phase` must be `active` and no deletion request
    may be pending or executed. A tenant that is suspended (a restore holds it),
-   whose window lock a restore holds, that is in a deletion ceremony, or that has
+   whose window lock a restore holds, that has a deletion pending or executed, or that has
    no window row is refused `OWNERSHIP_TENANT_INACTIVE` and audited. The shared
    lock is held until commit, so a restore cannot take the exclusive lock and start
    its data phase under an ownership change. `list` does not check the phase;
@@ -137,10 +134,9 @@ of its own (D7). It is composed when the admin process has `NS_OWNERSHIP_PG`
 
 ```json
 { "version": 1, "maxBytes": 65536, "timeoutMs": 10000,
-  "ownership": { "connectionEnv": "NS_OWNERSHIP_PG", "namespace": "<authorization namespace>",
-                 "lifecycleNamespace": "<lifecycle control namespace>",
+  "ownership": { "connectionEnv": "NS_OWNERSHIP_PG",
                  "operator": { "principal": "<operator>", "consumer": "<operator plane>" },
-                 "registry": { "namespace": "<registry namespace>" } } }
+                 "registry": {} } }
 ```
 
 The connection string is read from the named variable and must be the separate

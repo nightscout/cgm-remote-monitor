@@ -26,11 +26,10 @@ any other failure is 500 without its text (a refused profile query is left to
 the route). API v3 keeps its own 500 for a failure the port does not
 recognise. `lib/api/shared/storage-failure.js` writes the reply.
 
-Apply the reviewed `migrations/candidates/postgres-profile-v1.json` and
-`postgres-food-v1.json` catalogues through the operator migration runner, each
-in its own explicit namespace. Runtime construction performs no migrations.
-Pass the resulting qualified table names. The application role must be
-`NOSUPERUSER NOBYPASSRLS`, must not own these tables, and needs DML privileges.
+The tables are `nightscout.profile` and `nightscout.food`, installed by the
+baseline in `migrations/postgres/` (`0004_documents.sql`). Runtime construction
+performs no migrations and takes no table name. The application login must be
+`NOSUPERUSER NOBYPASSRLS` and a member of `nightscout_api`.
 Identity keys retain ObjectId versus string kind; neither table is tenant
 owner configuration.
 

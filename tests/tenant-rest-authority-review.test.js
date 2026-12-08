@@ -2,13 +2,10 @@
 
 const assert = require('node:assert/strict');
 const { randomBytes, createHash } = require('node:crypto');
-const { execFileSync } = require('node:child_process');
-const { setTimeout: delay } = require('node:timers/promises');
-const { Client } = require('pg');
 const express = require('express');
 const request = require('supertest');
 const { optInSuite } = require('./support/opt-in');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const scope = require('../lib/storage/tenant-scope');
 const createAuthority = require('../lib/tenant-authorization/postgres');
 const createAccess = require('../lib/server/tenant-app/data-access');
@@ -27,20 +24,15 @@ const SUBJECT = 'same-subject';
 const hash = value => createHash('sha1').update(value).digest('hex');
 
 optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY_REVIEW_TEST=1')(
-  'Independent REST authority review (owned PostgreSQL, synthetic crypto provider)', function () {
+  'Independent REST authority review (disposable PostgreSQL, synthetic crypto provider)', function () {
     this.timeout(30000);
-    const suffix = randomBytes(8).toString('hex');
-    const container = 'ns-rest-authority-review-' + suffix;
-    const namespace = 'authority_test';
-    const role = 'review_app';
     const root = randomBytes(24).toString('hex');
     const credential = 'viewer-' + hash(hash(root) + SUBJECT).slice(0, 16);
     const effects = [];
     const grants = ['api:entries:read', 'api:entries:create'];
-    let owned = false, admin, authority, appURI, mode, exchange, app;
+    let lab, admin, authority, appURI, mode, exchange, app;
     let wrongVerifier = false;
-    const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: 'pipe', timeout: 30000 }).trim();
-    const table = name => namespace + '.tenant_authorization_' + name;
+    const table = name => 'nightscout.tenant_authorization_' + name;
     const http = (tenant, method, path, token) => {
       let call = request(app)[method](path).set('Host', tenant === A ? 'a.example.test' : 'b.example.test');
       if (token !== undefined) call = call.set('Authorization', 'Bearer ' + token);
@@ -50,31 +42,10 @@ optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      const password = randomBytes(24).toString('hex');
-      execFileSync('docker', ['run', '--name', container, '-d', '-p', '127.0.0.1::5432',
-        '-e', 'POSTGRES_USER=operator', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=authority_test', 'postgres:16'],
-      { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: 'pipe', timeout: 30000 });
-      owned = true;
-      const port = docker(['port', container, '5432/tcp']).split(':').pop();
-      const adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/authority_test';
-      const deadline = Date.now() + 15000;
-      let ready = false;
-      while (!ready) {
-        try { docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator']); ready = true; }
-        catch (error) { if (Date.now() > deadline) throw error; await delay(100); }
-      }
-      admin = new Client({ connectionString: adminURI });
-      await admin.connect();
-      const version = (await admin.query('SHOW server_version')).rows[0].server_version;
-      console.log('authority review PostgreSQL version:', version);
-      await run('up', { direct: true, connectionString: adminURI, namespace,
-        catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-      const appPassword = randomBytes(24).toString('hex');
-      await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${namespace} TO ${role}`);
-      await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${namespace} TO ${role}`);
-      const url = new URL(adminURI);
-      url.username = role; url.password = appPassword; appURI = url.toString();
+      lab = await baseline.open();
+      admin = lab.admin;
+      console.log('authority review PostgreSQL version:', (await admin.query('SHOW server_version')).rows[0].server_version);
+      appURI = await lab.login('api');
       for (const tenant of [A, B]) {
         await admin.query(`INSERT INTO ${table('config')} VALUES ($1, ARRAY['denied'])`, [tenant]);
         await admin.query(`INSERT INTO ${table('subjects')} (tenant_id, subject_id, display_name) VALUES ($1,$2,$3)`,
@@ -82,7 +53,7 @@ optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY
         await admin.query(`INSERT INTO ${table('roles')} VALUES ($1,'viewer',$2)`, [tenant, grants]);
         await admin.query(`INSERT INTO ${table('subject_roles')} VALUES ($1,$2,'viewer')`, [tenant, SUBJECT]);
       }
-      authority = await createAuthority({ connectionString: appURI, namespace });
+      authority = await createAuthority({ connectionString: appURI });
       // Deliberately share the synthetic root and overlapping subject ids;
       // per-tenant derived data keys (D14) and the tenant claim both bind a JWT.
       const prepared = material.prepare(Buffer.from(root), [{ subjectId: SUBJECT, tokenPrefix: 'viewer' }]);
@@ -120,12 +91,10 @@ optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY
       effects.length = 0;
       wrongVerifier = false;
       await admin.query(`UPDATE ${table('roles')} SET permissions=$1`, [grants]);
-      assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true');
     });
-    afterEach(() => assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true'));
     after(async function () {
-      try { if (authority) await authority.close(); if (admin) await admin.end(); }
-      finally { if (owned) docker(['rm', '-f', '-v', container]); if (mode !== undefined) scope.setTenancyMode(mode); }
+      try { if (authority) await authority.close(); if (lab) await lab.close(); }
+      finally { if (mode !== undefined) scope.setTenancyMode(mode); }
     });
 
     it('binds a verified JWT to its host tenant with a shared root and overlapping subject identifiers', async function () {
@@ -150,12 +119,12 @@ optInSuite(process.env.NS_REST_AUTHORITY_REVIEW_TEST === '1', 'NS_REST_AUTHORITY
 
     it('refuses unavailable current authority without data-handler side effects or SQL detail', async function () {
       const issued = await exchange({ tenant: A, credential });
-      await admin.query(`REVOKE SELECT ON ${table('roles')} FROM ${role}`);
+      await admin.query(`REVOKE SELECT ON ${table('roles')} FROM nightscout_api`);
       try {
         const response = await http(A, 'get', '/api/v1/entries', issued.token).expect(503);
         assert.deepEqual(response.body, { error: 'AUTHORITY_UNAVAILABLE' });
         assert.equal(effects.length, 0);
-      } finally { await admin.query(`GRANT SELECT ON ${table('roles')} TO ${role}`); }
+      } finally { await admin.query(`GRANT SELECT ON ${table('roles')} TO nightscout_api`); }
       await http(A, 'get', '/api/v1/entries', issued.token).expect(200);
     });
 

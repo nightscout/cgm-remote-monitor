@@ -5,17 +5,12 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),path=re
 const {optInSuite}=require('./support/opt-in');
 // Rule sha256-range-v1: A is ordinal 0's at K=2 and K=3, B is ordinal 1's at K=2.
 const A='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',B='22222222-2222-4222-8222-222222222222';
-optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES_ADMIN_URI')('static slice workers on independent processes',function(){
- this.timeout(20000);let admin,namespace,role,uri,table;const actors=[];
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_TEST_POSTGRES_ADMIN_URI')('static slice workers on independent processes',function(){
+ this.timeout(20000);let lab,admin,uri,table;const actors=[];
  before(async()=>{
-  admin=new(require('pg').Client)({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await admin.connect();
-  namespace='assigned_'+crypto.randomBytes(6).toString('hex');role=namespace+'_worker';table='"'+namespace+'".tenant_consumer_checkpoint';
-  await require('../lib/migrations/postgres').run('up',{direct:true,connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI,namespace,catalogue:require('../migrations/candidates/postgres-evaluator-work-v2.json')});
-  const secret=crypto.randomBytes(24).toString('hex');await admin.query('CREATE ROLE "'+role+'" LOGIN PASSWORD \''+secret+'\'');
-  const endpoint=new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);endpoint.username=role;endpoint.password=secret;uri=endpoint.toString();
-  await admin.query('GRANT USAGE ON SCHEMA "'+namespace+'" TO "'+role+'"');await admin.query('GRANT SELECT,UPDATE ON '+table+' TO "'+role+'"');
-  await admin.query('CREATE POLICY assigned_metadata ON '+table+' TO "'+role+'" USING (consumer=\'evaluator-assigned-completed\') WITH CHECK (consumer=\'evaluator-assigned-completed\')');
-  const digest=require('node:crypto').createHash('sha256').update(require('../lib/server/serve/evaluator-runtime').canonical(['evaluator-work-v2',namespace,'evaluator-assigned'])).digest('hex');
+  lab=await require('./support/postgres-baseline').open();admin=lab.admin;table='nightscout.tenant_consumer_checkpoint';
+  uri=await lab.login('evaluator');
+  const digest=require('node:crypto').createHash('sha256').update(require('../lib/server/serve/evaluator-runtime').canonical(['evaluator-work-v2','nightscout','evaluator-assigned'])).digest('hex');
   for(const tenant of [A,B])await admin.query('INSERT INTO '+table+' (tenant_id,consumer,contract_digest,checkpoint) VALUES ($1,$2,$3,0)',[tenant,'evaluator-assigned-completed',digest]);
  });
  function actor(){
@@ -24,12 +19,12 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES
   const call=(op,args={})=>new Promise((resolve,reject)=>{const id=++seq,timer=setTimeout(()=>{pending.delete(id);reject(Error('WORKER_REPLY_TIMEOUT'));},10000);pending.set(id,{resolve,reject,timer});child.send({id,op,...args});});
   return {child,call,async held(){for(let i=0;i<200;i++){if(events.some(e=>e.event==='held'))return;await new Promise(resolve=>setTimeout(resolve,10));}throw Error('WORKER_HOLD_NOT_REACHED');},async close(){await call('close').catch(()=>{});child.disconnect();}};
  }
- after(async()=>{for(const child of actors){if(child.connected)child.disconnect();if(child.exitCode===null)child.kill('SIGTERM');}if(admin){await admin.query('DROP SCHEMA IF EXISTS "'+namespace+'" CASCADE');await admin.query('DROP ROLE IF EXISTS "'+role+'"');await admin.end();}});
+ after(async()=>{for(const child of actors){if(child.connected)child.disconnect();if(child.exitCode===null)child.kill('SIGTERM');}if(lab)await lab.close();});
  it('control: removing the shared global key permits a static slice beside the global owner; mixed-owner refusal turns red and restores',async()=>{
-  async function criterion(brokenShared){const first=actor(),second=actor();try{await first.call('open',{namespace,tenants:[A],global:true});await assert.rejects(second.call('open',{namespace,tenants:[A],slice:{count:2,ordinal:0},brokenShared}),/OWNER_CONFLICT/,'MIXED_OWNERS_MUST_REFUSE');}finally{await first.close();await second.close();}}
+  async function criterion(brokenShared){const first=actor(),second=actor();try{await first.call('open',{tenants:[A],global:true});await assert.rejects(second.call('open',{tenants:[A],slice:{count:2,ordinal:0},brokenShared}),/OWNER_CONFLICT/,'MIXED_OWNERS_MUST_REFUSE');}finally{await first.close();await second.close();}}
   await assert.rejects(criterion(true),error=>error.code==='ERR_ASSERTION'&&error.message.includes('MIXED_OWNERS_MUST_REFUSE'));await criterion(false);
   // The reverse order: a held static slice excludes the global owner.
-  const sliced=actor(),global=actor();try{await sliced.call('open',{namespace,tenants:[A],slice:{count:2,ordinal:0}});await assert.rejects(global.call('open',{namespace,tenants:[A,B],global:true}),/OWNER_CONFLICT/,'STATIC_OWNERS_EXCLUDE_GLOBAL');}finally{await Promise.allSettled([sliced.close(),global.close()]);}
+  const sliced=actor(),global=actor();try{await sliced.call('open',{tenants:[A],slice:{count:2,ordinal:0}});await assert.rejects(global.call('open',{tenants:[A,B],global:true}),/OWNER_CONFLICT/,'STATIC_OWNERS_EXCLUDE_GLOBAL');}finally{await Promise.allSettled([sliced.close(),global.close()]);}
  });
 
  it('discovers owned pending rows with an empty process roster and the full-width SQL slice rule',async()=>{
@@ -37,7 +32,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES
   const ids=Array.from({length:1000},(_,i)=>crypto.createHash('sha256').update(String(i)).digest('hex').slice(0,32).replace(/(.{8})(.{4})(.{4})(.{4})(.{12})/,'$1-$2-$3-$4-$5'));
   for(const count of [1,2,3,7,1024]) {
    const ordinal=count-1,owner=slice.predicate(count,ordinal);
-   const worker=require('../lib/pgstream/assigned-worker').configure({slice:{count,ordinal},roster:()=>[],currentGeneration:()=>1},{namespace,consumer:'evaluator-assigned'});
+   const worker=require('../lib/pgstream/assigned-worker').configure({slice:{count,ordinal},roster:()=>[],currentGeneration:()=>1},{consumer:'evaluator-assigned'});
    const filter=worker.filter([ids]);
    const rows=(await admin.query('SELECT tenant_id FROM unnest($1::uuid[]) AS r(tenant_id) WHERE TRUE'+filter.sql+' ORDER BY tenant_id',filter.values)).rows;
    assert.deepEqual(rows.map(row=>row.tenant_id),ids.filter(owner).sort(),'COLD_SLICE_MUST_FIND_OWNED_WORK');
@@ -79,18 +74,18 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,'disposable NS_TEST_POSTGRES
   const left=actor(),right=actor(),mixed=actor(),duplicate=actor();
   const shape={count:2,ordinal:0};
   try{
-   const l=await left.call('open',{namespace,tenants:[A],slice:shape});assert.deepEqual(l.assignment.slice,shape);await right.call('open',{namespace,tenants:[B],slice:{count:2,ordinal:1}});
-   await assert.rejects(duplicate.call('open',{namespace,tenants:[A],slice:shape}),/OWNER_CONFLICT/,'STATIC_DUPLICATE_MUST_REFUSE');
-   await assert.rejects(mixed.call('open',{namespace,tenants:[A],slice:{count:3,ordinal:0}}),/MIXED_LAYOUT_REFUSED/,'MIXED_K_MUST_REFUSE');
+   const l=await left.call('open',{tenants:[A],slice:shape});assert.deepEqual(l.assignment.slice,shape);await right.call('open',{tenants:[B],slice:{count:2,ordinal:1}});
+   await assert.rejects(duplicate.call('open',{tenants:[A],slice:shape}),/OWNER_CONFLICT/,'STATIC_DUPLICATE_MUST_REFUSE');
+   await assert.rejects(mixed.call('open',{tenants:[A],slice:{count:3,ordinal:0}}),/MIXED_LAYOUT_REFUSED/,'MIXED_K_MUST_REFUSE');
    await admin.query('UPDATE '+table+' SET work_observed=ARRAY[NULL,NULL,NULL,NULL,NULL,1]::bigint[],work_observed_at=ARRAY[NULL,NULL,NULL,NULL,NULL,1]::bigint[],work_completed=ARRAY[NULL,NULL,NULL,NULL,NULL,NULL]::bigint[],work_pending_at=1');
    const stale=left.call('complete',{tenant:A,marker:'static-stale',hold:true});stale.catch(()=>{});await left.held();
    await right.call('complete',{tenant:B,marker:'static-healthy'});
    const backends=(await admin.query("SELECT pid FROM pg_stat_activity WHERE application_name=$1 AND state='idle in transaction'",['assigned-worker-'+l.pid])).rows;assert.equal(backends.length,1);await admin.query('SELECT pg_terminate_backend($1)',[backends[0].pid]);
-   const replacement=actor();try{await replacement.call('open',{namespace,tenants:[A],slice:shape});await replacement.call('complete',{tenant:A,marker:'static-replacement'});await left.call('release');await assert.rejects(stale,error=>error.code==='POSTGRES_OPERATIONAL_OWNER_LOST'||error.causeCode==='POSTGRES_OPERATIONAL_OWNER_LOST'||error.message==='EVALUATOR_OWNER_UNAVAILABLE'||error.causeMessage==='EVALUATOR_OWNER_UNAVAILABLE','STATIC_STALE_OWNER_MUST_REFUSE');const output=(await admin.query("SELECT projection->0->'output'->'result'->'properties' AS value FROM "+table+' WHERE tenant_id=$1',[A])).rows[0].value;assert.equal(output.synthetic,'static-replacement','STATIC_REPLACEMENT_OUTPUT_PRESERVED');}finally{await replacement.close();}
+   const replacement=actor();try{await replacement.call('open',{tenants:[A],slice:shape});await replacement.call('complete',{tenant:A,marker:'static-replacement'});await left.call('release');await assert.rejects(stale,error=>error.code==='POSTGRES_OPERATIONAL_OWNER_LOST'||error.causeCode==='POSTGRES_OPERATIONAL_OWNER_LOST'||error.message==='EVALUATOR_OWNER_UNAVAILABLE'||error.causeMessage==='EVALUATOR_OWNER_UNAVAILABLE','STATIC_STALE_OWNER_MUST_REFUSE');const output=(await admin.query("SELECT projection->0->'output'->'result'->'properties' AS value FROM "+table+' WHERE tenant_id=$1',[A])).rows[0].value;assert.equal(output.synthetic,'static-replacement','STATIC_REPLACEMENT_OUTPUT_PRESERVED');}finally{await replacement.close();}
   }finally{await Promise.allSettled([left.close(),right.close(),mixed.close(),duplicate.close()]);}
  });
  it('control: process-specific static resource identities permit overlapping owners; exact duplicate criterion turns red and restores',async()=>{
-  async function criterion(brokenStaticKeys){const first=actor(),second=actor();try{const args={namespace,tenants:[A],slice:{count:2,ordinal:0},brokenStaticKeys};await first.call('open',args);await assert.rejects(second.call('open',args),/OWNER_CONFLICT/,'STATIC_OVERLAP_MUST_REFUSE');}finally{await Promise.allSettled([first.close(),second.close()]);}}
+  async function criterion(brokenStaticKeys){const first=actor(),second=actor();try{const args={tenants:[A],slice:{count:2,ordinal:0},brokenStaticKeys};await first.call('open',args);await assert.rejects(second.call('open',args),/OWNER_CONFLICT/,'STATIC_OVERLAP_MUST_REFUSE');}finally{await Promise.allSettled([first.close(),second.close()]);}}
   await assert.rejects(criterion(true),e=>e.code==='ERR_ASSERTION'&&e.message.includes('STATIC_OVERLAP_MUST_REFUSE'));await criterion(false);
  });
 

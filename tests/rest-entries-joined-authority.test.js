@@ -55,7 +55,7 @@ async function fixture (kind = 'legacy-subject', mutate) {
   loaded._compile(fs.readFileSync(filename, 'utf8'), filename);
   const connection = await loaded.exports({ connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic_test',
     direct: true, displaySettings: true, application_name: 'nightscout-display-settings', max: 4, idleTimeoutMillis: 0 });
-  const authority = await require('../lib/tenant-authorization/postgres')({ namespace: 'synthetic_auth', connection });
+  const authority = await require('../lib/tenant-authorization/postgres')({ connection });
   const createAccess = accessImplementation(mutate);
   const access = createAccess({ authority, readConnection: connection,
     verifierContext: async tenant => ({ tenant, consumer: 'api' }), legacyCollections: ['entries'],

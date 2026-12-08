@@ -44,7 +44,7 @@ function fixture (kind, { broken = false, data = false } = {}) {
   });
   const presentation = isolated('tenant-settings/presentation-reader.js', { './effective-postgres': factory }, source => broken
     ? source.replaceAll('if (revalidate && error instanceof PostgresCleanupError && !cleanupErrors.includes(error)) cleanupErrors.push(error);', '') : source);
-  const configuration = { connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic', namespaces: { settings: 'synthetic_settings', operatorPolicy: 'synthetic_policy' } };
+  const configuration = { connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic' };
   const reader = presentation(configuration, data ? {} : { revalidate: true, preserveErrors: true, concurrency: 4, maxPending: 2 });
   return { state, reader, primary, cleanup };
 }
@@ -107,9 +107,8 @@ describe('direct PostgreSQL cleanup outcome preservation', function () {
       }
       const selected = isolated(kind === 'migration' ? 'migrations/postgres.js' : 'tenant-settings/readiness.js', { pg: { Client } });
       const call = () => kind === 'readiness' ? selected({ connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic' })
-        : selected.run('status', { direct: true, connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic', namespace: 'synthetic',
-          catalogue: { version: 1, migrations: [{ name: '0001_synthetic', up: ['CREATE TABLE synthetic (id text)'],
-            checksum: require('../lib/migrations/catalogue').checksum(['CREATE TABLE synthetic (id text)']) }] } });
+        : selected.run('status', { direct: true, connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic',
+          files: [{ name: '0001_synthetic', sql: 'CREATE TABLE synthetic (id text)', checksum: 'a'.repeat(64) }] });
       if (endFails) await assert.rejects(call(), error => error instanceof CleanupError && error.cleanupError === cleanup && error.cause === (phase === 'success' ? cleanup : primary));
       else if (phase !== 'success') await assert.rejects(call(), error => error === primary);
       else if (kind === 'migration') assert.deepEqual(await call(), { current: false, applied: [], pending: ['0001_synthetic'] });

@@ -25,7 +25,7 @@ async function statusApp (servingState, display = false) {
     if (booted) clinicalReads++; return { rows: [] }; // actual entry-port restore allowed only during construction
   } };
   const graph = await require('../lib/server/serve/preview-domains')({ config: { domains: ['entries'], legacyEnabled: false, contextEnabled: true,
-    bindings: new Map([[A, {}]]), namespaces: { entries: 'source_entries', storageKeys: 'source_keys' } }, connection,
+    bindings: new Map([[A, {}]]) }, connection,
   exchange: async () => null, servingState, displaySettings: display ? { read: async tenant => { assert.equal(tenant, A); presentationReads++;
     return { effective: { DISPLAY_UNITS: { value: 'mmol' }, SHOW_SECONDS: { value: true } } }; } } : undefined });
   booted = true;
@@ -63,7 +63,7 @@ function bootProtocol ({ hold, fail } = {}) {
   // boot also has a dynamic selected private receiver import.
   const run = async config => { Module._load = function (name, ...args) { return Object.hasOwn(stubs, name) ? stubs[name] : oldLoad.call(this, name, ...args); };
     try { return await api.boot(config); } finally { Module._load = oldLoad; delete require.cache[file]; } };
-  return { events, started, release, state: () => readState, run: () => run({ bindings: new Map([[A, { principal: 'synthetic', consumer: 'api' }]]), providers: new Map(), namespaces: { clock: 'source_clock' }, socketForwarding: true }) };
+  return { events, started, release, state: () => readState, run: () => run({ bindings: new Map([[A, { principal: 'synthetic', consumer: 'api' }]]), providers: new Map(), socketForwarding: true }) };
 }
 describe('selected API-local serving status compatibility', function () {
   let old; before(() => { old = scope.getTenancyMode(); scope.setTenancyMode('multi'); }); after(() => scope.setTenancyMode(old));

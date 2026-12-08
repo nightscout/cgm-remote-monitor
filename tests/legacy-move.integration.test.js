@@ -2,8 +2,7 @@
 
 // LMOVE-CONTROLLER gate (LM-K2 steps), end to end in one process: the scenario of
 // tests/fixtures/legacy-move-lab.js through the PostgreSQL migration record
-// (installed by the operator migration runner, used by a non-owner role with
-// exactly record-postgres.grants()), the internal HTTP operations, and
+// (the baseline's, used by a login in the nightscout_migration group role), the internal HTTP operations, and
 // `nightscout admin migrate` as a child process. Enroll's credential carry is
 // the real lib/legacy-move/credentials.js against a fake legacy site (API v2
 // authorization) and a fake provisioning endpoint (lane LM-C's contract).
@@ -18,6 +17,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { Client } = require('pg');
 const lab = require('./fixtures/legacy-move-lab');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 
 const ADMIN_URI = process.env.NS_TEST_POSTGRES_ADMIN_URI;
@@ -38,17 +38,16 @@ function cli (args) {
   });
 }
 
-optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move controller over HTTP and the CLI (LMOVE-CONTROLLER gate, native PostgreSQL)', function () {
+optInSuite(!!ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI')('legacy move controller over HTTP and the CLI (LMOVE-CONTROLLER gate, native PostgreSQL)', function () {
   this.timeout(180000);
-  const schema = 'lmk_' + crypto.randomBytes(4).toString('hex'), role = schema + '_writer', password = crypto.randomBytes(12).toString('hex');
   const tenants = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()].sort();
-  let admin, roleUrl, legacySite, adminSite, parts, store, controller, rest, credentialsDir;
+  let db, roleUrl, legacySite, adminSite, parts, store, controller, rest, credentialsDir;
   const provisioned = [], imported = [], entered = [];
   const roots = Object.fromEntries(tenants.map(tenant => [tenant, crypto.randomBytes(16).toString('hex')]));
 
   async function build () {
     if (store) await store.close();
-    store = await require('../lib/legacy-move/record-postgres').create({ connectionString: roleUrl, namespace: schema });
+    store = await require('../lib/legacy-move/record-postgres').create({ connectionString: roleUrl });
     controller = require('../lib/legacy-move/controller').create({ store, ...lab.ports(parts), settings: lab.SETTINGS, now: parts.clock.now,
       credentials: require('../lib/legacy-move/credentials').create({ adminUrl: origin(adminSite), rootSecret: require('../lib/legacy-move/credentials').fileSecrets(credentialsDir) }),
       tools: require('../lib/legacy-move/tools').create({ loader: parts.tools.loader, comparator: parts.tools.comparator, catchup: parts.tools.catchup,
@@ -57,11 +56,8 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
   }
 
   before(async function () {
-    admin = new Client({ connectionString: ADMIN_URI }); await admin.connect();
-    await require('../lib/migrations/postgres').run('up', { direct: true, connectionString: ADMIN_URI, namespace: schema, catalogue: require('../lib/legacy-move/postgres-candidate.json') });
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    for (const sql of require('../lib/legacy-move/record-postgres').grants({ namespace: schema, writer: role })) await admin.query(sql);
-    const url = new URL(ADMIN_URI); url.username = role; url.password = password; roleUrl = url.toString();
+    db = await baseline.open();
+    roleUrl = await db.login('migration');
     credentialsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lmk-cred-'));
     for (const tenant of tenants) fs.writeFileSync(path.join(credentialsDir, tenant), roots[tenant] + '\n', { mode: 0o600 });
     const sha1 = text => crypto.createHash('sha1').update(text).digest('hex');
@@ -108,11 +104,7 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
     for (const server of [legacySite, adminSite]) if (server) await new Promise(resolve => server.close(resolve));
     if (parts) parts.tools.close();
     if (credentialsDir) fs.rmSync(credentialsDir, { recursive: true, force: true });
-    if (admin) {
-      await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
-      await admin.query(`DROP OWNED BY "${role}"`).catch(() => {}); await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-      await admin.end();
-    }
+    if (db) await db.close();
   });
 
   it('LMK_HTTP_SCENARIO: the cohort scenario through the CLI and the HTTP operations on the PostgreSQL record', async function () {
@@ -210,6 +202,6 @@ optInSuite(!!ADMIN_URI, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('legacy move co
     await assert.rejects(store.update(tenant, row.revision, { active: 'legacy' }, { route: true }), { code: 'MIGRATION_CONCURRENT_CHANGE' });
     assert.equal((await store.routes()).generation, g + 1, 'a refused update does not advance the generation');
     // The controller's role has no DELETE: a record is never removed.
-    await assert.rejects(new Client({ connectionString: roleUrl }).connect().then(async client => { try { await client.query(`DELETE FROM "${schema}".legacy_moves`); } finally { await client.end(); } }), { code: '42501' });
+    await assert.rejects(new Client({ connectionString: roleUrl }).connect().then(async client => { try { await client.query('DELETE FROM nightscout.legacy_moves'); } finally { await client.end(); } }), { code: '42501' });
   });
 });

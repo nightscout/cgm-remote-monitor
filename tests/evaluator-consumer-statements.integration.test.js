@@ -60,7 +60,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
         for (let i = 0; i < WRITES; i++) await write(worker, 120 + i, 'consumer-quiet-' + i);
         const quiet = summarize(await worker.call('statementsReset'), WRITES);
         const durable = await lab.previewCompleted();
-        const marker = (await lab.admin.query('SELECT notification_work_pending FROM "' + lab.replayNamespace + '".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [lab.A, lab.consumerName + '-completed'])).rows[0];
+        const marker = (await lab.admin.query('SELECT notification_work_pending FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [lab.A, lab.consumerName + '-completed'])).rows[0];
         console.log('EVALUATOR_QUIET_OUTPUT ' + JSON.stringify({ requested: durable.projection[0].output.result.requested, emitted: durable.projection[0].output.result.emitted?.length, marker }));
         const before = lab.sinkEffects.length;
         await write(worker, 400, 'consumer-urgent');

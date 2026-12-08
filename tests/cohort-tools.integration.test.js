@@ -1,8 +1,8 @@
 'use strict';
 // covers: tools/audits/cohort/leakproof-lint.cjs, tools/audits/cohort/cohort-sweep.cjs
 
-// Round-4 smoke for the catalogue tools (S4 brief, Shared; contracts C3(1),
-// C3(2)): the leakproof lint passes the current catalogue with the ruled
+// Round-4 smoke for the cohort tools (S4 brief, Shared; contracts C3(1),
+// C3(2)): the leakproof lint passes the baseline (migrations/postgres) with the ruled
 // allow-list, and the cohort sweep's label lookup and intern stay flat from
 // 1,000 to 10,000 unrelated tenants with its isolation controls passing.
 // Page counts are signals; the test fails only on an unruled lint finding, a
@@ -36,7 +36,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('round-4 cohort tools
     if (out) fs.rmSync(out, { recursive: true, force: true });
   });
 
-  it('lint: no unruled finding on the current catalogue, in under 100 ms', function () {
+  it('lint: no unruled finding on the baseline, in under 100 ms', function () {
     const run = spawnSync(process.execPath, [path.join(TOOLS, 'leakproof-lint.cjs'), '--db=' + dbUri(db), '--install',
       '--allow=' + path.join(TOOLS, 'allow-ruled.json')], { encoding: 'utf8' });
     assert.equal(run.status, 0, run.stdout + run.stderr);

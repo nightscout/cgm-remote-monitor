@@ -14,7 +14,7 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
   const lab = createLab();
   before(() => lab.open()); beforeEach(() => lab.reset()); after(() => lab.close());
 
-  it('commits request and attempt before fake consumer entry and preserves admission/rearm across handles', async function () {
+  it('commits request and attempt before fake consumer entry and preserves admission across handles', async function () {
     lab.cycle(); const seen = [];
     const adapter = { id: 'synthetic', send (row, callback) {
       lab.rows().then(rows => { seen.push({ id: row.id, rows }); callback(null, { accepted: true, receipt: 'synthetic-receipt' }); }, callback);
@@ -25,9 +25,7 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
     assert.equal(seen[0].rows.length, 1, 'NOTIFICATION_NATIVE_DURABLE_REQUEST'); assert.equal(seen.length, 1);
     assert.equal(seen[0].rows[0].state, 'attempting', 'NOTIFICATION_NATIVE_COMMITTED_ATTEMPT');
     assert.equal(saved[0].state, 'accepted'); await first.close();
-    lab.cycle(); await lab.component({ adapter }).run(lab.A); assert.equal(seen.length, 1);
-    lab.now += 900001; lab.cycle(); await lab.component({ adapter }).run(lab.A);
-    assert.equal(seen.length, 2); assert.notEqual(seen[1].id, seen[0].id, 'legitimate new alarm rearmed');
+    await lab.component({ adapter }).run(lab.A); assert.equal(seen.length, 1);
   });
 
   it('retries same durable identity after actual child death following fake acceptance without completion', async function () {
@@ -48,6 +46,8 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
       assert.equal(before.length, 1); assert.equal(before[0].state, 'attempting');
       child.kill('SIGKILL'); const died = await stopped; assert.equal(died.signal, 'SIGKILL');
       lab.now = Math.max(Number(before[0].attempt_until), Number(before[0].created_at) + 30000) + 1; lab.cycle(); const retried = [];
+      // The durable identity is the cycle's (identity, runtimeId, output revision): the retry is the same output.
+      Object.assign(lab.current, { runtimeId: 'native-child', outputRevision: 1 });
       await lab.component({ adapter: { id: 'synthetic', send (row, callback) { retried.push(row); callback(null, { accepted: true }); } } }).run(lab.A);
       const after = await lab.rows(); lab.trace('child-death-uncertain-retry', { accepted, before, died, retried: retried.map(row => ({ id: row.id, attempt: row.attempt })), after });
       assert.equal(retried.length, 1); assert.equal(retried[0].id, accepted.id, 'NOTIFICATION_NATIVE_RETRY_IDENTITY');
@@ -60,7 +60,7 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
     const observed = { ...lab.connection, transaction: fn => lab.connection.transaction(async () => {
       await fn(); visibleDuringInsert = await lab.rows(); throw new Error('SYNTHETIC_TRANSACTION_ABORT');
     }) };
-    const failedStore = require('../lib/tenant-notifications/postgres')({ connection: observed, namespace: lab.name, maxRows: 10, maxBytes: 65536 });
+    const failedStore = require('../lib/tenant-notifications/postgres')({ connection: observed, maxRows: 10, maxBytes: 65536 });
     let attempts = 0;
     const adapter = { id: 'synthetic', send (row, callback) { attempts++; callback(new Error('synthetic uncertain callback')); } };
     await assert.rejects(lab.component({ store: failedStore, adapter }).run(lab.A), /SYNTHETIC_TRANSACTION_ABORT/);
@@ -91,33 +91,18 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
     lab.cycle(undefined, lab.B); await lab.component().run(lab.B); const b = await lab.rows(lab.B);
     // C6(4) as amended for round 6: the outbox login reads requests and producer state across tenants (discovery
     // policy, FOR SELECT only); the heads stay tenant-bound and every write stays bound.
-    const observed = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM "${lab.name}".tenant_notification_requests ORDER BY 1`));
+    const observed = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM nightscout.tenant_notification_requests ORDER BY 1`));
     assert.deepEqual(observed.rows.map(row => row.tenant_id), [lab.A, lab.B].sort(), 'NOTIFICATION_NATIVE_DISCOVERY_READ');
-    const heads = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM "${lab.name}".tenant_notification_heads`));
+    const heads = await scope.withTenant(lab.A, () => lab.connection.query(`SELECT DISTINCT tenant_id FROM nightscout.tenant_notification_heads`));
     assert.deepEqual(heads.rows.map(row => row.tenant_id), [lab.A], 'NOTIFICATION_NATIVE_RLS_FOREIGN_READ');
-    const foreignUpdate = await scope.withTenant(lab.A, () => lab.connection.query(`UPDATE "${lab.name}".tenant_notification_requests SET next_at=next_at WHERE tenant_id=$1`, [lab.B]));
+    const foreignUpdate = await scope.withTenant(lab.A, () => lab.connection.query(`UPDATE nightscout.tenant_notification_requests SET next_at=next_at WHERE tenant_id=$1`, [lab.B]));
     assert.equal(foreignUpdate.rowCount, 0, 'NOTIFICATION_NATIVE_FOREIGN_WRITE_BOUND');
-    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO "${lab.name}".tenant_notification_heads (tenant_id,consumer,dedup_key,blocked_until) VALUES($1,'foreign','foreign',0)`, [lab.B])), { code: '42501' });
-    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO "${lab.name}".forbidden_clinical VALUES($1,'synthetic')`, [lab.A])), { code: '42501' });
-    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`CREATE TABLE "${lab.name}".forbidden_schema (value text)`)), { code: '42501' });
+    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO nightscout.tenant_notification_heads (tenant_id,consumer,dedup_key) VALUES($1,'foreign','foreign')`, [lab.B])), { code: '42501' });
+    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`INSERT INTO nightscout.food (tenant_id) VALUES($1)`, [lab.A])), { code: '42501' });
+    await assert.rejects(scope.withTenant(lab.A, () => lab.connection.query(`CREATE TABLE nightscout.forbidden_schema (value text)`)), { code: '42501' });
     const roles = (await lab.admin.query('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=$1', [lab.role])).rows;
     lab.trace('restricted-role-rls', { a, b, observed: observed.rows, roles, foreignAfter: await lab.rows(lab.B) });
     assert.deepEqual(roles, [{ rolsuper: false, rolbypassrls: false }]); assert.deepEqual(await lab.rows(lab.B), b);
-  });
-
-  it('persists selected consumer receipts and clears only explicitly acknowledged references without alarm fields', async function () {
-    lab.cycle(); let clears = [];
-    const component = lab.component({ adapter: { id: 'synthetic', send (row, callback) {
-      if (row.notification.clear) clears = row.receipts;
-      callback(null, { accepted: true, receipt: row.notification.clear ? null : 'native-synthetic-receipt',
-        clearedRequestIds: row.notification.clear ? row.receipts.map(item => item.request_id) : [] });
-    } } });
-    await component.run(lab.A); const alarm = (await lab.rows())[0];
-    lab.cycle([{ clear: true, title: 'All Clear', message: 'Synthetic clear' }]); await component.run(lab.A);
-    const after = await lab.rows(); lab.trace('durable-receipt-clear', { alarm, clears, after });
-    assert.deepEqual(clears, [{ request_id: alarm.request_id, receipt: 'native-synthetic-receipt' }]);
-    assert.equal(Number(after.find(row => row.request_id === alarm.request_id).cleared_at), lab.now);
-    assert.equal(after.find(row => row.payload.clear).state, 'accepted');
   });
 
 // Lane plannable-scale H3 (producer `preread`, which the coordinator passes
@@ -126,9 +111,7 @@ optInSuite(process.env.NS_TENANT_NOTIFICATIONS_TEST === '1' && !!process.env.NS_
 // an ACK admitted between that read and the lock must still be applied by the
 // pass, or stay marked pending for the next one. Never consumed unapplied.
 it('an ACK admitted between the suppression pre-read and the producer lock is applied or stays pending', async function () {
-  const { randomBytes } = require('node:crypto');
   const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
-  const ns = lab.name + '_h3', ackRole = lab.name + '_h3_ack', readRole = lab.name + '_h3_read';
   const scope = require('../lib/storage/tenant-scope');
   const { EventEmitter } = require('node:events');
   const admission = require('../lib/tenant-notifications/ack-admission');
@@ -144,35 +127,19 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
   };
   const dbs = [];
   try {
-    await require('../lib/migrations/postgres').run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-      namespace: ns, catalogue: require('../migrations/candidates/postgres-alarm-suppression-v1.json') });
-    const login = async role => {
-      const password = randomBytes(24).toString('hex');
-      await lab.admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD \'' + password + '\'');
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = role; url.password = password; return url.toString();
-    };
-    const ackUrl = await login(ackRole), readUrl = await login(readRole);
-    for (const namespace of [ns, lab.name]) await lab.admin.query('GRANT USAGE ON SCHEMA "' + namespace + '" TO "' + ackRole + '"');
-    await lab.admin.query('GRANT EXECUTE ON FUNCTION "' + lab.name + '".tenant_notification_mark_ack(uuid,text) TO "' + ackRole + '"');
-    for (const table of ['schema_migrations', 'tenant_notification_heads', 'tenant_notification_requests', 'tenant_notification_state']) {
-      await lab.admin.query('GRANT SELECT ON "' + lab.name + '".' + table + ' TO "' + ackRole + '"');
-    }
-    await lab.admin.query('GRANT SELECT,INSERT,UPDATE(acked_at,expires_at) ON "' + ns + '".tenant_alarm_suppression TO "' + ackRole + '"');
-    await lab.admin.query('GRANT USAGE ON SCHEMA "' + ns + '" TO "' + readRole + '"');
-    await lab.admin.query('GRANT SELECT ON "' + ns + '".tenant_alarm_suppression,"' + ns + '".schema_migrations TO "' + readRole + '"');
-    const ackDb = await connect({ connectionString: ackUrl, max: 1, statement_timeout: 5000 }); dbs.push(ackDb);
-    const readDb = await connect({ connectionString: readUrl, max: 1, statement_timeout: 5000 }); dbs.push(readDb);
+    const ackDb = await connect({ connectionString: await lab.login('api'), max: 1, statement_timeout: 5000 }); dbs.push(ackDb);
+    const readDb = await connect({ connectionString: await lab.login('evaluator'), max: 1, statement_timeout: 5000 }); dbs.push(readDb);
     const consumer = 'h3-preread', identity = 'h3-config';
-    const admit = admission({ namespace: lab.name, consumer, alarmNamespace: ns, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
-    const writer = createWriter({ connection: ackDb, namespace: ns, authorizeInTransaction: async () => true,
+    const admit = admission({ consumer, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
+    const writer = createWriter({ connection: ackDb, authorizeInTransaction: async () => true,
       admitAckInTransaction: args => admit({ ...args, configIdentity: identity }) });
-    const reader = createReader({ connection: readDb, namespace: ns, maxRows: 10, maxBytes: 65536 });
-    const state = async () => (await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
+    const reader = createReader({ connection: readDb, maxRows: 10, maxBytes: 65536 });
+    const state = async () => (await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
 
     // One run: an active urgent alarm in producer state, then a pass whose ACK
     // read is followed by an ACK admission before the pass takes the lock.
     async function criterion (makeProducer, preread) {
-      await lab.admin.query('TRUNCATE "' + lab.name + '".tenant_notification_state,"' + ns + '".tenant_alarm_suppression');
+      await lab.admin.query('TRUNCATE nightscout.tenant_notification_state,nightscout.tenant_alarm_suppression');
       const at = Date.now(), bus = new EventEmitter();
       const service = require('../lib/notifications').privateState({}, { bus, levels: require('../lib/levels'), ddata: { lastUpdated: at } }, { clock: () => at, maxRows: 10, maxBytes: 65536 });
       service.notifications.requestNotify({ level: 2, title: 'Synthetic urgent', message: 'Synthetic', plugin: { name: 'synthetic' } });
@@ -206,11 +173,6 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
     await criterion(productionProducer, true);
   } finally {
     for (const db of dbs) await db.end();
-    await lab.admin.query('DROP SCHEMA IF EXISTS "' + ns + '" CASCADE');
-    for (const role of [ackRole, readRole]) {
-      await lab.admin.query('DROP OWNED BY "' + role + '"').catch(() => {});
-      await lab.admin.query('DROP ROLE IF EXISTS "' + role + '"');
-    }
   }
 });
 
@@ -221,9 +183,7 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
 // Control: the same component without the attempt's own suppression read (the
 // naive move of the ACK read into the pass's selection) dispatches the alarm.
 it('one select per pass: an ACK admitted after the pass selection stops the attempt and stays pending; control without the attempt read is red', async function () {
-  const { randomBytes } = require('node:crypto');
   const fs = require('node:fs'), vm = require('node:vm'), { createRequire } = require('node:module');
-  const ns = lab.name + '_onesel', ackRole = lab.name + '_onesel_ack', readRole = lab.name + '_onesel_read';
   const admission = require('../lib/tenant-notifications/ack-admission');
   const { createWriter, createReader } = require('../lib/tenant-alarms/postgres');
   const connect = require('../lib/storage/postgres-connection');
@@ -237,33 +197,17 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
   };
   const dbs = [];
   try {
-    await require('../lib/migrations/postgres').run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-      namespace: ns, catalogue: require('../migrations/candidates/postgres-alarm-suppression-v1.json') });
-    const login = async role => {
-      const password = randomBytes(24).toString('hex');
-      await lab.admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD \'' + password + '\'');
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = role; url.password = password; return url.toString();
-    };
-    const ackUrl = await login(ackRole), readUrl = await login(readRole);
-    for (const namespace of [ns, lab.name]) await lab.admin.query('GRANT USAGE ON SCHEMA "' + namespace + '" TO "' + ackRole + '"');
-    await lab.admin.query('GRANT EXECUTE ON FUNCTION "' + lab.name + '".tenant_notification_mark_ack(uuid,text) TO "' + ackRole + '"');
-    for (const table of ['schema_migrations', 'tenant_notification_heads', 'tenant_notification_requests', 'tenant_notification_state']) {
-      await lab.admin.query('GRANT SELECT ON "' + lab.name + '".' + table + ' TO "' + ackRole + '"');
-    }
-    await lab.admin.query('GRANT SELECT,INSERT,UPDATE(acked_at,expires_at) ON "' + ns + '".tenant_alarm_suppression TO "' + ackRole + '"');
-    await lab.admin.query('GRANT USAGE ON SCHEMA "' + ns + '" TO "' + readRole + '"');
-    await lab.admin.query('GRANT SELECT ON "' + ns + '".tenant_alarm_suppression,"' + ns + '".schema_migrations TO "' + readRole + '"');
-    const ackDb = await connect({ connectionString: ackUrl, max: 1, statement_timeout: 5000 }); dbs.push(ackDb);
-    const readDb = await connect({ connectionString: readUrl, max: 1, statement_timeout: 5000 }); dbs.push(readDb);
+    const ackDb = await connect({ connectionString: await lab.login('api'), max: 1, statement_timeout: 5000 }); dbs.push(ackDb);
+    const readDb = await connect({ connectionString: await lab.login('evaluator'), max: 1, statement_timeout: 5000 }); dbs.push(readDb);
     const consumer = 'inc-c-one-select', identity = 'inc-c-config';
-    const admit = admission({ namespace: lab.name, consumer, alarmNamespace: ns, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
-    const writer = createWriter({ connection: ackDb, namespace: ns, authorizeInTransaction: async () => true,
+    const admit = admission({ consumer, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
+    const writer = createWriter({ connection: ackDb, authorizeInTransaction: async () => true,
       admitAckInTransaction: args => admit({ ...args, configIdentity: identity }) });
-    const reader = createReader({ connection: readDb, namespace: ns, maxRows: 10, maxBytes: 65536 });
-    const state = async () => (await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
+    const reader = createReader({ connection: readDb, maxRows: 10, maxBytes: 65536 });
+    const state = async () => (await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
 
     async function criterion (makeComponent) {
-      await lab.admin.query('TRUNCATE "' + lab.name + '".tenant_notification_requests,"' + lab.name + '".tenant_notification_heads,"' + lab.name + '".tenant_notification_state,"' + ns + '".tenant_alarm_suppression');
+      await lab.admin.query('TRUNCATE nightscout.tenant_notification_requests,nightscout.tenant_notification_heads,nightscout.tenant_notification_state,nightscout.tenant_alarm_suppression');
       const output = Object.freeze({ tenant: lab.A, identity, runtimeId: 'inc-c-runtime', outputRevision: 1, inputCheckpoint: 0, eligible: true, contentDigest: 'c'.repeat(64),
         result: { now: Date.now(), requested: [{ kind: 'notify', level: 2, group: 'default', title: 'Synthetic urgent', message: 'Synthetic', plugin: { name: 'synthetic' } }] } });
       const p = makeProducer({ store: lab.store, reader, current: async () => output, version: async () => output,
@@ -272,7 +216,7 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
       let selections = 0; const sends = [];
       const component = makeComponent({ store: lab.store, adapter: { id: consumer, send (row, callback) { sends.push(row.notification); callback(null, { accepted: true }); } },
         selectCycle: tenant => { selections++; return p.select(tenant); }, isCurrent: async () => true, allows: request => reader.allows(request),
-        now: () => Date.now(), normalPolicy: 'realtime-cycle', requireIntentOrigin: true, maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1,
+        now: () => Date.now(), requireIntentOrigin: true, maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1,
         attemptTimeoutMs: 1000, retryDelayMs: 1, revalidate: (tenant, selection) => p.revalidate(selection) });
       try {
         // A pass: the coordinator's selection, an ACK admitted, then the attempt.
@@ -299,37 +243,19 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
     await criterion(productionComponent);
   } finally {
     for (const db of dbs) await db.end();
-    await lab.admin.query('DROP SCHEMA IF EXISTS "' + ns + '" CASCADE');
-    for (const role of [ackRole, readRole]) {
-      await lab.admin.query('DROP OWNED BY "' + role + '"').catch(() => {});
-      await lab.admin.query('DROP ROLE IF EXISTS "' + role + '"');
-    }
   }
 });
 
 // The selected ACK ledger is read without evaluator/pool membership. Real SQL
 // proves the narrow reader/writer grants; transport/client admission stays separate.
 it('native stream ACK reads persisted producer state without a live evaluator or pool and refuses a bypassed admission control', async function () {
-  const { randomBytes } = require('node:crypto');
-  const ns = lab.name + '_ack', role = lab.name + '_ack_reader';
-  const password = randomBytes(24).toString('hex');
   const scope = require('../lib/storage/tenant-scope');
   const { EventEmitter } = require('node:events');
   const admission = require('../lib/tenant-notifications/ack-admission');
   const writerFactory = require('../lib/tenant-alarms/postgres').createWriter;
   let db;
   try {
-    await require('../lib/migrations/postgres').run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-      namespace: ns, catalogue: require('../migrations/candidates/postgres-alarm-suppression-v1.json') });
-    await lab.admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB NOREPLICATION PASSWORD \'' + password + '\'');
-    for (const namespace of [ns, lab.name]) await lab.admin.query('GRANT USAGE ON SCHEMA "' + namespace + '" TO "' + role + '"');
-    await lab.admin.query('GRANT EXECUTE ON FUNCTION "' + lab.name + '".tenant_notification_mark_ack(uuid,text) TO "' + role + '"');
-    for (const table of ['schema_migrations', 'tenant_notification_heads', 'tenant_notification_requests', 'tenant_notification_state']) {
-      await lab.admin.query('GRANT SELECT ON "' + lab.name + '".' + table + ' TO "' + role + '"');
-    }
-    await lab.admin.query('GRANT SELECT,INSERT,UPDATE(acked_at,expires_at) ON "' + ns + '".tenant_alarm_suppression TO "' + role + '"');
-    const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = role; url.password = password;
-    db = await require('../lib/storage/postgres-connection')({connectionString: url.toString(), max: 1, statement_timeout: 5000});
+    db = await require('../lib/storage/postgres-connection')({connectionString: await lab.login('api'), max: 1, statement_timeout: 5000});
     const consumer = 'native-stream-ack', at = Date.now();
     const bus = new EventEmitter();
     const service = require('../lib/notifications').privateState({}, {bus, levels: require('../lib/levels'), ddata: {lastUpdated: at}}, {
@@ -341,26 +267,23 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     const producer = {alarms: service.snapshot(), effects: [], acks: [], output: null}; bus.emit('teardown');
     await scope.withTenant(lab.A, () => lab.store.consume({tenant: lab.A, consumer, at: lab.now,
       transform: async () => ({configIdentity: 'native-stream-current', producer, intents: []})}));
-    const originalState = (await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows;
-    const admit = admission({namespace: lab.name, consumer, alarmNamespace: ns, maxRows: 20, maxBytes: 100000, maxPayloadBytes: 10000});
+    const originalState = (await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows;
+    const admit = admission({consumer, maxRows: 20, maxBytes: 100000, maxPayloadBytes: 10000});
     const operation = {tenant: lab.A, args: [1, 'default', 60000]};
-    const writer = bypass => writerFactory({connection: db, namespace: ns, authorizeInTransaction: async () => true,
+    const writer = bypass => writerFactory({connection: db, authorizeInTransaction: async () => true,
       ...(bypass ? {} : {admitAckInTransaction: args => admit({...args, configIdentity: 'native-stream-current'})})});
-    const saved = () => lab.admin.query('SELECT tenant_id,alarm_group,alarm_level FROM "' + ns + '".tenant_alarm_suppression ORDER BY tenant_id,alarm_group,alarm_level');
+    const saved = () => lab.admin.query('SELECT tenant_id,alarm_group,alarm_level FROM nightscout.tenant_alarm_suppression ORDER BY tenant_id,alarm_group,alarm_level');
     const normal = await writer(false).ack(operation); assert.equal(normal.accepted, false); assert.deepEqual((await saved()).rows, []);
     async function criterion (bypass) { const result = await writer(bypass).ack(operation); assert.equal(result.accepted, false, 'NATIVE_ACK_ACTIVE_PRODUCER_MUST_REFUSE'); }
     await assert.rejects(criterion(true), /NATIVE_ACK_ACTIVE_PRODUCER_MUST_REFUSE/);
     assert((await saved()).rows.length > 0, 'actual bypass wrote suppression');
-    await lab.admin.query('DELETE FROM "' + ns + '".tenant_alarm_suppression');
+    await lab.admin.query('DELETE FROM nightscout.tenant_alarm_suppression');
     await criterion(false); assert.deepEqual((await saved()).rows, []);
-    assert.deepEqual((await lab.admin.query('SELECT producer FROM "' + lab.name + '".tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows, originalState);
+    assert.deepEqual((await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows, originalState);
     const foreign = await writer(false).ack({...operation, tenant: lab.B}); assert.equal(foreign.accepted, true);
     assert((await saved()).rows.every(row => row.tenant_id === lab.B), 'A producer state never controls B');
   } finally {
     if (db) await db.end();
-    await lab.admin.query('DROP SCHEMA IF EXISTS "' + ns + '" CASCADE');
-    await lab.admin.query('DROP OWNED BY "' + role + '"').catch(() => {});
-    await lab.admin.query('DROP ROLE IF EXISTS "' + role + '"');
   }
 });
 
@@ -374,7 +297,7 @@ it('reads at most 64 rows per discovery arm whatever the due backlog, in K=1 and
   const { Client } = require('pg');
   const slice = require('../lib/pool-membership/slice');
   const { notificationDeadlinesSql } = require('../lib/server/serve/evaluator-consumers');
-  const ns = '"' + lab.name + '"', route = 'synthetic-route', now = lab.now, tenants = 400, backlog = 3000;
+  const ns = 'nightscout', route = 'synthetic-route', now = lab.now, tenants = 400, backlog = 3000;
   const tenant = 'md5(\'scan-\' || (g % ' + tenants + '))::uuid';
   const insert = (state, count, deadline, extra) => lab.admin.query('INSERT INTO ' + ns + '.tenant_notification_requests' +
     ' (tenant_id,request_id,consumer,dedup_key,origin,config_identity,payload,state,created_at,next_at,attempt,attempt_token,attempt_until)' +
@@ -396,7 +319,7 @@ it('reads at most 64 rows per discovery arm whatever the due backlog, in K=1 and
   const worker = new Client({ connectionString: lab.childConfig.connectionString }); await worker.connect();
   try {
     for (const [count, ordinal] of [[1, 0], [4, 1]]) {
-      const sql = notificationDeadlinesSql(ns, count, ordinal), values = [route, [], now, ...sql.values];
+      const sql = notificationDeadlinesSql(count, ordinal), values = [route, [], now, ...sql.values];
       const expected = candidates.filter(row => slice.bucket(row.tenant, count) === ordinal)
         .sort((a, b) => a.at - b.at || (a.tenant < b.tenant ? -1 : a.tenant > b.tenant ? 1 : 0)).slice(0, 64);
       const got = (await lab.connection.readOnly(sql.text, values)).rows.map(row => ({ tenant: row.tenant, at: Number(row.deadline) }));
@@ -429,13 +352,13 @@ it('reads at most 64 rows per discovery arm whatever the due backlog, in K=1 and
 const RETAIN_DAY = 24 * 60 * 60 * 1000;
 async function seedOutbox (rows, heads, states) {
   for (const row of rows) {
-    await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_requests (tenant_id,request_id,consumer,dedup_key,origin,config_identity,payload,state,created_at,next_at,attempt,accepted_at,receipt)
-      VALUES ($1,$2,$3,$4,$5,'retention-config',$6::jsonb,$7,$8,$8,1,$9,'null'::jsonb)`,
+    await lab.admin.query(`INSERT INTO nightscout.tenant_notification_requests (tenant_id,request_id,consumer,dedup_key,origin,config_identity,payload,state,created_at,next_at,attempt,accepted_at)
+      VALUES ($1,$2,$3,$4,$5,'retention-config',$6::jsonb,$7,$8,$8,1,$9)`,
     [row.tenant, row.id, row.consumer, row.key, row.origin, JSON.stringify(notification()), row.state, row.at, row.state === 'accepted' ? row.at : null]);
   }
-  for (const head of heads) await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_heads (tenant_id,consumer,dedup_key,request_id,blocked_until) VALUES ($1,$2,$3,$4,0)`,
+  for (const head of heads) await lab.admin.query(`INSERT INTO nightscout.tenant_notification_heads (tenant_id,consumer,dedup_key,request_id) VALUES ($1,$2,$3,$4)`,
     [head.tenant, head.consumer, head.key, head.id]);
-  for (const state of states) await lab.admin.query(`INSERT INTO "${lab.name}".tenant_notification_state (tenant_id,consumer,revision,config_identity,producer) VALUES ($1,$2,1,'retention-config',$3::jsonb)`,
+  for (const state of states) await lab.admin.query(`INSERT INTO nightscout.tenant_notification_state (tenant_id,consumer,revision,config_identity,producer) VALUES ($1,$2,1,'retention-config',$3::jsonb)`,
     [state.tenant, state.consumer, JSON.stringify({ alarms: [], acks: [], output: null, effects: state.origins.map(origin => ({ origin, payload: { clear: true, title: 'All Clear', message: 'Synthetic', group: 'default' } })) })]);
 }
 const unchangedPass = (tenant, consumer, at) => scope.withTenant(tenant, () => lab.store.consume({ tenant, consumer, at,
@@ -511,7 +434,7 @@ it('retention keeps a finished request that a current producer effect names at a
     const needle = " AND NOT EXISTS (SELECT 1 FROM ' + states + ' s WHERE s.tenant_id=$1 AND s.consumer=$2' +\n    ' AND s.producer->\\'effects\\' @> jsonb_build_array(jsonb_build_object(\\'origin\\',r.origin)))";
     assert(text.includes(needle), 'retention reference check present');
     vm.runInThisContext('(function(require,module,exports){' + text.replace(needle, "' + '") + '\n})', { filename: file })(createRequire(file), module, module.exports);
-    return module.exports({ connection: lab.connection, namespace: lab.name, maxRows: 10, maxBytes: 65536 });
+    return module.exports({ connection: lab.connection, maxRows: 10, maxBytes: 65536 });
   };
   async function scenario (store) {
     await lab.reset();
@@ -527,7 +450,7 @@ it('retention keeps a finished request that a current producer effect names at a
     const producer = makeProducer({ store, reader, current: () => source, currentConfig: async () => ({ tenant: lab.A, identity: source.identity }), isCurrent: async () => true,
       consumer, now: () => at, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
     const notifier = makeNotifier({ store, adapter: { id: consumer, send (row, callback) { delivered.push({ id: row.id, clear: row.notification.clear === true }); callback(null, { accepted: true }); } },
-      selectCycle: producer.select, isCurrent: async () => true, allows: reader.allows, now: () => at, normalPolicy: 'realtime-cycle', requireIntentOrigin: true,
+      selectCycle: producer.select, isCurrent: async () => true, allows: reader.allows, now: () => at, requireIntentOrigin: true,
       maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1 });
     const pass = async () => { await producer.select(lab.A); await notifier.retry(lab.A); };
     try {
@@ -543,7 +466,7 @@ it('retention keeps a finished request that a current producer effect names at a
         at += step;
         try { await pass(); outcomes.push('ok'); } catch (error) { outcomes.push(error.message); }
       }
-      const effects = (await lab.admin.query(`SELECT producer FROM "${lab.name}".tenant_notification_state WHERE tenant_id=$1`, [lab.A])).rows[0].producer.effects;
+      const effects = (await lab.admin.query(`SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1`, [lab.A])).rows[0].producer.effects;
       const rows = await lab.rows(), heads = await lab.heads();
       return { delivered, clear, outcomes, effects, rows, heads };
     } finally { producer.close(); await notifier.close(); }

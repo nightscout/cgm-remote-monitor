@@ -2,25 +2,17 @@
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { execFileSync, fork } = require('node:child_process');
-const { once } = require('node:events');
+const { execFileSync } = require('node:child_process');
 const { Client } = require('pg');
 const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/secrets/postgres-candidate.json');
-const { createPostgresSecrets, createPostgresSecretsMaintenance } = require('../lib/secrets/postgres');
+const baseline = require('./support/postgres-baseline');
+const { createPostgresSecrets } = require('../lib/secrets/postgres');
 const { createSecrets } = require('../lib/secrets/component');
 const { createVaultTransit } = require('../lib/secrets/vault-transit');
 const scope = require('../lib/storage/tenant-scope');
 const postgresConnection = require('../lib/storage/postgres-connection');
-const { createSubjectPolicy } = require('../lib/subject-policy/component');
-const createPostgresSubjectPolicy = require('./fixtures/subject-policy-writer');
-const policyCatalogue = require('../lib/subject-policy/postgres-candidate.json');
 const { createTenantSettings } = require('../lib/tenant-settings/component');
 const createPostgresTenantSettings = require('../lib/tenant-settings/postgres');
-const settingsCatalogue = require('../lib/tenant-settings/postgres-candidate.json');
-const { createOperatorPolicy } = require('../lib/operator-policy/component');
-const createPostgresOperatorPolicy = require('./fixtures/operator-policy-writer');
-const operatorPolicyCatalogue = require('../lib/operator-policy/postgres-candidate.json');
 const { optInSuite } = require('./support/opt-in');
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -29,48 +21,11 @@ const C = '33333333-3333-4333-8333-333333333333';
 const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function rewrapWorker (options) {
-  const child = fork(require.resolve('./fixtures/secrets-rewrap-worker'), [], {
-    stdio: ['ignore', 'ignore', 'ignore', 'ipc']
-  });
-  try {
-    const message = await new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Secrets worker checkpoint timeout')), 15000);
-      child.once('error', error => { clearTimeout(timer); reject(error); });
-      child.once('exit', () => { clearTimeout(timer); reject(new Error('Secrets worker exited before reply')); });
-      child.once('message', reply => { clearTimeout(timer); resolve(reply); });
-      child.send(options);
-    });
-    const exited = once(child, 'exit', { signal: AbortSignal.timeout(15000) });
-    if (options.pauseAt) {
-      assert.deepEqual(message, { checkpoint: options.pauseAt });
-      assert.equal(child.kill('SIGKILL'), true);
-      assert.deepEqual(await exited, [null, 'SIGKILL']);
-    } else {
-      assert.deepEqual(message, { reference: { tenant: options.tenant, id: options.id } });
-      assert.deepEqual(await exited, [0, null]);
-    }
-  } finally {
-    if (child.exitCode === null && child.signalCode === null) {
-      const exited = once(child, 'exit');
-      child.kill('SIGKILL');
-      await exited;
-    }
-  }
-}
-
-optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POSTGRES_DOCKER_TEST=1')('secrets persistence (disposable PostgreSQL)', function () {
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI')('secrets persistence (disposable PostgreSQL)', function () {
   this.timeout(30000);
-  const container = 'ns-secrets-pg-' + crypto.randomBytes(8).toString('hex');
-  const namespace = 'secrets_test';
-  const appRole = 'secrets_app';
-  const operatorRole = 'operator_policy_app';
-  const operatorNamespace = 'operator_test';
-  const operatorPolicyTable = '"operator_test".tenant_operator_policy';
-  const records = '"' + namespace + '".secret_records';
-  const audits = '"' + namespace + '".secret_audit';
-  let owned = false, admin, adminURI, appURI, maintenanceURI, operatorURI, persistence, operatorStore,
-    operatorPolicy, previousMode, port;
+  const records = 'nightscout.secret_records';
+  const audits = 'nightscout.secret_audit';
+  let lab, admin, appRole, appURI, tenantAdminURI, persistence, previousMode;
 
   async function connectApp () {
     const client = new Client({ connectionString: appURI });
@@ -79,91 +34,35 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
   }
 
   async function open () {
-    return createPostgresSecrets({ connectionString: appURI, namespace });
+    return createPostgresSecrets({ connectionString: appURI });
   }
 
   before(async function () {
     previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--rm', '--name', container, '-d', '-p', '127.0.0.1::5432',
-      '-e', 'POSTGRES_USER=operator', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=secrets_test', process.env.NS_SECRETS_PG_IMAGE || 'postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97',
-      '-c', 'shared_preload_libraries=pg_stat_statements', '-c', 'pg_stat_statements.track=all'],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = true;
-    port = docker(['port', container, '5432/tcp']).split(':').pop();
-    adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/secrets_test';
-    const deadline = Date.now() + 15000;
-    let ready = false;
-    do {
-      try {
-        docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator', '-d', 'secrets_test']);
-        ready = true;
-      } catch (error) {
-        if (error.status !== 1 && error.status !== 2) throw error;
-        await sleep(100);
-      }
-    } while (!ready && Date.now() < deadline);
-    assert.ok(ready, 'owned PostgreSQL must become responsive');
-    assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true');
-    await run('up', { direct: true, connectionString: adminURI, namespace,
-      catalogue: { version: 1, migrations: [catalogue.migrations[0]] } });
-    const upgrade = await run('up', { direct: true, connectionString: adminURI, namespace, catalogue });
-    assert.deepEqual(upgrade.done, ['0002_secrets_rewrap', '0003_secrets_legacy_issuance']);
-    await run('check', { direct: true, connectionString: adminURI, namespace, catalogue });
-    await run('up', { direct: true, connectionString: adminURI, namespace: operatorNamespace,
-      catalogue: operatorPolicyCatalogue });
-    await run('check', { direct: true, connectionString: adminURI, namespace: operatorNamespace,
-      catalogue: operatorPolicyCatalogue });
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    const appPassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${appRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT, INSERT ON ${records} TO ${appRole}`);
-    await admin.query(`GRANT INSERT ON ${audits} TO ${appRole}`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${operatorNamespace}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT ON ${operatorPolicyTable} TO ${appRole}`);
-    const url = new URL(adminURI);
-    url.username = appRole;
-    url.password = appPassword;
-    appURI = url.toString();
-    const operatorPassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${operatorRole} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${operatorPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${operatorNamespace}" TO ${operatorRole}`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE ON ${operatorPolicyTable} TO ${operatorRole}`);
-    url.username = operatorRole;
-    url.password = operatorPassword;
-    operatorURI = url.toString();
-    operatorStore = await createPostgresOperatorPolicy({ connectionString: operatorURI, namespace: operatorNamespace });
-    operatorPolicy = createOperatorPolicy({
-      store: operatorStore,
-      authorizeManagement: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner'
-    });
-    for (const tenant of [A, B]) {
-      await operatorPolicy.replace({ tenant, principal: 'root', consumer: 'owner' }, 0, {});
-    }
-    const maintenancePassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE secrets_maintenance LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${maintenancePassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO secrets_maintenance`);
-    await admin.query(`GRANT SELECT, UPDATE (ciphertext) ON ${records} TO secrets_maintenance`);
-    await admin.query(`GRANT INSERT ON ${audits} TO secrets_maintenance`);
-    url.username = 'secrets_maintenance';
-    url.password = maintenancePassword;
-    maintenanceURI = url.toString();
+    lab = await baseline.open(); admin = lab.admin;
+    appURI = await lab.login('api');
+    appRole = decodeURIComponent(new URL(appURI).username);
+    tenantAdminURI = await lab.login('tenant_admin');
     persistence = await open();
   });
 
   after(async function () {
     try {
       if (persistence) await persistence.close();
-      if (operatorStore) await operatorStore.close();
-      if (admin) await admin.end();
+      if (lab) await lab.close();
     } finally {
       scope.setTenancyMode(previousMode);
-      if (owned) docker(['rm', '-f', '-v', container]);
     }
   });
+
+  // Settings writes need the actor's configuration authority and the tenant's policy row (generation 1).
+  async function seedSettingsAuthority (tenants) {
+    for (const tenant of tenants) {
+      await admin.query("INSERT INTO nightscout.tenant_owner_configuration_authority (tenant_id, principal, consumer, active, can_configure) VALUES ($1,'root','owner',true,true) ON CONFLICT DO NOTHING", [tenant]);
+      await admin.query("INSERT INTO nightscout.tenant_operator_policy (tenant_id, generation, policy, principal, consumer, event_time) VALUES ($1,1,'{}','root','owner',1) ON CONFLICT DO NOTHING", [tenant]);
+    }
+  }
 
   it('stores immutable tenant-local ciphertext and preserves it across independent adapter instances', async function () {
     await persistence.store.insert({ format: 1, tenant: A, id: 'same', ciphertext: 'opaque-a' });
@@ -179,118 +78,10 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
     assert.equal((await persistence.store.get(A, 'same')).ciphertext, 'opaque-a');
   });
 
-  it('enforces persistent current subject authority across workers, conflicts, floors and outages', async function () {
-    const policyNamespace = 'policy_test';
-    const policyTable = '"policy_test".subject_policy';
-    const policyAudit = '"policy_test".subject_policy_audit';
-    await run('up', { direct: true, connectionString: adminURI, namespace: policyNamespace, catalogue: policyCatalogue });
-    await run('check', { direct: true, connectionString: adminURI, namespace: policyNamespace, catalogue: policyCatalogue });
-    await admin.query(`GRANT USAGE ON SCHEMA "${policyNamespace}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE ON ${policyTable} TO ${appRole}`);
-    await admin.query(`GRANT INSERT ON ${policyAudit} TO ${appRole}`);
-    const stores = [];
-    const grant = { principal: 'subject', consumer: 'connector', operation: 'decrypt', id: 'current' };
-    const additional = { ...grant, id: 'additional' };
-    let operatorCeiling = [grant];
-    const options = {
-      limitsFor: async () => ({ code: [grant, additional], operator: operatorCeiling, generation: 1 }),
-      authorizeManagement: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner'
-    };
-    const owner = tenant => ({ tenant, principal: 'root', consumer: 'owner' });
-    const subject = tenant => ({ tenant, principal: 'subject', consumer: 'connector' });
-    const action = { operation: 'decrypt', id: 'current' };
-    try {
-      for (let n = 0; n < 2; n++) stores.push(await createPostgresSubjectPolicy({
-        connectionString: appURI, namespace: policyNamespace, policyNamespace: operatorNamespace
-      }));
-      const [first, second] = stores.map(store => createSubjectPolicy({ ...options, store }));
-      assert.equal(await second.authorize(subject(A), action), false);
-      assert.deepEqual(await first.replace(owner(A), 0, [grant]), { version: 1, grants: [grant] });
-      await first.replace(owner(B), 0, [grant]);
-      assert.equal(await second.authorize(subject(A), action), true);
-      assert.equal(await second.authorize(subject(B), action), true);
-      assert.equal(await second.authorize(subject(A), { operation: 'decrypt', id: 'foreign' }), false);
-      await assert.rejects(first.replace(subject(A), 1, []), { code: 'POLICY_FORBIDDEN' });
-      await assert.rejects(first.replace(owner(A), 1, [additional]), { code: 'POLICY_FLOOR' });
-      operatorCeiling = [grant, additional];
-      await assert.rejects(first.replace(owner(A), 1, [{ ...grant, operation: 'reveal' }]), { code: 'POLICY_FLOOR' });
-      await assert.rejects(first.replace(owner(A), 1, [{ ...grant, id: '*' }]), /Invalid exact/);
-      await assert.rejects(first.replace(owner(A), 1, [grant, grant]), /Duplicate/);
-      const results = await Promise.allSettled([first, second].map(worker => worker.replace(owner(A), 1, [])));
-      assert.equal(results.filter(value => value.status === 'fulfilled').length, 1);
-      assert.equal(results.find(value => value.status === 'rejected').reason.code, 'POLICY_VERSION_CONFLICT');
-      assert.equal(await second.authorize(subject(A), action), false);
-      assert.equal(await first.authorize(subject(B), action), true);
-      await assert.rejects(first.replace(owner(A), 1, [grant]), { code: 'POLICY_VERSION_CONFLICT' });
-      await second.replace(owner(A), 2, [grant]);
-      const secret = createSecrets({
-        ...persistence, authorize: first.authorize, maxTokenLifetimeSeconds: 28800,
-        providerFor: async () => ({ decrypt: async () => Buffer.from(JSON.stringify({
-          tenant: A, id: 'current', data: Buffer.from('synthetic-current').toString('base64')
-        })) })
-      });
-      await persistence.store.insert({ tenant: A, id: 'current', format: 1, ciphertext: 'synthetic-ciphertext' });
-      assert.equal((await secret.decrypt(subject(A), { tenant: A, id: 'current' })).toString(), 'synthetic-current');
-      await second.replace(owner(A), 3, []);
-      await assert.rejects(secret.decrypt(subject(A), { tenant: A, id: 'current' }), { code: 'SECRETS_FORBIDDEN' });
-      await second.replace(owner(A), 4, [grant]);
-      operatorCeiling = [];
-      assert.equal(await first.authorize(subject(A), action), false, 'narrowed operator limits govern existing rows');
-      operatorCeiling = [grant];
-      await admin.query(`REVOKE SELECT ON ${policyTable} FROM ${appRole}`);
-      try {
-        await assert.rejects(secret.decrypt(subject(A), { tenant: A, id: 'current' }), { code: 'POLICY_STORE_UNAVAILABLE' });
-      } finally { await admin.query(`GRANT SELECT ON ${policyTable} TO ${appRole}`); }
-      docker(['pause', container]);
-      try {
-        await assert.rejects(second.authorize(subject(A), action), { code: 'POLICY_STORE_UNAVAILABLE' });
-      } finally { docker(['unpause', container]); }
-      await admin.query(`REVOKE INSERT ON ${policyAudit} FROM ${appRole}`);
-      try {
-        await assert.rejects(first.replace(owner(A), 5, []), { code: 'POLICY_STORE_UNAVAILABLE' });
-      } finally { await admin.query(`GRANT INSERT ON ${policyAudit} TO ${appRole}`); }
-      assert.equal((await first.read(owner(A))).version, 5, 'audit failure rolls back policy write');
-      const events = (await admin.query(`SELECT principal, consumer, phase, version FROM ${policyAudit}
-        WHERE tenant_id = $1 ORDER BY version`, [A])).rows;
-      assert.deepEqual(events.map(event => event.version), [1, 2, 3, 4, 5]);
-      assert.ok(events.every(event => event.principal === 'root' && event.consumer === 'owner' && event.phase === 'committed'));
-      const raw = await connectApp();
-      try {
-        assert.equal((await raw.query(`SELECT * FROM ${policyTable}`)).rowCount, 0);
-        await assert.rejects(raw.query(`SELECT * FROM ${policyAudit}`), { code: '42501' });
-        await assert.rejects(raw.query(`DELETE FROM ${policyAudit}`), { code: '42501' });
-        await raw.query('BEGIN');
-        await raw.query("SELECT set_config('app.current_tenant_id', $1, true)", [A]);
-        await assert.rejects(raw.query(`UPDATE ${policyTable} SET tenant_id = $1`, [B]), { code: '42501' });
-        await raw.query('ROLLBACK');
-      } finally { await raw.end(); }
-      await admin.query(`ALTER TABLE ${policyTable} DISABLE ROW LEVEL SECURITY`);
-      const unbound = await connectApp();
-      try {
-        assert.ok((await unbound.query(`SELECT tenant_id FROM ${policyTable}`)).rows.some(row => row.tenant_id === B));
-        await assert.rejects(createPostgresSubjectPolicy({
-          connectionString: appURI, namespace: policyNamespace, policyNamespace: operatorNamespace
-        }),
-          { code: 'POLICY_STORE_UNSAFE' });
-      } finally {
-        await unbound.end();
-        await admin.query(`ALTER TABLE ${policyTable} ENABLE ROW LEVEL SECURITY`);
-      }
-    } finally {
-      for (const store of stores) await store.close();
-    }
-  });
-
   it('persists typed display settings, provenance, version conflicts and whole rollback refusal', async function () {
-        const settingsNamespace = 'settings_test';
-        const settingsTable = '"settings_test".tenant_settings';
-        const historyTable = '"settings_test".tenant_settings_history';
-        await run('up', { direct: true, connectionString: adminURI, namespace: settingsNamespace, catalogue: settingsCatalogue });
-        await run('check', { direct: true, connectionString: adminURI, namespace: settingsNamespace, catalogue: settingsCatalogue });
-        await admin.query(`GRANT USAGE ON SCHEMA "${settingsNamespace}" TO ${appRole}`);
-        for (const sql of require('../lib/tenant-settings/function-privileges').writerGrants({namespace:settingsNamespace,role:appRole})) await admin.query(sql);
-        await admin.query(`GRANT SELECT, INSERT, UPDATE ON ${settingsTable} TO ${appRole}`);
-        await admin.query(`GRANT SELECT, INSERT ON ${historyTable} TO ${appRole}`);
+        const settingsTable = 'nightscout.tenant_settings';
+        const historyTable = 'nightscout.tenant_settings_history';
+        await seedSettingsAuthority([A, B]);
         const stores = [];
         let deployment = {}, overrides = {};
         const options = {
@@ -303,7 +94,7 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
         const owner = tenant => ({ tenant, principal: 'root', consumer: 'owner' });
         try {
           for (let n = 0; n < 2; n++) stores.push(await createPostgresTenantSettings({
-            connectionString: appURI, namespace: settingsNamespace, policyNamespace: operatorNamespace
+            connectionString: tenantAdminURI
           }));
           const [first, second] = stores.map(store => createTenantSettings({ ...options, store }));
           await assert.rejects(first.read(owner(A)), { code: 'SETTINGS_NOT_FOUND' });
@@ -368,22 +159,22 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
           await assert.rejects(malformed.read(owner(A)), { code: 'SETTINGS_POLICY_INVALID' });
           const unavailable = createTenantSettings({ ...options, store: stores[0], policyFor: async () => undefined });
           await assert.rejects(unavailable.read(owner(A)), { code: 'SETTINGS_POLICY_UNAVAILABLE' });
-          await admin.query(`REVOKE INSERT ON ${historyTable} FROM ${appRole}`);
+          await admin.query(`REVOKE INSERT ON ${historyTable} FROM nightscout_tenant_admin`);
           try {
             await assert.rejects(first.replace(owner(A), 7, {}), { code: 'SETTINGS_STORE_UNAVAILABLE' });
-          } finally { await admin.query(`GRANT INSERT ON ${historyTable} TO ${appRole}`); }
+          } finally { await admin.query(`GRANT INSERT ON ${historyTable} TO nightscout_tenant_admin`); }
           assert.equal((await first.read(owner(A))).version, 7, 'failed history append rolls back current state');
-          await admin.query(`REVOKE SELECT ON ${settingsTable} FROM ${appRole}`);
+          await admin.query(`REVOKE SELECT ON ${settingsTable} FROM nightscout_tenant_admin`);
           try {
             await assert.rejects(second.read(owner(A)), { code: 'SETTINGS_STORE_UNAVAILABLE' });
-          } finally { await admin.query(`GRANT SELECT ON ${settingsTable} TO ${appRole}`); }
+          } finally { await admin.query(`GRANT SELECT ON ${settingsTable} TO nightscout_tenant_admin`); }
           const history = (await admin.query(`SELECT version, values, principal, consumer, operation, restored_from
             FROM ${historyTable} WHERE tenant_id = $1 ORDER BY version`, [A])).rows;
           assert.deepEqual(history.map(row => row.version), [1, 2, 3, 4, 5, 6, 7]);
           assert.ok(history.every(row => row.principal === 'root' && row.consumer === 'owner'));
           assert.deepEqual(history.filter(row => row.operation === 'rollback').map(row => row.restored_from), [2, 2]);
           assert.deepEqual(history[1].values, old);
-          const raw = await connectApp();
+          const raw = new Client({ connectionString: tenantAdminURI }); await raw.connect();
           try {
             assert.equal((await raw.query(`SELECT * FROM ${settingsTable}`)).rowCount, 0);
             assert.equal((await raw.query(`SELECT * FROM ${historyTable}`)).rowCount, 0);
@@ -392,17 +183,10 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
             await raw.query('BEGIN');
             await raw.query("SELECT set_config('app.current_tenant_id', $1, true)", [A]);
             assert.ok((await raw.query(`SELECT tenant_id FROM ${settingsTable}`)).rows.every(row => row.tenant_id === A));
-            await assert.rejects(raw.query(`UPDATE ${settingsTable} SET values = '{"API_SECRET":"bad"}'`), { code: '23514' });
             await raw.query('ROLLBACK');
-            for (const bad of ['{"SHOW_SECONDS":"true"}', '{"DISPLAY_UNITS":null}']) {
-              await raw.query('BEGIN');
-              await raw.query("SELECT set_config('app.current_tenant_id', $1, true)", [A]);
-              await assert.rejects(raw.query(`UPDATE ${settingsTable} SET values = $1`, [bad]), { code: '23514' });
-              await raw.query('ROLLBACK');
-            }
           } finally { await raw.end(); }
           await admin.query(`ALTER TABLE ${settingsTable} DISABLE ROW LEVEL SECURITY`);
-          const unbound = await connectApp();
+          const unbound = new Client({ connectionString: tenantAdminURI }); await unbound.connect();
           try {
             assert.ok((await unbound.query(`SELECT tenant_id FROM ${settingsTable}`)).rows.some(row => row.tenant_id === B));
           } finally {
@@ -413,152 +197,55 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
           for (const store of stores) await store.close();
         }
       });
-  it('fences cross-worker settings and grant writes and rollback against stored policy generations', async function () {
-    const settingsNamespace = 'fence_settings_test';
-    const settingsTable = '"' + settingsNamespace + '".tenant_settings';
-    const historyTable = '"' + settingsNamespace + '".tenant_settings_history';
-    const subjectNamespace = 'fence_subject_test';
-    const subjectTable = '"' + subjectNamespace + '".subject_policy';
-    const subjectAudit = '"' + subjectNamespace + '".subject_policy_audit';
-    const grant = { principal: 'subject', consumer: 'connector', operation: 'decrypt', id: 'item' };
+  it('fences cross-worker settings writes and rollback against the stored policy generation', async function () {
+    const settingsTable = 'nightscout.tenant_settings';
+    const historyTable = 'nightscout.tenant_settings_history';
     const owner = { tenant: C, principal: 'root', consumer: 'owner' };
-    await run('up', { direct: true, connectionString: adminURI, namespace: settingsNamespace, catalogue: settingsCatalogue });
-    await run('up', { direct: true, connectionString: adminURI, namespace: subjectNamespace, catalogue: policyCatalogue });
-    await admin.query(`GRANT USAGE ON SCHEMA "${settingsNamespace}" TO ${appRole}`);
-    const validatorGrants = require('../lib/tenant-settings/function-privileges').writerGrants({ namespace: settingsNamespace, role: appRole });
-    for (const sql of validatorGrants) await admin.query(sql);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE ON ${settingsTable} TO ${appRole}`);
-    await admin.query(`GRANT SELECT, INSERT ON ${historyTable} TO ${appRole}`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${subjectNamespace}" TO ${appRole}`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE ON ${subjectTable} TO ${appRole}`);
-    await admin.query(`GRANT INSERT ON ${subjectAudit} TO ${appRole}`);
-    const policyStores = [];
-    const settingsStores = [];
-    const subjectStores = [];
-    let settingsGate, subjectGate;
-    function gateNext (kind) {
+    await seedSettingsAuthority([C]);
+    const generation = async () => (await admin.query('SELECT generation FROM nightscout.tenant_operator_policy WHERE tenant_id=$1', [C])).rows[0].generation;
+    // The operator's policy writer is not under test: a new generation is a superuser UPDATE.
+    const bump = async () => admin.query('UPDATE nightscout.tenant_operator_policy SET generation = generation + 1 WHERE tenant_id=$1', [C]);
+    let gate;
+    function gateNext () {
       let arrive, release;
-      const gate = {
-        arrived: new Promise(resolve => { arrive = resolve; }),
-        wait: new Promise(resolve => { release = resolve; }),
-        arrive: () => arrive(),
-        release: () => release()
-      };
-      if (kind === 'settings') settingsGate = gate;
-      else subjectGate = gate;
+      gate = { arrived: new Promise(resolve => { arrive = resolve; }), wait: new Promise(resolve => { release = resolve; }), arrive: () => arrive(), release: () => release() };
       return gate;
     }
-    async function pausePolicyRead (kind) {
-      const gate = kind === 'settings' ? settingsGate : subjectGate;
-      if (!gate) return;
-      if (kind === 'settings') settingsGate = undefined;
-      else subjectGate = undefined;
-      gate.arrive();
-      await gate.wait;
-    }
-    const policyFor = reader => async tenant => {
-      const state = await reader.read({ ...owner, tenant });
-      await pausePolicyRead('settings');
-      return { ...state.policy.settings, generation: state.generation };
+    // The generation is read, then the write is held until the test moves the generation.
+    const policyFor = async () => {
+      const read = await generation();
+      const held = gate;
+      if (held) { gate = undefined; held.arrive(); await held.wait; }
+      return { generation: read, deployment: {}, overrides: {} };
     };
-    const limitsFor = reader => async tenant => {
-      const state = await reader.read({ ...owner, tenant });
-      await pausePolicyRead('subject');
-      return { code: [grant], operator: state.policy.subjectGrants, generation: state.generation };
-    };
+    const stores = [];
     try {
-      const initialPolicy = { settings: { deployment: {}, overrides: {} }, subjectGrants: [grant] };
-      const created = await operatorPolicy.replace(owner, 0, initialPolicy);
-      assert.equal(created.generation, 1);
-      for (let n = 0; n < 2; n++) {
-        policyStores.push(await createPostgresOperatorPolicy({ connectionString: operatorURI, namespace: operatorNamespace }));
-        settingsStores.push(await createPostgresTenantSettings({
-          connectionString: appURI, namespace: settingsNamespace, policyNamespace: operatorNamespace
-        }));
-        subjectStores.push(await createPostgresSubjectPolicy({
-          connectionString: appURI, namespace: subjectNamespace, policyNamespace: operatorNamespace
-        }));
-      }
-      const readers = policyStores.map(store => createOperatorPolicy({
-        store, authorizeManagement: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner'
-      }));
-      const settingsWorkers = settingsStores.map((store, index) => createTenantSettings({
-        store, authorize: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner',
-        policyFor: policyFor(readers[index])
-      }));
-      const subjectWorkers = subjectStores.map((store, index) => createSubjectPolicy({
-        store,
-        authorizeManagement: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner',
-        limitsFor: limitsFor(readers[index])
-      }));
-      const [settingsWorker, otherSettingsWorker] = settingsWorkers;
-      const [subjectWorker, otherSubjectWorker] = subjectWorkers;
+      for (let n = 0; n < 2; n++) stores.push(await createPostgresTenantSettings({ connectionString: tenantAdminURI }));
+      const [settingsWorker, otherSettingsWorker] = stores.map(store => createTenantSettings({
+        store, authorize: async ctx => ctx.principal === 'root' && ctx.consumer === 'owner', policyFor }));
       await settingsWorker.replace(owner, 0, { DISPLAY_UNITS: 'mmol' });
-      await admin.query(`REVOKE EXECUTE ON FUNCTION "${settingsNamespace}".tenant_settings_values_valid(jsonb) FROM ${appRole}`);
-      try {
-        await assert.rejects(settingsWorker.replace(owner, 1, { SHOW_SECONDS: true }), { code: 'SETTINGS_STORE_UNAVAILABLE' });
-        assert.equal((await settingsWorker.read(owner)).version, 1, 'validator refusal preserves current state');
-        assert.equal((await admin.query(`SELECT count(*)::integer AS n FROM ${historyTable} WHERE tenant_id=$1`, [owner.tenant])).rows[0].n, 1,
-          'validator refusal adds no history');
-      } finally { for (const sql of validatorGrants) await admin.query(sql); }
       await settingsWorker.replace(owner, 1, { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true });
-      await subjectWorker.replace(owner, 0, []);
 
-      const subjectRace = gateNext('subject');
-      const staleGrantWrite = otherSubjectWorker.replace(owner, 1, [grant]);
-      await subjectRace.arrived;
-      const gen2 = await operatorPolicy.replace(owner, 1, {
-        settings: initialPolicy.settings, subjectGrants: []
-      });
-      assert.equal(gen2.generation, 2);
-      subjectRace.release();
-      await assert.rejects(staleGrantWrite, { code: 'POLICY_GENERATION_CONFLICT' });
-      assert.deepEqual(await subjectWorker.read(owner), { version: 1, grants: [] });
-
-      const settingsRace = gateNext('settings');
+      const settingsRace = gateNext();
       const staleSettingsWrite = otherSettingsWorker.replace(owner, 2, { SHOW_SECONDS: true });
       await settingsRace.arrived;
-      const gen3 = await operatorPolicy.replace(owner, 2, {
-        settings: {
-          deployment: { SHOW_SECONDS: { mode: 'pinned', pin: false } },
-          overrides: {}
-        },
-        subjectGrants: []
-      });
-      assert.equal(gen3.generation, 3);
+      await bump();
       settingsRace.release();
       await assert.rejects(staleSettingsWrite, { code: 'POLICY_GENERATION_CONFLICT' });
-      assert.deepEqual((await settingsWorker.read(owner)).values,
-        { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true });
+      assert.deepEqual((await settingsWorker.read(owner)).values, { DISPLAY_UNITS: 'mmol', SHOW_SECONDS: true });
 
-      const rollbackRace = gateNext('settings');
+      const rollbackRace = gateNext();
       const staleRollback = otherSettingsWorker.rollback(owner, 2, 1);
       await rollbackRace.arrived;
-      const gen4 = await operatorPolicy.replace(owner, 3, {
-        settings: {
-          deployment: {
-            DISPLAY_UNITS: { mode: 'bounded', allowed: ['mg/dl'] },
-            SHOW_SECONDS: { mode: 'pinned', pin: false }
-          },
-          overrides: {}
-        },
-        subjectGrants: []
-      });
-      assert.equal(gen4.generation, 4);
+      await bump();
       rollbackRace.release();
       await assert.rejects(staleRollback, { code: 'POLICY_GENERATION_CONFLICT' });
       assert.equal((await settingsWorker.read(owner)).version, 2, 'stale rollback created no version');
-      assert.equal((await operatorPolicy.read(owner)).generation, 4);
-
-      await admin.query(`REVOKE SELECT ON ${operatorPolicyTable} FROM ${operatorRole}`);
-      try {
-        await assert.rejects(otherSettingsWorker.replace(owner, 2, {}), { code: 'OPERATOR_POLICY_STORE_UNAVAILABLE' });
-        await assert.rejects(otherSubjectWorker.replace(owner, 1, []), { code: 'OPERATOR_POLICY_STORE_UNAVAILABLE' });
-      } finally { await admin.query(`GRANT SELECT ON ${operatorPolicyTable} TO ${operatorRole}`); }
+      assert.equal(await generation(), 3);
+      assert.equal((await admin.query(`SELECT count(*)::int AS n FROM ${historyTable} WHERE tenant_id=$1`, [C])).rows[0].n, 2);
+      assert.ok(settingsTable);
     } finally {
-      for (const store of policyStores) await store.close();
-      for (const store of settingsStores) await store.close();
-      for (const store of subjectStores) await store.close();
+      for (const store of stores) await store.close();
     }
   });
   it('serializes competing inserts to exactly one immutable reference', async function () {
@@ -602,17 +289,21 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
   });
 
   it('commits every concurrent audit row in one tenant-local SQL batch without dropping receipts', async function () {
-    await admin.query('CREATE EXTENSION IF NOT EXISTS pg_stat_statements');
-    await admin.query('SELECT pg_stat_statements_reset()');
+    // The statements the driver sends for the audit table (the shared server does not preload pg_stat_statements).
+    const sent = [], send = Client.prototype.query;
+    Client.prototype.query = function (text, ...rest) {
+      const sql = typeof text === 'string' ? text : text?.text;
+      if (typeof sql === 'string' && sql.startsWith('INSERT INTO') && sql.includes('secret_audit')) sent.push(sql);
+      return send.call(this, text, ...rest);
+    };
     const base = Date.now();
     const pending = Array.from({ length: 16 }, (_, i) => persistence.audit({ tenant: A, principal: 'subject', consumer: 'batch_probe',
       operation: 'verify', phase: 'authorized', time: base + i }));
-    await Promise.all(pending);
+    try { await Promise.all(pending); } finally { Client.prototype.query = send; }
     const rows = (await admin.query(`SELECT event_time FROM ${audits} WHERE tenant_id=$1 AND consumer='batch_probe' ORDER BY event_time`, [A])).rows;
     assert.deepEqual(rows.map(row => Number(row.event_time)), Array.from({ length: 16 }, (_, i) => base + i), 'all receipts are visible to another connection after append resolves');
-    const stats = (await admin.query(`SELECT calls::integer,rows::integer FROM pg_stat_statements WHERE userid=$1::regrole::oid AND query LIKE 'INSERT INTO %secret_audit%'`, [appRole])).rows;
-    assert.equal(stats.length, 1); assert.equal(stats[0].calls, 1); assert.equal(stats[0].rows, 16);
-    process.stdout.write('AUTHZ_NATIVE_AUDIT_BATCH ' + JSON.stringify({ statements: stats[0].calls, rows: stats[0].rows }) + '\n');
+    assert.equal(sent.length, 1, 'sixteen receipts, one INSERT statement');
+    process.stdout.write('AUTHZ_NATIVE_AUDIT_BATCH ' + JSON.stringify({ statements: sent.length, rows: rows.length }) + '\n');
   });
 
   it('commits fused audited reads including absent records without receipt SELECT privilege', async function () {
@@ -625,13 +316,13 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
     assert.equal(await persistence.auditRead(event('fused-native-missing')), undefined);
     const observed = await admin.query(`SELECT secret_id FROM ${audits} WHERE tenant_id=$1 AND consumer=$2 ORDER BY secret_id`, [A, consumer]);
     assert.deepEqual(observed.rows.map(row => row.secret_id), [id, 'fused-native-missing'], 'another connection sees both durable receipts before audited read resolves');
-    const privilege = await admin.query('SELECT has_table_privilege($1,$2,\'SELECT\') AS allowed', [appRole, namespace + '.secret_audit']);
+    const privilege = await admin.query('SELECT has_table_privilege($1,$2,\'SELECT\') AS allowed', [appRole, 'nightscout.secret_audit']);
     assert.equal(privilege.rows[0].allowed, false, 'fused CTE must work with INSERT-only receipts');
-    await admin.query(`REVOKE INSERT ON ${audits} FROM ${appRole}`);
+    await admin.query(`REVOKE INSERT ON ${audits} FROM nightscout_api`);
     try {
       await assert.rejects(persistence.auditRead(event(id)), { code: 'SECRETS_STORE_UNAVAILABLE' });
       assert.equal((await admin.query(`SELECT count(*)::integer AS n FROM ${audits} WHERE tenant_id=$1 AND consumer=$2`, [A, consumer])).rows[0].n, 2);
-    } finally { await admin.query(`GRANT INSERT ON ${audits} TO ${appRole}`); }
+    } finally { await admin.query(`GRANT INSERT ON ${audits} TO nightscout_api`); }
     assert.equal((await persistence.auditRead(event(id))).ciphertext, 'synthetic-opaque', 'restored real INSERT grant restores the fused primitive');
   });
 
@@ -678,29 +369,6 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
     } finally { await client.end(); }
   });
 
-  it('uses a separate ciphertext-only maintenance role with compare-and-swap protection', async function () {
-    const maintenance = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI, namespace });
-    const client = new Client({ connectionString: maintenanceURI });
-    await client.connect();
-    try {
-      assert.equal(maintenance.store.insert, undefined);
-      assert.equal(persistence.store.compareAndSwapCiphertext, undefined);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'stale', 'replacement'), false);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'opaque-a', 'wrapped-a'), true);
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'opaque-a', 'lost-update'), false);
-      assert.equal((await persistence.store.get(B, 'same')).ciphertext, 'opaque-b');
-      assert.equal(await maintenance.store.compareAndSwapCiphertext(A, 'same', 'wrapped-a', 'opaque-a'), true);
-      for (const sql of [`INSERT INTO ${records} VALUES ($1,'forged',1,'opaque')`,
-        `UPDATE ${records} SET id = 'forged'`, `UPDATE ${records} SET tenant_id = $1`,
-        `DELETE FROM ${records}`, `SELECT * FROM ${audits}`]) {
-        await assert.rejects(client.query(sql, sql.includes('$1') ? [A] : []), { code: '42501' });
-      }
-    } finally {
-      await client.end();
-      await maintenance.close();
-    }
-  });
-
   it('fails before decryption when the audit insert is refused', async function () {
     let providerCalled = false;
     const component = createSecrets({
@@ -708,53 +376,18 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
       providerFor: async () => { providerCalled = true; throw new Error('must not reach provider'); },
       authorize: async () => true, maxTokenLifetimeSeconds: 30
     });
-    await admin.query(`REVOKE INSERT ON ${audits} FROM ${appRole}`);
+    await admin.query(`REVOKE INSERT ON ${audits} FROM nightscout_api`);
     try {
       await assert.rejects(component.reveal({ tenant: A, principal: 'root', consumer: 'issuer' },
         { tenant: A, id: 'same' }), { code: 'SECRETS_STORE_UNAVAILABLE' });
       assert.equal(providerCalled, false);
-    } finally { await admin.query(`GRANT INSERT ON ${audits} TO ${appRole}`); }
-  });
-
-  it('survives a database restart and preserves committed audit/reference records', async function () {
-    await persistence.close();
-    persistence = undefined;
-    await admin.end();
-    admin = undefined;
-    docker(['restart', container]);
-    const deadline = Date.now() + 15000;
-    let ready = false;
-    do {
-      try {
-        docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator', '-d', 'secrets_test']);
-        ready = true;
-      } catch (error) {
-        if (error.status !== 1 && error.status !== 2) throw error;
-        await sleep(100);
-      }
-    } while (!ready && Date.now() < deadline);
-    assert.ok(ready);
-    // Docker may assign a new ephemeral host port when restarting this container.
-    port = docker(['port', container, '5432/tcp']).split(':').pop();
-    const adminURL = new URL(adminURI), appURL = new URL(appURI), maintenanceURL = new URL(maintenanceURI);
-    adminURL.port = port;
-    appURL.port = port;
-    maintenanceURL.port = port;
-    adminURI = adminURL.toString();
-    appURI = appURL.toString();
-    maintenanceURI = maintenanceURL.toString();
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    persistence = await open();
-    assert.equal((await persistence.store.get(A, 'same')).ciphertext, 'opaque-a');
-    assert.equal((await admin.query(`SELECT count(*)::int AS n FROM ${audits}
-      WHERE secret_id = 'audited-failure'`)).rows[0].n, 1);
+    } finally { await admin.query(`GRANT INSERT ON ${audits} TO nightscout_api`); }
   });
 
   (process.env.NS_VAULT_DOCKER_TEST === '1' ? it : it.skip)('restores ciphertext, audit and required Vault key versions from synthetic backups', async function () {
     this.timeout(90000);
     const vaults = new Set();
-    let restored, restoredAdmin;
+    let restored, restoredAdmin, restoredName;
     async function api (server, path, body) {
       const response = await fetch(server.address + '/v1/' + path, {
         method: body === undefined ? 'GET' : 'POST',
@@ -855,19 +488,23 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
       await persistence.store.insert({ tenant: B, id: 'backup-foreign', format: 1, ciphertext: 'opaque-foreign' });
       const allKeys = await snapshot(source);
       const expected = await state(admin);
-      const dump = execFileSync('docker', ['exec', container, 'pg_dump', '-U', 'operator', '-Fc', 'secrets_test'],
-        { maxBuffer: 8 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] });
-      await admin.query('CREATE DATABASE secrets_restored');
-      execFileSync('docker', ['exec', '-i', container, 'pg_restore', '-U', 'operator',
-        '--exit-on-error', '-d', 'secrets_restored'], { input: dump, stdio: ['pipe', 'pipe', 'pipe'] });
-      const adminURL = new URL(adminURI), appURL = new URL(appURI);
-      adminURL.pathname = appURL.pathname = '/secrets_restored';
-      await run('check', { direct: true, connectionString: adminURL.toString(), namespace, catalogue });
+      // pg_dump and pg_restore of the pinned server image, over the host network, against the shared server.
+      const adminURI = new URL(lab.url), database = adminURI.pathname.slice(1);
+      restoredName = database + '_restored';
+      const tool = (args, input) => execFileSync('docker', ['run', '--rm', '-i', '--network', 'host', '-e', 'PGPASSWORD',
+        'postgres:16.15', ...args], { env: { ...process.env, PGPASSWORD: decodeURIComponent(adminURI.password) }, input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
+      const where = ['-h', adminURI.hostname, '-p', adminURI.port, '-U', decodeURIComponent(adminURI.username)];
+      const dump = tool(['pg_dump', ...where, '-Fc', database]);
+      await admin.query('CREATE DATABASE "' + restoredName + '"');
+      tool(['pg_restore', ...where, '--exit-on-error', '-d', restoredName], dump);
+      const adminURL = new URL(lab.url), appURL = new URL(appURI);
+      adminURL.pathname = appURL.pathname = '/' + restoredName;
+      await run('check', { direct: true, connectionString: adminURL.toString() });
       restoredAdmin = new Client({ connectionString: adminURL.toString() });
       await restoredAdmin.connect();
-      assert.equal((await restoredAdmin.query('SELECT current_database() AS name')).rows[0].name, 'secrets_restored');
+      assert.equal((await restoredAdmin.query('SELECT current_database() AS name')).rows[0].name, restoredName);
       assert.deepEqual(await state(restoredAdmin), expected, 'restore preserves every reference and audit event');
-      restored = await createPostgresSecrets({ connectionString: appURL.toString(), namespace });
+      restored = await createPostgresSecrets({ connectionString: appURL.toString() });
       assert.match((await restored.store.get(A, oldRef.id)).ciphertext, /^vault:v1:/);
       assert.match((await restored.store.get(A, newRef.id)).ciphertext, /^vault:v2:/);
       const restoredClient = new Client({ connectionString: appURL.toString() });
@@ -916,13 +553,14 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
       try {
         if (restored) await restored.close();
         if (restoredAdmin) await restoredAdmin.end();
+        if (restoredName) await admin.query('DROP DATABASE IF EXISTS "' + restoredName + '" WITH (FORCE)');
       } finally {
         for (const name of vaults) docker(['rm', '-f', '-v', name]);
       }
     }
   });
 
-  (process.env.NS_VAULT_DOCKER_TEST === '1' ? it : it.skip)('persists real Vault ciphertext and retries scoped rewrap across races, failures and SIGKILL', async function () {
+  (process.env.NS_VAULT_DOCKER_TEST === '1' ? it : it.skip)('persists real Vault ciphertext without plaintext in the database', async function () {
     const vaultName = 'ns-secrets-pg-vault-' + crypto.randomBytes(8).toString('hex');
     const root = crypto.randomBytes(32).toString('hex');
     let vaultOwned = false;
@@ -987,102 +625,6 @@ optInSuite(process.env.NS_SECRETS_POSTGRES_DOCKER_TEST === '1', 'NS_SECRETS_POST
       const audited = await admin.query(`SELECT * FROM ${audits} WHERE secret_id = 'real-vault' ORDER BY event_time`);
       assert.deepEqual(audited.rows.map(row => row.operation), ['encrypt', 'reveal']);
       assert.doesNotMatch(JSON.stringify([stored.rows, audited.rows]), /synthetic-persisted-secret/);
-      await provision('sys/policies/acl/rewrapper', {
-        policy: 'path "transit/rewrap/tenant-a-data" { capabilities = ["update"] }'
-      });
-      const wrapperToken = (await provision('auth/token/create', {
-        policies: ['rewrapper'], no_default_policy: true, ttl: '5m', renewable: false
-      })).auth.client_token;
-      const wrapper = createVaultTransit({
-        address, mount: 'transit', encryptionKey: 'tenant-a-data', signingKey: 'tenant-a-signing',
-        signingVersion: 1, getToken: async () => wrapperToken, allowInsecureLoopback: true
-      });
-      const original = (await persistence.store.get(A, ref.id)).ciphertext;
-      await assert.rejects(wrapper.decrypt(original), { code: 'SECRETS_PROVIDER_REFUSED' });
-      await assert.rejects(provider.rewrap(original, 2), { code: 'SECRETS_PROVIDER_REFUSED' });
-      await provision('transit/keys/tenant-a-data/rotate', {});
-      const maintenance = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI, namespace });
-      const secondWorker = await createPostgresSecretsMaintenance({ connectionString: maintenanceURI, namespace });
-      const wrapComponent = (p, cryptoProvider = wrapper, store = p.store) => createSecrets({
-        store, audit: p.audit, providerFor: async tenant => { assert.equal(tenant, A); return cryptoProvider; },
-        authorize: async (ctx, action) => ctx.tenant === A && ctx.consumer === 'maintenance' &&
-          ctx.principal === 'operator' && action.operation === 'rewrap',
-        maxTokenLifetimeSeconds: 30
-      });
-      const operator = { tenant: A, principal: 'operator', consumer: 'maintenance' };
-      try {
-        let arrived = 0, release;
-        const barrier = new Promise(resolve => { release = resolve; });
-        const synchronized = { ...wrapper, async rewrap (...args) {
-          if (++arrived === 2) release();
-          await barrier;
-          return wrapper.rewrap(...args);
-        } };
-        const races = await Promise.allSettled([maintenance, secondWorker].map(p =>
-          wrapComponent(p, synchronized).rewrap(operator, ref, 2)));
-        assert.equal(races.filter(result => result.status === 'fulfilled').length, 1);
-        assert.equal(races.find(result => result.status === 'rejected').reason.code, 'SECRETS_REWRAP_CONFLICT');
-        const wrapped = (await persistence.store.get(A, ref.id)).ciphertext;
-        assert.match(wrapped, /^vault:v2:/);
-        await wrapComponent(maintenance).rewrap(operator, ref, 2);
-        assert.equal((await persistence.store.get(A, ref.id)).ciphertext, wrapped);
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-
-        await provision('transit/keys/tenant-a-data/rotate', {});
-        await admin.query(`REVOKE UPDATE (ciphertext) ON ${records} FROM secrets_maintenance`);
-        try {
-          await assert.rejects(wrapComponent(maintenance).rewrap(operator, ref, 3),
-            { code: 'SECRETS_STORE_UNAVAILABLE' });
-          assert.equal((await persistence.store.get(A, ref.id)).ciphertext, wrapped);
-        } finally { await admin.query(`GRANT UPDATE (ciphertext) ON ${records} TO secrets_maintenance`); }
-        const lostReply = {
-          ...maintenance.store,
-          async compareAndSwapCiphertext (...args) {
-            assert.equal(await maintenance.store.compareAndSwapCiphertext(...args), true);
-            throw new Error('simulated lost reply after commit');
-          }
-        };
-        await assert.rejects(wrapComponent(maintenance, wrapper, lostReply).rewrap(operator, ref, 3), /lost reply/);
-        const committed = (await persistence.store.get(A, ref.id)).ciphertext;
-        assert.match(committed, /^vault:v3:/);
-        await wrapComponent(secondWorker).rewrap(operator, ref, 3);
-        assert.equal((await persistence.store.get(A, ref.id)).ciphertext, committed);
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-        await assert.rejects(wrapComponent(maintenance).rewrap(operator, ref, 2), /downgrade/);
-        const attempts = await admin.query(`SELECT target_version FROM ${audits}
-          WHERE secret_id = 'real-vault' AND operation = 'rewrap'`);
-        assert.deepEqual(attempts.rows.map(row => row.target_version).sort(), ['2', '2', '2', '2', '3', '3', '3']);
-        await provision('transit/keys/tenant-a-data/config', { min_decryption_version: 3 });
-        await assert.rejects(provider.decrypt(original), { code: 'SECRETS_PROVIDER_REFUSED' });
-        assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-
-        for (const [pauseAt, targetVersion] of [['before-cas', 4], ['after-commit', 5]]) {
-          await provision('transit/keys/tenant-a-data/rotate', {});
-          const before = (await persistence.store.get(A, ref.id)).ciphertext;
-          const count = async () => (await admin.query(`SELECT count(*)::int AS n FROM ${audits}
-            WHERE secret_id = $1 AND operation = 'rewrap'`, [ref.id])).rows[0].n;
-          const attemptsBefore = await count();
-          const workerOptions = {
-            connectionString: maintenanceURI, namespace, address, token: wrapperToken,
-            tenant: A, id: ref.id, targetVersion
-          };
-          await rewrapWorker({ ...workerOptions, pauseAt });
-          const afterKill = (await persistence.store.get(A, ref.id)).ciphertext;
-          if (pauseAt === 'before-cas') assert.equal(afterKill, before);
-          else assert.match(afterKill, /^vault:v5:/);
-          assert.equal(await count(), attemptsBefore + 1, 'audit survives actual worker termination');
-          assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-          await rewrapWorker(workerOptions);
-          const retried = (await persistence.store.get(A, ref.id)).ciphertext;
-          assert.ok(retried.startsWith('vault:v' + targetVersion + ':'));
-          if (pauseAt === 'after-commit') assert.equal(retried, afterKill, 'retry preserves committed bytes');
-          assert.equal(await count(), attemptsBefore + 2);
-          assert.equal((await makeComponent().reveal(c, ref)).toString(), 'synthetic-persisted-secret');
-        }
-      } finally {
-        await maintenance.close();
-        await secondWorker.close();
-      }
       docker(['rm', '-f', '-v', vaultName]);
       vaultOwned = false;
       await assert.rejects(makeComponent().decrypt(c, ref), { code: 'SECRETS_PROVIDER_UNAVAILABLE' });

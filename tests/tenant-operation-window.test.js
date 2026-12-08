@@ -262,7 +262,7 @@ describe('PostgreSQL pools enforce the selected tenant generation scope', functi
       assert.ok(f.log.some(row => row[0] === 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY'));
       assert.equal(f.log.some(row => row[0] === 'SELECT forbidden_metadata_body'), false);
       await assert.rejects(f.window.run(zero, () => {}), { code: 'LIFECYCLE_WINDOW_TENANT_UNKNOWN' });
-      assert.throws(() => create({namespace:'synthetic_window',locks:[{tenant:zero,key:'1'}],pool:{connect(){}},nativeSelection:require('./fixtures/lifecycle-domain-profile').profile()}), /Unique provisioned/);
+      assert.throws(() => create({locks:[{tenant:zero,key:'1'}],pool:{connect(){}},nativeSelection:require('./fixtures/lifecycle-domain-profile').profile()}), /Unique provisioned/);
     } finally { if (store) await store.end(); release(); await f.window.close(); scope.setTenancyMode(previous); }
   });
   it('refuses fabricated/duplicate/closed installation and stale release cannot clear a newer owner', async function () {

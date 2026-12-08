@@ -1,13 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { isDeepStrictEqual } = require('node:util');
-const fs = require('node:fs');
-const path = require('node:path');
-const { randomUUID, randomBytes } = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const MongoCollection = require('../lib/api3/storage/mongoCollection');
 const { and, cmp } = require('../lib/storage/filter');
@@ -15,11 +10,9 @@ const connect = require('../lib/storage/postgres-connection');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
 const entriesRead = require('../lib/storage/postgres-entries-read');
 const entriesWrite = require('../lib/storage/postgres-entries-write');
-const entriesIntent = require('../lib/storage/postgres-entries-intent');
-const intentStep = require('../lib/storage/write-intent');
-const srvDates = require('../lib/server/srv-dates');
 const scope = require('../lib/storage/tenant-scope');
-const writeClock = require('./fixtures/native-write-clock');
+const { SCHEMA } = require('../lib/migrations/postgres-check');
+const baseline = require('./support/postgres-baseline');
 
 describe('PostgreSQL entries write refusals', function () {
   it('accepts and serializes JSON-safe nested entry values', async function () {
@@ -100,12 +93,13 @@ function documents () {
   ];
 }
 
-suite('PostgreSQL entries write differential (requires disposable PostgreSQL and MongoDB)', function () {
+// The document layout of the baseline (food stands for any document table: entries and treatments are lean only),
+// written as a login in nightscout_api, against the same operations on MongoDB.
+suite('PostgreSQL document write differential (requires disposable PostgreSQL and MongoDB)', function () {
   this.timeout(30000);
-  const name = 'ns_write_' + randomUUID().replace(/-/g, '');
-  const role = name + '_app';
-  const table = name + '.entries';
-  let admin, store, mongo, mongoStore, reader, writer, mode;
+  const table = 'food';
+  const relation = SCHEMA + '.food';
+  let lab, admin, store, mongo, mongoStore, reader, writer, mode, name;
   const inA = fn => store.withTenant(A, fn);
   const mongoA = (method, ...args) => scope.withTenant(A, () => mongoStore[method](...args));
   const raw = { sort: { _id: 1 }, options: { normalize: false } };
@@ -113,35 +107,25 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
   before(async function () {
     mode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    admin = new Client({ connectionString: pgURI });
-    await admin.connect();
-    const password = randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`CREATE SCHEMA "${name}"`);
-    await admin.query(`SET search_path TO "${name}"`);
-    await admin.query(fs.readFileSync(path.join(__dirname, 'fixtures/postgres/entries-identity-kinds.sql'), 'utf8'));
-    await admin.query(`GRANT USAGE ON SCHEMA "${name}" TO "${role}"`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON "${name}".entries TO "${role}"`);
-    await writeClock.provision(admin, { connectionString: pgURI, namespace: name + '_clock', role, tenants: [A, B] });
-    const url = new URL(pgURI);
-    url.username = role;
-    url.password = password;
-    store = await connect({ connectionString: url.toString(), max: 2 });
+    lab = await baseline.open();
+    admin = lab.admin;
+    name = 'ns_write_' + lab.url.split('/').pop().replace(/\W/g, '');
+    store = await connect({ connectionString: await lab.login('api'), max: 2 });
     reader = entriesRead({ connection: store, table });
     writer = entriesWrite({ connection: store, table });
     mongo = new MongoClient(mongoURI);
     await mongo.connect();
     const db = mongo.db();
     mongoStore = new MongoCollection({ store: { collection: n => db.collection(n), db }, bus: new EventEmitter() },
-      { writeValidation: 'off' }, name, 'entries', []);
+      { writeValidation: 'off' }, name, table, []);
   });
 
   beforeEach(async function () {
-    await admin.query(`DELETE FROM "${name}".entries`);
+    await admin.query('DELETE FROM ' + relation);
     for (const [tenant, docs] of [[A, documents()], [B, documents().map(doc => ({ ...doc, sgv: 900 }))]]) {
       for (const doc of docs) {
         const row = encodeDocument(doc);
-        await admin.query(`INSERT INTO "${name}".entries (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
+        await admin.query(`INSERT INTO ${relation} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
           [tenant, row.id_kind, row.doc]);
       }
     }
@@ -155,13 +139,7 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
         try { await mongo.db().collection(name).drop(); } finally { await mongo.close(); }
       }
       if (store) await store.end();
-      if (admin) {
-        try {
-          await admin.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
-          await admin.query(`DROP SCHEMA IF EXISTS "${name}_clock" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-        } finally { await admin.end(); }
-      }
+      if (lab) await lab.close();
     } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
   });
 
@@ -238,7 +216,7 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
     await assert.rejects(inA(async function () {
       await writer.updateOne('named', { sgv: 1 });
       await writer.insertOne({ _id: HEX });
-    }), error => error.code === 11000 && error.cause.constraint === 'entries_pkey');
+    }), error => error.code === 11000 && error.cause.constraint === 'food_pkey');
     await sameStored();
     await assert.rejects(inA(async function () {
       await writer.insertOne({ _id: 'rolled-back' });
@@ -307,25 +285,25 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
   });
 
   it('refuses over-cap update and delete matches without changing any rows', async function () {
-    await admin.query(`INSERT INTO "${name}".entries (tenant_id, id_kind, doc)` +
+    await admin.query(`INSERT INTO ${relation} (tenant_id, id_kind, doc)` +
       " SELECT $1, 'string', jsonb_build_object('_id', 'limit-' || n::text, 'batch', 'over-cap', 'sgv', 150)" +
       ' FROM generate_series(1, 1001) AS n', [A]);
     const filter = cmp('eq', 'batch', 'over-cap');
     const refused = error => error.unsupported === true && /write target limit of 1000 exceeded/.test(error.message);
     await assert.rejects(inA(() => writer.updateMany(filter, { set: { sgv: 151 } })), refused);
-    let rows = await admin.query(`SELECT count(*) AS count FROM "${name}".entries` +
+    let rows = await admin.query(`SELECT count(*) AS count FROM ${relation}` +
       " WHERE tenant_id = $1 AND doc ->> 'batch' = 'over-cap' AND doc ->> 'sgv' = '150'", [A]);
     assert.equal(Number(rows.rows[0].count), 1001);
     await assert.rejects(inA(() => writer.deleteMany(filter)), refused);
     await assert.rejects(inA(() => writer.replaceFiltered(filter, { sgv: 152 })),
       error => error.unsupported === true && /ambiguous replacement filter/.test(error.message));
-    rows = await admin.query(`SELECT count(*) AS count FROM "${name}".entries` +
+    rows = await admin.query(`SELECT count(*) AS count FROM ${relation}` +
       " WHERE tenant_id = $1 AND doc ->> 'batch' = 'over-cap'", [A]);
     assert.equal(Number(rows.rows[0].count), 1001);
   });
 
   it('locks overlapping multi-row updates in the same stable order', async function () {
-    await admin.query(`INSERT INTO "${name}".entries (tenant_id, id_kind, doc) VALUES` +
+    await admin.query(`INSERT INTO ${relation} (tenant_id, id_kind, doc) VALUES` +
       ` ($1, 'string', '{"_id":"lock-c","lockBatch":true,"sgv":100}'),` +
       ` ($1, 'string', '{"_id":"lock-a","lockBatch":true,"sgv":100}'),` +
       ` ($1, 'string', '{"_id":"lock-b","lockBatch":true,"sgv":100}')`, [A]);
@@ -353,7 +331,7 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
     assert.equal(statements.length, 2);
     assert.ok(statements.every(sql => /ORDER BY tenant_id, id_kind, "_id" LIMIT \$\d+ FOR UPDATE/.test(sql)),
       'each concurrent update must lock rows in tenant/id-kind/id order');
-    const rows = await admin.query(`SELECT doc ->> 'lockPass' AS pass FROM "${name}".entries` +
+    const rows = await admin.query(`SELECT doc ->> 'lockPass' AS pass FROM ${relation}` +
       " WHERE tenant_id = $1 AND doc ->> 'lockBatch' = 'true'", [A]);
     assert.equal(rows.rowCount, 3);
     assert.ok(rows.rows.every(row => row.pass === '1' || row.pass === '2'));
@@ -403,7 +381,7 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
   });
 
   async function uniqueIdentifiers () {
-    await admin.query(`CREATE UNIQUE INDEX identifier_unique ON "${name}".entries (tenant_id, identifier)` +
+    await admin.query(`CREATE UNIQUE INDEX identifier_unique ON ${relation} (tenant_id, identifier)` +
       " WHERE jsonb_typeof(doc -> 'identifier') = 'string' AND identifier <> ''");
     await mongo.db().collection(name).createIndex({ identifier: 1 }, { name: 'identifier_unique', unique: true,
       partialFilterExpression: { identifier: { $type: 'string', $gt: '' } } });
@@ -423,178 +401,19 @@ suite('PostgreSQL entries write differential (requires disposable PostgreSQL and
         error.code === 11000 && error.keyPattern.identifier === 1);
       await sameStored();
     } finally {
-      await admin.query(`DROP INDEX "${name}".identifier_unique`);
+      await admin.query(`DROP INDEX ${SCHEMA}.identifier_unique`);
       await mongo.db().collection(name).dropIndex('identifier_unique');
     }
   });
 
   it('does not translate or retry an unrelated unique constraint', async function () {
-    await admin.query(`CREATE UNIQUE INDEX unrelated_unique ON "${name}".entries (tenant_id, (doc ->> 'retained'))`);
+    await admin.query(`CREATE UNIQUE INDEX unrelated_unique ON ${relation} (tenant_id, (doc ->> 'retained'))`);
     try {
       await assert.rejects(inA(() => writer.bulkUpsert([
         { filter: cmp('eq', '_id', 'other'), doc: { retained: 'v3' } }
       ])), error => error.code === '23505' && error.constraint === 'unrelated_unique');
       await sameStored();
-    } finally { await admin.query(`DROP INDEX "${name}".unrelated_unique`); }
-  });
-
-  function cloneIntent (intent) {
-    return { ...intent, docs: intent.docs && intent.docs.map(doc => ({ ...doc })),
-      target: intent.target && { ...intent.target, stored: intent.target.stored && { ...intent.target.stored } } };
-  }
-
-  it('runs shared v3 matching and create/resend/PUT/PATCH/delete rules with the same named results and events', async function () {
-    const pgBus = new EventEmitter(), mongoBus = new EventEmitter();
-    const pgEvents = [], mongoEvents = [];
-    pgBus.on(intentStep.INTENT_EVENT, event => pgEvents.push(event));
-    mongoBus.on(intentStep.INTENT_EVENT, event => mongoEvents.push(event));
-    const pgStep = entriesIntent({ connection: store, table, bus: pgBus });
-    const mongoStep = intentStep.forCollectionIntent(mongoStore, 'entries', 'v3', { bus: mongoBus });
-    const next = srvDates.next;
-    srvDates.next = () => 1793664000000;
-    async function compare (intent) {
-      const eventCount = mongoEvents.length;
-      assert.equal(pgEvents.length, eventCount);
-      const expected = await scope.withTenant(A, () => mongoStep.write(cloneIntent(intent)));
-      const actual = await scope.withTenant(A, () => pgStep.write(cloneIntent(intent)));
-      if (Array.isArray(actual.removed) && Array.isArray(expected.removed)) {
-        // unordered_membership: removed/resolved IDs keep their types, not their order.
-        const typedIds = ids => ids.map(_id => {
-          const row = encodeDocument({ _id });
-          return JSON.stringify([row.id_kind, row.doc._id]);
-        }).sort();
-        assert.deepEqual(typedIds(actual.removed), typedIds(expected.removed));
-        assert.deepEqual({ ...actual, removed: expected.removed }, expected);
-      } else assert.deepEqual(actual, expected);
-      assert.equal(pgEvents.length, mongoEvents.length);
-      for (let index = eventCount; index < mongoEvents.length; index++) {
-        const pgEvent = pgEvents[index], mongoEvent = mongoEvents[index];
-        if (intent.op === 'delete' && actual.items.length === 1
-          && Array.isArray(actual.removed) && actual.removed.length > 1) {
-          // Resolved multi-record events are typed multisets; batch and single-record events remain ordered.
-          const remaining = mongoEvent.records.slice();
-          for (const record of pgEvent.records) {
-            const match = remaining.findIndex(expectedRecord => isDeepStrictEqual(record, expectedRecord));
-            assert.notEqual(match, -1, 'resolved event must contain the same full typed records');
-            remaining.splice(match, 1);
-          }
-          assert.equal(remaining.length, 0, 'resolved event must preserve record multiplicity');
-          assert.deepEqual({ ...pgEvent, records: mongoEvent.records }, mongoEvent);
-        } else assert.deepEqual(pgEvent, mongoEvent);
-      }
-      await sameStored();
-    }
-    try {
-      for (const identifier of [HEX, 'named', 'absent']) {
-        const intent = { op: 'patch', docs: [{ sgv: 160 }], target: { identifier } };
-        assert.deepEqual(await scope.withTenant(A, () => pgStep.match(intent)),
-          await scope.withTenant(A, () => mongoStep.match(intent)));
-      }
-      await compare({ op: 'create', docs: [{ _id: 'intent-new', identifier: 'intent-new', sgv: 160 }], by: 'synthetic' });
-      let stored = (await inA(() => reader.findOne('intent-new')))[0];
-      await compare({ op: 'create', docs: [{ identifier: 'intent-new', sgv: 161 }],
-        target: { identifier: 'intent-new', stored }, by: 'synthetic' });
-      stored = (await inA(() => reader.findOne('intent-new')))[0];
-      await compare({ op: 'patch', docs: [{ sgv: 162, subject: null }],
-        target: { identifier: 'intent-new', stored }, by: 'synthetic' });
-      stored = (await inA(() => reader.findOne('intent-new')))[0];
-      await compare({ op: 'update', docs: [{ identifier: 'intent-new', sgv: 163 }],
-        target: { identifier: 'intent-new', stored }, by: 'synthetic' });
-      await compare({ op: 'delete', form: 'mark', target: { identifier: HEX }, by: 'synthetic' });
-      await compare({ op: 'delete', form: 'permanent', target: { identifier: HEX } });
-      await compare({ op: 'delete', form: 'permanent', target: { identifier: 'intent-new' } });
-      const patch = { op: 'patch', docs: [{ identifier: 'named' }], target: { stored: { identifier: 'other' } } };
-      assert.equal(await scope.withTenant(A, () => pgStep.identifierHeld(patch)),
-        await scope.withTenant(A, () => mongoStep.identifierHeld(patch)));
-      await compare({ op: 'prune', target: { filter: [{ field: 'sgv', operator: 'eq', value: 103 }] } });
-    } finally { srvDates.next = next; }
-  });
-
-  it('publishes the shared intent event only after commit; rollback and nested boundaries publish nothing', async function () {
-    const bus = new EventEmitter(), visible = [];
-    let committed = false;
-    const observed = { ...store, transaction: async fn => {
-      const result = await store.transaction(fn);
-      committed = true;
-      return result;
-    } };
-    bus.on(intentStep.INTENT_EVENT, () => {
-      visible.push({ committed, query: admin.query(`SELECT doc FROM "${name}".entries WHERE tenant_id = $1 AND "_id" = 'committed'`, [A]) });
-    });
-    const step = entriesIntent({ connection: writeClock.clocked(observed, name + '_clock'), table, bus });
-    await scope.withTenant(A, () => step.write({ op: 'create', docs: [{ _id: 'committed', sgv: 170 }] }));
-    assert.equal(visible.length, 1);
-    assert.equal(visible[0].committed, true);
-    assert.equal((await visible[0].query).rows[0].doc.sgv, 170);
-    await assert.rejects(scope.withTenant(A, () => step.write({
-      op: 'create', docs: [{ _id: 'refused', sgv: 171, nested: { date: new Date() } }]
-    })), /unsupported/);
-    await assert.rejects(inA(() => step.write({ op: 'create', docs: [{ _id: 'nested' }] })), /new transaction/);
-    assert.equal(visible.length, 1);
-    assert.equal((await inA(() => reader.findOne('refused'))).length, 0);
-    assert.throws(() => entriesIntent({ connection: store, table, source: 'v1/internal' }), /only.*v3/);
-  });
-
-  it('settles an actual concurrent identifier insert as one v3 resend after recovering the failed SQL statement', async function () {
-    await uniqueIdentifiers();
-    const next = srvDates.next;
-    srvDates.next = () => 1793664000000;
-    let unlock, locked, started, secondPid;
-    const hold = new Promise(resolve => { unlock = resolve; });
-    const firstLocked = new Promise(resolve => { locked = resolve; });
-    const secondStarted = new Promise(resolve => { started = resolve; });
-    const bus = new EventEmitter(), events = [];
-    bus.on(intentStep.INTENT_EVENT, event => events.push(event));
-    const observed = { ...store, transaction: fn => store.transaction(async function () {
-      secondPid = (await store.query('SELECT pg_backend_pid() AS pid')).rows[0].pid;
-      started();
-      return fn();
-    }) };
-    const step = entriesIntent({ connection: observed, table, bus });
-    const winner = { _id: 'winner', identifier: 'raced-identifier', sgv: 180, srvCreated: 1, srvModified: 1 };
-    const first = inA(async function () {
-      await writer.insertOne({ ...winner }, { normalize: false });
-      locked();
-      await hold;
-    });
-    first.catch(locked);
-    let second;
-    try {
-      await firstLocked;
-      const intent = { op: 'create', docs: [{ _id: 'loser', identifier: 'raced-identifier', sgv: 181 }] };
-      second = scope.withTenant(A, () => step.write(cloneIntent(intent)));
-      second.catch(started);
-      await secondStarted;
-      let waiting = false;
-      const deadline = Date.now() + 5000;
-      while (Date.now() < deadline) {
-        const activity = await admin.query("SELECT wait_event_type = 'Lock' AS waiting FROM pg_stat_activity WHERE pid = $1", [secondPid]);
-        if (activity.rows[0] && activity.rows[0].waiting) { waiting = true; break; }
-        await delay(10);
-      }
-      assert.ok(waiting, 'the contender must wait on the unique index held by the other transaction');
-      assert.equal(events.length, 0);
-      unlock();
-      await first;
-      const actual = await second;
-      await mongoA('insertOne', { ...winner }, { normalize: false });
-      const mongoStep = intentStep.forCollectionIntent(mongoStore, 'entries', 'v3');
-      const expected = await scope.withTenant(A, () => mongoStep.write(cloneIntent(intent)));
-      assert.deepEqual(actual, expected);
-      assert.equal(actual.items[0].outcome, 'replaced');
-      assert.equal(events.length, 1);
-      await sameStored();
-      await assert.rejects(scope.withTenant(A, () => step.write({
-        ...cloneIntent(intent), canUpdate: false
-      })), error => error.code === 11000);
-      assert.equal(events.length, 1);
-    } finally {
-      unlock();
-      await Promise.allSettled([first, second]);
-      srvDates.next = next;
-      await admin.query(`DROP INDEX "${name}".identifier_unique`);
-      await mongo.db().collection(name).dropIndex('identifier_unique');
-    }
+    } finally { await admin.query(`DROP INDEX ${SCHEMA}.unrelated_unique`); }
   });
 
   it('serializes competing patches without losing fields', async function () {

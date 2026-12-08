@@ -15,16 +15,13 @@
 // created_at than the page end still pages in the generic order.
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
-const { Client } = require('pg');
 const { ObjectId } = require('mongodb');
 const connect = require('../lib/storage/postgres-connection');
 const scope = require('../lib/storage/tenant-scope');
-const keys = require('../lib/storage/lean-storage-keys');
-const layout = require('../lib/storage/lean-clinical-layout');
 const encoder = require('../lib/storage/catalogue-encoder');
 const { fromMongo } = require('../lib/storage/filter');
 const { selectRows } = require('../lib/storage/projection-memory-read');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const SHALLOW = '33333333-3333-4333-8333-333333333333', DEEP = '44444444-4444-4444-8444-444444444444';
@@ -35,9 +32,8 @@ const NOW = Math.floor(Date.now() / FIVE) * FIVE;
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client reads', function () {
   this.timeout(300000);
-  const ns = 'r3dr_' + randomBytes(5).toString('hex'), kn = ns + '_keys', role = ns + '_app';
-  const lean = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
-  let admin, conn, previousMode;
+  const lean = domain => ({ domain });
+  let lab, admin, conn, previousMode;
   const DAYS = { [SHALLOW]: 2, [MID]: 14, [DEEP]: 400, [HISTORIC]: 2190 };
   const TENANTS = [...Object.keys(DAYS), SPARSE, UNTIMED];
   const docs = Object.fromEntries(TENANTS.map(tenant => [tenant, { entries: [], treatments: [] }]));
@@ -110,55 +106,37 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
   }
 
   before(async function () {
-    assert.match(new URL(uri).pathname, /test/i);
     previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    admin = new Client({ connectionString: uri });
-    await admin.connect();
-    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
-    await admin.query('CREATE SCHEMA ' + ns);
-    const pw = randomBytes(18).toString('hex');
-    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${pw}'`);
-    for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
-    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
-    for (const domain of ['entries', 'treatments']) {
-      for (const sql of layout.build(lean(domain))) await admin.query(sql);
-      await admin.query('GRANT SELECT ON ' + ns + '.' + domain + ', ' + ns + '.' + domain + '_rows TO ' + role);
-    }
-    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role);
+    lab = await baseline.open();
+    admin = lab.admin;
     for (const tenant of TENANTS) {
       const days = DAYS[tenant];
-      const key = (await admin.query('INSERT INTO ' + kn + '.storage_tenant_keys (tenant_id) VALUES ($1) RETURNING tenant_key', [tenant])).rows[0].tenant_key;
+      const key = (await admin.query('INSERT INTO nightscout.storage_tenant_keys (tenant_id) VALUES ($1) RETURNING tenant_key', [tenant])).rows[0].tenant_key;
       const labels = new Map();
       const label = (kind, value) => labels.get(kind + '\0' + value);
       docs[tenant].entries = days ? entriesOf(days) : [];
       docs[tenant].treatments = days ? treatmentsOf(days) : tenant === UNTIMED ? untimedTreatments() : sparseTreatments();
       for (const [kind, value] of [['type', 'sgv'], ['type', 'mbg'], ['type', 'cal'], ['eventType', 'Note'], ['eventType', 'Temp Basal'], ['eventType', 'Correction Bolus'], ['eventType', 'Carb Correction']]) {
-        labels.set(kind + '\0' + value, (await admin.query('INSERT INTO ' + kn + '.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
+        labels.set(kind + '\0' + value, (await admin.query('INSERT INTO nightscout.storage_labels (tenant_id, kind, value) VALUES ($1,$2,$3) RETURNING label_key', [tenant, kind, value])).rows[0].label_key);
       }
       for (const domain of ['entries', 'treatments']) {
         const heap = encoder.heaps[domain];
         const rows = docs[tenant][domain].map(d => heap.encode(d, { tenantKey: key, label }));
         for (let i = 0; i < rows.length; i += 2000) {
           const chunk = rows.slice(i, i + 2000);
-          await admin.query('INSERT INTO ' + heap.heap(ns) + ' (' + heap.columns.join(',') + ') SELECT * FROM unnest(' +
+          await admin.query('INSERT INTO ' + heap.heap + ' (' + heap.columns.join(',') + ') SELECT * FROM unnest(' +
             heap.columns.map((c, j) => '$' + (j + 1) + '::' + (c === 'object_id' ? 'bytea' : c === 'extras' ? 'jsonb' : ['date', 'insulin', 'carbs', 'duration', 'rate', 'absolute'].includes(c) ? 'float8' : ['srv_modified', 'srv_created', 'created_ms'].includes(c) ? 'bigint' : ['identifier'].includes(c) ? 'text' : 'int') + '[]').join(',') + ')',
           heap.columns.map((c, j) => chunk.map(r => c === 'extras' && r[j] !== null ? JSON.stringify(r[j]) : r[j])));
         }
       }
     }
-    await admin.query('VACUUM ANALYZE ' + ns + '.entries_rows, ' + ns + '.treatments_rows');
-    const u = new URL(uri); u.username = role; u.password = pw;
-    conn = await connect({ connectionString: u.toString(), max: 2 });
+    await admin.query('VACUUM ANALYZE nightscout.entries_rows, nightscout.treatments_rows');
+    conn = await connect({ connectionString: await lab.login('api'), max: 2 });
   });
   after(async function () {
     if (conn) await conn.end();
-    if (admin) {
-      try {
-        for (const schema of [ns, kn]) await admin.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE');
-        await admin.query('DROP ROLE IF EXISTS ' + role);
-      } finally { await admin.end(); }
-    }
+    if (lab) await lab.close();
     scope.setTenancyMode(previousMode);
   });
 
@@ -168,7 +146,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     const reader = require('../lib/storage/postgres-entries-read')({
       connection: { query: (text, values) => { sent.push({ text: rewrite(text), values }); return conn.query(rewrite(text), values); },
         readOnlyTransaction: fn => fn() },
-      table: ns + '.' + domain, lean: lean(domain)
+      table: domain, lean: lean(domain)
     });
     const reply = await scope.withTenant(tenant, () => conn.transaction(() => work(reader)));
     let examined = 0;
@@ -276,7 +254,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
           if (tenant === SHALLOW) {
             // The current (generic) order agrees on the same page.
             const generic = await scope.withTenant(tenant, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
-              connection: conn, table: ns + '.' + domain, lean: lean(domain) }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
+              connection: conn, table: domain, lean: lean(domain) }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
             assert.deepEqual(ids(generic), expected, 'generic ' + [skip, limit, dir]);
           }
           if (skip === 0 && limit === 10 && dir === 1) read[DAYS[tenant]] = examined;
@@ -301,7 +279,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     const ast = fromMongo({ isValid: { $ne: false } });
     const all = plain(docs[SPARSE].treatments).map(doc => ({ id_kind: 'objectid', doc }));
     const generic = (sort, skip, limit) => scope.withTenant(SPARSE, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
-      connection: conn, table: ns + '.treatments', lean: lean('treatments') }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
+      connection: conn, table: 'treatments', lean: lean('treatments') }).findFiltered(ast, { sort, skip, limit, options: { normalize: false } })));
     for (const dir of [1, -1]) {
       for (const [skip, limit] of [[0, 5], [3, 4], [0, 10], [28, 4]]) {
         const sort = { created_at: dir, identifier: dir, _id: dir };
@@ -315,7 +293,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
     for (const limit of [5, 10]) {
       const sort = { created_at: -1 };
       const reply = await scope.withTenant(SPARSE, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
-        connection: { query: (t, v) => conn.query(t, v), readOnlyTransaction: fn => fn() }, table: ns + '.treatments', lean: lean('treatments'),
+        connection: { query: (t, v) => conn.query(t, v), readOnlyTransaction: fn => fn() }, table: 'treatments', lean: lean('treatments'),
         latestTimeDomain: 'treatments' }).findFiltered(ast, { sort, limit, options: { normalize: false } })));
       const expected = selectRows(all, ast, { sort: { created_at: -1, _id: 1 }, limit }).map(r => r.doc._id);
       assert.deepEqual(ids(await generic(sort, 0, limit)), expected, 'generic latest ' + limit);
@@ -336,7 +314,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 depth-bound client read
         const sent = [];
         const reply = await scope.withTenant(tenant, () => conn.transaction(() => require('../lib/storage/postgres-entries-read')({
           connection: { query: (t, v) => { sent.push({ text: t, values: v }); return conn.query(t, v); }, readOnlyTransaction: fn => fn() },
-          table: ns + '.treatments', lean: lean('treatments'), latestTimeDomain: 'treatments' })
+          table: 'treatments', lean: lean('treatments'), latestTimeDomain: 'treatments' })
           .findFiltered(ast, { sort: { created_at: -1 }, limit, options: { normalize: false } })));
         const expected = selectRows(all, ast, { sort: { created_at: -1, _id: 1 }, limit }).map(r => r.doc._id);
         assert.deepEqual(ids(reply), expected, 'latest page ' + tenant + ' ' + limit);

@@ -14,21 +14,20 @@ const rules = require('../lib/tenant-registry/rules');
 
 const planFixture = require('./fixtures/multitenant-plan');
 const evaluatorLayout = planFixture.layout('registry_eval');
-const evaluatorPlan = planFixture.documents({ layout: evaluatorLayout, urls: planFixture.syntheticUrls(evaluatorLayout) });
-const evaluatorDocument = () => ({ ...structuredClone(evaluatorPlan.configs.evaluator), registry: { namespace: 'ns_registry' } });
+const evaluatorPlan = planFixture.documents({ urls: planFixture.syntheticUrls(evaluatorLayout) });
+const evaluatorDocument = () => ({ ...structuredClone(evaluatorPlan.configs.evaluator), registry: { refreshMs: 2000 } });
 
 const SOURCE = { APP_PG: 'postgres://app:synthetic@db.example.test/ns', CHECK_PG: 'postgres://check:synthetic@db.example.test/ns',
   SETTINGS_PG: 'postgres://settings:synthetic@db.example.test/ns', VAULT_TOKEN: 'synthetic-token', LIFE_PG: 'postgres://life:synthetic@db.example.test/ns',
   ...require('./fixtures/signing-secret').env() };
 // The api always authenticates DATA locally and issues data JWTs in process
-// (decision deployment-signing-secret): its realm and access namespace are required.
+// (decision deployment-signing-secret): its realm is required.
 function apiConfig (extra = {}) {
-  return { version: 1, writeClock: true, postgres: { connectionEnv: 'APP_PG', readinessConnectionEnv: 'CHECK_PG',
-    namespaces: { entries: 'ns_entries', authorization: 'ns_auth', secrets: 'ns_secrets', legacy: 'ns_legacy', clock: 'ns_clock' } },
+  return { version: 1, writeClock: true, postgres: { connectionEnv: 'APP_PG', readinessConnectionEnv: 'CHECK_PG' },
   localDataAuthentication: 'node', accessTokens: { issuer: 'data', audience: 'api' },
-  vault: { address: 'https://vault.example.test/', mount: 'transit', tokenEnv: 'VAULT_TOKEN' }, resolution: { mode: 'direct-alias' },
-  registry: { namespace: 'ns_registry', refreshMs: 1000 },
-  tenantSettings: { connectionEnv: 'SETTINGS_PG', namespaces: { settings: 'ns_tsettings', operatorPolicy: 'ns_tpolicy' } }, ...extra };
+  vault: { address: 'https://vault.example.test/', mount: 'nightscout_transit', tokenEnv: 'VAULT_TOKEN' }, resolution: { mode: 'direct-alias' },
+  registry: { refreshMs: 1000 },
+  tenantSettings: { connectionEnv: 'SETTINGS_PG' }, ...extra };
 }
 
 describe('registry-mode role configuration', function () {
@@ -37,10 +36,10 @@ describe('registry-mode role configuration', function () {
 
   it('RC_REGISTRY: the api loads with a registry and no tenant list', function () {
     const config = load(apiConfig());
-    assert.deepEqual({ ...config.registry }, { namespace: 'ns_registry', maxTenants: 10000, refreshMs: 1000 });
+    assert.deepEqual({ ...config.registry }, { maxTenants: 10000, refreshMs: 1000 });
     assert.equal(config.bindings, null);
-    assert.deepEqual(config.tenantIds, ['registry:ns_registry']);
-    assert.equal(config.registryVault.mount, 'transit');
+    assert.deepEqual(config.tenantIds, ['registry:nightscout']);
+    assert.equal(config.registryVault.mount, 'nightscout_transit');
   });
 
   function requiresWriteClock (parse = previewConfig.parse) {
@@ -79,8 +78,8 @@ describe('registry-mode role configuration', function () {
     const { tenantSettings, ...noSettings } = apiConfig();
     assert.ok(tenantSettings);
     assert.throws(() => load(noSettings), /tenant settings reader/);
-    assert.throws(() => load(apiConfig({ vault: { address: 'https://vault.example.test/', mount: 'transit' } })), /role-level Vault credential/);
-    assert.throws(() => load(apiConfig({ registry: { namespace: 'ns_registry', refreshMs: 10 } })), /registry bounds/);
+    assert.throws(() => load(apiConfig({ vault: { address: 'https://vault.example.test/', mount: 'nightscout_transit' } })), /role-level Vault credential/);
+    assert.throws(() => load(apiConfig({ registry: { refreshMs: 10 } })), /registry bounds/);
     // Socket forwarding is registry-backed (no admission file); a malformed block is still refused.
     assert.throws(() => load(apiConfig({ socketForwarding: {} })), /invalid preview/);
   });
@@ -101,37 +100,36 @@ describe('registry-mode role configuration', function () {
   });
 
   it('RC_LOCK_RULE: the operation lease names the registry instead of a lock list; the window derives keys by the tenant-id rule', function () {
-    const parsed = operationConfig.load({ NS_PG_PREFIX: 'ns', NS_LIFETIME_PG: SOURCE.LIFE_PG });
-    assert.equal(parsed.namespace, 'ns_control');
+    const parsed = operationConfig.load({ NS_LIFETIME_PG: SOURCE.LIFE_PG });
     assert.equal(parsed.locks, null); assert.equal(parsed.lockRule, 'tenant-id-sha256-v1');
-    assert.deepEqual([...parsed.tenantIds], ['registry:ns_registry']);
-    assert.equal(operationConfig.load({ NS_PG_PREFIX: 'ns' }), null, 'no lifetime identity, no lease');
-    const window = operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, pool: { options: { max: 1 }, connect () { throw new Error('unused'); } } });
+    assert.deepEqual([...parsed.tenantIds], ['registry:nightscout']);
+    assert.equal(operationConfig.load({}), null, 'no lifetime identity, no lease');
+    const window = operationWindow.create({ lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, pool: { options: { max: 1 }, connect () { throw new Error('unused'); } } });
     assert.ok(window);
-    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: 'other', nativeSelection: parsed.nativeSelection, pool: { connect () {} } }));
-    assert.throws(() => operationWindow.create({ namespace: 'ns_control', lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, locks: [{ tenant: randomUUID(), key: '1' }], pool: { connect () {} } }));
+    assert.throws(() => operationWindow.create({ lockRule: 'other', nativeSelection: parsed.nativeSelection, pool: { connect () {} } }));
+    assert.throws(() => operationWindow.create({ lockRule: parsed.lockRule, nativeSelection: parsed.nativeSelection, locks: [{ tenant: randomUUID(), key: '1' }], pool: { connect () {} } }));
     const tenant = randomUUID();
     assert.equal(rules.lockKey(tenant), rules.lockKey(tenant));
   });
 
   it('RC_TENANT_ADMIN: tenant-admin loads with a registry; a tenant list or per-tenant management keys beside it are refused', function () {
     const ownerConfig = require('../lib/server/serve/owner-preview-config');
-    const base = { version: 1, postgres: { writerConnectionEnv: 'APP_PG', accessConnectionEnv: 'CHECK_PG', namespaces: { authorization: 'ns_auth', credentials: 'ns_legacy', access: 'ns_access' } },
-      resolution: { mode: 'direct-alias' }, registry: { namespace: 'ns_registry' }, ownerPolicy: { catalogue: ['*'] },
+    const base = { version: 1, postgres: { writerConnectionEnv: 'APP_PG', accessConnectionEnv: 'CHECK_PG' },
+      resolution: { mode: 'direct-alias' }, registry: { refreshMs: 1000 }, ownerPolicy: { catalogue: ['*'] },
       management: { issuer: 'i', audience: 'a', purpose: 'management', consumer: 'owner' } };
     const parsed = ownerConfig.parse(base, SOURCE);
-    assert.deepEqual([...parsed.tenantIds], ['registry:ns_registry']);
+    assert.deepEqual([...parsed.tenantIds], ['registry:nightscout']);
     assert.throws(() => ownerConfig.parse({ ...base, tenants: [{ id: randomUUID(), aliases: ['one.example.test'] }] }, SOURCE), /registry configuration refuses a tenants list/);
     assert.throws(() => ownerConfig.parse({ ...base, management: { ...base.management, keys: [] } }, SOURCE), /registry configuration refuses a tenants list/);
-    const credentials = ownerConfig.parse({ ...base, ownerCredentials: { connectionEnv: 'SETTINGS_PG', namespace: 'ns_secrets',
-      vault: { address: 'https://vault.example.test/', mount: 'transit', tokenEnv: 'VAULT_TOKEN' } } }, SOURCE);
-    assert.equal(credentials.ownerCredentials.vault.mount, 'transit');
+    const credentials = ownerConfig.parse({ ...base, ownerCredentials: { connectionEnv: 'SETTINGS_PG',
+      vault: { address: 'https://vault.example.test/', mount: 'nightscout_transit', tokenEnv: 'VAULT_TOKEN' } } }, SOURCE);
+    assert.equal(credentials.ownerCredentials.vault.mount, 'nightscout_transit');
   });
 
   it('RC_ADMIN_OWNERSHIP: admin ownership acts for active registry tenants; a tenant list beside the registry is refused', async function () {
     const adminConfig = require('../lib/server/serve/admin-config');
-    const ownership = { connectionEnv: 'APP_PG', namespace: 'ns_auth', lifecycleNamespace: 'ns_control', operator: { principal: 'op', consumer: 'admin' }, registry: { namespace: 'ns_registry' } };
-    assert.equal(adminConfig.parse({ version: 1, maxBytes: 65536, timeoutMs: 10000, ownership }, SOURCE).ownership.registry.namespace, 'ns_registry');
+    const ownership = { connectionEnv: 'APP_PG', operator: { principal: 'op', consumer: 'admin' }, registry: { refreshMs: 1000 } };
+    assert.equal(adminConfig.parse({ version: 1, maxBytes: 65536, timeoutMs: 10000, ownership }, SOURCE).ownership.registry.refreshMs, 1000);
     assert.throws(() => adminConfig.parse({ version: 1, maxBytes: 65536, timeoutMs: 10000, ownership: { ...ownership, tenants: [randomUUID()] } }, SOURCE),
       /registry configuration refuses a tenants list/);
     const active = randomUUID(), removed = randomUUID();
@@ -145,8 +143,8 @@ describe('registry-mode role configuration', function () {
     const evaluatorConfig = require('../lib/server/serve/evaluator-config');
     const base = evaluatorDocument(), source = { ...evaluatorPlan.environments.evaluator, ...SOURCE };
     const parsed = evaluatorConfig.parse(base, source);
-    assert.equal(parsed.registry.namespace, 'ns_registry'); assert.equal(parsed.tenants.size, 0);
-    assert.deepEqual([...parsed.tenantIds], ['registry:ns_registry']);
+    assert.equal(parsed.tenants.size, 0);
+    assert.deepEqual([...parsed.tenantIds], ['registry:nightscout']);
     assert.throws(() => evaluatorConfig.parse({ ...base, tenants: [{ id: randomUUID(), revision: 'r', settings: {} }] }, source), /registry configuration refuses a tenants list/);
     const { tenantSettings, ...noSettings } = base; assert.ok(tenantSettings);
     assert.throws(() => evaluatorConfig.parse(noSettings, source));

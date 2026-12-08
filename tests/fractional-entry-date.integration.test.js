@@ -128,13 +128,13 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
 
     it('stores the lean date as double precision and seeks it with a fractional bound', async function () {
       const type = await lab.admin.query(`SELECT format_type(atttypid, atttypmod) AS t FROM pg_attribute
-        WHERE attrelid = $1::regclass AND attname = 'date'`, ['"' + lab.name + '".entries_rows']);
+        WHERE attrelid = $1::regclass AND attname = 'date'`, ['nightscout.entries_rows']);
       assert.equal(type.rows[0].t, 'double precision');
       await both('post', '/api/v1/entries', [kit(FRACTION)], 200);
-      const physical = await lab.admin.query(`SELECT date, extras->>'dateString' AS date_string FROM "${lab.name}".entries_rows`);
+      const physical = await lab.admin.query(`SELECT date, extras->>'dateString' AS date_string FROM nightscout.entries_rows`);
       // The date is the typed column; the lean codec keeps a fractional date's time text in extras.
       assert.deepEqual(physical.rows, [{ date: FRACTION, date_string: new Date(FRACTION).toISOString() }]);
-      const seek = await lab.admin.query(`EXPLAIN (FORMAT JSON) SELECT date FROM "${lab.name}".entries_rows WHERE tenant = 1 AND date >= $1::double precision`, [FRACTION]);
+      const seek = await lab.admin.query(`EXPLAIN (FORMAT JSON) SELECT date FROM nightscout.entries_rows WHERE tenant = 1 AND date >= $1::double precision`, [FRACTION]);
       assert.match(JSON.stringify(seek.rows[0]), /entries_tenant_date_type/);
     });
   });
@@ -161,8 +161,8 @@ optInSuite(!!pgUri && !!mongoUri, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_
   const database = 'fdload_' + process.pid;
   let env, creds, scratch;
   const loadEnv = () => ({ NS_LOAD_SOURCE_CREDENTIAL: creds.tenantCredential, NS_LOAD_SOURCE_CREDENTIAL_KIND: 'mongodb-tenant',
-    NS_LOAD_TARGET_PG: env.roleUri, NS_LOAD_TARGET_NAMESPACES: JSON.stringify(env.namespaces) });
-  const dates = async () => (await archiveLab.readBack(pgUri, env.namespaces, T, env.roleUri)).entries.map(r => r.doc.date).sort((a, b) => a - b);
+    NS_LOAD_TARGET_PG: env.roleUri });
+  const dates = async () => (await archiveLab.readBack(env.url, T)).entries.map(r => r.doc.date).sort((a, b) => a - b);
 
   before(async function () {
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'fractional-load-'));
@@ -182,12 +182,8 @@ optInSuite(!!pgUri && !!mongoUri, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_
     const first = await load({ tenant: T, source: sourceUrl, out: fs.mkdtempSync(path.join(scratch, 'a-')) }, loadEnv());
     assert.equal(first.ok, true, JSON.stringify(first.checked));
     assert.deepEqual(await dates(), [at + 0.456, at + 1, at + 1.5, at + 2.25]);
-    const admin = new (require('pg').Client)({ connectionString: pgUri });
-    await admin.connect();
-    try {
-      const typed = await admin.query(`SELECT date FROM ${env.namespaces.entries}.entries_rows ORDER BY date`);
-      assert.deepEqual(typed.rows.map(r => r.date), [at + 0.456, at + 1, at + 1.5, at + 2.25], 'every date is in the typed column');
-    } finally { await admin.end(); }
+    const typed = await env.admin.query('SELECT date FROM nightscout.entries_rows ORDER BY date');
+    assert.deepEqual(typed.rows.map(r => r.date), [at + 0.456, at + 1, at + 1.5, at + 2.25], 'every date is in the typed column');
     // Delete two at the source; repair the window [at+1, at+2): only the entry at
     // exactly at+1 and the one at at+1.5 are inside it.
     const c = new (require('mongodb').MongoClient)(mongoUri);

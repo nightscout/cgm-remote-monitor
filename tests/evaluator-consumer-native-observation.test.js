@@ -2,10 +2,13 @@
 // covers: tests/fixtures/evaluator-consumers-native.js, lib/server/realtime/alarm-transport.js
 const assert=require('node:assert/strict');
 const protocol=require('./fixtures/evaluator-consumer-open-protocol');
-describe('actual controlled consumer sink provenance protocol',function(){
+const {optInSuite}=require('./support/opt-in');
+const uri=process.env.NS_TEST_POSTGRES_ADMIN_URI;
+optInSuite(!!uri,'NS_TEST_POSTGRES_ADMIN_URI')('actual controlled consumer sink provenance protocol',function(){
+  this.timeout(30000);
   it('correlates each actual transport delivery with its incoming durable UUID without adding UUID to the product delivery',async function(){
     const token=Symbol('owned-protocol');let routes;
-    const p=protocol({env:{NS_TEST_POSTGRES_ADMIN_URI:'postgres://synthetic:synthetic@127.0.0.1:15432/sink_protocol_test'},
+    const p=protocol({env:{NS_TEST_POSTGRES_ADMIN_URI:uri},
       ipc:{async open(options,service,create){routes=create(token);return {async close(){}};}}});
     const lab=p.factory(),id='33333333-3333-4333-8333-333333333333';
     try {

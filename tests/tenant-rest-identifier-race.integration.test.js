@@ -27,7 +27,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       await lab.open();
       await lab.mongoCollection.createIndex({ identifier: 1 }, identifierIndex.indexOptions());
       assert.equal((await identifierIndex.existingIndex(lab.mongoCollection)).unique, true);
-      const index = await lab.admin.query(`SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND indexname = 'entries_identifier_unique'`, [lab.name]);
+      const index = await lab.admin.query(`SELECT indexdef FROM pg_indexes WHERE schemaname = 'nightscout' AND indexname = 'entries_identifier_unique'`);
       assert.equal(index.rows.length, 1);
       assert.match(index.rows[0].indexdef, /CREATE UNIQUE INDEX.*entries_rows.*\(tenant, identifier\)/);
     });

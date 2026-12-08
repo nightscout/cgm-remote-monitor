@@ -298,7 +298,7 @@ describe('Opt-in needs, title filter and stdin list in test-tiers', function () 
     assert.equal(all.length, rows.size, 'every row is selected when all three services are named');
     assert(postgresOnly.length > 0 && postgresOnly.length < all.length);
     for (const file of all) assert.equal(postgresOnly.includes(file), rows.get(file).shared.every(s => s === 'postgres'), file);
-    assert(postgresOnly.includes('tests/forward-migrations.integration.test.js'), 'a suite that starts its own containers needs no service');
+    assert(postgresOnly.includes('tests/postgres-migrations.integration.test.js'), 'a suite that starts its own containers needs no service');
   });
   it('refuses an unknown service and an empty stdin list', function () {
     assert.equal(cli(['run', 'integration', '--needs', 'redis', '--list']).status, 2);

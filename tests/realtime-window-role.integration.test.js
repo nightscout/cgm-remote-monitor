@@ -1,5 +1,5 @@
 'use strict';
-// covers: lib/storage/realtime-window-role.js, lib/server/ordinary-deployment-grants.js
+// covers: migrations/postgres/0008_grants.sql
 
 // The realtime window role (contracts C2(5), C6(3) amended 2026-11-29): the
 // realtime login reads what frame building reads, for its bound tenant only,
@@ -9,23 +9,20 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
-const windowRole = require('../lib/storage/realtime-window-role');
-const { realtimeGrants } = require('../lib/server/ordinary-deployment-grants');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 const HOUR = 3600000, DAY = 24 * HOUR;
 
-optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role', function () {
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('realtime window role', function () {
   this.timeout(60000);
   const prefix = 'rtw_' + crypto.randomBytes(5).toString('hex');
-  const ns = Object.fromEntries(['storage_keys', 'entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'clock', 'rt_checkpoint']
-    .map(kind => [kind, prefix + '_' + kind]));
-  const namespaces = { ...ns, storageKeys: ns.storage_keys };
-  const roles = { api: prefix + '_api', realtime: prefix + '_realtime', realtime_window: prefix + '_realtime_window' };
-  const layout = { namespaces, roles };
+  const ns = { storage_keys: 'nightscout', entries: 'nightscout', treatments: 'nightscout', devicestatus: 'nightscout', profile: 'nightscout',
+    food: 'nightscout', activity: 'nightscout', clock: 'nightscout' };
+  const roles = { realtime_window: 'nightscout_realtime_window' };
+  let lab, login;
   let admin, realtime;
   const now = Date.now();
   const iso = ms => new Date(ms).toISOString();
@@ -53,23 +50,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role
   };
 
   before(async function () {
-    assert.match(new URL(uri).pathname, /test/i);
-    admin = new Client({ connectionString: uri }); await admin.connect();
-    const up = (namespace, catalogue, keys) => run('up', { direct: true, connectionString: uri, namespace, catalogue, ...(keys ? { storageKeysNamespace: ns.storage_keys } : {}) });
-    await up(ns.storage_keys, require('../lib/storage/lean-storage-keys').catalogue);
-    await up(ns.entries, require('../migrations/candidates/postgres-entries-lean-v1.json'), true);
-    await up(ns.treatments, require('../migrations/candidates/postgres-treatments-lean-v1.json'), true);
-    await up(ns.devicestatus, require('../migrations/candidates/postgres-devicestatus-socket-order-v1.json'), true);
-    await up(ns.profile, require('../migrations/candidates/postgres-profile-v1.json'));
-    await up(ns.food, require('../migrations/candidates/postgres-food-v1.json'));
-    await up(ns.activity, require('../migrations/candidates/postgres-activity-v1.json'));
-    await up(ns.clock, require('../migrations/candidates/postgres-write-clock-v1.json'));
-    await up(ns.rt_checkpoint, require('../migrations/candidates/postgres-consumer-checkpoint-v1.json'));
-    const password = crypto.randomBytes(12).toString('hex');
-    await admin.query(`CREATE ROLE "${roles.realtime}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`CREATE ROLE "${roles.api}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-    await admin.query(`CREATE ROLE "${roles.realtime_window}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-    for (const sql of realtimeGrants(layout)) await admin.query(sql);
+    lab = await baseline.open(); admin = lab.admin;
+    login = await lab.login(['realtime', 'realtime_window']);
+    roles.realtime = decodeURIComponent(new URL(login).username);
     // Rows, written by the bypassing administrator: tenant keys 1 (A) and 2 (B).
     const K = ns.storage_keys;
     await admin.query(`INSERT INTO "${K}".storage_tenant_keys(tenant_id) VALUES ($1),($2)`, [A, B]);
@@ -85,19 +68,12 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role
       await admin.query(`INSERT INTO "${ns.devicestatus}".devicestatus_days (tenant, day, body, ids, count) VALUES ($1, $2::date, '\\x00', ARRAY[decode($3,'hex')], 1)`,
         [key, iso(now - 10 * DAY).slice(0, 10), oid(key + 'sealed')]);
     }
-    const url = new URL(uri); url.username = roles.realtime; url.password = password;
-    realtime = new Client({ connectionString: url.toString() }); await realtime.connect();
+    realtime = new Client({ connectionString: login }); await realtime.connect();
   });
 
   after(async function () {
     if (realtime) await realtime.end().catch(() => {});
-    if (!admin) return;
-    for (const schema of Object.values(ns)) await admin.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`).catch(() => {});
-    for (const role of Object.values(roles)) {
-      await admin.query(`DROP OWNED BY "${role}"`).catch(() => {});
-      await admin.query(`DROP ROLE IF EXISTS "${role}"`).catch(() => {});
-    }
-    await admin.end();
+    if (lab) await lab.close();
   });
 
   it('reads the bound tenant\'s rows of every collection the frame carries, and nothing unbound or cross-tenant', async function () {
@@ -131,11 +107,10 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role
       WHERE r.rolname = ANY($1) AND c.relnamespace::regnamespace::text = ANY($2) AND c.relkind IN ('r','p','v')
         AND (has_table_privilege(r.oid, c.oid, 'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
           OR has_any_column_privilege(r.oid, c.oid, 'INSERT,UPDATE,REFERENCES'))`,
-    [[roles.realtime, roles.realtime_window], Object.values(ns)])).rows;
+    [[roles.realtime, roles.realtime_window, 'nightscout_realtime'], ['nightscout']])).rows;
     assert.deepEqual(writes, []);
     const role = (await admin.query('SELECT rolcanlogin, rolbypassrls, rolsuper FROM pg_roles WHERE rolname=$1', [roles.realtime_window])).rows[0];
     assert.deepEqual(role, { rolcanlogin: false, rolbypassrls: false, rolsuper: false });
-    await assert.rejects(realtime.query(`SET ROLE "${roles.realtime_window}"`), { code: '42501' });
   });
 
   it('break-it: without the tenant policy an unbound read sees rows; with a write grant a write lands', async function () {
@@ -154,38 +129,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window role
     } finally { await admin.query(`REVOKE DELETE ON ${table} FROM "${roles.realtime_window}"`); }
   });
 
-  it('revokes direct grants on the realtime login and keeps the inherited reads (C6(3))', async function () {
-    const L = `"${roles.realtime}"`;
-    // A leftover direct grant (an earlier round's fixture): table, view, function, schema.
-    const direct = [`"${ns.entries}".entries_rows`, `"${ns.devicestatus}".devicestatus`, `"${ns.profile}".profile`];
-    for (const name of direct) await admin.query(`GRANT SELECT ON ${name} TO ${L}`);
-    await admin.query(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "${ns.storage_keys}" TO ${L}`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${ns.treatments}" TO ${L}`);
-    const held = async () => Number((await admin.query(`SELECT
-      (SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = $1 AND table_schema = ANY($2::text[]))
-      + (SELECT count(*) FROM information_schema.role_routine_grants WHERE grantee = $1 AND routine_schema = ANY($2::text[]))
-      + (SELECT count(*) FROM pg_namespace n, aclexplode(n.nspacl) a WHERE n.nspname = ANY($2::text[]) AND a.grantee = $3::regrole) AS n`,
-    [roles.realtime, [ns.entries, ns.treatments, ns.devicestatus, ns.profile, ns.storage_keys], roles.realtime])).rows[0].n);
-    assert(await held() > 0, 'the leftover direct grants are held');
-    for (const sql of realtimeGrants(layout)) await admin.query(sql);
-    assert.equal(await held(), 0, 'no direct grant on the window schemas remains on the login');
-    // The window role keeps its grants, and the login still inherits it (not SET).
-    const membership = (await admin.query(`SELECT m.inherit_option, m.set_option FROM pg_auth_members m
-      WHERE m.roleid = $1::regrole AND m.member = $2::regrole`, [roles.realtime_window, roles.realtime])).rows;
-    assert.deepEqual(membership, [{ inherit_option: true, set_option: false }]);
-    assert.deepEqual(await windowCounts(realtime, A), [1, 2, 2, 2, 2]);
-    assert.deepEqual(await windowCounts(realtime, null), [0, 0, 0, 0, 0]);
-  });
-
   it('serves a window bound from the tenant b-tree index (form 1)', async function () {
     const plan = await bound(realtime, A, async () => JSON.stringify((await realtime.query(
       `EXPLAIN (FORMAT JSON) SELECT * FROM "${ns.entries}".entries_rows WHERE "date" >= $1::double precision`, [now - 2 * DAY])).rows[0]));
     assert.match(plan, /entries_tenant_date_type/);
-  });
-
-  it('leaves the lean storage binding check accepting', async function () {
-    const binding = require('../lib/storage/lean-storage-binding');
-    const query = (text, values) => admin.query(text, values);
-    for (const domain of ['entries', 'treatments']) await binding.verify(query, ns[domain], domain, ns.storage_keys);
   });
 });

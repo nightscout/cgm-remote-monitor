@@ -14,33 +14,28 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { randomBytes, randomUUID } = require('node:crypto');
-const { Client, Pool } = require('pg');
+const { randomUUID } = require('node:crypto');
+const { Pool } = require('pg');
 const { Binary, MongoClient } = require('mongodb');
 const { optInSuite } = require('./support/opt-in');
-const { run } = require('../lib/migrations/postgres');
-const maintenance = require('../lib/tenant-lifecycle/maintenance-window');
 const archiveLab = require('./fixtures/tenant-archive-lab');
 const moveLab = require('./fixtures/legacy-move-lab');
 const record = require('../lib/legacy-move/record');
 
 const pg = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 const mongo = process.env.NS_TEST_MONGO_ADMIN_URI;
-const enabled = !!pg && !!mongo && /test/i.test(new URL(pg || 'postgres://x/none').pathname);
+const enabled = !!pg && !!mongo;
 
-optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) and NS_TEST_MONGO_ADMIN_URI')('legacy move join: the load step runs `nightscout load`, then advances the generation', function () {
+optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_URI')('legacy move join: the load step runs `nightscout load`, then advances the generation', function () {
   this.timeout(180000);
   const T = randomUUID(), U = randomUUID(), V = randomUUID();
   const end = Date.now();
   const source = archiveLab.merge(archiveLab.history({ seed: 21, span: 10, end }), archiveLab.bsonVariety(end));
   const database = 'lmjoin_' + process.pid;
-  const prefix = 'lmj_' + randomBytes(4).toString('hex');
-  const recordNamespace = prefix + '_record';
-  const control = prefix + '_control', owner = prefix + '_owner', role = prefix + '_window';
-  let admin, pool, target, creds, scratch, p, scope, mode;
-  const windowRow = async tenant => (await admin.query('SELECT phase, generation::text AS generation FROM ' + control + '.tenant_lifecycle_windows WHERE tenant_id=$1', [tenant])).rows[0];
+  let admin, pool, target, recordDb, creds, scratch, p, scope, mode;
+  const windowRow = async tenant => (await admin.query('SELECT phase, generation::text AS generation FROM nightscout.tenant_lifecycle_windows WHERE tenant_id=$1', [tenant])).rows[0];
   const storedCount = async tenant => {
-    const back = await archiveLab.readBack(pg, target.namespaces, tenant, target.roleUri);
+    const back = await archiveLab.readBack(target.roleUri, tenant);
     return Object.values(back).reduce((sum, rows) => sum + (Array.isArray(rows) ? rows.length : 0), 0);
   };
 
@@ -50,36 +45,22 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'lmove-join-'));
     creds = await archiveLab.seedMongo(mongo, database, source);
     target = await archiveLab.commission(pg, [T, U, V]);
-    admin = new Client({ connectionString: pg }); await admin.connect();
-    const password = randomBytes(20).toString('hex');
-    await admin.query('CREATE ROLE ' + owner + ' NOLOGIN');
-    await admin.query('CREATE ROLE ' + role + " LOGIN PASSWORD '" + password + "'");
-    await run('up', { namespace: recordNamespace, catalogue: require('../lib/legacy-move/postgres-candidate.json'), connectionString: pg, direct: true });
-    await run('up', { namespace: control, catalogue: require('../lib/tenant-lifecycle/native-selection').catalogue(), connectionString: pg, direct: true });
-    await admin.query('ALTER SCHEMA ' + control + ' OWNER TO ' + owner);
-    for (const { tablename } of (await admin.query('SELECT tablename FROM pg_tables WHERE schemaname=$1', [control])).rows) await admin.query('ALTER TABLE ' + control + '.' + tablename + ' OWNER TO ' + owner);
-    await admin.query('ALTER FUNCTION ' + control + '.tenant_lifecycle_backend_birth() OWNER TO ' + owner);
-    for (const sql of maintenance.operatorGrants({ namespace: control, role })) await admin.query(sql);
-    await admin.query('GRANT SELECT,UPDATE(phase) ON ' + control + '.tenant_lifecycle_key_retention TO ' + role);
+    admin = target.admin;
+    // The durable migration record is the migration group's: a login of its own, on a database of its own.
+    recordDb = await archiveLab.commission(pg, [], { mode: 'load' });
     for (const tenant of [T, U, V]) {
-      await admin.query('INSERT INTO ' + control + ".tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)", [tenant, require('../lib/tenant-registry/rules').lockKey(tenant)]);
-      await admin.query('INSERT INTO ' + control + '.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)', [tenant, role]);
+      await admin.query('INSERT INTO nightscout.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,\'active\',1)', [tenant, require('../lib/tenant-registry/rules').lockKey(tenant)]);
+      await admin.query('INSERT INTO nightscout.tenant_lifecycle_restore_authority(tenant_id,role_oid,active) VALUES($1,$2::regrole::oid,true)', [tenant, target.role]);
     }
-    const url = new URL(pg); url.username = role; url.password = password;
-    pool = new Pool({ connectionString: url.toString(), max: 1 });
+    pool = new Pool({ connectionString: target.roleUri, max: 1 });
     p = { clock: moveLab.clock(), mt: moveLab.multitenant(), legacy: moveLab.legacy(), credentials: moveLab.credentials(), tools: moveLab.toolCommands() };
   });
   after(async function () {
     if (mode) scope.setTenancyMode(mode);
     if (p) p.tools.close();
     if (pool) await pool.end();
-    if (admin) {
-      await admin.query('DROP SCHEMA IF EXISTS ' + control + ' CASCADE');
-      await admin.query('DROP SCHEMA IF EXISTS ' + recordNamespace + ' CASCADE');
-      for (const name of [role, owner]) { await admin.query('DROP OWNED BY ' + name).catch(() => {}); await admin.query('DROP ROLE IF EXISTS ' + name); }
-      await admin.end();
-    }
     if (target) await target.drop();
+    if (recordDb) await recordDb.drop();
     const c = new (require('mongodb').MongoClient)(mongo);
     await c.connect();
     try { await c.db(database).dropDatabase(); if (creds) await c.db('admin').command({ dropUser: creds.clusterUser }).catch(() => {}); } finally { await c.close(); }
@@ -87,7 +68,7 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
   });
 
   function controller ({ env, observed, store = record.memory() }) {
-    const real = require('../lib/legacy-move/generation').create({ namespace: control, pool, drainTimeoutMs: 8000 });
+    const real = require('../lib/legacy-move/generation').create({ connectionString: target.roleUri, pool, drainTimeoutMs: 8000 });
     // The generation port as the controller sees it, observing what is stored when it is called.
     const generation = { async advance (tenant, input) { observed.push({ tenant, storedAtAdvance: await storedCount(tenant), digest: input.artifactDigest }); return real.advance(tenant, input); } };
     const loader = [process.execPath, path.join(__dirname, '..', 'bin', 'nightscout.js'), 'load'];
@@ -96,7 +77,7 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
   }
   const sourceUrl = () => 'mongodb://' + new URL(mongo).host + '/' + database;
   const loadEnv = () => ({ ...process.env, NS_LOAD_SOURCE_CREDENTIAL: creds.tenantCredential, NS_LOAD_SOURCE_CREDENTIAL_KIND: 'mongodb-tenant',
-    NS_LOAD_TARGET_PG: target.roleUri, NS_LOAD_TARGET_NAMESPACES: JSON.stringify(target.namespaces) });
+    NS_LOAD_TARGET_PG: target.roleUri });
 
   it('JOIN_LOAD: the step runs the real loader, keeps its refused values in status, then advances the generation over committed rows', async function () {
     const observed = [];
@@ -128,7 +109,7 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
     assert.equal(row.detail.refusals.find(value => value.code === 'BSON_BINARY_UNSUPPORTED').subtype, 0);
     assert.equal(row.detail.contentSha256, observed[0].digest);
     // The archive's content digest is the one recorded by the window.
-    const audit = (await admin.query('SELECT state, generation::text AS generation FROM ' + control + '.tenant_lifecycle_restore_audit WHERE tenant_id=$1 ORDER BY generation', [T])).rows;
+    const audit = (await admin.query('SELECT state, generation::text AS generation FROM nightscout.tenant_lifecycle_restore_audit WHERE tenant_id=$1 ORDER BY generation', [T])).rows;
     assert.deepEqual(audit, [{ state: 'activated', generation: '2' }]);
   });
 
@@ -155,7 +136,7 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI (database name containing test) 
         device: 'synthetic', diagnostic: { sample: new Binary(Buffer.from([1, 2, 3])) }
       })));
     } finally { await mongoClient.close(); }
-    const durable = () => require('../lib/legacy-move/record-postgres').create({ connectionString: pg, namespace: recordNamespace });
+    const durable = () => require('../lib/legacy-move/record-postgres').create({ connectionString: recordDb.roleUri });
     const observed = [];
     let store = await durable();
     try {

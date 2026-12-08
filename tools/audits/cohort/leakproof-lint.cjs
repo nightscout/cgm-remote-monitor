@@ -15,7 +15,7 @@
 //
 //   node leakproof-lint.cjs --db=<admin uri> [--install] [--variant=freeze|red-func|red-gin[,...]]
 //        [--statements=<file.json: [{sha,text}]>] [--allow=<file.json>] [--json=<out>]
-// --install creates the freeze catalogues in that (empty, *test*) database first; it is not timed.
+// --install creates the baseline (migrations/postgres, the shipping runner) in that (empty, *test*) database first; it is not timed.
 // Exit 1 when any finding is not allowed.
 
 const fs = require('node:fs');
@@ -28,26 +28,25 @@ const args = Object.fromEntries(process.argv.slice(2).map(a => a.replace(/^--/, 
 const DB = args.db;
 if (!DB || !/test/.test(new URL(DB).pathname)) throw new Error('--db=<admin uri of a disposable *test* database> required');
 const VARIANT = args.variant || 'freeze';
-const NS = { keys: 'nsdemo_storagekeys', entries: 'nsdemo_entries', treatments: 'nsdemo_treatments', devicestatus: 'nsdemo_devicestatus', clock: 'nsdemo_clock' };
+const { SCHEMA } = app('lib/migrations/postgres-check');
+// The tables the lint covers: the clinical rows, the tenant keys and labels, the write clock and the device-status
+// layout (what S4 measured). Other tables of the one schema are not in scope of this audit.
+const SCOPE = '^(storage_|entries_rows|treatments_rows|devicestatus_|tenant_write_clock)';
 
 // Serving shapes read from source that the cohort sweep does not drive (device-status by-id lookups).
 const SOURCE_STATEMENTS = [
-  { sha: 'devicestatus-days.js:132', text: `SELECT tenant, day FROM "${NS.devicestatus}".devicestatus_days WHERE (day = ANY($1::date[]) AND ids && $2::bytea[])` },
-  { sha: 'devicestatus-days.js:134', text: `SELECT tenant, day FROM "${NS.devicestatus}".devicestatus_days WHERE ids && $1::bytea[]` }
+  { sha: 'devicestatus-days.js:132', text: `SELECT tenant, day FROM ${SCHEMA}.devicestatus_days WHERE (day = ANY($1::date[]) AND ids && $2::bytea[])` },
+  { sha: 'devicestatus-days.js:134', text: `SELECT tenant, day FROM ${SCHEMA}.devicestatus_days WHERE ids && $1::bytea[]` }
 ];
 
-async function install (admin) {
-  const { run } = app('lib/migrations/postgres');
-  await run('up', { direct: true, connectionString: DB, namespace: NS.keys, catalogue: app('lib/storage/lean-storage-keys').catalogue });
-  for (const d of ['entries', 'treatments']) await run('up', { direct: true, connectionString: DB, namespace: NS[d], catalogue: app('migrations/candidates/postgres-' + d + '-lean-v1.json'), storageKeysNamespace: NS.keys });
-  await run('up', { direct: true, connectionString: DB, namespace: NS.devicestatus, catalogue: app('migrations/candidates/postgres-devicestatus-socket-order-v1.json'), storageKeysNamespace: NS.keys });
-  await run('up', { direct: true, connectionString: DB, namespace: NS.clock, catalogue: app('migrations/candidates/postgres-write-clock-v1.json') });
+async function install () {
+  await app('lib/migrations/postgres').run('up', { direct: true, connectionString: DB });
 }
 const VARIANTS = {
   freeze: [],
   // Red controls: `&&` on devicestatus_days.ids used as a lookup.
-  'red-func': [`CREATE FUNCTION "${NS.devicestatus}".s4p0_red_lookup(wanted bytea) RETURNS SETOF date LANGUAGE sql STABLE BEGIN ATOMIC SELECT day FROM "${NS.devicestatus}".devicestatus_days WHERE ids && ARRAY[wanted]; END`],
-  'red-gin': [`CREATE INDEX s4p0_red_ids ON "${NS.devicestatus}".devicestatus_days USING gin (ids)`]
+  'red-func': [`CREATE FUNCTION ${SCHEMA}.s4p0_red_lookup(wanted bytea) RETURNS SETOF date LANGUAGE sql STABLE BEGIN ATOMIC SELECT day FROM ${SCHEMA}.devicestatus_days WHERE ids && ARRAY[wanted]; END`],
+  'red-gin': [`CREATE INDEX s4p0_red_ids ON ${SCHEMA}.devicestatus_days USING gin (ids)`]
 };
 
 // ---------------------------------------------------------------- node-tree reading
@@ -123,7 +122,7 @@ async function lint (client, statements) {
   const ops = new Map((await client.query(`SELECT o.oid, o.oprname || '(' || format_type(o.oprleft, NULL) || ',' || format_type(o.oprright, NULL) || ') ' || p.proname AS label,
     p.proleakproof AS leakproof, o.oprresult = 'bool'::regtype AS boolean FROM pg_operator o JOIN pg_proc p ON p.oid = o.oprcode`)).rows.map(r => [Number(r.oid), r]));
   const tables = new Map((await client.query(`SELECT c.oid, quote_ident(n.nspname) || '.' || quote_ident(c.relname) AS name FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE c.relrowsecurity AND c.relforcerowsecurity AND c.relkind IN ('r','p') AND n.nspname NOT IN ('pg_catalog','information_schema') AND n.nspname NOT LIKE 'pg_toast%'`)).rows.map(r => [Number(r.oid), r.name]));
+    WHERE c.relrowsecurity AND c.relforcerowsecurity AND c.relkind IN ('r','p') AND n.nspname = $1 AND c.relname ~ $2`, [SCHEMA, SCOPE])).rows.map(r => [Number(r.oid), r.name]));
   const oids = [...tables.keys()];
   const findings = [];
   const add = (kind, object, detail, operator) => findings.push({ kind, object, detail, operator: operator || null, key: [kind, object, operator || ''].join('|') });
@@ -139,6 +138,7 @@ async function lint (client, statements) {
       const v = tag(a) === 'RELABELTYPE' ? fieldValue(a, 'arg') : a;
       if (tag(v || '') === 'VAR') bound.add(Number(fieldValue(v, 'varattno')));
     }
+    if (!bound.size) continue;   // a policy that binds no column (the trusted workers' USING (true)) has no lookup column to lead an index
     const served = leads.some(l => Number(l.indrelid) === Number(p.polrelid) && l.amname === 'btree' && bound.has(Number(l.lead)));
     if (!served) add('L1 policy-lead', tables.get(Number(p.polrelid)), `policy ${p.polname} binds column(s) ${[...bound].join(',')} that lead no b-tree index`);
   }
@@ -202,7 +202,7 @@ async function lint (client, statements) {
   const admin = new pg.Client({ connectionString: DB });
   await admin.connect();
   if (args.install) {
-    await install(admin);
+    await install();
     for (const v of VARIANT.split(',')) {
       if (!VARIANTS[v]) throw new Error('unknown variant ' + v + ' (known: ' + Object.keys(VARIANTS).join(', ') + ')');
       for (const sql of VARIANTS[v]) await admin.query(sql);

@@ -50,12 +50,10 @@ async function fixture (mutate, populated = false, interleaved = false) {
       if (text.includes("current_setting('server_version')")) return { rows: [{ version: 'recording-SQL' }] };
       const keyed = lean.answer(text, values);
       if (keyed) return keyed;
-      // Sealed device-status days find the installation's storage-key namespace in the catalog.
-      if (text.includes('pg_constraint') && text.includes('storage_tenant_keys')) return { rows: [{ nspname: 'synthetic_keys' }] };
       sql.push({ tenant: scope.currentTenant(), text });
       if (badStorage) throw new Error('synthetic storage unavailable');
       // Entries are lean-only (C3(3)): the read selects typed rows of entries_rows.
-      if (populated && capturing && /SELECT id_kind, lean_object_id/.test(text) && text.includes('source_entries')) {
+      if (populated && capturing && /SELECT id_kind, lean_object_id/.test(text) && text.includes('entries_rows')) {
         const tenant = scope.currentTenant(), index = sequence++;
         if (interleaved) await new Promise(resolve => {
           waiting.push(resolve); entered();
@@ -75,8 +73,7 @@ async function fixture (mutate, populated = false, interleaved = false) {
     }
   };
   const graph = await implementation(mutate, graphs, contexts, completed)({ config: { domains, legacyEnabled: true, contextEnabled: true,
-    bindings: new Map([[A, {}], [B, {}]]),
-    namespaces: { ...Object.fromEntries(domains.map(d => [d, 'source_' + d])), storageKeys: 'synthetic_keys' } }, connection, exchange: async () => null });
+    bindings: new Map([[A, {}], [B, {}]]) }, connection, exchange: async () => null });
   // The wrappers are built once for the process; a tenant has nothing to construct.
   for (const tenant of [A, B]) await graph.prepareTenant(tenant);
   sql.length = 0; graphs.length = 0; capturing = true;
@@ -97,13 +94,13 @@ async function fixture (mutate, populated = false, interleaved = false) {
   return { app, sql, graphs, contexts, completed, instant, firstEntered, denied: v => { denied = v; }, badStorage: v => { badStorage = v; },
     authentications: () => authentications };
 }
-function reads (rows) { return rows.filter(r => /source_/.test(r.text)); }
+function reads (rows) { return rows.filter(r => /nightscout\./.test(r.text)); }
 function rawCriterion (f) {
-  assert(reads(f.sql).every(r => /source_entries/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ENTRIES_NO_UNRELATED_ACQUISITION');
+  assert(reads(f.sql).every(r => /entries_rows/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ENTRIES_NO_UNRELATED_ACQUISITION');
   assert.deepEqual(f.graphs, [], 'RAW_REUSES_IMMUTABLE_GRAPH');
 }
 function derivedCriterion (f) {
-  assert(reads(f.sql).some(r => /source_treatments/.test(r.text)), 'DERIVED_REQUIRES_FULL_FRAME');
+  assert(reads(f.sql).some(r => /treatments_rows/.test(r.text)), 'DERIVED_REQUIRES_FULL_FRAME');
   // dbsize is not offered on multitenant: no derived read runs the whole-history tenant statistic.
   assert(!reads(f.sql).some(r => /pg_column_size/.test(r.text)), 'DERIVED_RUNS_NO_TENANT_STATISTIC');
 }
@@ -122,7 +119,7 @@ describe('ordinary entries acquire only the state their shipping handler consume
         f.sql.length = 0; f.graphs.length = 0;
         await request(f.app).get('/api/v' + v + path).set('Accept', 'application/json').expect(200, []);
         assert(reads(f.sql).length > 0, 'actual storage read observed');
-        assert(reads(f.sql).every(r => r.tenant === A && /source_entries/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ENTRIES_NO_UNRELATED_ACQUISITION');
+        assert(reads(f.sql).every(r => r.tenant === A && /entries_rows/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ENTRIES_NO_UNRELATED_ACQUISITION');
         rawCriterion(f);
       }
       assert.equal(f.authentications(), 4, 'fresh authentication on every request');
@@ -160,7 +157,7 @@ describe('ordinary entries acquire only the state their shipping handler consume
       for (const domain of ['treatments', 'devicestatus', 'profile', 'food', 'activity']) {
         f.sql.length = 0; f.graphs.length = 0;
         await request(f.app).get('/api/v2/' + domain + '.json').set('Accept', 'application/json').expect(200);
-        assert(reads(f.sql).every(r => r.text.includes('source_' + domain) && !/pg_column_size/.test(r.text)), 'RAW_ONLY_SELECTED_DOMAIN ' + domain);
+        assert(reads(f.sql).every(r => new RegExp('nightscout"?\\."?' + domain).test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ONLY_SELECTED_DOMAIN ' + domain);
         assert.deepEqual(f.graphs, [], 'reuse immutable raw graph ' + domain);
       }
       const old = await fixture(s => s.replace('const rawDomains = logical && legacyNames.includes(logical) ? [logical]', 'const rawDomains = false ? [logical]').replace(": alias ? [...new Set(['entries', ...(legacyNames.includes(alias[2]) ? [alias[2]] : [])])] : null;", ': null;'));
@@ -171,7 +168,7 @@ describe('ordinary entries acquire only the state their shipping handler consume
         assert.equal(reply.status, expected.status, path);
         assert.deepEqual(reply.body, expected.body, path);
         if (reply.status !== 200) console.error('REST_INHERITED_ALIAS_REFUSAL ' + path + ' ' + reply.status);
-        assert(reads(f.sql).every(r => /source_entries/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ALIAS_NO_UNRELATED_READ');
+        assert(reads(f.sql).every(r => /entries_rows/.test(r.text) && !/pg_column_size/.test(r.text)), 'RAW_ALIAS_NO_UNRELATED_READ');
       }
       f.sql.length = 0;
       await request(f.app).get('/api/v1/status.json').set('Accept', 'application/json').expect(200);
@@ -188,7 +185,7 @@ describe('ordinary entries acquire only the state their shipping handler consume
           .set('Accept', 'application/json').expect(200);
         // Device status is sealed (C3(3), C1(8)): the hot rows plus the sealed days' counts, both its own relations.
         assert.equal(reads(f.sql).length, domain === 'devicestatus' ? 2 : 1, 'RAW_FILTERED_STORAGE_READS ' + domain);
-        assert(reads(f.sql).every(r => r.text.includes('source_' + domain) && !/pg_column_size/.test(r.text)));
+        assert(reads(f.sql).every(r => new RegExp('nightscout"?\\."?' + domain).test(r.text) && !/pg_column_size/.test(r.text)));
       }
     });
   });
@@ -258,7 +255,7 @@ describe('ordinary entries acquire only the state their shipping handler consume
       });
       assert(applied, 'old acquisition mutation landed');
       await request(f.app).get('/api/v1/entries/sgv?count=1').expect(200);
-      assert(reads(f.sql).some(r => /source_treatments|pg_column_size/.test(r.text)), 'old full acquisition is actually observed');
+      assert(reads(f.sql).some(r => /treatments_rows|pg_column_size/.test(r.text)), 'old full acquisition is actually observed');
       assert.throws(() => rawCriterion(f), /RAW_ENTRIES_NO_UNRELATED_ACQUISITION/);
       console.error('REST_ACQUISITION_CONTROL ' + JSON.stringify({ oldSqlStatements: reads(f.sql).length, oldGraphDomains: f.graphs[0] }));
     });

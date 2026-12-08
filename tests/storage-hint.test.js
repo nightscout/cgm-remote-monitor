@@ -143,56 +143,35 @@ describe('spike S2: /storage from the api post-commit hint (realtime side)', fun
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 optInSuite(process.env.NS_S2_STORAGE_HINT_PG_TEST === '1' && !!uri, 'NS_S2_STORAGE_HINT_PG_TEST=1 with a disposable NS_TEST_POSTGRES_ADMIN_URI')('spike S2: api write paths to /storage (PostgreSQL)', function () {
   this.timeout(60000);
-  const express = require('express'), shiro = require('shiro-trie'), { Client } = require('pg');
+  const express = require('express'), shiro = require('shiro-trie');
+  const baseline = require('./support/postgres-baseline');
   const authentication = require('../lib/api3/tenant-authentication');
-  const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'], ns = 's2_' + process.pid;
-  const namespaces = () => ({ ...Object.fromEntries(domains.map(d => [d, ns + '_' + d])), storageKeys: ns + '_keys' });
-  const bound = d => ['entries', 'treatments', 'devicestatus'].includes(d) ? { storageKeysNamespace: ns + '_keys' } : {};
-  let admin, connection, mode, catalogues;
+  const domains = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
+  let lab, admin, connection, mode;
   before(async function () {
     mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    const { run } = require('../lib/migrations/postgres');
-    // One layout per clinical collection (C3(3)): lean entries/treatments and sealed device status
-    // bound to the storage-keys namespace; the other domains keep their document catalogues.
-    catalogues = require('../lib/server/serve/postgres-domains').cataloguesFor({ domains, namespaces: namespaces() });
-    await run('up', { direct: true, connectionString: uri, namespace: ns + '_keys', catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-    for (const d of domains) await run('up', { direct: true, connectionString: uri, namespace: ns + '_' + d, catalogue: catalogues[d], ...bound(d) });
-    await run('up', { direct: true, connectionString: uri, namespace: ns + '_clock', catalogue: require('../migrations/candidates/postgres-write-clock-v1.json') });
-    admin = new Client({ connectionString: uri }); await admin.connect();
-    for (const t of [A, B]) await admin.query('INSERT INTO "' + ns + '_clock".tenant_write_clock (tenant_id,last_stamp) VALUES ($1,$2)', [t, Date.now()]);
-    const role = ns + '_app', password = require('node:crypto').randomBytes(16).toString('hex');
-    await admin.query('DROP ROLE IF EXISTS "' + role + '"');
-    await admin.query('CREATE ROLE "' + role + '" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD \'' + password + '\'');
-    for (const d of domains.filter(d => bound(d).storageKeysNamespace)) {
-      await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_' + d + '" TO "' + role + '"');
-      await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: ns + '_' + d, role, domain: d, catalogue: catalogues[d], ...bound(d) });
-    }
-    for (const d of domains.filter(d => !bound(d).storageKeysNamespace)) { await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_' + d + '" TO "' + role + '"'); await admin.query('GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "' + ns + '_' + d + '" TO "' + role + '"');
-      // The windowed time column's function is not executable by PUBLIC (migration 0001).
-      await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA "' + ns + '_' + d + '" TO "' + role + '"'); }
-    await admin.query('GRANT USAGE ON SCHEMA "' + ns + '_clock" TO "' + role + '"'); await admin.query('GRANT SELECT, UPDATE(last_stamp, last_delete_stamp) ON "' + ns + '_clock".tenant_write_clock TO "' + role + '"');
-    const url = new URL(uri); url.username = role; url.password = password;
-    connection = await require('../lib/storage/postgres-connection')({ connectionString: url.toString(), max: 4 });
+    lab = await baseline.open(); admin = lab.admin;
+    for (const t of [A, B]) await admin.query('INSERT INTO nightscout.tenant_write_clock (tenant_id,last_stamp) VALUES ($1,$2)', [t, Date.now()]);
+    connection = await require('../lib/storage/postgres-connection')({ connectionString: await lab.login('api'), max: 4 });
   });
   after(async function () {
     // The storage connection's teardown is end(); a live one keeps the process
     // from selecting an operation window for a later suite in the corpus.
     await connection?.end();
-    for (const d of [...domains, 'clock', 'keys']) await admin?.query('DROP SCHEMA IF EXISTS "' + ns + '_' + d + '" CASCADE');
-    await admin?.query('DROP ROLE IF EXISTS "' + ns + '_app"'); await admin?.end(); scope.setTenancyMode(mode);
+    await lab?.close(); scope.setTenancyMode(mode);
   });
   async function stack ({ previewModule = require('../lib/server/serve/preview-domains'), deliver } = {}) {
     const w = windowFor(new Map([[A, 1], [B, 1]])), r = realtime({ operationWindow: w });
     const delivered = [];
     const sender = hints.sender({ currentGeneration: t => w.currentGeneration(t), deliver: async h => {
       // Post-commit: the written row is visible to another session when the hint leaves.
-      const visible = h.events[0].event === 'delete' ? null : (await admin.query('SELECT count(*)::int AS n FROM "' + ns + '_' + h.events[0].colName + '".' + h.events[0].colName + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [h.tenant, h.events[0].doc.identifier])).rows[0].n;
+      const visible = h.events[0].event === 'delete' ? null : (await admin.query('SELECT count(*)::int AS n FROM nightscout.' + h.events[0].colName + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [h.tenant, h.events[0].doc.identifier])).rows[0].n;
       delivered.push({ hint: h, visible });
       return deliver ? deliver(h, r) : r.protocol.storageHint(h);
     } });
-    const graph = await previewModule({ config: { domains, legacyEnabled: true, namespaces: namespaces(),
+    const graph = await previewModule({ config: { domains, legacyEnabled: true,
       bindings: new Map([[A, {}], [B, {}]]) },
-    connection: require('../lib/storage/postgres-write-clock')(connection, ns + '_clock'), exchange: async () => null, storageHint: sender });
+    connection: require('../lib/storage/postgres-write-clock')(connection), exchange: async () => null, storageHint: sender });
     const app = express(); app.use(express.json());
     app.use((req, res, next) => { const tenant = req.headers['x-test-tenant']; req.tenantContext = { tenant }; const rights = shiro.new(); rights.add('*'); authentication.bind(req, { shiros: [rights] }); req.tenantAuthenticate = async () => authentication.bind(req, { shiros: [rights] }); scope.withTenant(tenant, () => w.run(tenant, next)); });
     app.use('/api/v3', graph.data); app.use('/api/v1', graph.legacyRouter);

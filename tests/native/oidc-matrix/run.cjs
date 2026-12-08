@@ -111,7 +111,7 @@ async function main () {
   const signToken = await token('oidc-matrix-sign');
   const ownerTokens = [];
   for (const i of [0, 1]) {
-    await policy('oidc-matrix-owner-' + i, ['encrypt', 'decrypt', 'rewrap'].map(op => `path "transit/${op}/owner-encrypt-${i}" { capabilities = ["update"] }`));
+    await policy('oidc-matrix-owner-' + i, ['encrypt', 'decrypt'].map(op => `path "transit/${op}/owner-encrypt-${i}" { capabilities = ["update"] }`));
     ownerTokens.push(await token('oidc-matrix-owner-' + i));
   }
   // Single site signs through its bound Transit keys; multitenant signs with

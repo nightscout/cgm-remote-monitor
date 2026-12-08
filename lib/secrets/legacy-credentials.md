@@ -20,12 +20,8 @@ Single-site enclave, authorization, startup and JWT issuance are unchanged.
 
 ## Trusted import and current state
 
-`legacy-credentials-candidate.json` is a **new, separate operator-run**
-catalogue. It does not replace or alter existing checksummed catalogues.
-Apply it explicitly in its own non-system namespace, then grant the serving
-identity SELECT only on its two tables. Check migration readiness before
-composing a serving application; the reader never migrates. Existing candidate
-catalogues remain necessary for secrets, current authorization and entries.
+The legacy credential tables are in the baseline (`migrations/postgres/`, schema `nightscout`); serving
+group roles hold SELECT only on them (`0008_grants.sql`). The reader never migrates.
 
 - `legacy_credential_config` binds a tenant to an operator-provisioned existing
   secrets reference ID. There is no conventional root-reference name, HTTP
@@ -265,9 +261,8 @@ Apply `0002_local_data_authentication` from the existing legacy credential
 catalogue before selecting this mode. New tenant provisioning writes root
 fingerprints and creates a separate local data signing key in its existing
 atomic provisioning transaction. Provisioning completeness includes the new
-key and prepared root binding. The provisioner and ensure grant builders include
-their required new-table privileges. The API needs SELECT on
-`<legacy namespace>.legacy_data_keys`; no serving writer grant is added.
+key and prepared root binding. The API group role holds SELECT on
+`nightscout.legacy_data_keys`; no serving writer grant exists.
 
 For existing tenants, `prepare-local-auth.js` is a trusted maintenance port. Its
 caller supplies the existing exclusive tenant lifecycle window, a tenant-bound
@@ -281,7 +276,7 @@ previous local JWTs fail on the next operation. The port adds no serving route;
 the integration controller must supply the actual maintenance window and
 credentials.
 
-The exported `prepare-local-auth.withMaintenance({controller,namespace,readRoot})`
+The exported `prepare-local-auth.withMaintenance({controller,readRoot})`
 factory binds the real `maintenance-window.create` controller. Call the returned
 `prepare(tenant,{artifactDigest,rotateSigningKey:false})` with the explicit
 maintenance operation digest. It uses `controller.withRestore`, checks its branded

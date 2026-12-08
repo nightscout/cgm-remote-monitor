@@ -36,7 +36,7 @@ creating new private state.
 
 Selected API ACK admission links to the **same evaluator configuration file** via
 optional `socketForwarding.consumerState.evaluatorConfigEnv`. It derives the
-consumer key, outbox namespace and bounds; it does not open a worker connection.
+consumer key and bounds; it does not open a worker connection.
 The ACK connection receives SELECT on producer state and its ledger. An authorized
 ACK marks its producer for recovery through a tenant-bound function in the same
 transaction as suppression. The same advisory fence precedes STATE and HEAD/REQUEST or suppression
@@ -58,7 +58,7 @@ handoff acceptance have separate health fields.
 
 Optional evaluator `consumers.realtime` requires:
 
-- `outbox` and `suppression`: `connectionEnv`, `namespace`, `maxRows`, `maxBytes`,
+- `outbox` and `suppression`: `connectionEnv`, `maxRows`, `maxBytes`,
   `maxConnections`;
 - `route`: `id`, `maxMessageBytes`, `operationTimeoutMs` (the realtime peer
   address is `NS_REALTIME_INTERNAL_URL`/`_SOCKET`);
@@ -66,7 +66,7 @@ Optional evaluator `consumers.realtime` requires:
   `pollIntervalMs`, `retryIntervalMs`.
 
 All bounds are explicit positive safe integers; timer values fit Node timers.
-Unknown options refuse. Namespace collisions and datastore mismatch refuse;
+Unknown options refuse. A datastore mismatch refuses;
 different restricted credentials for the same datastore are expected. Changes to
 infrastructure or credentials require restart. Optional reviewed
 `socketOrderDomains` is an exact unique subset of treatments/devicestatus/profile;

@@ -30,8 +30,8 @@ The tenant constructor requires:
   to the plane mount. It must distinguish owner from data permissions and
   refuse missing/revoked subjects; unavailable authority must reject. No JWT
   grants or cached authentication result substitutes for this callback.
-- `tenantSettings` and `subjectPolicy`: existing service instances, including
-  their own injected current-policy and management-authorization callbacks.
+- `tenantSettings`: an existing service instance, including its own injected
+  current-policy and management-authorization callbacks.
 - `dataRouter`: tenant-aware Express middleware mounted **only** at `/api/v3`.
   It receives immutable `req.tenantContext`. Its storage and operation-level
   authorization must use that context; this seam does not adapt the legacy
@@ -41,9 +41,7 @@ Credential verification is deliberately an injected port, not a new token
 issuer, token format, human-login system or principal mapping. An adapter
 verifying data JWTs (the api's local verifiers, `lib/secrets/legacy-verifiers.js`;
 the HS256 `secrets.verifyJWT` path is retired, decision deployment-signing-secret)
-must map the verified subject and check its current authority. The existing
-subject-policy `authorize` method covers **secrets operations only**, not
-data/owner HTTP permissions; it must not be used as a substitute HTTP ACL.
+must map the verified subject and check its current authority.
 
 ## Routes
 
@@ -52,8 +50,6 @@ data/owner HTTP permissions; it must not be used as a substitute HTTP ACL.
 | tenant owner | GET `/api/v1/tenant/settings` | none |
 | tenant owner | PUT `/api/v1/tenant/settings` | `{expectedVersion, values}` |
 | tenant owner | POST `/api/v1/tenant/settings/rollback` | `{expectedVersion, restoredFrom}` |
-| tenant owner | GET `/api/v1/tenant/subject-policy` | none |
-| tenant owner | PUT `/api/v1/tenant/subject-policy` | `{expectedVersion, grants}` |
 | private operator | GET `/api/v1/operator/tenants/:tenant/policy` | none |
 | private operator | PUT `/api/v1/operator/tenants/:tenant/policy` | `{expectedGeneration, policy}` |
 
@@ -80,10 +76,9 @@ HTTP coverage: `node_modules/.bin/mocha tests/tenant-app.test.js`.
 ## M3 entries HTTP integration lab
 
 The opt-in integration tier test owns one disposable `postgres:16` Docker
-container and one random-port loopback HTTP listener. It applies
-the lean entries catalogue (`migrations/candidates/postgres-entries-lean-v1.json`, with the
-storage keys installed first) using the existing operator migration runner, then connects through `postgres-connection` with a separate
-`NOSUPERUSER NOBYPASSRLS` application role. It uses no external database,
+container and one random-port loopback HTTP listener. It installs
+the baseline (`migrations/postgres/`) using the operator migration runner, then connects through `postgres-connection` with a separate
+`NOSUPERUSER NOBYPASSRLS` login that is a member of `nightscout_api`. It uses no external database,
 persistent volume, production listener, or legacy startup path. Cleanup closes
 its own HTTP server and pools, restores the prior tenancy mode, and removes only
 its randomly named container.
@@ -138,8 +133,8 @@ database/router and not a production API3 implementation:
   not a production issuer or durable policy integration.
 - The lab invokes the real read-only migration `check` before binding its
   listener and on every data request, using the fixture's separate operator
-  connection. Absent, pending or checksum-stale catalogues refuse startup; a
-  catalogue that becomes stale after startup refuses requests. This proves
+  connection. An absent, pending or checksum-stale ledger refuses startup; a
+  ledger that becomes stale after startup refuses requests. This proves
   ledger/checksum readiness, not detection of arbitrary physical schema
   tampering or a deployable readiness protocol. Production
   readiness/privilege separation needs its own design; serving must never run
@@ -171,9 +166,8 @@ root credentials do not exchange. A missing/invalid/expired/removed subject
 returns the shipping 401 status object, never anonymous defaults.
 
 The response's `sub` is the exact current display name, not its stable ID or
-token prefix. The appended operator-run `0002_subject_display_name` migration
-in the [authority candidate](../../tenant-authorization/postgres-candidate.json)
-adds nullable display metadata without rewriting the applied first migration.
+token prefix. The authorization subjects table (`migrations/postgres/0006_identity.sql`)
+carries nullable display metadata.
 Import exact names and update on rename; incomplete imports refuse exchange,
 without invented names. Stable IDs remain identity. The fresh
 `authority.subjectSnapshot` reads name, current role permission arrays and
@@ -318,8 +312,7 @@ delivery or deployment acceptance.
 `domain-catalogue.js` describes logical collections, admitted API versions and
 shipping date/deduplication defaults. It selects no backend or migration schema.
 The explicit PostgreSQL API entrypoint composes these definitions through
-`../serve/postgres-domains.js`, which owns its factory/catalogue bindings and
-read-only schema, readiness-identity and serving-privilege checks. Default
+`../serve/postgres-domains.js`, which owns its factory bindings. Default
 single keeps its existing Mongo selection; incomplete preview capabilities
 cannot select a fallback backend.
 

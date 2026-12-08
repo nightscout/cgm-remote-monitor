@@ -153,7 +153,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       lab.traceConsumer('control-ack-with-failed-clinical',{suppression,after,health:await worker.call('health'),state:await lab.producerState()}); await lab.stopConsumer(worker);
     });
     it('keeps ACK producer state SELECT-only', async function () {
-      await reading(50); const worker=await boot(); const writer=lab.writerConnection(), table='"'+lab.consumerNamespaces.outbox+'".tenant_notification_state';
+      await reading(50); const worker=await boot(); const writer=lab.writerConnection(), table='nightscout.tenant_notification_state';
       for (const sql of ['UPDATE '+table+' SET revision=revision+1','SELECT * FROM '+table+' FOR UPDATE',
         'INSERT INTO '+table+' SELECT * FROM '+table]) {
         let refusal;

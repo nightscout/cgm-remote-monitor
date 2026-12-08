@@ -39,8 +39,7 @@ There is no provider-send or external exactly-once claim.
 `composition.createCycle` consumes the lifecycle owner's trusted interface:
 
 ```js
-const selected = createCycle({ connection: suppressionReaderConnection, namespace,
-  maxRows, maxBytes,
+const selected = createCycle({ connection: suppressionReaderConnection, maxRows, maxBytes,
   current: tenant => evaluatorRuntime.last(tenant),
   isCurrent: (tenant, identity) => evaluatorRuntime.isCurrent(tenant, identity) });
 const output = await selected.select(tenant);
@@ -66,13 +65,11 @@ numeric strings and other malformed coercions are refused explicitly. Group name
 are nonempty, control-free UTF-8 strings up to the table's explicit 512-byte bound;
 this does not claim compatibility with every malformed legacy coercion.
 
-Operator provisioning applies the new isolated candidate catalogue to an explicit
-non-system namespace. No existing migration is rewritten. The API role needs
-schema USAGE and table SELECT, INSERT, UPDATE(acked_at,expires_at); the evaluator
-needs schema USAGE and table SELECT; realtime needs neither. Every operation
-checks forced RLS/nonownership and refuses broad table/key/schema write authority.
-Neither serving role owns schema or table or has BYPASSRLS. This component does
-not grant clinical/credential/schema/operator writes or apply migrations.
+The table is `nightscout.tenant_alarm_suppression` (baseline
+`migrations/postgres/0005_evaluator.sql`), under forced tenant RLS. Privileges
+are those of `0008_grants.sql`: the API role reads and writes it, the evaluator
+reads it, realtime has none. This component grants nothing and applies no
+migration.
 
 Focused source tests cover receiver/forwarder composition, real evaluator plugin
 output, current authority, expiry and emission boundaries, metadata and failure

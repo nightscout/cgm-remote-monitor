@@ -23,12 +23,7 @@ The explicit bounded JSON file has this shape (synthetic public metadata only):
   "version": 1,
   "postgres": {
     "writerConnectionEnv": "OWNER_WRITER_PG",
-    "accessConnectionEnv": "OWNER_ACCESS_PG",
-    "namespaces": {
-      "authorization": "owner_authority",
-      "credentials": "owner_legacy_metadata",
-      "access": "owner_current_access"
-    }
+    "accessConnectionEnv": "OWNER_ACCESS_PG"
   },
   "resolution": { "mode": "direct-alias" },
   "tenants": [
@@ -58,19 +53,12 @@ or the tenant's legacy root/subject credentials.
 
 Replace the public-key placeholder; configuration never contains private keys or
 database credentials. Connection values come from the referenced environment.
-Writer and current-access reader must be distinct database identities on the same
-database. Namespaces must be distinct and non-system. Provision the reviewed
-catalogues before startup; startup only reads migration ledgers/schema and
-privileges, and refuses missing/unsafe state before opening the owner socket.
-
-Use the exact selected-policy writer grants in
-[subject administration](../lib/subject-admin/README.md), including the reviewed
-`owner_fence` grants. The access reader needs SELECT on the current-access and
-authority tables and the three migration ledgers; it must have no mutation,
-ownership, schema creation, superuser or RLS bypass. Its readiness check reads the
-credential namespace as well. The writer cannot mutate access state or unrelated
-tables; its existing store validates exact reviewed subject/role/audit/policy
-privileges. No application process provisions schema, subjects or actor grants.
+Writer and current-access reader use the same database; their logins are members
+of `nightscout_tenant_admin`, whose grants are in the baseline
+(`migrations/postgres/0008_grants.sql`). Install the baseline before startup;
+startup only reads the migration ledger and the login's identity, and refuses a
+stale ledger or a SUPERUSER or BYPASSRLS login before opening the owner socket.
+No application process provisions schema, subjects or actor grants.
 
 Public keys are pinned by tenant, key ID, issuer, audience and literal management
 purpose. Keys are never fetched from token metadata. Maximum lifetime defaults

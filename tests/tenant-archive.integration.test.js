@@ -51,10 +51,10 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
   let env, creds, credsB, scratch;
   const dirs = [];
   const dir = () => { const d = fs.mkdtempSync(path.join(scratch, 'out-')); dirs.push(d); return d; };
-  const targetEnv = () => ({ NS_LOAD_TARGET_PG: env.roleUri, NS_LOAD_TARGET_NAMESPACES: JSON.stringify(env.namespaces) });
+  const targetEnv = () => ({ NS_LOAD_TARGET_PG: env.roleUri });
   const mongoEnv = (credential, kind = 'mongodb-tenant') => ({ NS_LOAD_SOURCE_CREDENTIAL: credential, NS_LOAD_SOURCE_CREDENTIAL_KIND: kind, ...targetEnv() });
   const check = (r, name) => r.checked.find(c => c.name === name);
-  const readA = () => lab.readBack(pg, env.namespaces, A, env.roleUri);
+  const readA = () => lab.readBack(env.url, A);
 
   before(async function () {
     scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tenant-archive-'));
@@ -91,7 +91,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     const r = await load({ tenant: B, source: 'mongodb://' + mongoHost + '/' + database, out: dir() }, mongoEnv(creds.tenantCredential), { controls: { transform: naive } });
     // Decimal128 and Binary load as objects under the naive rule (no error: the 4.3 finding).
     assert.equal(check(r, 'import').ok, true, JSON.stringify(check(r, 'import').detail));
-    const back = await lab.readBack(pg, env.namespaces, B, env.roleUri);
+    const back = await lab.readBack(env.url, B);
     const differences = lab.diff(lab.expectedFrom(sourceA, transform), back);
     // On the lean entries layout the writer refuses the naive rule's mangled rows outright (all missing); the stored
     // mangle shows where the naive rule's refused value is kept: the Binary treatment.
@@ -120,7 +120,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     // Tenant B loaded from its own source, as the other tenant on the database.
     const b = await load({ tenant: B, source: 'mongodb://' + mongoHost + '/' + database + '_b', out: dir() }, mongoEnv(credsB.tenantCredential));
     assert.equal(b.ok, true, JSON.stringify(b.checked));
-    const bBefore = await lab.readBack(pg, env.namespaces, B, env.roleUri);
+    const bBefore = await lab.readBack(env.url, B);
     // A window over two days: one closed (sealed), one inside the hot horizon edge.
     const from = Math.floor((end - 6 * DAY) / DAY) * DAY, to = from + 2 * DAY;
     const inside = (domain, doc) => { const ms = domain === 'entries' ? doc.date : Date.parse(doc.created_at); return ms >= from && ms < to; };
@@ -172,7 +172,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     assert.deepEqual(lab.diff(merged, after), {});
     const outsideId = outsideChanged._id.toHexString();
     assert.notEqual(after.entries.find(e => e.doc._id === outsideId).doc.sgv, 55, 'a change outside the window is not carried');
-    assert.deepEqual(lab.diff(bBefore, await lab.readBack(pg, env.namespaces, B, env.roleUri)), {}, 'the other tenant is unchanged');
+    assert.deepEqual(lab.diff(bBefore, await lab.readBack(env.url, B)), {}, 'the other tenant is unchanged');
   });
 
   // Typed identities (string, Int32 and Double _id stored as their own kinds) were retired: C3(3) id-kind-number-removed,
@@ -223,7 +223,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
         [['diagnostic[0]', 0], ['diagnostic[0]', 2]]);
       assert.ok(result.first.some(x => x._id === 'unsafe-long' && x.reason === 'Long outside the safe integer range'));
       assert.ok(result.first.some(x => x._id === 'native-regexp' && x.reason === 'BSON BSONRegExp'));
-      const read = () => lab.readBack(pg, env.namespaces, B, env.roleUri);
+      const read = () => lab.readBack(env.url, B);
       const typedRows = back => back.entries.map(decodeDocument).sort((a, b) => a.date - b.date).map(({ _id, date, sgv }) => [_id, date, sgv]);
       const known = [
         [oid('a1'), base - 0.25, 91],
@@ -317,12 +317,12 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
     try {
       const replay = await load({ tenant: B, archive, out: dir() }, targetEnv());
       assert.equal(replay.ok, true, JSON.stringify(replay.checked));
-      const read = await lab.readBack(pg, env.namespaces, B, env.roleUri);
+      const read = await lab.readBack(env.url, B);
       assert.deepEqual(read.entries.map(decodeDocument), [{ _id, date }]);
-      const adminClient = new Client({ connectionString: pg });
+      const adminClient = new Client({ connectionString: env.url });
       await adminClient.connect();
       try {
-        const { rows } = await adminClient.query('SELECT date, extras FROM ' + env.namespaces.entries + '.entries_rows WHERE object_id=$1', [taggedId]);
+        const { rows } = await adminClient.query('SELECT date, extras FROM nightscout.entries_rows WHERE object_id=$1', [taggedId]);
         assert.deepEqual(rows, [{ date, extras: null }], 'the legacy fractional row participates in the indexed date path');
       } finally { await adminClient.end(); }
     } finally { await clearTenant(B); }
@@ -347,7 +347,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       const c = new Client({ connectionString: env.roleUri }); await c.connect();
       try {
         await c.query('BEGIN'); await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [B]);
-        return await require('../lib/tenant-archive/import').targetCounts((s, v) => c.query(s, v), quoted(env.namespaces), B, '"' + env.namespaces.storageKeys + '".storage_tenant_key()');
+        return await require('../lib/tenant-archive/import').targetCounts((s, v) => c.query(s, v), B, 'nightscout.storage_tenant_key()');
       } finally { await c.query('ROLLBACK'); await c.end(); }
     };
     before(async function () { await clearTenant(B); });
@@ -389,7 +389,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       assert.equal(check(r, 'import').detail.code, 'ARCHIVE_TENANT_MISMATCH');
     });
     it('a held tenant fence refuses without waiting', async function () {
-      const holder = new Client({ connectionString: pg }); await holder.connect();
+      const holder = new Client({ connectionString: env.url }); await holder.connect();
       try {
         await holder.query('BEGIN');
         await holder.query('SELECT pg_advisory_xact_lock_shared($1::bigint)', [rules.lockKey(B)]);
@@ -438,7 +438,7 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       const c = new Client({ connectionString: env.roleUri }); await c.connect();
       try {
         await c.query('BEGIN'); await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [B]);
-        return await require('../lib/tenant-archive/import').targetCounts((sql, v) => c.query(sql, v), quoted(env.namespaces), B, '"' + env.namespaces.storageKeys + '".storage_tenant_key()');
+        return await require('../lib/tenant-archive/import').targetCounts((sql, v) => c.query(sql, v), B, 'nightscout.storage_tenant_key()');
       } finally { await c.query('ROLLBACK'); await c.end(); }
     };
 
@@ -485,30 +485,29 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
   // initial import makes, and nothing that updates, deletes or reads a logical view. Its own commissioned layout.
   describe('load-mode identity: reads and inserts only (C6(3))', function () {
     let loadEnv;
-    const loadTarget = () => ({ NS_LOAD_TARGET_PG: loadEnv.roleUri, NS_LOAD_TARGET_NAMESPACES: JSON.stringify(loadEnv.namespaces) });
+    const loadTarget = () => ({ NS_LOAD_TARGET_PG: loadEnv.roleUri });
     const sourceOfB = () => 'mongodb://' + mongoHost + '/' + database + '_b';
     before(async function () { loadEnv = await lab.commission(pg, [A], { mode: 'load' }); });
     after(async function () { if (loadEnv) await loadEnv.drop(); });
 
     // Each statement the load never makes, run as `uri` under a tenant binding: 'ok', 'denied' (permission denied), or
     // the SQLSTATE and message of any other outcome.
-    async function probe (uri, n) {
+    async function probe (uri) {
       const statements = [
-        `UPDATE ${n.entries}.entries_rows SET sgv=sgv WHERE false`,
-        `DELETE FROM ${n.treatments}.treatments_rows WHERE false`,
-        `SELECT 1 FROM ${n.entries}.entries LIMIT 0`,
-        `SELECT 1 FROM ${n.devicestatus}.devicestatus LIMIT 0`,
-        `UPDATE ${n.devicestatus}.devicestatus_rows SET doc=doc WHERE false`,
-        `DELETE FROM ${n.devicestatus}.devicestatus_rows WHERE false`,
-        `DELETE FROM ${n.devicestatus}.devicestatus_days WHERE false`,
-        `DELETE FROM ${n.devicestatus}.tenant_seal_lock WHERE false`,
-        `UPDATE ${n.profile}.profile SET doc=doc WHERE false`,
-        `DELETE FROM ${n.food}.food WHERE false`,
-        `UPDATE ${n.activity}.activity SET doc=doc WHERE false`
+        `UPDATE nightscout.entries_rows SET sgv=sgv WHERE false`,
+        `DELETE FROM nightscout.treatments_rows WHERE false`,
+        `SELECT 1 FROM nightscout.devicestatus LIMIT 0`,
+        `UPDATE nightscout.devicestatus_rows SET doc=doc WHERE false`,
+        `DELETE FROM nightscout.devicestatus_rows WHERE false`,
+        `DELETE FROM nightscout.devicestatus_days WHERE false`,
+        `DELETE FROM nightscout.tenant_seal_lock WHERE false`,
+        `UPDATE nightscout.profile SET doc=doc WHERE false`,
+        `DELETE FROM nightscout.food WHERE false`,
+        `UPDATE nightscout.activity SET doc=doc WHERE false`
       ];
       const c = new Client({ connectionString: uri }); await c.connect();
       const out = {};
-      const label = sql => sql.split(' WHERE')[0].split(' LIMIT')[0].replace(/"?[a-z0-9]+_[a-z0-9]+_(\w+)"?\./, '$1.');
+      const label = sql => sql.split(' WHERE')[0].split(' LIMIT')[0].replace('nightscout.', '');
       try {
         await c.query('BEGIN');
         await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [A]);
@@ -528,46 +527,36 @@ optInSuite(!!pg && !!mongo, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_
       const imported = check(r, 'import').detail;
       assert.ok(imported.devicestatus.sealedDays >= 1 && imported.devicestatus.hot > 0, JSON.stringify(imported.devicestatus));
       assert.ok(imported.clock.after >= imported.clock.before, JSON.stringify(imported.clock));
-      assert.deepEqual(lab.diff(lab.expectedFrom(sourceB, transform), await lab.readBack(pg, loadEnv.namespaces, A)), {});
+      assert.deepEqual(lab.diff(lab.expectedFrom(sourceB, transform), await lab.readBack(loadEnv.url, A)), {});
       const again = await load({ tenant: A, archive: path.join(out, 'archive'), out: dir() }, loadTarget());
       assert.equal(check(again, 'import').ok, true, JSON.stringify(check(again, 'import').detail));
       assert.equal(check(again, 'import').detail.already, true);
     });
 
     it('kept gate: the load identity is refused every update, delete and view read; red control: the restore identity passes each', async function () {
-      const narrowed = await probe(loadEnv.roleUri, loadEnv.namespaces);
-      const wide = await probe(env.roleUri, env.namespaces);
-      assert.equal(Object.keys(narrowed).length, 11, JSON.stringify(narrowed));
+      const narrowed = await probe(loadEnv.roleUri);
+      const wide = await probe(env.roleUri);
+      assert.equal(Object.keys(narrowed).length, 10, JSON.stringify(narrowed));
       assert.deepEqual(Object.entries(narrowed).filter(([, code]) => code !== 'denied'), [], 'refused to the load identity');
       // Red control: the old grant set (restore mode, as the operator login holds it) passes the same statements.
       assert.deepEqual(Object.entries(wide).filter(([, code]) => code !== 'ok'), [], 'passed by the restore identity');
     });
 
     it('a window repair is outside the load set: refused with 42501 before any effect', async function () {
-      const before = await lab.readBack(pg, loadEnv.namespaces, A);
+      const before = await lab.readBack(loadEnv.url, A);
       const from = Math.floor((end - 3 * DAY) / DAY) * DAY;
       const r = await load({ tenant: A, source: sourceOfB(), window: { from, to: from + DAY }, out: dir() },
         { NS_LOAD_SOURCE_CREDENTIAL: credsB.tenantCredential, NS_LOAD_SOURCE_CREDENTIAL_KIND: 'mongodb-tenant', ...loadTarget() });
       assert.equal(check(r, 'import').ok, false);
       assert.equal(check(r, 'import').detail.code, '42501', JSON.stringify(check(r, 'import').detail));
-      assert.deepEqual(lab.diff(before, await lab.readBack(pg, loadEnv.namespaces, A)), {});
+      assert.deepEqual(lab.diff(before, await lab.readBack(loadEnv.url, A)), {});
     });
   });
 
   async function clearTenant (tenant) {
-    const c = new Client({ connectionString: pg }); await c.connect();
-    try {
-      const n = env.namespaces;
-      await c.query(`DELETE FROM ${n.entries}.entries_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
-      await c.query(`DELETE FROM ${n.treatments}.treatments_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
-      await c.query(`DELETE FROM ${n.devicestatus}.devicestatus_days r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
-      // Round-3 hot device status is keyed by the integer tenant key.
-      await c.query(`DELETE FROM ${n.devicestatus}.devicestatus_rows r USING ${n.storageKeys}.storage_tenant_keys k WHERE k.tenant_key=r.tenant AND k.tenant_id=$1`, [tenant]);
-      for (const [ns, t] of [[n.profile, 'profile'], [n.food, 'food'], [n.activity, 'activity']]) await c.query(`DELETE FROM ${ns}.${t} WHERE tenant_id=$1`, [tenant]);
-    } finally { await c.end(); }
+    const q = (sql) => env.admin.query(sql, [tenant]);
+    const key = '(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1)';
+    for (const table of ['entries_rows', 'treatments_rows', 'devicestatus_days', 'devicestatus_rows']) await q('DELETE FROM nightscout.' + table + ' WHERE tenant=' + key);
+    for (const table of ['profile', 'food', 'activity']) await q('DELETE FROM nightscout.' + table + ' WHERE tenant_id=$1');
   }
 });
-
-function quoted (namespaces) {
-  return Object.fromEntries(Object.entries(namespaces).map(([k, v]) => [k, '"' + v + '"']));
-}

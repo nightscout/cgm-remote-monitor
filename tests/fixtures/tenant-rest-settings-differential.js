@@ -3,13 +3,12 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
 const request = require('supertest');
 const shiro = require('shiro-trie');
 const { mock } = require('node:test');
-const { run } = require('../../lib/migrations/postgres');
+const baseline = require('../support/postgres-baseline');
 const connect = require('../../lib/storage/postgres-connection');
 const scope = require('../../lib/storage/tenant-scope');
 const { encodeDocument } = require('../../lib/storage/postgres-identity');
@@ -28,11 +27,6 @@ const purifier = require('../../lib/server/purifier');
 const writeClock = require('./native-write-clock');
 const defaults = require('../../lib/api3/const.json');
 const factories = { settings: require('../../lib/server/tenant-app/settings') };
-const catalogues = { settings: require('../../migrations/candidates/postgres-settings-v1.json'),
-  auth: require('../../lib/tenant-authorization/postgres-candidate.json'),
-  secrets: require('../../lib/secrets/postgres-candidate.json'),
-  identity: require('../../lib/secrets/legacy-credentials-candidate.json') };
-
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const SUBJECT = '000000000000000000000001';
@@ -54,8 +48,6 @@ const withoutClocks = value => {
 
 module.exports = function settingsFixture () {
     const name = 'settings_test_' + random();
-    const schemas = Object.fromEntries(Object.keys(catalogues).map(key => [key, name + '_' + key]));
-    const role = name + '_app';
     const transitMount = name + '_transit';
     const roots = [random(), random()];
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
@@ -65,7 +57,7 @@ module.exports = function settingsFixture () {
     // the root secret's custody, as provisioning does.
     const localCredentials = require('./local-data-credentials'), signing = localCredentials.signer();
     const mongoCollections = {};
-    let mode, admin, mongo, uri, referenceApp, mongoGrants = GRANTS, mongoName = 'Exact Synthetic Name';
+    let mode, lab, admin, mongo, uri, referenceApp, mongoGrants = GRANTS, mongoName = 'Exact Synthetic Name';
     let writeFault = false;
     let storageFault;
     let ownsTransitMount = false;
@@ -82,15 +74,15 @@ module.exports = function settingsFixture () {
     }
 
     const rows = async (logical, tenant = A) =>
-      (await admin.query(`SELECT doc FROM "${schemas[logical]}".${logical} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant]))
+      (await admin.query(`SELECT doc FROM nightscout.${logical} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant]))
         .rows.map(row => row.doc);
     const grants = async (permissions, tenant = A) => {
-      await admin.query(`UPDATE "${schemas.auth}".tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2`,
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2`,
         [permissions, tenant]);
       if (tenant === A) mongoGrants = permissions;
     };
     const displayName = async value => {
-      await admin.query(`UPDATE "${schemas.auth}".tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2`,
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2`,
         [value, A]);
       mongoName = value;
     };
@@ -130,7 +122,7 @@ module.exports = function settingsFixture () {
         const options = reference
           ? require('../../lib/storage/ports').mongo({ ctx, env }).resolve({ logical, source: 'v3', physical: env[logical + '_collection'] })
           : factories[logical]({
-            connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env
+            connection: writeClock.clocked(worker.connection), bus: ctx.bus, env
           });
         const col = new Collection({
           ctx, env, app, colName: logical, storageColName: env[logical + '_collection'], ...options
@@ -157,9 +149,9 @@ module.exports = function settingsFixture () {
         ? Promise.reject(typeof storageFault === 'string'
           ? Object.assign(new Error('synthetic storage failure'), { code: storageFault }) : storageFault)
         : query(text, values);
-      worker.authority = await createAuthority({ connectionString: uri, namespace: schemas.auth });
-      worker.legacy = await createLegacyAuthority({ connectionString: uri, namespace: schemas.identity, localVerification: true });
-      worker.persistence = await createPostgresSecrets({ connectionString: uri, namespace: schemas.secrets });
+      worker.authority = await createAuthority({ connectionString: uri });
+      worker.legacy = await createLegacyAuthority({ connectionString: uri, localVerification: true });
+      worker.persistence = await createPostgresSecrets({ connectionString: uri });
       worker.secrets = createSecrets({
         ...worker.persistence, providerFor: async tenant => providers[tenant === A ? 0 : 1],
         authorize: async identity => identity.consumer === 'api',
@@ -230,11 +222,11 @@ module.exports = function settingsFixture () {
       } finally { mock.timers.reset(); }
     }
     async function seed (logical, docs) {
-      await admin.query(`DELETE FROM "${schemas[logical]}".${logical}`);
+      await admin.query(`DELETE FROM nightscout.${logical}`);
       await mongoCollections[logical].deleteMany({});
       for (const tenant of [A, B]) for (const doc of docs) {
         const row = encodeDocument({ ...doc, tenantMarker: tenant });
-        await admin.query(`INSERT INTO "${schemas[logical]}".${logical} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
+        await admin.query(`INSERT INTO nightscout.${logical} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
           [tenant, row.id_kind, row.doc]);
       }
       if (docs.length) await mongoCollections[logical].insertMany(docs.map(doc => ({ ...doc, tenantMarker: A })));
@@ -243,29 +235,10 @@ module.exports = function settingsFixture () {
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      for (const [logical, namespace] of Object.entries(schemas)) {
-        const catalogue = catalogues[logical];
-        const opts = { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue };
-        await run('up', opts);
-        assert.equal((await run('check', opts)).current, true);
-      }
-      admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
-      await admin.connect();
-      const password = random();
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(schemas).map(n => '"' + n + '"').join(',')} TO "${role}"`);
-      for (const logical of ['settings']) {
-        await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON "${schemas[logical]}".${logical} TO "${role}"`);
-      }
-      for (const logical of ['auth', 'identity']) {
-        await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${schemas[logical]}" TO "${role}"`);
-      }
-      await admin.query(`GRANT SELECT, INSERT ON "${schemas.secrets}".secret_records TO "${role}"`);
-      await admin.query(`GRANT INSERT ON "${schemas.secrets}".secret_audit TO "${role}"`);
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-      url.username = role; url.password = password; uri = url.toString();
-      await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: name + '_clock', role, tenants: [A, B] });
+      lab = await baseline.open();
+      admin = lab.admin;
+      uri = await lab.login('api');
+      await writeClock.provision(admin, { tenants: [A, B] });
       await vault('sys/mounts/' + transitMount, { type: 'transit' });
       ownsTransitMount = true;
       for (const [i, tenant] of [A, B].entries()) {
@@ -275,18 +248,18 @@ module.exports = function settingsFixture () {
           encryptionKey: `${name}-${i}-data`,
           getToken: async () => process.env.NS_SETTINGS_VAULT_TOKEN, allowInsecureLoopback: true
         }));
-        await admin.query(`INSERT INTO "${schemas.identity}".legacy_credential_config VALUES ($1, 'synthetic-import')`, [tenant]);
-        await admin.query(`INSERT INTO "${schemas.identity}".legacy_credential_subjects VALUES ($1, $2, 'synthetic')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_subjects
+        await admin.query(`INSERT INTO nightscout.legacy_credential_config VALUES ($1, 'synthetic-import')`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES ($1, $2, 'synthetic')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
           (tenant_id, subject_id, display_name) VALUES ($1, $2, 'Exact Synthetic Name')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
       }
       await makeWorker();
       for (const [i, tenant] of [A, B].entries()) {
         await workers[0].secrets.encrypt({ tenant, principal: 'issuer', consumer: 'api' }, 'synthetic-import', Buffer.from(roots[i]));
-        await localCredentials.seed(admin, { namespace: schemas.identity, tenant, root: roots[i],
+        await localCredentials.seed(admin, { tenant, root: roots[i],
           subjects: [{ subjectId: SUBJECT, tokenPrefix: 'synthetic' }], signing });
       }
       await makeWorker();
@@ -319,11 +292,7 @@ module.exports = function settingsFixture () {
           for (const collection of Object.values(mongoCollections)) await collection.drop();
           await mongo.close();
         }
-        if (admin) {
-          for (const namespace of [...Object.values(schemas), name + '_clock']) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          await admin.end();
-        }
+        if (lab) await lab.close();
       } finally {
         try {
           if (ownsTransitMount) {

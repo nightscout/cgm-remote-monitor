@@ -8,19 +8,16 @@ const trusted = require('../lib/trusted-worker/postgres');
 const config = require('../lib/server/serve/evaluator-config');
 const activity = require('../lib/tenant-activity/eligibility');
 const A = '11111111-1111-4111-8111-111111111111';
-const ns = { activity: 'current_activity', clock: 'current_clock', settings: 'current_settings', operatorPolicy: 'current_policy' };
 const CONSUMER_CHECKS = 5; // producer 2 + notifier 2 + alarm cycle 1 per completion (read-derived call sites)
 
 async function fixture ({ scansMetadata = true, leavePending = false } = {}) {
   const row = { version: 1, policy: 1, activity: '1', paused: false, suspended: false };
   let scans = 0;
   const connection = { async readOnly (text, values) {
-    if (/FROM pg_class/.test(text)) return { rows: Object.keys(ns).map(() => ({ secured: true, owns: false, writes: false })) };
-    if (/WHERE false/.test(text)) return { rows: [] };
     if (/activity_version/.test(text)) return { rows: values[0].map(tenant => ({ tenant, activity_version: row.activity, paused: row.paused, suspended: row.suspended, settings: row.version, policy: row.policy, stamp: '1', deleted: '0' })) };
     return { rows: [{ version: row.version, values: {}, generation: row.policy, policy: { deployment: {}, overrides: {} } }] };
   } };
-  const reader = trusted.create({ connection, namespaces: ns, now: () => 100 });
+  const reader = trusted.create({ connection, now: () => 100 });
   await reader.verify(); await reader.scan([A]);
   const readMetadata = async (ids, options) => { scans++; return reader.scan(ids, options); }; // the counting wrapper
   Object.defineProperty(readMetadata, 'state', { value: reader.state });

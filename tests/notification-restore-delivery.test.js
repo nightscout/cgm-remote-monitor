@@ -25,11 +25,11 @@ describe('queued clinical alarm across a lifecycle generation change', function 
   async function observe (handoffPayload = value => value, legacy = false) {
     const f = fixture();
     let generation = '17', current = false, suppressed = false;
-    const store = createStore({ connection: f.connection, namespace: 'notification_test',
+    const store = createStore({ connection: f.connection,
       currentGeneration: () => generation, maxRows: 10, maxBytes: 65536 });
     const input = { tenant: f.A, consumer: 'realtime-preview', key: 'realtime-cycle:synthetic-alarm',
       configIdentity: 'before', origin: 'synthetic-alarm-transition', payload: fixture.notification({ level: 2 }),
-      at: f.now(), normalPolicy: 'realtime-cycle' };
+      at: f.now() };
     const writer = legacy ? f.store : store;
     const request = await scope.withTenant(f.A, () => writer.enqueue(input));
     const origin = legacy ? undefined : '17';
@@ -63,7 +63,7 @@ describe('queued clinical alarm across a lifecycle generation change', function 
         } };
       });
       notifier = createNotifier({ ...f.hooks, store, adapter: alarms.createAdapter(endpoint),
-        normalPolicy: 'realtime-cycle', currentAuthority: async tenant => tenant === f.A && current,
+        currentAuthority: async tenant => tenant === f.A && current,
         allows: async () => !suppressed, mayAttempt: async () => false,
         selectCycle: async () => { throw new Error('restored output cannot reconstruct the original alarm'); } });
 

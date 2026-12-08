@@ -88,7 +88,6 @@ inventory before starting a resource.
 | `tests/platform-verification.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | strict admin verification and serving contract binding, expiry, revocation and broken/restored controls |
 | `tests/tenant-floor-verification.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | tenant floor proofs during migration, provisioning, restore and resume |
 | `tests/stateless-api-ports.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | | one API process: a port call with no tenant bound is refused before any SQL; one port instance serves two tenants, each with only its own rows (v3, v1, socket) |
-| `tests/tenant-native-recommission.integration.test.js` | `NS_TEST_POSTGRES_ADMIN_URI` | PostgreSQL | Vault | native source/generation, typed checkpoint and durable recommission link; ordinary restore and deletion/recommission semantics |
 | `tests/evaluator-recovery.integration.test.js` | `NS_EVALUATOR_RECOVERY_TEST=1` | PostgreSQL | | writer-driven recovery on the actual role: held-tenant isolation, pending mark across process-group death, recovered due work, unstamped activity mark, generation-advance refusal; `NS_EVALUATOR_LAB_CONTROL=no-mark` is the negative control |
 | `tests/evaluator-statements.integration.test.js` | `NS_EVALUATOR_STATEMENTS_TEST=1` | PostgreSQL | | statements per accepted write and per time-only cycle on the actual evaluator role, by pool and kind; `NS_EVALUATOR_STATEMENTS_BOUND` asserts a ceiling |
 | `tests/evaluator-consumer-statements.integration.test.js` | `NS_EVALUATOR_CONSUMERS_TEST=1` | PostgreSQL | | statements per quiet and per alarming accepted write on the actual evaluator role with its notification consumer; requires explicit pinned producer inputs |
@@ -125,7 +124,7 @@ inventory before starting a resource.
 | `tests/postgres-cohort-snapshot.integration.test.js` | `NS_COHORT_SNAPSHOT_DOCKER_TEST=1` | | PostgreSQL | bounded constructor admission cuts and continuing constructor stream; native timeout, unsafe role and wrong-database refusal; owns a random-loopback, digest-pinned PostgreSQL container and removes only its container/anonymous volume in teardown |
 | `tests/datastore-recovery.integration.test.js` | `NS_DATASTORE_RECOVERY_DOCKER_TEST=1` | | PostgreSQL | decision datastore-loss-recover-in-place: refusal after a PostgreSQL restart, in-place recovery by the supervisor, lost lifetime session on the same postmaster, unfinished marker left in place, backoff while down, bounded exhaustion; owns a fixed-loopback-port, digest-pinned PostgreSQL container that it restarts, stops and starts, and removes it with its anonymous volume in teardown |
 | `tests/operation-window-minimum-native.integration.test.js` | `NS_OPERATION_WINDOW_MINIMUM_DOCKER_TEST=1` | | PostgreSQL | physical backend admission, live permission, tenant, restore and COMMIT fences, and no global digest queries on warm operations; `NS_OPERATION_WINDOW_BASELINE_COUNTER` remains a separate baseline-only measurement |
-| `tests/tenant-operations.integration.test.js` | `NS_TENANT_OPERATIONS_PG_TEST=1` | | PostgreSQL | schema upgrade and original-tenant PostgreSQL COPY roundtrip with ciphertext and forced row-level security |
+| `tests/tenant-operations.integration.test.js` | `NS_TENANT_OPERATIONS_PG_TEST=1` | | PostgreSQL | tenant export: COPY artifact files reload with the original ciphertext and no neighbour rows |
 | `tests/tenant-commit-clock-port.integration.test.js` | `NS_TENANT_COMMIT_CLOCK_TEST=1` | PostgreSQL | | |
 | `tests/tenant-commit-clock-http.integration.test.js` | `NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1` | | PostgreSQL, Vault | functional cases enabled; benchmark separately opt-in |
 | `tests/management-sessions.integration.test.js` | `NS_MANAGEMENT_SESSIONS_DOCKER_TEST=1` | | PostgreSQL, Vault | private operator issuance, current authority, Vault rotation, lifecycle fences and live issuer census |
@@ -143,21 +142,17 @@ inventory before starting a resource.
 | `tests/tenant-rest-profile-food.integration.test.js` | `NS_PROFILE_FOOD_HTTP_TEST=1` | PostgreSQL, MongoDB, Vault (`NS_PROFILE_FOOD_VAULT_ADDRESS`/`_TOKEN`) | | mounts transit at the fixed path `transit`: one run per Vault |
 | `tests/tenant-rest-settings-differential.integration.test.js` | `NS_SETTINGS_DIFFERENTIAL_TEST=1` | PostgreSQL, MongoDB, Vault (`NS_SETTINGS_VAULT_ADDRESS`/`_TOKEN`) | | |
 | `tests/postgres-migrations.integration.test.js` | `NS_MIGRATION_DOCKER_TEST=1` | | PostgreSQL | |
-| `tests/mongodb-migrations.integration.test.js` | `NS_MIGRATION_MONGO_DOCKER_TEST=1` | | MongoDB | `mongo:8.0.34` replica set |
 | `tests/postgres-secrets.integration.test.js` | `NS_SECRETS_POSTGRES_DOCKER_TEST=1`, `NS_VAULT_DOCKER_TEST=1` | | PostgreSQL, Vault | the second flag enables its one backup-restore case, which starts raft Vaults |
 | `tests/vault-secrets.integration.test.js` | `NS_VAULT_DOCKER_TEST=1` | | Vault | |
-| `tests/tenant-key-retention.integration.test.js` | `NS_KEY_RETENTION_DOCKER_TEST=1` | | PostgreSQL, Vault | post-deletion 30-day key retention: destroys Transit keys in its own Vault dev |
 | `tests/tenant-entries-http.integration.test.js` | `NS_TENANT_HTTP_DOCKER_TEST=1` | | PostgreSQL | |
 | `tests/tenant-socket-data-forwarding.integration.test.js` | `NS_SOCKET_DATA_FORWARDING_TEST=1` | PostgreSQL, MongoDB | | real sockets and canonical forwarded PG DATA writes; pinned AAPS pattern replay, not binary |
-| `tests/tenant-insertion-upgrade.integration.test.js` | `NS_TENANT_INSERTION_UPGRADE_TEST=1` | PostgreSQL | Populated entries upgrade and empty-table guard for treatment, profile and device-status socket ordering |
-| `tests/tenant-insertion-readiness.integration.test.js` | `NS_TENANT_INSERTION_READINESS_TEST=1` | PostgreSQL | Four sequence-backed schemas, reader/writer/restore grants, inherited witness privileges and forced RLS on the seal lock |
 | `tests/tenant-socket-order-capability.integration.test.js` | `NS_SOCKET_ORDER_CAPABILITY_TEST=1` | PostgreSQL | | prototype optional successor: old/new ledger matrix, populated refusal, fresh insertion order |
-| `tests/tenant-credential-http.integration.test.js` | `NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST=1` | MongoDB | PostgreSQL | its differential cases open `CUSTOMCONNSTR_mongo` |
+| `tests/tenant-credential-http.integration.test.js` | | MongoDB | PostgreSQL | its differential cases open `CUSTOMCONNSTR_mongo` |
 | `tests/tenant-authorization-postgres.integration.test.js` | `NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST=1` | | PostgreSQL | |
 | `tests/owner-configuration.integration.test.js` | `NS_OWNER_CONFIGURATION_DOCKER_TEST=1` | PostgreSQL | Vault | separate explicit configure authority, owner settings/version history and presentation-only DATA reads; default opt-out |
 | `tests/owner-preview.integration.test.js` | `NS_OWNER_PREVIEW_TEST=1` | PostgreSQL | PostgreSQL, Vault | explicit headless owner CLI and real combined data/owner listeners; provisioned machine tokens/current state, no human session promises |
-| `tests/subject-management-http.integration.test.js` | `NS_SUBJECT_MANAGEMENT_HTTP_DOCKER_TEST=1` | | PostgreSQL | |
-| `tests/subject-admin-postgres.integration.test.js` | `NS_SUBJECT_ADMIN_POSTGRES_DOCKER_TEST=1` | | PostgreSQL | |
+| `tests/subject-management-http.integration.test.js` | | | PostgreSQL | |
+| `tests/subject-admin-postgres.integration.test.js` | | | PostgreSQL | |
 | `tests/tenant-ownership-postgres.integration.test.js` | `NS_TENANT_OWNERSHIP_DOCKER_TEST=1` | | PostgreSQL | operator-assisted add/transfer/recover with concurrent-transfer and foreign-authority controls over the private ownership service |
 | `tests/admin-role-ownership.integration.test.js` | `NS_ADMIN_ROLE_DOCKER_TEST=1` | | PostgreSQL, Vault | spawns `nightscout multitenant admin` in registry mode over a provisioned tenant; ownership operations on the admin listener with the deployment plan's `ownership_operator` grants |
 | `tests/admin-lifecycle-fit.integration.test.js` | `NS_ADMIN_LIFECYCLE_DOCKER_TEST=1` | | PostgreSQL | tenant A restore through the maintenance controller and remote cohort census with the admin role connected; ownership refusal while held; admin on the consumer address at another port |

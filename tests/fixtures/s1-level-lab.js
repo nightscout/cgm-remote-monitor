@@ -16,7 +16,7 @@ const typedCheckpoint = require('../../lib/pgstream/typed-checkpoint');
 const scheduler = require('../../lib/pgstream/activity-scheduler');
 const { encodeDocument, decodeDocument } = require('../../lib/storage/postgres-identity');
 const codec = require('../../lib/storage/lean-clinical-codec');
-const { run: migrate } = require('../../lib/migrations/postgres');
+const { SCHEMA } = require('../../lib/migrations/postgres-check');
 const scope = require('../../lib/storage/tenant-scope');
 const dates = require('../../lib/server/srv-dates');
 
@@ -29,56 +29,22 @@ const EXTRA = ['33333333-3333-4333-8333-333333333333', '44444444-4444-4444-8444-
 module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, audit = false } = {}) {
   const base = evaluatorLab();
   const lab = { base, CONSUMER, COMPLETED, IDENTITY, pageSize };
-  const workNs = base.name + '_work', controlNs = base.name + '_control';
-  lab.workTable = '"' + workNs + '".tenant_consumer_checkpoint';
-  lab.lifecycleTable = '"' + controlNs + '".tenant_lifecycle_windows';
-  let owned = false;
+  lab.workTable = SCHEMA + '.tenant_consumer_checkpoint';
+  lab.lifecycleTable = SCHEMA + '.tenant_lifecycle_windows';
   // Lean rows are keyed by the tenant's storage key ($1 is the tenant id).
-  const leanTenant = '(SELECT tenant_key FROM "' + base.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1)';
+  const leanTenant = '(SELECT tenant_key FROM ' + SCHEMA + '.storage_tenant_keys WHERE tenant_id=$1)';
   lab.api = { hints: true, drop: new Set(), generations: new Map(), sent: 0, dropped: 0 };
 
   lab.open = async () => {
     await base.open();
     lab.tenants = [base.A, base.B, ...EXTRA].slice(0, tenantCount);
     const admin = lab.admin = base.admin;
-    const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
-    await admin.query('CREATE SCHEMA "' + workNs + '"'); await admin.query('CREATE SCHEMA "' + controlNs + '"'); owned = true;
-    await migrate('up', { direct: true, connectionString: uri, namespace: workNs,
-      catalogue: require('../../migrations/candidates/postgres-evaluator-work-v2.json') });
-    // The real lifecycle catalogue (tenant_lifecycle_windows with FORCE RLS and
-    // its tenant read policy; tenant_activity for the class (b) owner writer).
-    await migrate('up', { direct: true, connectionString: uri, namespace: controlNs,
-      catalogue: require('../../lib/tenant-lifecycle/native-selection').catalogue() });
-    const reader = base.readerRole, writer = base.role;
-    for (const ns of [workNs, controlNs]) await admin.query(`GRANT USAGE ON SCHEMA "${ns}" TO "${reader}"`);
-    await admin.query(`GRANT SELECT, UPDATE ON ${lab.workTable} TO "${reader}"`);
-    // The evaluator's cross-tenant work reads (begin, sweep) have no tenant
-    // binding. The deployment's evaluator metadata policy has this predicate
-    // (deploy pgstream.js outputGrants, pgstream_evaluator_metadata).
-    await admin.query(`CREATE POLICY s1_evaluator_work_read ON ${lab.workTable} FOR SELECT TO "${reader}" USING (consumer='${COMPLETED}')`);
-    // The api marks pending: the core pending-writer grants (lib/writer-driven),
-    // the same SQL ordinary deployment grants apply when writer-driven is selected.
-    for (const sql of require('../../lib/writer-driven').grants({ namespace: workNs, roles: [writer] })) await admin.query(sql);
-    // The production evaluator grant on the lifecycle catalogue (ordinary
-    // deployment grants): SELECT only. The lab's completion fence takes the
-    // shared advisory lock on the tenant's lock key, then reads the generation
-    // (the restore-fence read path); no FOR SHARE, so no UPDATE privilege.
-    await admin.query(`GRANT SELECT ON "${controlNs}".schema_migrations, ${lab.lifecycleTable}, "${controlNs}".tenant_lifecycle_operations TO "${reader}"`);
-    // Class (b): an owner activity writer (pause/resume) with the activity grants
-    // and the core pending-writer grants, as ordinary deployment grants give.
-    const ownerPassword = crypto.randomBytes(24).toString('hex');
-    lab.ownerRole = base.name + '_owner';
-    await admin.query(`CREATE ROLE "${lab.ownerRole}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${ownerPassword}'`);
-    for (const sql of require('../../lib/tenant-activity/postgres').grants({ namespace: controlNs, owner: lab.ownerRole })) await admin.query(sql);
-    for (const sql of require('../../lib/writer-driven').grants({ namespace: workNs, roles: [lab.ownerRole] })) await admin.query(sql);
-    const ownerURL = new URL(uri); ownerURL.username = lab.ownerRole; ownerURL.password = ownerPassword;
-    lab.ownerURI = ownerURL.toString();
-    const password = crypto.randomBytes(24).toString('hex');
-    await admin.query(`ALTER ROLE "${reader}" PASSWORD '${password}'`);
-    const url = new URL(uri); url.username = reader; url.password = password;
-    lab.evaluatorURI = url.toString();
-    for (const tenant of EXTRA) await admin.query(`INSERT INTO "${base.namespaces.clock}".tenant_write_clock VALUES ($1,$2) ON CONFLICT DO NOTHING`, [tenant, base.initial]);
-    lab.writer = decorate(base.raw[0], base.namespaces.clock, { pending: { table: lab.workTable, consumer: COMPLETED,
+    // The evaluator is a login in the evaluator group role; the api writer marks pending through the api group's
+    // own grants; the class (b) owner activity writer is a login in the operator group role.
+    lab.evaluatorURI = await base.db.login('evaluator');
+    lab.ownerURI = await base.db.login('operator');
+    for (const tenant of EXTRA) await admin.query(`INSERT INTO ${SCHEMA}.tenant_write_clock VALUES ($1,$2) ON CONFLICT DO NOTHING`, [tenant, base.initial]);
+    lab.writer = decorate(base.raw[0], { pending: { table: lab.workTable, consumer: COMPLETED,
       hint: (tenant, stamp) => {
         if (!lab.api.hints || lab.api.drop.has(tenant)) { lab.api.dropped++; return; }
         lab.api.sent++;
@@ -88,30 +54,30 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       } } });
     if (audit) {
       // Test-only oracle: every committed output revision, with its generation.
-      await admin.query('CREATE TABLE "' + controlNs + '".output_audit (id bigserial PRIMARY KEY, tenant_id uuid, revision bigint, generation bigint, at timestamptz DEFAULT clock_timestamp())');
-      await admin.query('CREATE FUNCTION "' + controlNs + '".s1_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF NEW.output_revision IS DISTINCT FROM OLD.output_revision OR NEW.output_restore_generation IS DISTINCT FROM OLD.output_restore_generation THEN INSERT INTO "' + controlNs + '".output_audit(tenant_id,revision,generation) VALUES (NEW.tenant_id,NEW.output_revision,NEW.output_restore_generation); END IF; RETURN NEW; END $$');
-      await admin.query('CREATE TRIGGER s1_audit AFTER UPDATE ON ' + lab.workTable + ' FOR EACH ROW EXECUTE FUNCTION "' + controlNs + '".s1_audit()');
+      await admin.query('CREATE TABLE ' + SCHEMA + '.output_audit (id bigserial PRIMARY KEY, tenant_id uuid, revision bigint, generation bigint, at timestamptz DEFAULT clock_timestamp())');
+      await admin.query('CREATE FUNCTION ' + SCHEMA + '.s1_audit() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN IF NEW.output_revision IS DISTINCT FROM OLD.output_revision OR NEW.output_restore_generation IS DISTINCT FROM OLD.output_restore_generation THEN INSERT INTO ' + SCHEMA + '.output_audit(tenant_id,revision,generation) VALUES (NEW.tenant_id,NEW.output_revision,NEW.output_restore_generation); END IF; RETURN NEW; END $$');
+      await admin.query('CREATE TRIGGER s1_audit AFTER UPDATE ON ' + lab.workTable + ' FOR EACH ROW EXECUTE FUNCTION ' + SCHEMA + '.s1_audit()');
     }
     await lab.reset();
   };
-  lab.auditMark = async () => (await lab.admin.query('SELECT COALESCE(max(id),0)::text AS id FROM "' + controlNs + '".output_audit')).rows[0].id;
-  lab.audit = async (tenant, afterId) => (await lab.admin.query('SELECT id::text,revision::text,generation::text FROM "' + controlNs + '".output_audit WHERE tenant_id=$1 AND id>$2 ORDER BY id', [tenant, afterId])).rows;
+  lab.auditMark = async () => (await lab.admin.query('SELECT COALESCE(max(id),0)::text AS id FROM ' + SCHEMA + '.output_audit')).rows[0].id;
+  lab.audit = async (tenant, afterId) => (await lab.admin.query('SELECT id::text,revision::text,generation::text FROM ' + SCHEMA + '.output_audit WHERE tenant_id=$1 AND id>$2 ORDER BY id', [tenant, afterId])).rows;
 
   lab.reset = async () => {
     await lab.evaluator?.close(); lab.evaluator = null;
     await base.reset();
-    for (const tenant of EXTRA) await lab.admin.query(`INSERT INTO "${base.namespaces.clock}".tenant_write_clock VALUES ($1,$2) ON CONFLICT DO NOTHING`, [tenant, base.initial]);
+    for (const tenant of EXTRA) await lab.admin.query(`INSERT INTO ${SCHEMA}.tenant_write_clock VALUES ($1,$2) ON CONFLICT DO NOTHING`, [tenant, base.initial]);
     await lab.admin.query('DELETE FROM ' + lab.workTable);
-    await lab.admin.query('DELETE FROM "' + controlNs + '".tenant_activity_audit');
-    await lab.admin.query('DELETE FROM "' + controlNs + '".tenant_activity');
+    await lab.admin.query('DELETE FROM ' + SCHEMA + '.tenant_activity_audit');
+    await lab.admin.query('DELETE FROM ' + SCHEMA + '.tenant_activity');
     await lab.admin.query('DELETE FROM ' + lab.lifecycleTable);
-    if (audit) await lab.admin.query('DELETE FROM "' + controlNs + '".output_audit');
-    const digest = crypto.createHash('sha256').update(require('../../lib/server/serve/evaluator-runtime').canonical(['evaluator-work-v2', workNs, CONSUMER])).digest('hex');
+    if (audit) await lab.admin.query('DELETE FROM ' + SCHEMA + '.output_audit');
+    const digest = crypto.createHash('sha256').update(require('../../lib/server/serve/evaluator-runtime').canonical(['evaluator-work-v2', SCHEMA, CONSUMER])).digest('hex');
     for (const tenant of lab.tenants) {
       await lab.admin.query(`INSERT INTO ${lab.workTable} (tenant_id,consumer,contract_digest,checkpoint,projection,work_version,work_observed,work_completed,work_observed_at)
         VALUES ($1,$2,$3,0,'[{"kind":"evaluator-work-v2","output":null}]'::jsonb,2,'${NULLS}','${NULLS}','${NULLS}')`, [tenant, COMPLETED, digest]);
       await lab.admin.query('INSERT INTO ' + lab.lifecycleTable + " (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)", [tenant, require('../../lib/tenant-registry/rules').lockKey(tenant)]);
-      await lab.admin.query('INSERT INTO "' + controlNs + '".tenant_activity (tenant_id,version,paused,suspended) VALUES ($1,1,false,false)', [tenant]);
+      await lab.admin.query('INSERT INTO ' + SCHEMA + '.tenant_activity (tenant_id,version,paused,suspended) VALUES ($1,1,false,false)', [tenant]);
       lab.api.generations.set(tenant, '1');
     }
     lab.api.hints = true; lab.api.drop.clear(); lab.api.sent = 0; lab.api.dropped = 0;
@@ -131,7 +97,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
     const sealed = logical === 'devicestatus';
     for (const input of documents) {
       const row = encodeDocument({ ...input, srvModified: modified, srvCreated: modified });
-      const table = `"${base.namespaces[logical]}"."${logical}"`;
+      const table = `${SCHEMA}.${logical}`;
       if (sealed) {
         const updated = await base.raw[0].query(`UPDATE ${table} SET doc=$2::jsonb WHERE tenant_id=$1 AND "_id"=$3`, [tenant, JSON.stringify(row.doc), String(row.doc._id)]);
         if (!updated.rowCount) await base.raw[0].query(`INSERT INTO ${table}(tenant_id,id_kind,doc) VALUES($1,$2,$3::jsonb)`, [tenant, row.id_kind, JSON.stringify(row.doc)]);
@@ -146,8 +112,8 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   // A hard delete takes no clock stamp (history:false) and still marks.
   lab.hardDelete = (tenant, logical, id) => scope.withTenant(tenant, () => lab.writer.transaction(() =>
     base.lean(logical)
-      ? base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}_rows" WHERE tenant=${leanTenant} AND object_id=$2`, [tenant, codec.encodeId(id)])
-      : base.raw[0].query(`DELETE FROM "${base.namespaces[logical]}"."${logical}" WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]), { history: false }));
+      ? base.raw[0].query(`DELETE FROM ${SCHEMA}.${logical}_rows WHERE tenant=${leanTenant} AND object_id=$2`, [tenant, codec.encodeId(id)])
+      : base.raw[0].query(`DELETE FROM ${SCHEMA}.${logical} WHERE tenant_id=$1 AND "_id"=$2`, [tenant, id]), { history: false }));
 
   // ---- a fenced platform operation (class c): restore ends with a re-sweep
   lab.restore = async (tenant, { removeEntriesAfter } = {}) => {
@@ -160,7 +126,7 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
       await admin.query('SELECT pg_advisory_xact_lock($1::bigint)', [row.lock_key]);
       const next = String(BigInt(row.generation) + 1n);
       await admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=$2 WHERE tenant_id=$1', [tenant, next]);
-      if (removeEntriesAfter !== undefined) await admin.query(`DELETE FROM "${base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant} AND date > $2`, [tenant, removeEntriesAfter]);
+      if (removeEntriesAfter !== undefined) await admin.query(`DELETE FROM ${SCHEMA}.entries_rows WHERE tenant=${leanTenant} AND date > $2`, [tenant, removeEntriesAfter]);
       // Class (c): the activation transaction's pending mark (maintenance-window ACTIVATION).
       await require('../../lib/writer-driven').mark((text, values) => admin.query(text, values), { table: lab.workTable, consumer: COMPLETED }, tenant, { source: 'lifecycle', floor: Number(next) });
       await admin.query('COMMIT');
@@ -172,15 +138,13 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   // ---- the evaluator, in process
   lab.startEvaluator = async ({ sweepMs = 10000, hints = true, gate, startupSweep = true, concurrency = 2, retryMs = 1000 } = {}) => {
     const connection = await connect({ connectionString: lab.evaluatorURI, max: concurrency + 3, statement_timeout: 10000, application_name: 's1-evaluator' });
-    const store = typedCheckpoint.create({ connection, namespace: workNs, consumer: CONSUMER, maxBytes: 16777216, timeIntervalMs: 60000,
-      generationFence: { table: lab.lifecycleTable } });
+    const store = typedCheckpoint.create({ connection, consumer: CONSUMER, maxBytes: 16777216, timeIntervalMs: 60000,
+      generationFence: true });
     await store.own(() => {});
-    const replay = durableReplay({ connection, checkpointTable: base.replayNamespace + '.tenant_consumer_checkpoint',
-      clockTable: base.namespaces.clock + '.tenant_write_clock', domains: base.tables, consumer: 'clinical-level',
-      leanDomains: Object.keys(base.tables).filter(logical => base.lean(logical)), storageKeysNamespace: base.storageKeys,
-      projectionVersion: 'clinical-current-rows-v1', pageSize, maxRows: 10000, level: { lifecycleTable: controlNs + '.tenant_lifecycle_windows',
+    const replay = durableReplay({ connection, domains: projectionEvaluator.domains, consumer: 'clinical-level',
+      projectionVersion: 'clinical-current-rows-v1', pageSize, maxRows: 10000, level: {
         // As evaluator-preview: the work row that carries the window marks.
-        work: { table: workNs + '.tenant_consumer_checkpoint', consumer: COMPLETED }, ...(lab.residentCheckMs === undefined ? {} : { checkMs: lab.residentCheckMs }) } });
+        work: { consumer: COMPLETED }, ...(lab.residentCheckMs === undefined ? {} : { checkMs: lab.residentCheckMs }) } });
     lab.replay = replay;
     const evaluators = new Map(), known = new Map();
     const stats = { hints: 0, staleHints: 0, runs: 0, refused: 0, completed: 0, errors: [], cycleCpuUs: 0 };
@@ -255,14 +219,12 @@ module.exports = function s1Lab ({ tenants: tenantCount = 2, pageSize = 100, aud
   // ---- class (b): an owner pause/resume through the activity store, with the
   // writer-driven pending binding (mark in its transaction, hint after COMMIT).
   lab.ownerActivity = async ({ pending = true } = {}) => require('../../lib/tenant-activity/postgres').create({ connectionString: lab.ownerURI,
-    namespace: controlNs, capability: 'owner', applicationName: 's1-owner-activity',
+    capability: 'owner', applicationName: 's1-owner-activity',
     ...(pending ? { pending: { table: lab.workTable, consumer: COMPLETED,
       hint: tenant => lab.evaluator?.hint({ tenant }) } } : {}) });
 
   lab.close = async () => {
     await lab.evaluator?.close().catch(() => {});
-    if (owned && lab.admin) { await lab.admin.query(`DROP SCHEMA IF EXISTS "${workNs}" CASCADE`); await lab.admin.query(`DROP SCHEMA IF EXISTS "${controlNs}" CASCADE`);
-      if (lab.ownerRole) await lab.admin.query(`DROP ROLE IF EXISTS "${lab.ownerRole}"`).catch(() => {}); }
     await base.close();
   };
   return lab;

@@ -24,7 +24,7 @@ describe('actual durable producer and outbox recreation protocol', function () {
     const p=producer({store:f.store,reader,current:()=>source,currentConfig:async()=>({tenant:f.A,identity:source.identity}),isCurrent:async()=>true,
       consumer:'realtime-test',now:()=>at,maxRows:10,maxBytes:65536,maxPayloadBytes:10000,...options});
     const n=notifier({store:f.store,adapter:{id:'realtime-test',send},selectCycle:p.select,isCurrent:async()=>true,
-      allows:async()=>true,now:()=>at,normalPolicy:'realtime-cycle',requireIntentOrigin:true,
+      allows:async()=>true,now:()=>at,requireIntentOrigin:true,
       maxRows:10,maxPayloadBytes:10000,maxInflight:1,attemptTimeoutMs:1000,retryDelayMs:1});
     owned.push(n,p); return {p,n};
   }
@@ -57,7 +57,7 @@ describe('actual durable producer and outbox recreation protocol', function () {
       }
       return f.connection.query(sql, values);
     } };
-    const options = {connection, namespace: 'notification_test', maxRows: 10, maxBytes: 65536};
+    const options = {connection, maxRows: 10, maxBytes: 65536};
     const store = storeFactory({...options, currentGeneration: () => generation});
     const legacy = storeFactory(options);
     const expected = [], consumer = 'realtime-test', policy = 'realtime-cycle';
@@ -65,7 +65,7 @@ describe('actual durable producer and outbox recreation protocol', function () {
       if (kind === 'current') generation = '18';
       for (audit of [undefined, '17', '18']) {
         const origin = kind + '-' + String(audit), writer = kind === 'C1' ? legacy : store;
-        const row = await scope.withTenant(f.A, () => writer.enqueue({tenant: f.A, consumer, normalPolicy: policy,
+        const row = await scope.withTenant(f.A, () => writer.enqueue({tenant: f.A, consumer,
           origin, key: policy + ':' + origin, configIdentity: 'fixture', payload: fixture.notification(), at: f.now()}));
         assert.equal(row.payload.originGeneration, audit);
         if (kind !== 'current') expected.push(row.request_id);
@@ -76,7 +76,7 @@ describe('actual durable producer and outbox recreation protocol', function () {
     assert.deepEqual(empty.preserved.sort(), expected.sort(), 'AUDIT_METADATA_MUST_NOT_CONTROL_RETENTION');
 
     const routed = [];
-    const delivery = notifier({...f.hooks, store, normalPolicy: policy, mayAttempt: async () => false,
+    const delivery = notifier({...f.hooks, store, mayAttempt: async () => false,
       currentAuthority: async tenant => tenant === f.A,
       adapter: {id:consumer, send (request, done) {
         assert.equal(request.tenant, f.A);

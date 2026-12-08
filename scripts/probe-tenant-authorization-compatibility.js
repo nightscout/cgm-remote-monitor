@@ -61,7 +61,7 @@ async function run ({ quiet = false } = {}) {
   Object.assign(state, { ceiling: [permission], permissions: [permission], unavailable: false,
     anonymous: ['denied'] });
   queries.length = 0;
-  const policy = createOwnerPolicy({ namespace: 'synthetic_authority', catalogue: [permission] });
+  const policy = createOwnerPolicy({ catalogue: [permission] });
   const writerConnection = { async query (sql) {
     if (sql.includes('SELECT anonymous_roles')) return { rows: [{ anonymous_roles: ['denied'] }] };
     if (sql.includes('SELECT catalogue_digest')) return { rows: [{ catalogue_digest: catalogueDigest([permission]), ceiling: state.ceiling.slice() }] };
@@ -69,8 +69,8 @@ async function run ({ quiet = false } = {}) {
     if (sql.includes('SELECT name,permissions')) return { rows: [{ name: 'synthetic_reader', permissions: state.permissions.slice() }] };
     throw new Error('unexpected policy query');
   } };
-  const legacy = await reader('postgres.js')({ namespace: 'synthetic_authority' });
-  const local = await reader('access-postgres.js')({ namespace: 'synthetic_access', authorityNamespace: 'synthetic_authority' });
+  const legacy = await reader('postgres.js')({});
+  const local = await reader('access-postgres.js')({});
   const principal = { kind: 'subject', subjectId: 'synthetic_subject' };
   const claims = { tid: tenant, sub: principal.subjectId, sid: 'synthetic_session', kid: 'synthetic_key', purpose: 'data' };
   async function snapshot () {

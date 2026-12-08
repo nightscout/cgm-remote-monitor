@@ -2,18 +2,15 @@
 
 // Realtime's window read on PostgreSQL (lib/server/realtime/window-read.js):
 // the S1 lab's api writes and evaluator, and realtime reading the window as a
-// realtime login that inherits S4a's window role (lib/storage/realtime-window-role.js,
+// realtime login that inherits S4a's window role (the realtime_window group role,
 // C6(3) amended 2026-11-29): read-only, tenant-bound by the tables' own policies,
 // device status from the sealed layout's hot rows, no food or activity.
 // Synthetic data only (NS_S1_LEVEL_TEST=1 with a disposable NS_TEST_POSTGRES_ADMIN_URI).
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const createLab = require('./fixtures/s1-level-lab');
 const { optInSuite } = require('./support/opt-in');
 const { oid } = require('./support/object-id');
 const windowRead = require('../lib/server/realtime/window-read');
-const windowRole = require('../lib/storage/realtime-window-role');
-const { insertionGrants } = require('../lib/server/ordinary-deployment-grants');
 const connect = require('../lib/storage/postgres-connection');
 const durableReplay = require('../lib/storage/postgres-durable-replay');
 const scope = require('../lib/storage/tenant-scope');
@@ -22,45 +19,22 @@ const FRAME = windowRead.FRAME_DOMAINS;
 
 optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_S1_LEVEL_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('realtime window read on PostgreSQL (RT4)', function () {
   this.timeout(120000);
-  let lab, login, role, connection, previous;
+  let lab, login, connection, previous;
   before(async function () {
     previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
     lab = createLab({ tenants: 2 });
-    // Device status in the layout serving selects (sealed: hot rows and days).
-    lab.base.catalogues.devicestatus = require('../lib/server/tenant-socket-order-port').catalogues.devicestatus;
     await lab.open();
-    const base = lab.base, admin = lab.admin, password = crypto.randomBytes(24).toString('hex');
-    // The lab's evaluator reads the sealed hot rows behind the device-status view.
-    for (const sql of insertionGrants({ namespace: base.namespaces.devicestatus, domain: 'devicestatus', role: base.readerRole, mode: 'reader',
-      catalogue: base.catalogues.devicestatus, storageKeysNamespace: base.storageKeys })) await admin.query(sql);
-    login = base.name + '_realtime'; role = base.name + '_realtime_window';
-    await admin.query(`CREATE ROLE "${role}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-    await admin.query(`CREATE ROLE "${login}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    for (const sql of windowRole.grants({ namespaces: base.namespaces, storageKeysNamespace: base.storageKeys, role, member: login })) await admin.query(sql);
-    // Realtime's own grants, unchanged: the write clock, the lifecycle generation
-    // and the evaluator's completed-work row.
-    await admin.query(`GRANT USAGE ON SCHEMA "${base.namespaces.clock}" TO "${login}"`);
-    await admin.query(`GRANT SELECT ON "${base.namespaces.clock}".tenant_write_clock TO "${login}"`);
-    const [work, control] = [lab.workTable, lab.lifecycleTable].map(t => t.split('.')[0]);
-    for (const ns of [work, control]) await admin.query(`GRANT USAGE ON SCHEMA ${ns} TO "${login}"`);
-    await admin.query(`GRANT SELECT ON ${lab.lifecycleTable}, ${lab.workTable} TO "${login}"`);
-    await admin.query(`CREATE POLICY rt4_window_completed ON ${lab.workTable} FOR SELECT TO "${login}" USING (consumer='${lab.COMPLETED}')`);
-    const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = login; url.password = password;
-    connection = await connect({ connectionString: url.toString(), max: 3, statement_timeout: 10000, application_name: 'rt4-window-test' });
+    // A login in the realtime group role and the window group role it inherits.
+    const url = await lab.base.db.login(['realtime', 'realtime_window']); login = lab.base.db.roleOf(url);
+    connection = await connect({ connectionString: url, max: 3, statement_timeout: 10000, application_name: 'rt4-window-test' });
   });
   after(async function () {
     await connection?.end().catch(() => {});
-    if (lab) { await lab.admin.query(`DROP POLICY IF EXISTS rt4_window_completed ON ${lab.workTable}`).catch(() => {});
-      for (const name of [login, role]) { await lab.admin.query(`DROP OWNED BY "${name}"`).catch(() => {}); await lab.admin.query(`DROP ROLE IF EXISTS "${name}"`).catch(() => {}); }
-      await lab.close(); }
+    if (lab) await lab.close();
     scope.setTenancyMode(previous);
   });
 
-  const handle = conn => durableReplay({ connection: conn, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
-    clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: Object.fromEntries(FRAME.map(logical => [logical, lab.base.tables[logical]])),
-    leanDomains: FRAME.filter(logical => lab.base.lean(logical)), storageKeysNamespace: lab.base.storageKeys,
-    consumer: 'realtime-window', projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000,
-    level: { lifecycleTable: lab.lifecycleTable.replace(/"/g, '') } });
+  const handle = conn => durableReplay({ connection: conn, domains: FRAME, consumer: 'realtime-window', projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000, level: {} });
   const realtimeFor = tenant => windowRead.projection({ replay: handle(connection), current: { tenant, identity: lab.IDENTITY, env: lab.base.env },
     maxRows: 10000, maxBytes: 8388608, language: lab.base.language });
   // Reference: the evaluator's own component (includeFrame) over the evaluator
@@ -75,8 +49,8 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     const [A, B] = lab.tenants, now = Date.now();
     await lab.writeDocs(A, 'entries', [lab.sgv(oid('rt4-a1'), 120, now - 600000), lab.sgv(oid('rt4-a2'), 140, now - 300000)]);
     // One hot device status for A (seeded directly after A's first write created its storage key).
-    const ds = lab.base.namespaces.devicestatus, at = new Date(now - 120000).toISOString();
-    await lab.admin.query(`INSERT INTO "${ds}".devicestatus_rows (tenant, doc, day) VALUES ((SELECT tenant_key FROM "${lab.base.storageKeys}".storage_tenant_keys WHERE tenant_id=$1), $2, $3::date)`,
+    const ds = 'nightscout', at = new Date(now - 120000).toISOString();
+    await lab.admin.query(`INSERT INTO "${ds}".devicestatus_rows (tenant, doc, day) VALUES ((SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1), $2, $3::date)`,
       [A, { _id: oid('rt4-ds1'), device: 'synthetic-loop', created_at: at, uploader: { battery: 50 } }, at.slice(0, 10)]);
     await lab.writeDocs(A, 'treatments', [{ _id: oid('rt4-t1'), eventType: 'Meal Bolus', insulin: 2, carbs: 20, created_at: new Date(now - 900000).toISOString() }]);
     await lab.writeDocs(B, 'entries', [lab.sgv(oid('rt4-b1'), 99, now - 60000)]);
@@ -101,7 +75,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   it('the device-status branch of the full window read stays within rows × 1.1 + 30 pages on Trio-sized docs (A3)', async function () {
     await lab.reset();
     const [A] = lab.tenants, base = lab.base, admin = lab.admin, now = Date.now();
-    const ds = base.namespaces.devicestatus, keys = `"${base.storageKeys}".storage_tenant_keys`;
+    const ds = 'nightscout', keys = 'nightscout.storage_tenant_keys';
     await lab.writeDocs(A, 'entries', [lab.sgv(oid('rt4-p1-e'), 110, now - 60000)]);
     const key = (await admin.query(`SELECT tenant_key FROM ${keys} WHERE tenant_id=$1`, [A])).rows[0].tenant_key;
     const others = (await admin.query(`INSERT INTO ${keys}(tenant_id) SELECT gen_random_uuid() FROM generate_series(1,3) RETURNING tenant_key`)).rows.map(r => r.tenant_key);
@@ -168,8 +142,8 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   // cost about 3 extra pages per row, and the v1 newest-first count=288 read 6,165 pages instead of 116.
   it('keeps every hot-row column in the heap for Loop- and Trio-sized device status (no TOAST chunk)', async function () {
     await lab.reset();
-    const [A] = lab.tenants, base = lab.base, admin = lab.admin, now = Date.now();
-    const ds = base.namespaces.devicestatus, keys = `"${base.storageKeys}".storage_tenant_keys`;
+    const [A] = lab.tenants, admin = lab.admin, now = Date.now();
+    const ds = 'nightscout', keys = 'nightscout.storage_tenant_keys';
     await lab.writeDocs(A, 'entries', [lab.sgv(oid('p1b-e'), 110, now - 60000)]);
     const key = (await admin.query(`SELECT tenant_key FROM ${keys} WHERE tenant_id=$1`, [A])).rows[0].tenant_key;
     const storage = (await admin.query(`SELECT attname, attstorage FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0
@@ -202,9 +176,9 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
   });
 
   it('the realtime login reads nothing without a tenant binding, and no sealed day', async function () {
-    const unbound = await connection.readOnly(`SELECT count(*)::int AS n FROM "${lab.base.namespaces.entries}"."entries"`).then(r => r.rows[0].n, e => e.code);
+    const unbound = await connection.readOnly(`SELECT count(*)::int AS n FROM nightscout.entries_rows`).then(r => r.rows[0].n, e => e.code);
     assert.ok(unbound === 0 || unbound === '42501', 'unbound read sees nothing: ' + unbound);
-    const days = await connection.readOnly(`SELECT count(*)::int AS n FROM "${lab.base.namespaces.devicestatus}".devicestatus_days`).then(r => r.rows[0].n, e => e.code);
+    const days = await connection.readOnly(`SELECT count(*)::int AS n FROM nightscout.devicestatus_days`).then(r => r.rows[0].n, e => e.code);
     assert.equal(days, '42501', 'the sealed tier is not granted');
   });
 });

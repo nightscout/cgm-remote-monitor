@@ -82,7 +82,7 @@ describe('serve.internal: one private listener per role process', function () {
     } finally { r.cleanup(); }
   });
   it('opens no private listener when the process serves no internal contract', async function () {
-    const running = await serve({ async evaluator () { return { close: async () => {} }; } }).start(['evaluator'], {}, null, {}, { evaluatorPreview: { namespaces: { checkpoint: 'e' } } });
+    const running = await serve({ async evaluator () { return { close: async () => {} }; } }).start(['evaluator'], {}, null, {}, { evaluatorPreview: {} });
     assert.equal(running.internalListener, undefined);
     await running.stop();
   });
@@ -94,15 +94,15 @@ describe('serve.internal: one private listener per role process', function () {
       // evaluator offers realtime's alarm-delivery handlers on the shared listener.
       const unowned = serve({ async realtime () { return { close: async () => {} }; },
         async evaluator () { return { internal: { 'alarm-delivery': { create: alarm } }, close: async () => {} }; } });
-      await assert.rejects(unowned.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS, namespaces: { checkpoint: 'r' } }, evaluatorPreview: { namespaces: { checkpoint: 'e' } } }),
+      await assert.rejects(unowned.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS }, evaluatorPreview: {} }),
         { code: 'INTERNAL_API_CONTRACT_UNOWNED' }, 'INTERNAL_UNOWNED_CONTRACT_REFUSED');
       const absent = serve({ async realtime () { return { internal: { 'alarm-delivery': { create: alarm } }, close: async () => {} }; },
         async evaluator () { return { internal: { 'socket-authority': { create: () => ({}) } }, close: async () => {} }; } });
-      await assert.rejects(absent.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS, namespaces: { checkpoint: 'r' } }, evaluatorPreview: { namespaces: { checkpoint: 'e' } } }),
+      await assert.rejects(absent.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS }, evaluatorPreview: {} }),
         { code: 'INTERNAL_API_CONTRACT_UNOWNED' }, 'a contract this process does not serve');
       assert.equal(fs.existsSync(path.join(r.dir, 'rt.sock')), false, 'the listener is closed again after a refused start-up');
       const unbound = serve({ async realtime () { return { close: async () => {} }; }, async evaluator () { return { close: async () => {} }; } });
-      await assert.rejects(unbound.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS, namespaces: { checkpoint: 'r' } }, evaluatorPreview: { namespaces: { checkpoint: 'e' } } }),
+      await assert.rejects(unbound.start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS }, evaluatorPreview: {} }),
         { code: 'INTERNAL_API_CONTRACT_UNBOUND' });
     } finally { r.cleanup(); }
   });
@@ -121,7 +121,7 @@ describe('serve.internal: one private listener per role process', function () {
         close: () => { events.push(['internal:close']); return held; } }) },
       './evaluator-preview': { boot: async () => ({ app: () => {}, quiesce: async () => events.push(['quiesce']), close: async () => events.push(['context:close']) }) }
     }).start(['evaluator'], {}, null, {}, { internal: { listen: { url: 'http://127.0.0.1:1/' }, shutdownTimeoutMs: 5000 },
-      evaluatorPreview: { namespaces: { checkpoint: 'e' } } });
+      evaluatorPreview: {} });
     const stopped = running.stop();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(events.map(event => event[0]).filter(name => name.endsWith(':close')).sort(), ['internal:close', 'public:close'],
@@ -155,7 +155,7 @@ describe('serve.internal: one private listener per role process', function () {
       './preview-api': { boot: async (config, extra) => { localChanged = extra.localChanged; return { close: async () => {} }; } },
       './evaluator-preview': { boot: async () => ({ internal: { changed: { receive: (tenant, fields) => { seen.push([tenant, fields]); } } }, close: async () => {} }) }
     }).start(['api', 'evaluator'], {}, null, {}, { internal: { listen: { socketPath: '/run/nightscout-test/api+evaluator.sock' } },
-      preview: { writeClock: true }, evaluatorPreview: { writerDriven: {}, namespaces: { checkpoint: 'e' } } });
+      preview: { writeClock: true }, evaluatorPreview: { writerDriven: {} } });
     const sender = require('../lib/writer-driven').changedSender({}, localChanged);
     try {
       sender.changed(A, { source: 'api' });
@@ -173,7 +173,7 @@ describe('serve.internal: one private listener per role process', function () {
       const alarm = token => require('../lib/server/realtime/alarm-transport').operations({ token, deliver: async () => {} });
       const running = await serve({ async realtime () { return { close: async () => {} }; },
         async evaluator () { return { internal: { 'alarm-delivery': { create: alarm } }, close: async () => {} }; } }, mutant)
-        .start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS, namespaces: { checkpoint: 'r' } }, evaluatorPreview: { namespaces: { checkpoint: 'e' } } });
+        .start(['realtime', 'evaluator'], {}, null, {}, { internal, realtimePreview: { ...BOUNDS }, evaluatorPreview: {} });
       await running.stop();
     } finally { r.cleanup(); }
   });

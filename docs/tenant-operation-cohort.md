@@ -1,8 +1,7 @@
 # Tenant-local restore operation cohort
 
 A tenant-serving role runs the operation lease when it has the lifetime identity
-`NS_LIFETIME_PG` ([role settings](multitenant-settings.md)); the control schema
-and the registry follow `NS_PG_PREFIX`, and lock keys follow the tenant-id rule.
+`NS_LIFETIME_PG` ([role settings](multitenant-settings.md)); lock keys follow the tenant-id rule.
 The participant manifest described below is no longer configured (decision
 config-few-dozen-env); lane S retires the cohort topology. The fixed manifest covers API, evaluator, realtime and
 tenant-admin across separately launched processes; API replicas can be declared
@@ -42,20 +41,20 @@ an additional database or authentication fence; process separation itself does
 not require that fence.
 
 Version 2 adds `participantId` and `participants` to the version 1 configuration.
-Each participant has `id`, `roles`, `namespaces`, `maxMessageBytes` and
+Each participant has `id`, `roles`, `maxMessageBytes` and
 `timeoutMs`. A participant is reached on the `serve.internal` of the process
 serving its roles: its own listener for this process's entry, the peer address
 (`NS_<ROLE>_INTERNAL_URL` or `_SOCKET`) for the others; every role of one
 participant must resolve to one address (see
-[the internal listener](internal-service-api.md#the-internal-listener-serveinternal)). The process's actual selected roles and all
-clinical, authorization, checkpoint and consumer namespaces must match its entry.
+[the internal listener](internal-service-api.md#the-internal-listener-serveinternal)). The process's actual selected roles and
+consumers must match its entry.
 Each participant publishes only source-owned status and tenant-invalidation
 operations after its actual role constructors complete. The shared socket volume
 requires the same numeric UID, private directories with mode 0700 and socket files
 with mode 0600. The transport refuses replacing an existing endpoint. There is no
 public listener or arbitrary quiescence callback.
 
-The controller constructs `createRemote({namespace,tenants,participants})` from
+The controller constructs `createRemote({tenants,participants})` from
 that fixed manifest. `pin(cohort,tenant,{client})` returns an opaque registration
 held through the restore and released with `releasePin`. Status requests collect
 actual local lower-backend identities and pin each process's boot incarnation and
@@ -83,7 +82,7 @@ Source checks: **SOURCECHECKED**. Joined native cold-restart acceptance:
 they do not establish a native recovery or availability bound.
 
 A configured shared process can finish booting while A remains durably suspended.
-Shared schema, catalogue, effective privileges, tenant lock bindings and datastore
+The shared schema ledger, serving identity, tenant lock bindings and datastore
 identity checks remain mandatory. Only a suspension produced by the actual
 operation window defers tenant-local warmup. A remains unavailable: its HTTP and
 socket admissions refuse, and its evaluator and realtime output stay empty.

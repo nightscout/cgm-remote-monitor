@@ -6,16 +6,13 @@ const dateFor = id => { if (!entryDates.has(id)) entryDates.set(id, 179366400000
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const { execFileSync } = require('node:child_process');
 const { EventEmitter, once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const shiro = require('shiro-trie');
 const authentication = require('../lib/api3/tenant-authentication');
 const express = require('express');
 const request = require('supertest');
-const { run } = require('../lib/migrations/postgres');
 const scope = require('../lib/storage/tenant-scope');
 const connect = require('../lib/storage/postgres-connection');
 const createAuthority = require('../lib/tenant-authorization/postgres');
@@ -31,14 +28,16 @@ const { createTenantApp } = require('../lib/server/tenant-app');
 const createResolver = require('../lib/tenant-resolution');
 const Api3Collection = require('../lib/api3/generic/collection');
 const writer = require('../lib/storage/postgres-entries-write');
-// Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
-const keysModule = require('../lib/storage/lean-storage-keys');
-const leanEntries = { domain: 'entries', namespace: 'credential_data', storageKeysNamespace: 'credential_keys' };
+// Entries are lean-only (C3(3)): the rows are keyed by the tenant's storage key.
+const leanEntries = { domain: 'entries' };
+const layout = require('../lib/storage/lean-clinical-layout');
+const entriesRelation = '(' + layout.logicalProjection({ domain: 'entries' }) + ') AS entries';
 const oid = name => require('./support/object-id').oid(name);
-const entryKey = tenant => '(SELECT tenant_key FROM credential_keys.storage_tenant_keys WHERE tenant_id = ' + (tenant ? "'" + tenant + "'" : '$1') + ')';
+const entryKey = tenant => '(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id = ' + (tenant ? "'" + tenant + "'" : '$1') + ')';
 const entriesOptions = require('../lib/server/tenant-app/entries');
 const purifier = require('../lib/server/purifier');
 const provider = require('./fixtures/tenant-credential-provider');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 const writeClock = require('./fixtures/native-write-clock');
 
@@ -47,9 +46,10 @@ const B = '22222222-2222-4222-8222-222222222222';
 const SUBJECT = '000000000000000000000001';
 const OTHER = '000000000000000000000002';
 const hash = value => crypto.createHash('sha1').update(value).digest('hex');
-const docker = args => execFileSync('docker', args, {
-  encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000
-}).trim();
+// The api group role's own grants (migrations/postgres/0008_grants.sql) are the only ones the
+// serving login holds; an outage control revokes one table's and restores it from that file.
+const API_GRANTS = require('node:fs').readFileSync(require('node:path').join(__dirname, '../migrations/postgres/0008_grants.sql'), 'utf8')
+  .split('\n').filter(line => /^GRANT .* TO nightscout_api;$/.test(line));
 
 // Shipping-only synthetic source fixture; this is test choreography, not an importer.
 // What API v3 setup hands a Collection over MongoDB: the entries port and the backend's rules.
@@ -89,23 +89,17 @@ async function shippingCredentialSource (root, displayName) {
   return { authorization, enclave, subjects: storage.subjects };
 }
 
-optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
-  'NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST=1')('tenant credential/current-authority actual GET (PostgreSQL)', function () {
+optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
+  'disposable NS_TEST_POSTGRES_ADMIN_URI')('tenant credential/current-authority actual GET (PostgreSQL)', function () {
   this.timeout(90000);
-  const container = 'ns-tenant-credential-http-' + crypto.randomBytes(8).toString('hex');
-  const role = 'credential_http_app';
+  const role = 'nightscout_api';
   const roots = [crypto.randomBytes(24).toString('hex'), crypto.randomBytes(24).toString('hex')];
   const providers = [provider(), provider()];
   const workers = [], shippingSources = [];
-  let owned = false, admin, previousMode, adminURI, appURI, time = Date.now(), subjectTokens, jwt;
+  let lab, admin, previousMode, appURI, time = Date.now(), subjectTokens, jwt;
   const signing = localCredentials.signer(), seconds = () => Math.floor(time / 1000);
-  const schemas = [
-    ['credential_keys', keysModule.catalogue],
-    ['credential_data', keysModule.domainCatalogue('entries')],
-    ['credential_auth', require('../lib/tenant-authorization/postgres-candidate.json')],
-    ['credential_secrets', require('../lib/secrets/postgres-candidate.json')],
-    ['credential_identity', require('../lib/secrets/legacy-credentials-candidate.json')]
-  ];
+  const revoke = (privilege, table) => admin.query(`REVOKE ${privilege} ON ${table} FROM ${role}`);
+  const restore = async table => { for (const line of API_GRANTS.filter(grant => grant.includes(' ON ' + table + ' TO '))) await admin.query(line); };
   const ctx = (tenant, principal = 'verifier') => ({ tenant, principal, consumer: 'api' });
 
   function http (worker = 0, tenant = A, headers = {}, method = 'get', path = '/api/v3/entries/shared-entry') {
@@ -124,18 +118,18 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   const claimsOf = token => JSON.parse(Buffer.from(token.split('.')[1], 'base64url'));
   // As subject management does: a changed prefix or a replaced row gets current verifiers.
   const reprepare = (tenant, index, subjects = [{ subjectId: SUBJECT, tokenPrefix: 'sameviewer' }, { subjectId: OTHER, tokenPrefix: 'sameviewer' }]) =>
-    localCredentials.seed(admin, { namespace: 'credential_identity', tenant, root: roots[index], signing, subjects });
+    localCredentials.seed(admin, { tenant, root: roots[index], signing, subjects });
   const secret = value => ({ 'api-secret': value });
   async function rows () {
-    return (await admin.query('SELECT tenant_id, doc FROM credential_data.entries ORDER BY tenant_id, "_id"')).rows;
+    return (await admin.query('SELECT tenant_id, doc FROM ' + entriesRelation + ' ORDER BY tenant_id, doc->>\'_id\'')).rows;
   }
 
   async function makeWorker () {
     const worker = {};
     workers.push(worker);
-    worker.legacy = await createLegacyAuthority({ connectionString: appURI, namespace: 'credential_identity', localVerification: true });
-    worker.authority = await createAuthority({ connectionString: appURI, namespace: 'credential_auth' });
-    worker.persistence = await createPostgresSecrets({ connectionString: appURI, namespace: 'credential_secrets' });
+    worker.legacy = await createLegacyAuthority({ connectionString: appURI, localVerification: true });
+    worker.authority = await createAuthority({ connectionString: appURI });
+    worker.persistence = await createPostgresSecrets({ connectionString: appURI });
     worker.secrets = createSecrets({
       ...worker.persistence,
       providerFor: async tenant => {
@@ -178,7 +172,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         env, app: routeApp, colName: 'entries', storageColName: 'entries',
         fallbackGetDate: doc => new Date(doc.srvModified),
         dedupFallbackFields: ['date', 'type'], fallbackDateField: 'date',
-        ...entriesOptions({ connection: writeClock.clocked(worker.connection, 'credential_clock'), table: 'credential_data.entries', catalogue: keysModule.domainCatalogue('entries'), lean: leanEntries, bus, env })
+        ...entriesOptions({ connection: writeClock.clocked(worker.connection), lean: leanEntries, bus, env })
       });
       routeCollection.mapRoutes();
       worker.collections.set(tenant, routeCollection);
@@ -220,61 +214,27 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     }
     previousMode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--name', container, '-d', '-p', '127.0.0.1::5432',
-      '-e', 'POSTGRES_USER=operator', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=credential_test', 'postgres:16'],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 });
-    owned = true;
-    const port = docker(['port', container, '5432/tcp']).split(':').pop();
-    adminURI = 'postgres://operator:' + password + '@127.0.0.1:' + port + '/credential_test';
-    const deadline = Date.now() + 20000;
-    for (;;) {
-      try {
-        docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'operator', '-d', 'credential_test']);
-        break;
-      } catch (error) {
-        if (![1, 2].includes(error.status) || Date.now() > deadline) throw error;
-        await delay(100);
-      }
-    }
-    assert.equal(docker(['inspect', '--format', '{{.State.Running}}', container]), 'true');
-    for (const [namespace, catalogue] of schemas) {
-      const options = { direct: true, connectionString: adminURI, namespace, catalogue, ...(namespace === 'credential_data' ? { storageKeysNamespace: 'credential_keys' } : {}) };
-      await run('up', options);
-      assert.equal((await run('check', options)).current, true);
-    }
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    const appPassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${appPassword}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA credential_data, credential_keys, credential_auth, credential_secrets, credential_identity TO ${role}`);
-    await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: 'credential_data', domain: 'entries', role,
-        catalogue: keysModule.domainCatalogue('entries'), storageKeysNamespace: 'credential_keys' });
-    await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA credential_auth, credential_identity TO ${role}`);
-    await admin.query(`GRANT SELECT, INSERT ON credential_secrets.secret_records TO ${role}`);
-    await admin.query(`GRANT INSERT ON credential_secrets.secret_audit TO ${role}`);
-    const url = new URL(adminURI);
-    url.username = role;
-    url.password = appPassword;
-    appURI = url.toString();
-    await writeClock.provision(admin, { connectionString: adminURI, namespace: 'credential_clock', role, tenants: [A, B] });
-    await admin.query(`INSERT INTO credential_identity.legacy_credential_config VALUES
+    lab = await baseline.open();
+    admin = lab.admin;
+    appURI = await lab.login('api');
+    await writeClock.provision(admin, { tenants: [A, B] });
+    await admin.query(`INSERT INTO nightscout.legacy_credential_config VALUES
       ($1, 'operator-import-a'), ($2, 'operator-import-b')`, [A, B]);
     for (const [index, tenant] of [A, B].entries()) {
       const sourceSubjects = shippingSources[index].subjects;
-      await admin.query(`INSERT INTO credential_identity.legacy_credential_subjects VALUES
+      await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES
         ($1, $2, $3), ($1, $4, $5)`, [tenant,
         sourceSubjects[0]._id.toHexString(), sourceSubjects[0].accessToken.split('-')[0],
         sourceSubjects[1]._id.toHexString(), sourceSubjects[1].accessToken.split('-')[0]]);
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subjects (tenant_id, subject_id) VALUES ($1, $2), ($1, $3)`,
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects (tenant_id, subject_id) VALUES ($1, $2), ($1, $3)`,
         [tenant, SUBJECT, OTHER]);
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects
         SET display_name = 'Same Viewer Exact ' || CASE WHEN tenant_id = $1 THEN 'A' ELSE 'B' END
         WHERE tenant_id = $2`, [A, tenant]);
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_roles VALUES
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES
         ($1, 'viewer', ARRAY['api:entries:read']), ($1, 'uploader', ARRAY['api:entries:create'])`, [tenant]);
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles VALUES
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES
         ($1, $2, 'viewer'), ($1, $3, 'uploader')`, [tenant, SUBJECT, OTHER]);
     }
     await makeWorker();
@@ -283,7 +243,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await workers[0].secrets.encrypt(ctx(tenant, 'issuer'), index === 0 ? 'operator-import-a' : 'operator-import-b',
         Buffer.from(roots[index]));
       await workers[0].connection.withTenant(tenant, () => writer({
-        connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries
+        connection: workers[0].connection, table: 'entries', lean: leanEntries
       }).insertOne({ _id: oid('same-id'), identifier: 'shared-entry', sgv: index === 0 ? 101 : 202,
         date: 1793664000000, srvModified: 1793664000000, type: 'sgv' }, { normalize: false }));
     }
@@ -291,7 +251,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       source.subjects.find(subject => subject._id.toHexString() === SUBJECT).accessToken);
     // Provisioned verifiers and data key, as provisioning writes them.
     for (const [index, tenant] of [A, B].entries()) {
-      await localCredentials.seed(admin, { namespace: 'credential_identity', tenant, root: roots[index], signing,
+      await localCredentials.seed(admin, { tenant, root: roots[index], signing,
         subjects: shippingSources[index].subjects.map(subject => ({ subjectId: subject._id.toHexString(), tokenPrefix: subject.accessToken.split('-')[0] })) });
     }
     jwt = [A, B].map(tenant => localCredentials.issue(tenant, SUBJECT, { signing, now: seconds }));
@@ -307,20 +267,16 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   it('preserves shipping IDs, credentials, names and effective grants through explicit operator preparation', async function () {
     const source = shippingSources[0];
     const sourceSubjects = source.subjects;
-    for (const [namespace, catalogue] of schemas) {
-      const state = await run('up', { direct: true, connectionString: adminURI, namespace, catalogue, ...(namespace === 'credential_data' ? { storageKeysNamespace: 'credential_keys' } : {}) });
-      assert.deepEqual(state.done, []);
-    }
-    const metadata = await admin.query(`SELECT subject_id, token_prefix FROM credential_identity.legacy_credential_subjects
+    const metadata = await admin.query(`SELECT subject_id, token_prefix FROM nightscout.legacy_credential_subjects
       WHERE tenant_id = $1 ORDER BY subject_id`, [A]);
     assert.deepEqual(metadata.rows, sourceSubjects.map(subject => ({
       subject_id: subject._id.toHexString(), token_prefix: subject.accessToken.split('-')[0]
     })).sort((left, right) => left.subject_id.localeCompare(right.subject_id)));
     assert.notEqual(sourceSubjects[0]._id.toHexString(), sourceSubjects[1]._id.toHexString());
     assert.equal(sourceSubjects[0].accessToken.split('-')[0], sourceSubjects[1].accessToken.split('-')[0]);
-    assert.deepEqual((await admin.query(`SELECT anonymous_roles FROM credential_auth.tenant_authorization_config
+    assert.deepEqual((await admin.query(`SELECT anonymous_roles FROM nightscout.tenant_authorization_config
       WHERE tenant_id = $1`, [A])).rows[0].anonymous_roles, ['denied']);
-    assert.equal((await admin.query(`SELECT root_reference_id FROM credential_identity.legacy_credential_config
+    assert.equal((await admin.query(`SELECT root_reference_id FROM nightscout.legacy_credential_config
       WHERE tenant_id = $1`, [A])).rows[0].root_reference_id, 'operator-import-a');
 
     for (const [index, subject] of sourceSubjects.entries()) {
@@ -353,7 +309,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 });
       assert.equal(created.status, expectedCreate);
       if (created.status === 201) {
-        await admin.query('DELETE FROM credential_data.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2',
+        await admin.query('DELETE FROM nightscout.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2',
           [A, 'operator-fidelity-' + index]);
       }
     }
@@ -367,7 +323,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 }).expect(403);
 
     const name = uploader.name;
-    await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = NULL
+    await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = NULL
       WHERE tenant_id = $1 AND subject_id = $2`, [A, OTHER]);
     try {
       await exchange(uploader.accessToken).expect(401);
@@ -376,7 +332,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           utcOffset: 0, app: 'synthetic-import-fidelity', type: 'sgv', sgv: 123 }).expect(401);
       await http(1, A, bearer(jwt[0])).expect(200);
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = $3
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $3
         WHERE tenant_id = $1 AND subject_id = $2`, [A, OTHER, name]);
     }
 
@@ -415,27 +371,27 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const permission = 'api:entries:create';
     const initial = await workers[0].authority.subjectSnapshot({ tenant: A, principal });
     const before = await rows();
-    await admin.query(`UPDATE credential_auth.tenant_authorization_roles
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles
       SET permissions = ARRAY['api:entries:read', 'api:entries:create'] WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
     try {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = NULL
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = NULL
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
       assert.equal(await workers[1].authority.authorize({ tenant: A, principal, permission }), true);
       assert.equal(await workers[1].authority.subjectSnapshot({ tenant: A, principal }), null);
       await exchange(subjectTokens[0], 1).expect(401);
       await http(1, A, bearer(jwt[0])).expect(200);
-      await admin.query(`REVOKE SELECT ON credential_auth.tenant_authorization_subjects FROM ${role}`);
+      await revoke('SELECT', 'nightscout.tenant_authorization_subjects');
       try {
         await assert.rejects(workers[1].authority.subjectSnapshot({ tenant: A, principal }),
           { code: 'TENANT_AUTHORITY_UNAVAILABLE' });
         await exchange(subjectTokens[0], 1).expect(503);
       } finally {
-        await admin.query(`GRANT SELECT ON credential_auth.tenant_authorization_subjects TO ${role}`);
+        await restore('nightscout.tenant_authorization_subjects');
       }
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_roles
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles
         SET permissions = ARRAY['api:entries:read'] WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = $3
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $3
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT, initial.sub]);
     }
     assert.deepEqual(await rows(), before);
@@ -450,7 +406,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     assert.equal(response.body.identifier, 'packet-synthetic-entry');
     assert.equal(response.headers.location, '/api/v3/entries/packet-synthetic-entry');
     assert.ok(response.headers['last-modified']);
-    await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier = 'packet-synthetic-entry'");
+    await admin.query("DELETE FROM nightscout.entries_rows WHERE identifier = 'packet-synthetic-entry'");
   });
 
   it('accepts legitimate extension field names and JSON values through the actual PostgreSQL entries handler', async function () {
@@ -460,7 +416,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       'vendor-field': { '測定': [true, null, 2.5, 'synthetic'] }, '測定': 'synthetic'
     });
     assert.equal(response.status, 201);
-    await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier = 'extension-synthetic-entry'");
+    await admin.query("DELETE FROM nightscout.entries_rows WHERE identifier = 'extension-synthetic-entry'");
   });
 
   describe('actual entries POST mutations', function () {
@@ -470,11 +426,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       const post = (body, worker = 0, tenant = A, headers = secret(hash(roots[tenant === A ? 0 : 1]))) =>
         http(worker, tenant, headers, 'post', '/api/v3/entries').send(body);
       async function permissions (values, tenant = A) {
-        await admin.query(`UPDATE credential_auth.tenant_authorization_roles SET permissions = $1
+        await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = $1
           WHERE tenant_id = $2 AND name = 'viewer'`, [values, tenant]);
       }
       afterEach(async function () {
-        await admin.query("DELETE FROM credential_data.entries_rows WHERE identifier LIKE 'mutation-%'");
+        await admin.query("DELETE FROM nightscout.entries_rows WHERE identifier LIKE 'mutation-%'");
         for (const tenant of [A, B]) await permissions(['api:entries:read'], tenant);
         for (const worker of workers) {
           worker.events.length = 0;
@@ -548,8 +504,8 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
               assert.equal(actual.headers.location, reference.headers.location);
               assert.equal(typeof actual.headers['last-modified'], typeof reference.headers['last-modified']);
               const expected = await mongo.db().collection(name).findOne({});
-              const stored = (await admin.query(`SELECT doc FROM credential_data.entries
-                WHERE tenant_id = $1 AND identifier = 'mutation-literal'`, [A])).rows[0].doc;
+              const stored = (await admin.query(`SELECT doc FROM ${entriesRelation}
+                WHERE tenant_id = $1 AND doc->>'identifier' = 'mutation-literal'`, [A])).rows[0].doc;
               const withoutIdentity = value => {
                 const copy = serverDates(value);
                 delete copy._id;
@@ -574,11 +530,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         const principal = { kind: 'subject', subjectId: SUBJECT };
         const originalName = (await workers[0].authority.subjectSnapshot({ tenant: A, principal })).sub;
         const currentName = originalName + ' Changed';
-        await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = $3
+        await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $3
           WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT, currentName]);
         try { await post(doc(), 0, A, headers).expect(201); }
         finally {
-          await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = $3
+          await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $3
             WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT, originalName]);
         }
         const created = (await rows()).find(row => row.doc.identifier === 'mutation-entry').doc;
@@ -623,22 +579,22 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         const before = await rows();
         await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries').type('json').send('{').expect(500);
         assert.deepEqual(await rows(), before);
-        await admin.query('DELETE FROM credential_data.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2', [A, identifier]);
+        await admin.query('DELETE FROM nightscout.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2', [A, identifier]);
       });
 
       it('requires current display metadata only for subject POST and distinguishes metadata outage', async function () {
         await permissions(['api:entries:read', 'api:entries:create']);
         const before = await workers[0].authority.subjectSnapshot({ tenant: A, principal: { kind: 'subject', subjectId: SUBJECT } });
-        await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = NULL
+        await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = NULL
           WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
         try {
           await post(doc(), 1, A, bearer(jwt[0])).expect(401);
           await http(1, A, bearer(jwt[0])).expect(200);
-          await admin.query(`REVOKE SELECT ON credential_auth.tenant_authorization_subjects FROM ${role}`);
+          await revoke('SELECT', 'nightscout.tenant_authorization_subjects');
           try { await post(doc(), 1, A, bearer(jwt[0])).expect(503); }
-          finally { await admin.query(`GRANT SELECT ON credential_auth.tenant_authorization_subjects TO ${role}`); }
+          finally { await restore('nightscout.tenant_authorization_subjects'); }
         } finally {
-          await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = $3
+          await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $3
             WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT, before.sub]);
         }
       });
@@ -651,9 +607,9 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         }
         await post(doc('mutation-refused', { _id: 'client-id' })).expect(400);
         assert.deepEqual(await rows(), before);
-        await admin.query(`REVOKE INSERT ON credential_data.entries_rows FROM ${role}`);
+        await revoke('INSERT', 'nightscout.entries_rows');
         try { await post(doc()).expect(503); }
-        finally { await admin.query(`GRANT INSERT ON credential_data.entries_rows TO ${role}`); }
+        finally { await restore('nightscout.entries_rows'); }
         const storage = workers[0].collections.get(A).storage;
         const original = storage.findOneFilter;
         storage.findOneFilter = async () => { throw Object.assign(new TypeError('synthetic stored shape'), { unsupported: true }); };
@@ -677,7 +633,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           assert.deepEqual((await rows()).find(row => row.doc.identifier === 'mutation-entry').doc, stored);
         }
         await require('./fixtures/tenant-insertion-grants').withTenant(admin, A, () =>
-          admin.query(`UPDATE credential_data.entries_rows SET extras = coalesce(extras, '{}'::jsonb) || '{"isValid":false}'::jsonb
+          admin.query(`UPDATE nightscout.entries_rows SET extras = coalesce(extras, '{}'::jsonb) || '{"isValid":false}'::jsonb
             WHERE tenant = ${entryKey()} AND identifier = 'mutation-entry'`, [A]));
         workers[0].events.length = 0;
         const acknowledged = await post(doc(), 0, A, bearer(jwt[0])).expect(200);
@@ -694,7 +650,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
           collection.autoPruneDays = '30';
           collection.nextAutoPrune = new Date(0);
           await workers[0].connection.withTenant(tenant, () => writer({
-            connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries
+            connection: workers[0].connection, table: 'entries', lean: leanEntries
           }).insertOne(doc('mutation-old', { date: Date.now() - 40 * 86400000, srvCreated: Date.now() })));
         }
         workers[0].events.length = 0;
@@ -875,21 +831,21 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const overlong = input + '.' + signing.key(A, 'data', 1).sign(Buffer.from(input)).toString('base64url');
     await exchange(overlong, 1).expect(401);
     await http(1, A, bearer(overlong)).expect(401);
-    await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = NULL
+    await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = NULL
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     try {
       await exchange(subjectTokens[0], 1).expect(401);
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = 'Same Viewer Renamed'
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = 'Same Viewer Renamed'
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     }
     const renamed = await exchange(issued, 1).expect(200);
     assert.equal(renamed.body.sub, 'Same Viewer Renamed');
     await admin.query('BEGIN');
     try {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_subjects SET display_name = 'New Display Exact'
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = 'New Display Exact'
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
-      await admin.query(`UPDATE credential_identity.legacy_credential_subjects SET token_prefix = 'newdisplay'
+      await admin.query(`UPDATE nightscout.legacy_credential_subjects SET token_prefix = 'newdisplay'
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
       await reprepare(A, 0, [{ subjectId: SUBJECT, tokenPrefix: 'newdisplay' }]);
       await admin.query('COMMIT');
@@ -899,11 +855,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       assert.deepEqual(await verifyAs(1, A, { apiSecret: 'newdisplay-' + hash(hash(roots[0]) + SUBJECT).slice(0, 16) }), { kind: 'subject', subjectId: SUBJECT });
       await http(0, A, bearer(current.body.token)).expect(200);
     } finally {
-      await admin.query(`UPDATE credential_identity.legacy_credential_subjects SET token_prefix = 'sameviewer'
+      await admin.query(`UPDATE nightscout.legacy_credential_subjects SET token_prefix = 'sameviewer'
         WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
       await reprepare(A, 0);
     }
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subject_roles
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     try {
       const response = await exchange(issued, 1).expect(200);
@@ -911,42 +867,42 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await http(1, A, bearer(response.body.token)).expect(403);
       await http(0, A, bearer(issued)).expect(403);
     } finally {
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`,
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`,
         [A, SUBJECT]);
     }
     await http(1, A, bearer(issued)).expect(200);
-    await admin.query(`UPDATE credential_auth.tenant_authorization_roles SET permissions = ARRAY['api:profile:read']
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['api:profile:read']
       WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
     try {
       const response = await exchange(issued, 1).expect(200);
       assert.deepEqual(response.body.permissionGroups, [['api:profile:read'], []]);
       await http(1, A, bearer(issued)).expect(403);
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_roles SET permissions = ARRAY['api:entries:read']
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['api:entries:read']
         WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
     }
-    await admin.query(`DELETE FROM credential_identity.legacy_credential_subjects WHERE tenant_id = $1 AND subject_id = $2`,
+    await admin.query(`DELETE FROM nightscout.legacy_credential_subjects WHERE tenant_id = $1 AND subject_id = $2`,
       [A, SUBJECT]);
     try {
       await exchange(issued, 1).expect(401);
       await http(1, A, bearer(issued)).expect(401);
     } finally {
-      await admin.query(`INSERT INTO credential_identity.legacy_credential_subjects VALUES ($1, $2, 'sameviewer')`,
+      await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES ($1, $2, 'sameviewer')`,
         [A, SUBJECT]);
       await reprepare(A, 0);
     }
     await http(1, A, bearer(issued)).expect(200);
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subject_roles
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subjects
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subjects
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     try {
       await exchange(issued, 1).expect(401);
       await http(1, A, bearer(issued)).expect(403);
     } finally {
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subjects VALUES ($1, $2, 'Same Viewer Exact A')`,
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects VALUES ($1, $2, 'Same Viewer Exact A')`,
         [A, SUBJECT]);
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`,
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`,
         [A, SUBJECT]);
     }
     await exchange(issued, 1).expect(200);
@@ -954,7 +910,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
 
   it('keeps exchange invalid-token refusal distinct from anonymous policies and enforces expiry and eight-hour bounds', async function () {
     for (const mode of ['denied', 'readable', 'status-only']) {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY[$1]
+      await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY[$1]
         WHERE tenant_id = $2`, [mode, A]);
       try {
         const response = await exchange(subjectTokens[0], 1).expect(200);
@@ -966,7 +922,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
         }
         await http(0, A, { Authorization: 'Bearer' }).expect(401);
       } finally {
-        await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY['denied']
+        await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY['denied']
           WHERE tenant_id = $1`, [A]);
       }
     }
@@ -986,17 +942,17 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   // the data key row stands in for the retired Transit signer outage.
   it('fails exchange closed during data-key, durable-audit, credential metadata and current authority outages', async function () {
     for (const [privilege, table] of [
-      ['SELECT', 'credential_identity.legacy_data_keys'],
-      ['INSERT', 'credential_secrets.secret_audit'],
-      ['SELECT', 'credential_identity.legacy_credential_subjects'],
-      ['SELECT', 'credential_auth.tenant_authorization_subjects'],
-      ['SELECT', 'credential_auth.tenant_authorization_roles']
+      ['SELECT', 'nightscout.legacy_data_keys'],
+      ['INSERT', 'nightscout.secret_audit'],
+      ['SELECT', 'nightscout.legacy_credential_subjects'],
+      ['SELECT', 'nightscout.tenant_authorization_subjects'],
+      ['SELECT', 'nightscout.tenant_authorization_roles']
     ]) {
-      await admin.query(`REVOKE ${privilege} ON ${table} FROM ${role}`);
+      await revoke(privilege, table);
       try {
         assert.deepEqual((await exchange(subjectTokens[0], 1).expect(503)).body, { error: 'AUTHORITY_UNAVAILABLE' });
       } finally {
-        await admin.query(`GRANT ${privilege} ON ${table} TO ${role}`);
+        await restore(table);
       }
       const response = await exchange(subjectTokens[0], 1).expect(200);
       await http(0, A, bearer(response.body.token)).expect(200);
@@ -1008,10 +964,9 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       for (const worker of workers) {
         await closeWorker(worker);
       }
-      if (admin) await admin.end();
+      if (lab) await lab.close();
     } finally {
       scope.setTenancyMode(previousMode);
-      if (owned) docker(['rm', '-f', '-v', container]);
     }
   });
 
@@ -1034,7 +989,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const baseDate = 1793664000000;
     for (const [tenant, offset] of [[A, 0], [B, 100]]) {
       await workers[0].connection.withTenant(tenant, async () => {
-        const insert = writer({ connection: workers[0].connection, table: 'credential_data.entries', lean: leanEntries });
+        const insert = writer({ connection: workers[0].connection, table: 'entries', lean: leanEntries });
         for (const [label, delta, isValid] of [
           ['search-low', 10, true], ['search-mid', 20, undefined],
           ['search-high', 30, true], ['search-invalid', 40, false]
@@ -1074,24 +1029,24 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     await search(0, A, secret(hash(roots[0])), query).expect(200);
     await search(0, A, { 'api-secret': 'invalid' }, query).expect(401);
 
-    await admin.query(`UPDATE credential_auth.tenant_authorization_config
+    await admin.query(`UPDATE nightscout.tenant_authorization_config
       SET anonymous_roles = ARRAY['readable'] WHERE tenant_id = $1`, [A]);
     try {
       await search(0, A, {}, query).expect(200);
-      await admin.query(`UPDATE credential_auth.tenant_authorization_config
+      await admin.query(`UPDATE nightscout.tenant_authorization_config
         SET anonymous_roles = ARRAY['status-only'] WHERE tenant_id = $1`, [A]);
       await search(1, A, {}, query).expect(403);
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_config
+      await admin.query(`UPDATE nightscout.tenant_authorization_config
         SET anonymous_roles = ARRAY['denied'] WHERE tenant_id = $1`, [A]);
     }
 
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subject_roles
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     try {
       await search(1, A, bearer(tokens[0]), query).expect(403);
     } finally {
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles
         VALUES ($1, $2, 'viewer')`, [A, SUBJECT]);
     }
 
@@ -1101,12 +1056,12 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     await search(1, A, bearer(jwt[0]), { 'sgv$re': '.*' }).expect(500);
     await search(1, A, bearer(jwt[0]), { limit: '1' }).expect(200);
 
-    await admin.query(`REVOKE SELECT ON credential_data.entries_rows FROM ${role}`);
+    await revoke('SELECT', 'nightscout.entries_rows');
     try {
       const outage = await search(1, A, bearer(tokens[0]), query).expect(503);
       assert.deepEqual(outage.body, { error: 'STORAGE_UNAVAILABLE' });
     } finally {
-      await admin.query(`GRANT SELECT ON credential_data.entries_rows TO ${role}`);
+      await restore('nightscout.entries_rows');
     }
     await search(1, A, bearer(tokens[0]), query).expect(200);
     assert.deepEqual(await rows(), afterSeed);
@@ -1117,12 +1072,12 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
     const query = { limit: '1' };
     const before = await searchForAuthority(0, A, bearer(issued), query).expect(200);
     assert.equal(before.body.result.length, 1);
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subject_roles
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles
       WHERE tenant_id = $1 AND subject_id = $2`, [A, SUBJECT]);
     try {
       await searchForAuthority(1, A, bearer(issued), query).expect(403);
     } finally {
-      await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles
         VALUES ($1, $2, 'viewer')`, [A, SUBJECT]);
     }
 
@@ -1146,7 +1101,7 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
   });
 
   it('refuses foreign, unknown, malformed and expired JWT credentials, never falling back to readable anonymous', async function () {
-    await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY['readable']`);
+    await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY['readable']`);
     try {
       for (const [tenant, index] of [[A, 0], [B, 1]]) {
         await http(0, tenant, bearer(jwt[1 - index])).expect(401);
@@ -1166,14 +1121,14 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await http(0, A, {}, 'get', '/api/v3/entries/shared-entry?secret=invalid').expect(401);
       await http(0, A, bearer(jwt[0])).set('X-Resolved-Tenant', B).expect(400);
     } finally {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY['denied']`);
+      await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY['denied']`);
     }
   });
 
   it('applies anonymous denied/readable/status-only and subject/default union without enabling writes or owner access', async function () {
     const before = await rows();
     for (const [policy, status] of [['denied', 403], ['readable', 200], ['status-only', 403]]) {
-      await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY[$1]
+      await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY[$1]
         WHERE tenant_id = $2`, [policy, A]);
       await http(0, A).expect(status);
       await http(1, A).expect(status);
@@ -1188,23 +1143,23 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
       await http(0, A, secret(hash(roots[0])), 'get', '/api/v1/tenant/settings').expect(401);
       await http(0, A, {}, 'get', '/api/v3/status').expect(405);
     }
-    await admin.query(`UPDATE credential_auth.tenant_authorization_config SET anonymous_roles = ARRAY['denied']`);
+    await admin.query(`UPDATE nightscout.tenant_authorization_config SET anonymous_roles = ARRAY['denied']`);
     assert.deepEqual(await rows(), before);
   });
 
   it('observes committed grant removal and policy changes across independently pooled workers', async function () {
     await http(0, A, bearer(jwt[0])).expect(200);
     await http(1, A, bearer(jwt[0])).expect(200);
-    await admin.query(`DELETE FROM credential_auth.tenant_authorization_subject_roles WHERE tenant_id = $1 AND subject_id = $2`,
+    await admin.query(`DELETE FROM nightscout.tenant_authorization_subject_roles WHERE tenant_id = $1 AND subject_id = $2`,
       [A, SUBJECT]);
     await http(1, A, bearer(jwt[0])).expect(403);
     await http(0, A, bearer(jwt[0])).expect(403);
-    await admin.query(`INSERT INTO credential_auth.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`, [A, SUBJECT]);
+    await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'viewer')`, [A, SUBJECT]);
     await http(1, A, bearer(jwt[0])).expect(200);
-    await admin.query(`UPDATE credential_auth.tenant_authorization_roles SET permissions = ARRAY['api:treatments:read']
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['api:treatments:read']
       WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
     await http(0, A, bearer(jwt[0])).expect(403);
-    await admin.query(`UPDATE credential_auth.tenant_authorization_roles SET permissions = ARRAY['api:entries:read']
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = ARRAY['api:entries:read']
       WHERE tenant_id = $1 AND name = 'viewer'`, [A]);
     await http(0, A, bearer(jwt[0])).expect(200);
     await http(1, B, bearer(jwt[1])).expect(200);
@@ -1212,11 +1167,11 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
 
   it('rechecks imported subject metadata without caching verified success', async function () {
     const before = await rows();
-    await admin.query(`DELETE FROM credential_identity.legacy_credential_subjects WHERE tenant_id = $1 AND subject_id = $2`,
+    await admin.query(`DELETE FROM nightscout.legacy_credential_subjects WHERE tenant_id = $1 AND subject_id = $2`,
       [A, SUBJECT]);
     await http(0, A, bearer(jwt[0])).expect(401);
     await http(1, A, secret(subjectTokens[0])).expect(401);
-    await admin.query(`INSERT INTO credential_identity.legacy_credential_subjects VALUES ($1, $2, 'sameviewer')`, [A, SUBJECT]);
+    await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES ($1, $2, 'sameviewer')`, [A, SUBJECT]);
     // A re-created row has no verifiers until management prepares them.
     await http(0, A, bearer(jwt[0])).expect(401);
     await reprepare(A, 0);
@@ -1245,30 +1200,30 @@ optInSuite(process.env.NS_TENANT_CREDENTIAL_HTTP_DOCKER_TEST === '1',
 
   it('fails closed on missing references and authorization-store outage, then recovers without writes', async function () {
     const before = await rows();
-    await admin.query(`UPDATE credential_identity.legacy_credential_config SET root_reference_id = 'missing' WHERE tenant_id = $1`, [A]);
+    await admin.query(`UPDATE nightscout.legacy_credential_config SET root_reference_id = 'missing' WHERE tenant_id = $1`, [A]);
     await http(0, A, secret(hash(roots[0]))).expect(503);
-    await admin.query(`UPDATE credential_identity.legacy_credential_config SET root_reference_id = 'operator-import-a' WHERE tenant_id = $1`, [A]);
-    await admin.query(`REVOKE SELECT ON credential_identity.legacy_credential_config FROM ${role}`);
+    await admin.query(`UPDATE nightscout.legacy_credential_config SET root_reference_id = 'operator-import-a' WHERE tenant_id = $1`, [A]);
+    await revoke('SELECT', 'nightscout.legacy_credential_config');
     try {
       await http(0, A, bearer(jwt[0])).expect(503);
       await http(1, A, secret(hash(roots[0]))).expect(503);
     } finally {
-      await admin.query(`GRANT SELECT ON credential_identity.legacy_credential_config TO ${role}`);
+      await restore('nightscout.legacy_credential_config');
     }
     // DATA authentication writes no secrets audit: one-way verifiers only.
-    await admin.query(`REVOKE INSERT ON credential_secrets.secret_audit FROM ${role}`);
+    await revoke('INSERT', 'nightscout.secret_audit');
     try {
       await http(0, A, bearer(jwt[0])).expect(200);
     } finally {
-      await admin.query(`GRANT INSERT ON credential_secrets.secret_audit TO ${role}`);
+      await restore('nightscout.secret_audit');
     }
-    await admin.query(`REVOKE SELECT ON credential_auth.tenant_authorization_roles FROM ${role}`);
+    await revoke('SELECT', 'nightscout.tenant_authorization_roles');
     try {
       await http(0, A, bearer(jwt[0])).expect(503);
       await http(1, A, secret(hash(roots[0]))).expect(503);
       await http(0, A).expect(503);
     } finally {
-      await admin.query(`GRANT SELECT ON credential_auth.tenant_authorization_roles TO ${role}`);
+      await restore('nightscout.tenant_authorization_roles');
     }
     await http(0, A, bearer(jwt[0])).expect(200);
     assert.deepEqual(await rows(), before);

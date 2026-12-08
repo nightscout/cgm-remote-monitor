@@ -3,11 +3,9 @@
 // Actual selected evaluator role + restricted PG + actual protected UDS adapter.
 // The receiving sink is controlled/synthetic, not actual browser authorization.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const { randomBytes, randomUUID } = require('node:crypto');
 const { fork } = require('node:child_process');
 const base = require('./evaluator-preview-lab');
 const connect = require('../../lib/storage/postgres-connection');
-const { run } = require('../../lib/migrations/postgres');
 const { createReceiver } = require('../../lib/tenant-alarms/composition');
 const { createForwarder } = require('../../lib/server/tenant-socket-forwarding');
 const ipc = require('../../lib/server/internal-api/transport');
@@ -17,57 +15,24 @@ const ownership = require('../../lib/realtime-ownership').create({ count: 1, ord
 const parser = require('../../lib/server/serve/evaluator-config');
 module.exports = function consumersLab () {
   const lab = base(), open = lab.open.bind(lab), reset = lab.reset.bind(lab), close = lab.close.bind(lab);
-  const name = 'consumer_join_' + randomUUID().replace(/-/g, '').slice(0, 16), children = new Set();
-  const outboxOwner = name + '_owner';
-  const roles = { outbox: name + '_outbox', reader: name + '_reader', writer: name + '_writer' };
-  const namespaces = { outbox: lab.name + '_outbox', alarm: lab.name + '_alarm' };
+  const children = new Set();
   let directory, source, sink, writer, configured, schemaReady = false;
-  const createdRoles = new Set(), ownedSchemas = new Set(); const held = [];
-  lab.consumerNamespaces = namespaces; lab.consumerRoles = roles; lab.observations = []; lab.sinkEffects = [];
+  const held = [];
+  lab.observations = []; lab.sinkEffects = [];
   lab.sinkMode = 'accept';
   lab.open = async () => {
     await open(); directory = fs.mkdtempSync(path.join(os.tmpdir(), 'm5-consumers-')); fs.chmodSync(directory, 0o700);
-    const adminUrl = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-    const urls = {};
-    for (const [kind, role] of Object.entries(roles)) {
-      const password = randomBytes(24).toString('hex');
-      await lab.admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`); createdRoles.add(role);
-      const url = new URL(adminUrl); url.username = role; url.password = password; urls[kind] = url.toString();
-    }
-    for (const [namespace, catalogue] of [[namespaces.outbox, require('../../lib/tenant-notifications/postgres-candidate.json')],
-      [namespaces.alarm, require('../../migrations/candidates/postgres-alarm-suppression-v1.json')]]) {
-      await lab.admin.query('CREATE SCHEMA "' + namespace + '"');
-      ownedSchemas.add(namespace);
-      await run('up', {direct:true, connectionString:adminUrl.toString(), namespace, catalogue});
-    }
-    await lab.admin.query(`CREATE ROLE "${outboxOwner}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-    createdRoles.add(outboxOwner);
-    for (const table of require('../../lib/tenant-notifications/contract').TABLES) {
-      await lab.admin.query(`ALTER TABLE "${namespaces.outbox}"."${table}" OWNER TO "${outboxOwner}"`);
-    }
-    await lab.admin.query(`ALTER SCHEMA "${namespaces.outbox}" OWNER TO "${outboxOwner}"`);
-    for (const sql of require('../../lib/server/ordinary-deployment-grants').notificationDiscoveryGrants({
-      namespace:namespaces.outbox,owner:outboxOwner,outboxRole:roles.outbox,ackRole:roles.writer
-    })) await lab.admin.query(sql);
-    await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.outbox}" TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT ON "${namespaces.outbox}".schema_migrations TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(request_id,blocked_until) ON "${namespaces.outbox}".tenant_notification_heads TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,DELETE,UPDATE(state,next_at,attempt,attempt_token,attempt_until,accepted_at,receipt,cleared_at) ON "${namespaces.outbox}".tenant_notification_requests TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(revision,config_identity,producer) ON "${namespaces.outbox}".tenant_notification_state TO "${roles.outbox}"`);
-    await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.outbox}" TO "${roles.writer}"`);
-    await lab.admin.query(`GRANT SELECT ON "${namespaces.outbox}".tenant_notification_state,"${namespaces.outbox}".schema_migrations TO "${roles.writer}"`);
-    for (const role of [roles.reader, roles.writer]) await lab.admin.query(`GRANT USAGE ON SCHEMA "${namespaces.alarm}" TO "${role}"`);
-    await lab.admin.query(`GRANT SELECT ON "${namespaces.alarm}".tenant_alarm_suppression,"${namespaces.alarm}".schema_migrations TO "${roles.reader}"`);
-    await lab.admin.query(`GRANT SELECT,INSERT,UPDATE(acked_at,expires_at) ON "${namespaces.alarm}".tenant_alarm_suppression TO "${roles.writer}"`);
+    // Outbox and suppression readers are logins in the evaluator group role; the ack writer is a login in the api group role.
+    const urls = { outbox: await lab.db.login('evaluator'), reader: await lab.db.login('evaluator'), writer: await lab.db.login('api') };
     writer = await connect({ connectionString: urls.writer, max: 2, statement_timeout: 5000 });
-    const receive = createReceiver({ connection: writer, namespace: namespaces.alarm,
+    const receive = createReceiver({ connection: writer,
       async admitAckInTransaction (operation) {
         if (!configured) throw new Error('Selected consumer config not yet bound');
         const linked = parser.loadMetadata({ ...lab.environment(configured), NS_ALARM_PG: urls.writer });
         const current = await linked.readCurrent(operation.operation.tenant, undefined, lab.registryAdmission);
         if (!current) throw new Error('Selected consumer tenant unavailable');
-        return require('../../lib/tenant-notifications/ack-admission')({namespace:namespaces.outbox,consumer:linked.consumers.realtime.route.id,
-          alarmNamespace:namespaces.alarm,maxRows:100,maxBytes:1048576,maxPayloadBytes:65536})({...operation,configIdentity:current.identity});
+        return require('../../lib/tenant-notifications/ack-admission')({consumer:linked.consumers.realtime.route.id,
+          maxRows:100,maxBytes:1048576,maxPayloadBytes:65536})({...operation,configIdentity:current.identity});
       },
       authenticateTransport: async request => request.syntheticTransport === true,
       resolveTenant: async request => request.tenant,
@@ -81,7 +46,6 @@ module.exports = function consumersLab () {
     source = { NS_OUTBOX_PG: urls.outbox, NS_SUPPRESSION_PG: urls.reader,
       NS_REALTIME_INTERNAL_SOCKET: path.join(directory, 'rt.sock') };
     await lab.setSettings({ enable: ['bgnow', 'delta', 'direction', 'simplealarms'] });
-    for (const role of Object.values(roles)) await lab.grantOperationReader(role);
     lab.extraEnvironment = { ...lab.extraEnvironment, ...source };
     lab.document.consumers = require('../../lib/server/serve/deployment-settings').evaluator(lab.environment()).consumers;
     schemaReady = true;
@@ -92,9 +56,9 @@ module.exports = function consumersLab () {
   };
   lab.writerConnection = () => writer;
   lab.epoch = async () => Number((await lab.admin.query('SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS now')).rows[0].now);
-  lab.producerState = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM "${namespaces.outbox}".tenant_notification_state WHERE tenant_id=$1`, [tenant])).rows;
-  lab.requests = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM "${namespaces.outbox}".tenant_notification_requests WHERE tenant_id=$1 ORDER BY created_at,request_id`, [tenant])).rows;
-  lab.suppressions = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM "${namespaces.alarm}".tenant_alarm_suppression WHERE tenant_id=$1 ORDER BY alarm_group,alarm_level`, [tenant])).rows;
+  lab.producerState = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM nightscout.tenant_notification_state WHERE tenant_id=$1`, [tenant])).rows;
+  lab.requests = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM nightscout.tenant_notification_requests WHERE tenant_id=$1 ORDER BY created_at,request_id`, [tenant])).rows;
+  lab.suppressions = async (tenant = lab.A) => (await lab.admin.query(`SELECT * FROM nightscout.tenant_alarm_suppression WHERE tenant_id=$1 ORDER BY alarm_group,alarm_level`, [tenant])).rows;
   lab.traceConsumer = (phase, value) => { const data = lab.encode({ phase, ...value }); lab.observations.push(data); console.log('M5_CONSUMER_OBSERVATION ' + JSON.stringify(data)); return data; };
   lab.deliverToSink = body => clients.alarmDelivery({ socketPath: source.NS_REALTIME_INTERNAL_SOCKET, maxBytes: 131072, timeoutMs: 1000 }).deliverAlarm(body);
   lab.openSink = async () => {
@@ -182,7 +146,7 @@ module.exports = function consumersLab () {
     await reset();
     if (!schemaReady) return; // base.open calls the overridden reset before extension preparation
     await lab.setSettings({ enable: ['bgnow', 'delta', 'direction', 'simplealarms'] });
-    await lab.admin.query(`TRUNCATE "${namespaces.outbox}".tenant_notification_requests,"${namespaces.outbox}".tenant_notification_heads,"${namespaces.outbox}".tenant_notification_state,"${namespaces.alarm}".tenant_alarm_suppression`);
+    await lab.admin.query(`TRUNCATE nightscout.tenant_notification_requests,nightscout.tenant_notification_heads,nightscout.tenant_notification_state,nightscout.tenant_alarm_suppression`);
     lab.sinkEffects.length = 0; lab.observations.length = 0; lab.sinkMode = 'accept';
   };
   lab.close = async () => {
@@ -192,14 +156,6 @@ module.exports = function consumersLab () {
     await attempt(() => lab.stopConsumers()); lab.releaseSink();
     if (sink) await attempt(() => sink.close());
     if (writer) await attempt(() => writer.end());
-    if (lab.admin) {
-      for (const namespace of [...ownedSchemas].reverse()) await attempt(async () => {
-        await lab.admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`); ownedSchemas.delete(namespace);
-      });
-      for (const role of [...createdRoles].reverse()) await attempt(async () => {
-        await lab.admin.query(`DROP OWNED BY "${role}"`); await lab.admin.query(`DROP ROLE IF EXISTS "${role}"`); createdRoles.delete(role);
-      });
-    }
     if (directory) await attempt(async () => fs.rmSync(directory, {recursive:true,force:true}));
     await attempt(() => close());
     if (errors.length) throw new globalThis.AggregateError(errors, 'Consumer fixture owned cleanup refused');

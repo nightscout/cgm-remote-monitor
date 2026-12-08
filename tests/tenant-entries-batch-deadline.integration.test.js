@@ -30,14 +30,14 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     after(() => lab.close());
 
     async function stored (tenant, device = 'synthetic-batch') {
-      return Number((await lab.admin.query(`SELECT count(*) AS n FROM "${lab.name}".entries
+      return Number((await lab.admin.query(`SELECT count(*) AS n FROM ${lab.table}
         WHERE tenant_id = $1 AND doc->>'device' = $2`, [tenant, device])).rows[0].n);
     }
     async function settled () {
       // The evicted backend ends once its blocked statement returns.
       for (let attempt = 0; attempt < 50; attempt++) {
         const busy = (await lab.admin.query(`SELECT count(*) AS n FROM pg_stat_activity
-          WHERE usename = $1 AND state <> 'idle'`, [lab.name + '_app'])).rows[0].n;
+          WHERE usename = $1 AND state <> 'idle'`, [lab.role])).rows[0].n;
         if (Number(busy) === 0) return;
         await new Promise(resolve => setTimeout(resolve, 100));
       }
@@ -50,12 +50,12 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       // One entry: an interactive write keeps the per-statement 1 s deadline
       // (batch-partial-commit gives only arrays of more than one the
       // per-transaction deadline, below).
-      const holder = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
+      const holder = new Client({ connectionString: lab.db.url });
       await holder.connect();
       const docs = batch(Date.now() - 60000, 1);
       try {
         await holder.query('BEGIN');
-        await holder.query(`SELECT 1 FROM "${lab.name}_clock".tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
+        await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
         const started = Date.now();
         const reply = await lab.legacyHttp('post', '/api/v1/entries').send(docs);
         const elapsed = Date.now() - started;
@@ -76,13 +76,13 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
     });
 
     it('batch-partial-commit: a batch statement that waits past 1 s finishes under the per-transaction deadline', async function () {
-      const holder = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
+      const holder = new Client({ connectionString: lab.db.url });
       await holder.connect();
       const docs = batch(Date.now() - 60000, 3);
       let reply;
       try {
         await holder.query('BEGIN');
-        await holder.query(`SELECT 1 FROM "${lab.name}_clock".tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
+        await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
         const pending = lab.legacyHttp('post', '/api/v1/entries').send(docs).then(r => r);
         await new Promise(resolve => setTimeout(resolve, 2500));
         await holder.query('COMMIT');
@@ -103,19 +103,19 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       assert.equal(await stored(lab.A, 'synthetic-chunks'), 120);
       // A storage failure injected into the middle chunk (sent index 40; ascending chunks hold 119..70, 69..20, 19..0).
       const failing = batch(anchor - 1000 * STEP, 120).map((doc, index) => ({ ...doc, device: 'synthetic-partial', sgv: index === 40 ? 401 : doc.sgv }));
-      await lab.admin.query(`CREATE FUNCTION "${lab.name}".o4_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
+      await lab.admin.query(`CREATE FUNCTION nightscout.o4_refuse() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN IF NEW.sgv = 401 THEN RAISE EXCEPTION 'synthetic chunk failure'; END IF; RETURN NEW; END $$`);
-      await lab.admin.query(`CREATE TRIGGER o4_refuse BEFORE INSERT ON "${lab.name}".entries_rows FOR EACH ROW EXECUTE FUNCTION "${lab.name}".o4_refuse()`);
+      await lab.admin.query(`CREATE TRIGGER o4_refuse BEFORE INSERT ON nightscout.entries_rows FOR EACH ROW EXECUTE FUNCTION nightscout.o4_refuse()`);
       let reply;
       try { reply = await lab.legacyHttp('post', '/api/v1/entries').send(failing); }
       finally {
-        await lab.admin.query(`DROP TRIGGER o4_refuse ON "${lab.name}".entries_rows`);
-        await lab.admin.query(`DROP FUNCTION "${lab.name}".o4_refuse()`);
+        await lab.admin.query(`DROP TRIGGER o4_refuse ON nightscout.entries_rows`);
+        await lab.admin.query(`DROP FUNCTION nightscout.o4_refuse()`);
       }
       assert.equal(reply.status, 503, 'PARTIAL_COMMIT_503 ' + reply.text);
       assert.deepEqual(reply.body, { error: 'STORAGE_COMMIT_UNKNOWN' });
       assert.ok(Number(reply.headers['retry-after']) >= 1 && Number(reply.headers['retry-after']) <= 2 * 1);
-      const dates = (await lab.admin.query(`SELECT (doc->>'date')::bigint AS date FROM "${lab.name}".entries
+      const dates = (await lab.admin.query(`SELECT (doc->>'date')::bigint AS date FROM ${lab.table}
         WHERE tenant_id = $1 AND doc->>'device' = 'synthetic-partial' ORDER BY 1`, [lab.A])).rows.map(row => Number(row.date));
       assert.deepEqual(dates, failing.slice(70).map(doc => doc.date).sort((a, b) => a - b), 'exactly the oldest chunk is stored: no gap below it');
       // The resend is matched: nothing stored twice, the rest stored.
@@ -133,7 +133,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         await require('./fixtures/tenant-insertion-grants').withTenant(lab.admin, lab.A,
           () => require('./fixtures/lean-seed').upsertLean(lab.admin, lab.lean, old.slice(from, from + 1000)));
       }
-      await lab.admin.query(`ANALYZE "${lab.name}".entries_rows`);
+      await lab.admin.query(`ANALYZE nightscout.entries_rows`);
       assert.equal(await stored(lab.A, 'synthetic-stored'), 3600);
       const jit = (await lab.admin.query('SELECT pg_jit_available() AS on')).rows[0].on;
       if (!jit) console.log('JIT_UNAVAILABLE: the JIT cost cliff is not exercised on this server');

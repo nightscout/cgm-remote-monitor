@@ -13,9 +13,7 @@ uses it. Confirmed evaluator completion commits durable delivery state before
 waking the output consumer; wake loss is recovered from that state. A wake is
 not a clinical result, permission grant, or proof of client delivery.
 
-The historical [catalogue](../lib/change-feed/postgres-candidate.json) is retained
-unchanged for old migration ledgers and backup recognition. It is not a deployable
-reader recipe. Historical captures remain attributed to their recorded source,
+Historical captures remain attributed to their recorded source,
 configuration and transport and do not qualify the maintained replacement.
 
 Current runtime responsibilities are implemented in

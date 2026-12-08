@@ -5,11 +5,9 @@
 // the owner router over the actual owner activity store. Synthetic tenants A/B.
 // covers: lib/tenant-activity/postgres.js, lib/server/serve/evaluator-runtime.js, lib/server/serve/evaluator-consumers.js, lib/server/serve/evaluator-preview.js
 const assert = require('node:assert/strict');
-const { randomBytes, randomUUID } = require('node:crypto');
 const express = require('express');
 const request = require('supertest');
 const scope = require('../lib/storage/tenant-scope');
-const { run } = require('../lib/migrations/postgres');
 const activityStore = require('../lib/tenant-activity/postgres');
 const { createOwnerActivity } = require('../lib/tenant-activity/owner');
 const { optInSuite } = require('./support/opt-in');
@@ -21,67 +19,27 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
   'tenant activity: durable pause/suspend on actual PostgreSQL and the actual evaluator role', function () {
     this.timeout(90000);
     const lab = createLab();
-    const migrationNamespace = 'activity_' + randomUUID().replace(/-/g, '').slice(0, 12);
-    const provisioningNamespace = migrationNamespace + '_provision';
-    const roles = { reader: migrationNamespace + '_reader', owner: migrationNamespace + '_owner', operator: migrationNamespace + '_operator' };
-    let namespace;
+    const namespace = 'nightscout';
     const urls = {}, stores = {}; let prior, initialVersions, provisioned = false;
     const operatorActor = tenant => ({ tenant, principal: 'synthetic-operator', consumer: 'operator-cli' });
     const ownerActor = tenant => ({ tenant, principal: 'owner', consumer: 'tenant-admin' });
-    const catalogue = require('../lib/tenant-lifecycle/postgres-candidate.json');
-    const lockKeys = () => Object.fromEntries([lab.A,lab.B].map(tenant=>[tenant,require('../lib/tenant-registry/rules').lockKey(tenant)]));
-    let backfill, ownerUrl;
-    const ceremonyRole = migrationNamespace + '_ceremony', schemaOwner = migrationNamespace + '_schema_owner';
     before(async function () {
       prior = scope.getTenancyMode(); scope.setTenancyMode('multi');
       await lab.open();
-      // Runtime activity and native receipt/restore authority use the actual
-      // provisioned control namespace. Migration primitives stay isolated.
-      namespace=lab.registryNamespaces.control;
-      const admin = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-      // Migrations run as a NOSUPERUSER schema owner, as in a deployment: the
-      // backfill must see every tenant despite FORCE ROW LEVEL SECURITY.
-      const ownerPassword = randomBytes(24).toString('hex');
-      await lab.admin.query(`CREATE ROLE "${schemaOwner}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${ownerPassword}'`);
-      ownerUrl = new URL(admin); ownerUrl.username = schemaOwner; ownerUrl.password = ownerPassword;
-      await lab.admin.query(`CREATE SCHEMA "${migrationNamespace}" AUTHORIZATION "${schemaOwner}"`);
-      // The runner issues CREATE SCHEMA IF NOT EXISTS; held only while migrating.
-      const database = (await lab.admin.query('SELECT current_database() AS name')).rows[0].name;
-      await lab.admin.query(`GRANT CREATE ON DATABASE "${database}" TO "${schemaOwner}"`);
-      await run('up', { direct: true, connectionString: ownerUrl.toString(), namespace: migrationNamespace,
-        catalogue: { ...catalogue, migrations: catalogue.migrations.filter(m => m.name < '0007_tenant_activity') } });
-      for (const [tenant, key] of Object.entries(lockKeys())) {
-        await lab.admin.query(`INSERT INTO "${migrationNamespace}".tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)`, [tenant, key]);
-      }
-      await run('up', { direct: true, connectionString: ownerUrl.toString(), namespace: migrationNamespace, catalogue });
-      // The C/D transaction primitive is independent of the A/B evaluator
-      // roster. Its rows must not enter that roster's maintained WAL stream.
-      await run('up', { direct: true, connectionString: ownerUrl.toString(), namespace: provisioningNamespace, catalogue });
-      await lab.admin.query(`REVOKE CREATE ON DATABASE "${database}" FROM "${schemaOwner}"`);
-      backfill = { rows: (await lab.admin.query(`SELECT tenant_id,version::text,paused,suspended,deletion_request_id FROM "${migrationNamespace}".tenant_activity ORDER BY tenant_id`)).rows,
-        audit: (await lab.admin.query(`SELECT tenant_id,verb,authority,principal,consumer FROM "${migrationNamespace}".tenant_activity_audit ORDER BY tenant_id`)).rows,
-        forced: (await lab.admin.query(`SELECT relforcerowsecurity FROM pg_class WHERE oid=to_regclass($1)`, ['"' + migrationNamespace + '".tenant_lifecycle_windows'])).rows[0].relforcerowsecurity };
-      for (const [kind, role] of [...Object.entries(roles), ['ceremony', ceremonyRole]]) {
-        const password = randomBytes(24).toString('hex');
-        await lab.admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-        const url = new URL(admin); url.username = role; url.password = password; urls[kind] = url.toString();
-      }
-      for (const statement of activityStore.grants({ namespace, ...roles, ceremony: ceremonyRole })) await lab.admin.query(statement);
-      await lab.admin.query(`GRANT SELECT, INSERT, UPDATE ON "${namespace}".tenant_lifecycle_requests TO "${ceremonyRole}"`);
-      await lab.admin.query(`GRANT SELECT, INSERT, UPDATE ON "${namespace}".tenant_lifecycle_ceremony TO "${ceremonyRole}"`);
-      // Writer-driven input: the owner and operator writers mark the evaluator's completed-work row
-      // pending in their own transactions (class b), as ordinary deployment grants allow.
-      for (const sql of require('../lib/writer-driven').grants({ namespace: lab.replayNamespace, roles: [roles.owner, roles.operator] })) await lab.admin.query(sql);
-      for (const kind of Object.keys(roles)) stores[kind] = await activityStore.create({ connectionString: urls[kind], namespace, capability: kind,
+      // The reader is a login in the api group role, the owner a login in tenant-admin (UPDATE (version, paused)
+      // only) and the operator a login in the operator group role (migrations/postgres/0008_grants.sql).
+      urls.reader = await lab.db.login('api');
+      urls.owner = await lab.db.login('tenant_admin'); urls.operator = await lab.db.login('operator'); urls.ceremony = await lab.db.login('admin');
+      for (const kind of ['reader', 'owner', 'operator']) stores[kind] = await activityStore.create({ connectionString: urls[kind], capability: kind,
         ...(kind === 'reader' ? {} : { pending: lab.pendingBinding }) });
     });
     beforeEach(async function () {
       await lab.reset(); provisioned = false;
-      await lab.admin.query(`DROP POLICY IF EXISTS synthetic_unreadable_a ON "${namespace}".tenant_activity`);
-      for (const table of ['tenant_activity_audit', 'tenant_lifecycle_ceremony', 'tenant_lifecycle_requests']) await lab.admin.query(`DELETE FROM "${namespace}".${table}`);
+      await lab.admin.query(`DROP POLICY IF EXISTS synthetic_unreadable_a ON ${namespace}.tenant_activity`);
+      for (const table of ['tenant_activity_audit', 'tenant_lifecycle_ceremony', 'tenant_lifecycle_requests']) await lab.admin.query(`DELETE FROM ${namespace}.${table}`);
       // The maintained slot replays committed history across cases. Reset
       // activity values without rolling their authoritative version backward.
-      const reset = await lab.admin.query(`UPDATE "${namespace}".tenant_activity SET version=version+1,paused=false,suspended=false,deletion_request_id=NULL,paused_before_deletion=NULL RETURNING tenant_id,version::text`);
+      const reset = await lab.admin.query(`UPDATE ${namespace}.tenant_activity SET version=version+1,paused=false,suspended=false,deletion_request_id=NULL,paused_before_deletion=NULL RETURNING tenant_id,version::text`);
       initialVersions = new Map(reset.rows.map(row => {
         const version = Number(row.version); assert(Number.isSafeInteger(version)); return [row.tenant_id, version];
       }));
@@ -90,13 +48,6 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       const errors = [];
       await lab.stopConsumers().catch(error => errors.push(error));
       for (const store of Object.values(stores)) await store.close().catch(error => errors.push(error));
-      if (lab.admin) {
-        for (const owned of [migrationNamespace, provisioningNamespace]) await lab.admin.query('DROP SCHEMA IF EXISTS "' + owned + '" CASCADE').catch(error => errors.push(error));
-        for (const role of [...Object.values(roles), ceremonyRole, schemaOwner]) {
-          await lab.admin.query(`DROP OWNED BY "${role}"`).catch(error => errors.push(error));
-          await lab.admin.query(`DROP ROLE IF EXISTS "${role}"`).catch(error => errors.push(error));
-        }
-      }
       await lab.close().catch(error => errors.push(error));
       scope.setTenancyMode(prior);
       if (errors.length) throw new globalThis.AggregateError(errors, 'activity fixture cleanup refused');
@@ -151,7 +102,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       // coverage, run a clinical cycle or publish output.
       assert.equal(tenantHealth(health,lab.A).cycles,0,'ACTIVITY_PAUSED_NO_CLINICAL_ACQUISITION');
       await noCompletion(completedBefore,'ACTIVITY_PAUSED_NO_COMPLETION');
-      const pending=(await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM "'+lab.replayNamespace+'".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
+      const pending=(await lab.admin.query('SELECT work_observed,work_completed,work_pending_at FROM '+namespace+'.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2',[lab.A,lab.consumerName+'-completed'])).rows[0];
       const workState=require('../lib/pgstream/work-state'),observedA=workState.map(pending.work_observed),completedA=workState.map(pending.work_completed);
       assert(BigInt(observedA.clock)>BigInt(completedA.clock??'0'),'ACTIVITY_PAUSED_UPLOAD_REMAINS_PENDING');
       assert.notEqual(pending.work_pending_at,null);
@@ -198,7 +149,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       // Every A request ever committed carries the recomputed current reading
       // (45, uploaded while paused), never the pre-pause reading (50).
       assert.ok(delivered.length >= 1 && delivered.every(row => row.payload.debug?.lastSGV === 45), 'ACTIVITY_UNPAUSE_NO_STALE_PUBLICATION');
-      const audit = (await lab.admin.query(`SELECT verb,authority,principal,paused,suspended FROM "${namespace}".tenant_activity_audit WHERE tenant_id=$1 ORDER BY version`, [lab.A])).rows;
+      const audit = (await lab.admin.query(`SELECT verb,authority,principal,paused,suspended FROM ${namespace}.tenant_activity_audit WHERE tenant_id=$1 ORDER BY version`, [lab.A])).rows;
       assert.deepEqual(audit.map(row => [row.verb, row.authority, row.principal]), [['pause', 'owner', 'owner'], ['unpause', 'owner', 'owner']]);
       await lab.stopConsumer(worker);
     });
@@ -239,7 +190,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       const { Client } = require('pg'); const client = new Client({ connectionString: owner.toString() }); await client.connect();
       try {
         await client.query('BEGIN'); await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [lab.A]);
-        await assert.rejects(client.query(`UPDATE "${namespace}".tenant_activity SET suspended=true WHERE tenant_id=$1`, [lab.A]), { code: '42501' },
+        await assert.rejects(client.query(`UPDATE ${namespace}.tenant_activity SET suspended=true WHERE tenant_id=$1`, [lab.A]), { code: '42501' },
           'ACTIVITY_OWNER_NO_SUSPEND_PRIVILEGE');
         await client.query('ROLLBACK');
       } finally { await client.end(); }
@@ -260,7 +211,7 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
         .set('Authorization', 'Bearer owner-a').send({ expectedVersion: initialVersions.get(lab.A) });
       assert.equal(own.status, 200); assert.equal(own.body.state, 'paused'); assert.match(own.body.notice, /alarms are not computed or delivered/);
       assert.equal((await stores.reader.read(lab.A)).state, 'paused'); assert.equal((await stores.reader.read(lab.B)).state, 'active');
-      const audit = (await lab.admin.query(`SELECT tenant_id,verb,authority,principal,consumer FROM "${namespace}".tenant_activity_audit WHERE verb<>'provision' ORDER BY event_time`)).rows;
+      const audit = (await lab.admin.query(`SELECT tenant_id,verb,authority,principal,consumer FROM ${namespace}.tenant_activity_audit WHERE verb<>'provision' ORDER BY event_time`)).rows;
       assert.deepEqual(audit, [{ tenant_id: lab.A, verb: 'pause', authority: 'owner', principal: 'owner', consumer: 'tenant-admin' }]);
       const suspend = await request(app).post('/api/v1/tenant/activity/suspend').set('Host', 'a.example.test')
         .set('Authorization', 'Bearer owner-a').send({ expectedVersion: initialVersions.get(lab.A) + 1 });
@@ -279,44 +230,38 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       await stores.operator.transition(operatorActor(lab.B), 'unsuspend');
       assert.equal((await stores.reader.readMany([lab.B])).get(lab.B).state, 'active');
     });
-    it('migration 0007 backfills every existing tenant as active; provisioning writes the row in the tenant transaction', async function () {
-      lab.traceConsumer('activity-backfill', backfill);
-      assert.deepEqual(backfill.rows.map(row => [row.tenant_id, row.version, row.paused, row.suspended, row.deletion_request_id]),
-        [[lab.A, '1', false, false, null], [lab.B, '1', false, false, null]], 'ACTIVITY_BACKFILL every pre-existing window has an active row');
-      assert.deepEqual(backfill.audit.map(row => [row.verb, row.authority, row.principal, row.consumer]), Array(2).fill(['provision', 'operator', 'migration', 'backfill-0007']));
-      assert.equal(backfill.forced, true, 'windows FORCE ROW LEVEL SECURITY restored by the migration');
+    it('provisioning writes the activity row in the tenant transaction', async function () {
       const C = '33333333-3333-4333-8333-333333333333', D = '44444444-4444-4444-8444-444444444444';
       const { provisionInTransaction } = require('../lib/tenant-activity/provisioning');
-      const { Client } = require('pg'); const client = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI }); await client.connect();
+      const client = lab.admin;
       const provision = async (tenant, key, fail) => {
         await client.query('BEGIN');
         try {
           await client.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenant]);
-          await client.query(`INSERT INTO "${provisioningNamespace}".tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)`, [tenant, key]);
-          await provisionInTransaction((text, values) => client.query(text, values), { namespace: provisioningNamespace, tenant, principal: 'synthetic-operator', consumer: 'provisioning' });
+          await client.query(`INSERT INTO nightscout.tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,$2,'active',1)`, [tenant, key]);
+          await provisionInTransaction((text, values) => client.query(text, values), { tenant, principal: 'synthetic-operator', consumer: 'provisioning' });
           if (fail) throw new Error('synthetic provisioning failure after the activity row');
           await client.query('COMMIT');
         } catch (error) { await client.query('ROLLBACK'); if (!fail) throw error; }
       };
       try {
         await provision(C, '9103', false); await provision(D, '9104', true);
-        const rows = (await client.query(`SELECT tenant_id,paused,suspended FROM "${provisioningNamespace}".tenant_activity WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id`, [[C, D]])).rows;
-        const windows = (await client.query(`SELECT tenant_id FROM "${provisioningNamespace}".tenant_lifecycle_windows WHERE tenant_id = ANY($1::uuid[])`, [[C, D]])).rows;
+        const rows = (await client.query(`SELECT tenant_id,paused,suspended FROM nightscout.tenant_activity WHERE tenant_id = ANY($1::uuid[]) ORDER BY tenant_id`, [[C, D]])).rows;
+        const windows = (await client.query(`SELECT tenant_id FROM nightscout.tenant_lifecycle_windows WHERE tenant_id = ANY($1::uuid[])`, [[C, D]])).rows;
         assert.deepEqual(rows, [{ tenant_id: C, paused: false, suspended: false }], 'ACTIVITY_PROVISIONED_WITH_TENANT C has a row; D rolled back with its window');
         assert.deepEqual(windows.map(row => row.tenant_id), [C]);
-        await assert.rejects(client.query(`INSERT INTO "${provisioningNamespace}".tenant_activity (tenant_id,version) VALUES ($1,1)`, [D]), { code: '23503' }, 'no activity row without a tenant window');
+        await assert.rejects(client.query(`INSERT INTO nightscout.tenant_activity (tenant_id,version) VALUES ($1,1)`, [D]), { code: '23503' }, 'no activity row without a tenant window');
       } finally {
-        await client.query(`DELETE FROM "${provisioningNamespace}".tenant_activity_audit WHERE tenant_id=$1`, [C]);
-        await client.query(`DELETE FROM "${provisioningNamespace}".tenant_activity WHERE tenant_id=$1`, [C]);
-        await client.query(`DELETE FROM "${provisioningNamespace}".tenant_lifecycle_windows WHERE tenant_id=$1`, [C]);
-        await client.end();
+        await client.query(`DELETE FROM nightscout.tenant_activity_audit WHERE tenant_id=$1`, [C]);
+        await client.query(`DELETE FROM nightscout.tenant_activity WHERE tenant_id=$1`, [C]);
+        await client.query(`DELETE FROM nightscout.tenant_lifecycle_windows WHERE tenant_id=$1`, [C]);
       }
     });
 
     it('an unreadable tenant activity row prevents its clinical result and delivery', async function () {
       // This is shared schema mutation, not a poison tenant input. The lower
       // tenant-bound reader still demonstrates the A error and independent B.
-      await lab.admin.query(`CREATE POLICY synthetic_unreadable_a ON "${namespace}".tenant_activity AS RESTRICTIVE FOR SELECT
+      await lab.admin.query(`CREATE POLICY synthetic_unreadable_a ON ${namespace}.tenant_activity AS RESTRICTIVE FOR SELECT
         USING (1 / (CASE WHEN tenant_id = '${lab.A}'::uuid THEN 0 ELSE 1 END) = 1)`);
       await assert.rejects(stores.reader.read(lab.A), { code: 'ACTIVITY_UNAVAILABLE' });
       assert.equal((await stores.reader.read(lab.B)).state, 'active');
@@ -362,33 +307,26 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
       lab.traceConsumer('activity-shared-schema-refusal', { startup: worker.startup, outputsUnchanged: true, effects: lab.sinkEffects.length });
     });
 
-    it('a deletion request pauses A now; owner may pause/unpause while pending; cancel restores; operator execution suspends', async function () {
-      const artifacts = require('../lib/tenant-lifecycle/artifact');
-      const artifactFor = tenant => { const manifest = { format: artifacts.FORMAT, version: artifacts.VERSION, tenant, catalogues: [] };
-        return { format: artifacts.FORMAT, version: artifacts.VERSION, manifest, tables: {}, digest: artifacts.manifestDigest(manifest) }; };
-      const connection = await require('../lib/storage/postgres-connection')({ connectionString: urls.ceremony, max: 2, statement_timeout: 5000 });
-      let clock = 1000;
-      const ceremony = require('../lib/tenant-lifecycle/ceremony')({
-        authorize: async ({ tenant, action }) => ({ allowed: true, current: true, tenant, consumer: 'synthetic-console',
-          ...(['request', 'cancel'].includes(action) ? { plane: 'owner', principal: 'owner' } : { plane: 'operator', principal: 'synthetic-operator' }) }),
-        verifyDurableArtifact: async ({ tenant, artifact }) => ({ verified: true, tenant, digest: artifact.digest }),
-        executionWindow: async ({ tenant }) => ({ current: true, quiesced: true, tenant }),
-        namespaceOf: mapping => mapping.ledger, timestamp: () => ++clock, verifyRows: async () => [], eraseRows: async () => ({}),
-        // The control namespace carries the native selection's catalogue, which the evaluator's start check requires.
-        ledgerCatalogue: lab.lifecycleCatalogue });
-      const base = tenant => ({ tenant, ledgerNamespace: namespace, artifact: artifactFor(tenant) });
+    it('a deletion request pauses A now; owner may pause/unpause while pending; cancel restores; confirmation suspends', async function () {
+      // The admin API's deletion (lib/tenant-lifecycle/deletion.js) on an admin login's operator-role session; the erase and the key are stubs here
+      // (tests/tenant-deletion-rest.integration.test.js measures them).
+      const { Pool } = require('pg'), { randomUUID } = require('node:crypto');
+      const pool = new Pool(require('../lib/tenant-lifecycle/deletion').operatorSession({ connectionString: urls.ceremony, max: 3, statement_timeout: 5000 }));
+      const keys = Object.fromEntries((await lab.admin.query(`SELECT tenant_id, lock_key::text AS key FROM ${namespace}.tenant_lifecycle_windows`)).rows.map(row => [row.tenant_id, row.key]));
+      const deletion = require('../lib/tenant-lifecycle/deletion').create({ pool, actor: { principal: 'synthetic-operator', consumer: 'synthetic-console' },
+        lockKey: tenant => keys[tenant], eraseTenant: async () => ({}), destroyKey: async () => ({}), drainTimeoutMs: 5000 });
       const state = async tenant => (await stores.reader.read(tenant));
       try {
         await reading(50, lab.A); await reading(50, lab.B);
         const worker = await boot();
-        const request = await ceremony.requestDeletion(connection, base(lab.A));
-        assert.match(request.notice, /Alarms stop now/, 'deletion confirmation says alarms stop now');
+        const request = randomUUID();
+        assert.equal((await deletion.request(lab.A, request)).outcome, 'created');
         assert.equal((await state(lab.A)).state, 'paused', 'ACTIVITY_DELETION_REQUEST_PAUSES');
         assert.equal((await state(lab.B)).state, 'active');
         await worker.call('acquire', lab.A);
         try { await lab.wait(async () => tenantHealth(await worker.call('health'), lab.A).code === 'EVALUATOR_TENANT_PAUSED'); }
         catch (error) {
-          const work = (await lab.admin.query('SELECT work_observed::text[] AS observed,work_completed::text[] AS completed FROM "' + lab.replayNamespace + '".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [lab.A, lab.consumerName + '-completed'])).rows;
+          const work = (await lab.admin.query('SELECT work_observed::text[] AS observed,work_completed::text[] AS completed FROM ' + namespace + '.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2', [lab.A, lab.consumerName + '-completed'])).rows;
           lab.traceConsumer('deletion-cdc-watchdog', { health: await worker.call('health'), activity: await state(lab.A), work });
           throw error;
         }
@@ -397,29 +335,32 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
         const v = (await state(lab.A)).version;
         assert.equal((await stores.owner.transition(ownerActor(lab.A), 'unpause', { expectedVersion: v })).state, 'active');
         assert.equal((await stores.owner.transition(ownerActor(lab.A), 'pause')).state, 'paused');
-        await ceremony.cancelDeletion(connection, { ...base(lab.A), requestId: request.requestId });
+        assert.equal((await deletion.cancel(lab.A, request)).outcome, 'cancelled');
         assert.equal((await state(lab.A)).state, 'active', 'ACTIVITY_DELETION_CANCEL_RESTORES the pre-request state (active)');
         // Paused before the request: cancel leaves it paused.
         await stores.owner.transition(ownerActor(lab.A), 'pause');
-        const second = await ceremony.requestDeletion(connection, base(lab.A));
-        await ceremony.cancelDeletion(connection, { ...base(lab.A), requestId: second.requestId });
+        const second = randomUUID();
+        await deletion.request(lab.A, second);
+        await deletion.cancel(lab.A, second);
         assert.equal((await state(lab.A)).state, 'paused', 'ACTIVITY_DELETION_CANCEL_RESTORES the pre-request state (paused)');
         await stores.owner.transition(ownerActor(lab.A), 'unpause');
-        // Operator execution (claim) suspends.
-        const third = await ceremony.requestDeletion(connection, base(lab.A));
-        await ceremony.confirmDeletion(connection, { ...base(lab.A), requestId: third.requestId });
-        await ceremony.claimDeletion(connection, { ...base(lab.A), requestId: third.requestId });
+        // Confirmation suspends.
+        const third = randomUUID();
+        await deletion.request(lab.A, third);
+        assert.equal((await deletion.confirm(lab.A, third)).outcome, 'accepted');
+        await deletion.settled(lab.A);
+        assert.equal((await deletion.status(lab.A, third)).phase, 'executed');
         assert.equal((await state(lab.A)).state, 'suspended', 'ACTIVITY_DELETION_EXECUTION_SUSPENDS');
         await assert.rejects(stores.owner.transition(ownerActor(lab.A), 'unpause'), { code: 'ACTIVITY_SUSPENDED' });
         await worker.call('acquire', lab.A);
         await lab.wait(async () => tenantHealth(await worker.call('health'), lab.A).code === 'EVALUATOR_TENANT_SUSPENDED');
         assert.equal(tenantHealth(await worker.call('health'), lab.A).code, 'EVALUATOR_TENANT_SUSPENDED');
-        const audit = (await lab.admin.query(`SELECT verb,authority FROM "${namespace}".tenant_activity_audit WHERE tenant_id=$1 ORDER BY version`, [lab.A])).rows;
-        assert.deepEqual(audit.map(row => row.verb + ':' + row.authority), ['deletion-request:owner', 'unpause:owner', 'pause:owner', 'deletion-cancel:owner',
-          'pause:owner', 'deletion-request:owner', 'deletion-cancel:owner', 'unpause:owner', 'deletion-request:owner', 'deletion-execute:operator']);
+        const audit = (await lab.admin.query(`SELECT verb,authority FROM ${namespace}.tenant_activity_audit WHERE tenant_id=$1 ORDER BY version`, [lab.A])).rows;
+        assert.deepEqual(audit.map(row => row.verb + ':' + row.authority), ['deletion-request:operator', 'unpause:owner', 'pause:owner', 'deletion-cancel:operator',
+          'pause:owner', 'deletion-request:operator', 'deletion-cancel:operator', 'unpause:owner', 'deletion-request:operator', 'deletion-execute:operator']);
         assert.equal((await state(lab.B)).state, 'active');
         await lab.stopConsumer(worker);
-      } finally { await connection.end(); }
+      } finally { await deletion.close(); await pool.end(); }
     });
 
     it('HTTP admission: paused A refuses reads and admits uploads; suspended A refuses both; B unaffected', async function () {

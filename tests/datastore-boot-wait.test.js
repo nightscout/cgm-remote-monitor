@@ -79,7 +79,7 @@ describe('boot waits for PostgreSQL (ruling 2026-12-02 (2))', function () {
       const port = await freePort(), booted = [];
       const source = { NS_SERVE_INTERNAL_HOST: '127.0.0.1', NS_SERVE_INTERNAL_PORT: String(port) };
       const starting = serve(booted).start(['api', 'evaluator'], {}, null, source,
-        { preview: { writeClock: true }, evaluatorPreview: { namespaces: { checkpoint: 'e' } }, datastoreProbe: probe,
+        { preview: { writeClock: true }, evaluatorPreview: {}, datastoreProbe: probe,
           datastoreWait: fast, ...extra });
       return { port, booted, starting };
     }

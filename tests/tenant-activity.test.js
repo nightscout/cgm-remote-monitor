@@ -42,7 +42,6 @@ describe('tenant activity policy', function () {
     assert.match(policy.OWNER_NOTICE.unpause, /recalculates from your current data before/);
     assert.match(policy.OWNER_NOTICE.pause, /cannot be viewed/);
     assert.match(policy.OWNER_NOTICE.suspended, /uploads are refused/);
-    assert.match(policy.OWNER_NOTICE.deletion, /Alarms stop now/);
   });
   it('classifies HTTP requests: writes, preflight and the credential exchange are uploads; everything else is a read', async function () {
     const { operationOf, createServingGate } = require('../lib/tenant-activity/serving');
@@ -70,15 +69,13 @@ describe('tenant activity policy', function () {
     const broken = await eligibility.create({ read: async () => { throw new Error('down'); } }).check('evaluator', A);
     assert.deepEqual([broken.eligible, broken.code], [false, 'ACTIVITY_UNAVAILABLE']);
   });
-  it('parses the operator selection and refuses unsafe or ambiguous namespaces', function () {
+  it('parses the operator selection and refuses unsafe or ambiguous selections', function () {
     const parse = require('../lib/tenant-activity/config').parse;
     const invalid = () => { throw new Error('invalid'); };
-    assert.equal(parse({ connectionEnv: 'NS_ACT', namespace: 'activity' }, { NS_ACT: 'postgres://x' }, { invalid }).connectionString, 'postgres://x');
-    for (const value of [{ connectionEnv: 'NS_ACT', namespace: 'public' }, { connectionEnv: 'ns', namespace: 'a' },
-      { connectionEnv: 'NS_ACT', namespace: 'a', extra: 1 }, { connectionEnv: 'NS_MISSING', namespace: 'a' }]) {
+    assert.equal(parse({ connectionEnv: 'NS_ACT' }, { NS_ACT: 'postgres://x' }, { invalid }).connectionString, 'postgres://x');
+    for (const value of [{ connectionEnv: 'ns' }, { connectionEnv: 'NS_ACT', extra: 1 }, { connectionEnv: 'NS_ACT', namespace: 'a' }, { connectionEnv: 'NS_MISSING' }]) {
       assert.throws(() => parse(value, { NS_ACT: 'postgres://x' }, { invalid }), /invalid/);
     }
-    assert.throws(() => parse({ connectionEnv: 'NS_ACT', namespace: 'taken' }, { NS_ACT: 'x' }, { invalid, reserved: ['taken'] }), /invalid/);
   });
 });
 

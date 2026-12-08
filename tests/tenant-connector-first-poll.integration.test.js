@@ -26,6 +26,7 @@ const { createLab, enabled } = require('./fixtures/tenant-registry-lab');
 const { createProvisioning } = require('../lib/tenant-registry/provision');
 const scope = require('../lib/storage/tenant-scope');
 const frame = require('../lib/tenant-connector/frame');
+const layout = require('../lib/storage/lean-clinical-layout');
 const { optInSuite } = require('./support/opt-in');
 
 const BIN = path.resolve(__dirname, '../bin/nightscout.js');
@@ -90,7 +91,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-connector-first-poll-'));
     const env = {
       PATH: process.env.PATH, API_HOSTNAME: '127.0.0.1', API_PORT: '0',
-      NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_REGISTRY_REFRESH_MS: '500', NS_SECRETS_DIR: dir,
+      NS_REGISTRY_REFRESH_MS: '500', NS_SECRETS_DIR: dir,
       NS_SERVE_INTERNAL_SOCKET: path.join(dir, 'api.sock'),
       NS_VAULT_ADDR: lab.vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: apiToken, ...require('./fixtures/signing-secret').env(),
       NS_API_PG: lab.urls.api, NS_READINESS_PG: lab.urls.readiness, NS_API_ROOT_WRITER_PG: lab.urls.root_writer,
@@ -146,7 +147,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal(failure, undefined, 'first poll ' + (failure && failure.code + ' ' + failure.status));
     assert.ok(result.counts.entries >= 570, 'two days of entries in one poll: ' + result.counts.entries);
     assert.equal(result.counts.profiles, 1);
-    const stored = await lab.admin.query(`SELECT count(*)::int AS n FROM "${lab.layout.namespaces.entries}".entries WHERE tenant_id = $1`, [id]);
+    const stored = await lab.admin.query('SELECT count(*)::int AS n FROM (' + layout.logicalProjection({ domain: 'entries' }) + ') AS entries WHERE tenant_id = $1', [id]);
     assert.equal(stored.rows[0].n, result.counts.entries);
     // A fresh connector (a restarted member) reads the newest stored reading from the tenant.
     const fresh = frame.create({ tenant: id, api: 'http://127.0.0.1:' + worker.port, host, endpoint: new URL(upstream.url),

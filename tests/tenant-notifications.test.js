@@ -6,7 +6,6 @@ const fixture = require('./fixtures/tenant-notifications');
 const { notification } = fixture;
 const contract = require('../lib/tenant-notifications/contract');
 const component = require('../lib/tenant-notifications/component');
-const { validateCatalogue } = require('../lib/migrations/catalogue');
 
 describe('durable tenant notification source protocol', function () {
   let mode, f, owned;
@@ -20,26 +19,9 @@ describe('durable tenant notification source protocol', function () {
     assert.ok(f.observedAttempts.every(row => row.storedState === 'attempting' && !row.inTransaction), 'NOTIFICATION_DURABLE_BEFORE_EFFECT');
     assert.equal(result.results[0].state, 'accepted'); assert.equal(f.effects.length, 1);
     const stored = f.snapshot().requests[0]; assert.equal(stored.state, 'accepted'); assert.equal(stored.attempt, 1);
-    f.setCycle([notification()]); await c.run(f.A);
-    assert.equal(f.effects.length, 1, 'normal accepted window suppresses new output');
+    await c.run(f.A);
+    assert.equal(f.effects.length, 1, 'the same cycle output is admitted once');
     assert.equal(f.snapshot().requests.length, 1);
-  });
-
-  it('retains one logical identity across uncertain callback and component restart; rearms after accepted window', async function () {
-    f.setCycle([notification()]); let sends = 0;
-    const send = (row, callback) => { f.effects.push(row); sends++; callback(sends === 1 ? new Error('synthetic uncertain result') : null, { accepted: true }); };
-    const first = open({ adapter: { id: 'synthetic', send } }); await first.run(f.A);
-    const id = f.snapshot().requests[0].request_id; assert.equal(f.snapshot().requests[0].state, 'uncertain');
-    await first.retry(f.A); assert.equal(f.effects.length, 1, 'legacy short window not extended by retry call');
-    f.advance(30001); await first.close();
-    f.setCycle([notification()], { runtimeId: 'new-runtime' });
-    const second = open({ adapter: { id: 'synthetic', send } }); await second.run(f.A);
-    assert.equal(f.effects.length, 2); assert.equal(f.effects[1].id, id, 'NOTIFICATION_RETRY_IDENTITY persisted request reused');
-    assert.equal(f.snapshot().requests.length, 1); assert.equal(f.snapshot().requests[0].state, 'accepted');
-    f.advance(899999); f.setCycle([notification()]); await second.run(f.A); assert.equal(f.effects.length, 2);
-    f.advance(1); f.setCycle([notification()]); await second.run(f.A); assert.equal(f.effects.length, 2, 'exact success expiry is still cached');
-    f.advance(1); f.setCycle([notification()]); await second.run(f.A);
-    assert.equal(f.effects.length, 3); assert.notEqual(f.effects[2].id, id, 'legitimate rearmed alarm is a new logical request');
   });
 
   it('does not dispatch before failed enqueue COMMIT and never marks acceptance on failure', async function () {
@@ -84,45 +66,26 @@ describe('durable tenant notification source protocol', function () {
     await first.run(f.A); assert.equal(f.snapshot().requests[0].state, 'uncertain');
     f.advance(30001); const second = open({ adapter: { id: 'synthetic', send (row, callback) { callbacks.push(callback); } } });
     const pending = second.retry(f.A); await new Promise(resolve => setImmediate(resolve)); await second.close(); await pending;
-    const before = f.snapshot(); callbacks.forEach(done => done(null, { accepted: true, receipt: 'late' }));
+    const before = f.snapshot(); callbacks.forEach(done => done(null, { accepted: true }));
     await new Promise(resolve => setImmediate(resolve)); assert.deepEqual(f.snapshot(), before, 'NOTIFICATION_LATE_CALLBACK_FENCE');
     assert.equal(before.requests[0].state, 'attempting', 'NOTIFICATION_CLOSED_ATTEMPT_REMAINS_RECOVERABLE');
     f.advance(31); const third = open(); await third.retry(f.A);
-    assert.equal(f.snapshot().requests[0].state, 'attempting', 'restart cannot bypass the active normal retry window');
-    f.advance(30001); await third.retry(f.A);
     assert.equal(f.snapshot().requests[0].state, 'accepted');
     const stale = await scope.withTenant(f.A, () => f.store.finish({ tenant: f.A, id: before.requests[0].request_id,
-      token: before.requests[0].attempt_token, normalPolicy: 'pushnotify', state: 'uncertain', at: f.now(), nextAt: f.now(), receipt: null, cleared: [] }));
+      token: before.requests[0].attempt_token, state: 'uncertain', at: f.now(), nextAt: f.now() }));
     assert.equal(stale, false); assert.equal(f.snapshot().requests[0].state, 'accepted');
   });
 
-  it('preserves clear events without alarm fields and supplies persisted receipt references', async function () {
+  it('preserves clear events without alarm fields', async function () {
     const c = open({ adapter: { id: 'synthetic', send (row, callback) {
-      f.effects.push(row); callback(null, { accepted: true, receipt: row.notification.clear ? null : 'persisted-receipt',
-        clearedRequestIds: row.notification.clear ? row.receipts.map(receipt => receipt.request_id) : [] });
+      f.effects.push(row); callback(null, { accepted: true });
     } } });
-    f.setCycle([notification()]); await c.run(f.A); const alarmId = f.snapshot().requests[0].request_id;
+    f.setCycle([notification()]); await c.run(f.A);
     f.setCycle([{ clear: true, title: 'All Clear', message: 'Synthetic clear', group: 'default' }]); await c.run(f.A);
     assert.equal(f.effects.length, 2); assert.equal(f.effects[1].notification.clear, true);
-    assert.deepEqual(f.effects[1].receipts, [{ request_id: alarmId, receipt: 'persisted-receipt' }]);
-    assert.equal(f.snapshot().requests[0].cleared_at, f.now());
     await c.run(f.A); assert.equal(f.effects.length, 2, 'same clear output instance is not newly admitted');
     f.setCycle([{ clear: true, title: 'All Clear', message: 'Synthetic clear', group: 'default' }]); await c.run(f.A);
-    assert.equal(f.effects.length, 3, 'new clear output bypasses normal alarm dedup');
-  });
-
-  it('passes all tenant consumer receipts across groups to clear while retaining other consumer references', async function () {
-    const c = open(); f.setCycle([notification()]); await c.run(f.A);
-    f.setCycle([notification({ group: 'another', plugin: { name: 'another' } })]); await c.run(f.A);
-    await open({ adapter: { id: 'other', send (row, callback) { callback(null, { accepted: true, receipt: 'other-receipt' }); } } }).run(f.A);
-    let received;
-    const clear = open({ adapter: { id: 'synthetic', send (row, callback) {
-      received = row.receipts; callback(null, { accepted: true, clearedRequestIds: row.receipts.map(item => item.request_id) });
-    } } });
-    f.setCycle([{ clear: true, title: 'All Clear', message: 'Synthetic' }]); await clear.run(f.A);
-    assert.equal(received.length, 2, 'clear retains existing all-group consumer scope');
-    const other = f.snapshot().requests.find(row => row.consumer === 'other');
-    assert.equal(other.cleared_at, undefined, 'clear never releases another consumer receipt');
+    assert.equal(f.effects.length, 3, 'a new clear output is a new request');
   });
 
   it('keeps consumer/config/tenant admissions separate and refuses foreign retry rows', async function () {
@@ -133,10 +96,10 @@ describe('durable tenant notification source protocol', function () {
     const foreign = { ...f.snapshot().requests[0], tenant_id: f.B };
     await assert.rejects(open({ store: { ...f.store, due: async () => [foreign] } }).retry(f.A), /TENANT_MISMATCH/);
     assert.equal(f.effects.length, 3);
-    await assert.rejects(scope.withTenant(f.A, () => f.store.due({ tenant: f.B, consumer: 'synthetic', normalPolicy: 'pushnotify', at: f.now() })), /TENANT_MISMATCH/);
+    await assert.rejects(scope.withTenant(f.A, () => f.store.due({ tenant: f.B, consumer: 'synthetic', at: f.now() })), /TENANT_MISMATCH/);
   });
 
-  it('matches frozen pushnotify normal keys, announcement precedence and explicit payload/batch bounds', async function () {
+  it('matches frozen normal keys, announcement precedence and explicit payload/batch bounds', async function () {
     const a = contract.notification(notification(), 10000);
     assert.equal(contract.key(a), 'synthetic_1'); assert.equal(contract.key({ ...a, group: 'another' }), 'synthetic_1');
     assert.notEqual(contract.key({ ...a, isAnnouncement: true }), contract.key(a));
@@ -163,35 +126,6 @@ describe('durable tenant notification source protocol', function () {
     assert.equal(contract.sameEffect({ ...first, eventName: 'low' }, { ...first, eventName: 'low', eventType: 'another' }), false);
   });
 
-  it('retires obsolete in-flight effects without allowing their late completion to update a new head', async function () {
-    f.setCycle([notification({ eventName: 'low', message: 'Synthetic LOW 60' })]);
-    let complete, entered;
-    const started = new Promise(resolve => { entered = resolve; });
-    const first = open({ attemptTimeoutMs: 60000, adapter: { id: 'synthetic', send (row, callback) { complete = callback; entered(); } } });
-    const oldWork = first.run(f.A); await started;
-    const old = f.snapshot().requests[0];
-    f.advance(30001); f.setCycle([notification({ eventName: 'low', message: 'Synthetic LOW 55' })]);
-    const second = open(); await second.run(f.A);
-    const before = f.snapshot(); complete(null, { accepted: true, receipt: 'late-old' });
-    const finished = await oldWork;
-    assert.equal(finished.results[0].state, 'superseded');
-    assert.deepEqual(f.snapshot(), before, 'NOTIFICATION_RETIRED_ATTEMPT_FENCE');
-    assert.equal(before.requests.find(row => row.request_id === old.request_id).state, 'cancelled');
-    assert.equal(before.requests.filter(row => row.state === 'accepted').length, 1);
-    assert.notEqual(before.heads[0].request_id, old.request_id);
-  });
-
-  it('declares isolated forced-RLS outbox schema without clinical authority', function () {
-    const catalogue = validateCatalogue(require('../lib/tenant-notifications/postgres-candidate.json'));
-    const sql = catalogue[0].up.join('\n');
-    for (const table of ['tenant_notification_heads', 'tenant_notification_requests']) {
-      assert.ok(sql.includes('ALTER TABLE ' + table + ' FORCE ROW LEVEL SECURITY'));
-      assert.ok(sql.includes('CREATE POLICY ' + table + '_tenant ON ' + table));
-      assert.ok(sql.includes('REVOKE ALL ON ' + table + ' FROM PUBLIC'));
-    }
-    assert.equal((sql.match(/tenant_id = nullif/g) || []).length, 4);
-    assert.equal(/GRANT .* (entries|treatments|access_|tenant_settings)/i.test(sql), false);
-  });
 });
 
 describe('notification consumer source compatibility', function () {
@@ -244,7 +178,7 @@ describe('actual alarm selector notification composition', function () {
 });
 
 describe('actual simple alarm condition eligibility', function () {
-  it('keeps legacy low/high normal dedup but cannot retry an obsolete low effect against a current high alarm', async function () {
+  it('keeps the legacy low/high key but cannot retry an obsolete low effect against a current high alarm', async function () {
     const mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
     const f = fixture(), effects = [];
     const levels = { URGENT: 2, WARN: 1, INFO: 0, isAlarm: level => [1, 2].includes(level), toDisplay: level => level === 2 ? 'Urgent' : 'Warning' };
@@ -266,13 +200,11 @@ describe('actual simple alarm condition eligibility', function () {
     } } });
     try {
       f.setCycle([low]); await component.run(f.A); const lowId = f.snapshot().requests[0].request_id;
-      f.advance(29999); f.setCycle([high]); await component.run(f.A); assert.equal(effects.length, 1, 'normal short window is preserved');
-      f.advance(1); await component.retry(f.A); assert.equal(effects.length, 1, 'exact failure expiry remains cached');
-      f.advance(1); await component.retry(f.A);
-      assert.equal(effects.length, 1, 'NOTIFICATION_CONDITION_DISCRIMINATOR obsolete LOW cannot qualify as current HIGH');
+      f.setCycle([high]); await component.run(f.A); assert.equal(effects.length, 2);
+      assert.notEqual(effects[1].id, lowId, 'new condition has new admitted identity');
+      f.advance(2); await component.retry(f.A);
+      assert.equal(effects.length, 2, 'NOTIFICATION_CONDITION_DISCRIMINATOR obsolete LOW cannot qualify as current HIGH');
       assert.equal(f.snapshot().requests[0].state, 'cancelled');
-      await component.run(f.A); assert.equal(effects.length, 2);
-      assert.notEqual(effects[1].id, lowId, 'new condition has new admitted identity after normal rearm');
       assert.equal(effects[1].notification.eventName, 'high');
       assert.equal(f.snapshot().requests[0].payload.eventName, 'low', 'old request payload never overwritten');
     } finally { await component.close(); scope.setTenancyMode(mode); }
@@ -313,59 +245,13 @@ describe('actual notification current payload compatibility', function () {
   });
 });
 
-describe('actual notification cache boundary compatibility', function () {
-  it('matches actual failure and success consumer calls before at and after cache expiry', async function () {
-    const { EventEmitter } = require('node:events');
-    const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
-    const { createRequire } = require('node:module');
-    const filename = path.resolve(__dirname, '../lib/server/pushnotify.js');
-    const originalNow = Date.now, mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    try {
-      for (const [failed, ttl] of [[true, 30000], [false, 900000]]) {
-        const f = fixture(), legacy = [], durable = [], bus = new EventEmitter(); Date.now = f.now;
-        const box = { module: { exports: {} }, console: { info () {}, warn () {}, error () {} }, require: createRequire(filename) };
-        vm.runInNewContext(fs.readFileSync(filename, 'utf8'), box, { filename });
-        const real = box.module.exports({ settings: { isAlarmEventEnabled: () => true } }, { bus, levels: { isAlarm: value => [1, 2].includes(value) },
-          pushover: { send (row, callback) { legacy.push(row.message); callback(failed ? new Error('synthetic') : null, JSON.stringify({})); } } });
-        const c = f.component({ adapter: { id: 'synthetic', send (row, callback) {
-          durable.push(row.notification.message); callback(failed ? new Error('synthetic') : null, { accepted: true });
-        } } });
-        try {
-          f.setCycle([notification()]); real.emitNotification(notification()); await c.run(f.A);
-          for (const advance of [ttl - 1, 1, 1]) {
-            f.advance(advance); f.setCycle([notification()]); real.emitNotification(notification()); await c.run(f.A);
-            assert.equal(durable.length, legacy.length, 'NOTIFICATION_NORMAL_CACHE_BOUNDARY exact legacy expiry retained');
-          }
-          assert.equal(durable.length, 2);
-        } finally { await c.close(); bus.emit('teardown'); }
-      }
-    } finally { Date.now = originalNow; scope.setTenancyMode(mode); }
-  });
-
-  it('supplies active persisted receipt references through exact one-hour expiry only', async function () {
-    const mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    const f = fixture(), c = f.component();
-    try {
-      f.setCycle([notification()]); await c.run(f.A);
-      const counts = [];
-      for (const step of [3599999, 1, 1]) {
-        f.advance(step);
-        const rows = await scope.withTenant(f.A, () => f.store.receipts({ tenant: f.A, consumer: 'synthetic', normalPolicy: 'pushnotify', at: f.now() }));
-        counts.push(rows.length);
-      }
-      assert.deepEqual(counts, [1, 1, 0], 'NOTIFICATION_RECEIPT_CACHE_BOUNDARY');
-    } finally { await c.close(); scope.setTenancyMode(mode); }
-  });
-});
-
 describe('selected realtime event admission compatibility', function () {
   let mode, f, owned;
   beforeEach(function () { mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); f = fixture(); owned = []; });
   afterEach(async function () { await Promise.all(owned.map(value => value.close())); scope.setTenancyMode(mode); });
-  const open = overrides => { const value = f.component({ normalPolicy: 'realtime-cycle', ...overrides }); owned.push(value); return value; };
+  const open = overrides => { const value = f.component(overrides); owned.push(value); return value; };
 
-  it('requires selected policy and matches actual AlarmSocket same-alarm repeats on each new cycle', async function () {
-    assert.throws(() => f.component({ normalPolicy: undefined }), /normalPolicy/);
+  it('matches actual AlarmSocket same-alarm repeats on each new cycle', async function () {
     const { createRequire } = require('node:module'), { EventEmitter } = require('node:events');
     const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
     const filename = path.resolve(__dirname, '../lib/api3/alarmSocket.js'), legacy = [];
@@ -376,8 +262,7 @@ describe('selected realtime event admission compatibility', function () {
     const emitted = [], bus = new EventEmitter();
     const component = open({ adapter: { id: 'realtime', send (row, callback) {
       emitted.push({ event: row.notification.clear ? 'clear_alarm' : 'urgent_alarm', message: row.notification.message });
-      assert.deepEqual(row.receipts, [], 'RT clear has no upstream provider cancellation receipts');
-      callback(null, { accepted: true, receipt: null, clearedRequestIds: [] });
+      callback(null, { accepted: true });
     } } });
     try {
       const notify = notification({ level: 2 });
@@ -406,20 +291,6 @@ describe('selected realtime event admission compatibility', function () {
     assert.equal(effects.length, 4, 'operator delay1ms is not inherited pushnotify30seconds');
     assert.equal(effects[2].id, oldId, 'NOTIFICATION_RT_RETRY_IDENTITY original request UUID reused');
     assert.equal(f.snapshot().requests.length, 2); assert.ok(f.snapshot().requests.every(row => row.state === 'accepted'));
-  });
-
-  it('keeps policy signatures and due work isolated when the selected consumer changes policy', async function () {
-    f.setCycle([notification()]);
-    const push = f.component({ adapter: { id: 'same-consumer', send (row, callback) { callback(new Error('uncertain push')); } } }); owned.push(push);
-    await push.run(f.A); await push.close();
-    const old = f.snapshot().requests[0];
-    const effects = [];
-    const realtime = open({ adapter: { id: 'same-consumer', send (row, callback) { effects.push(row); callback(new Error('uncertain RT')); } } });
-    await realtime.run(f.A); const next = f.snapshot().requests.find(row => row.request_id !== old.request_id);
-    assert.ok(old.dedup_key.startsWith('pushnotify:')); assert.ok(next.dedup_key.startsWith('realtime-cycle:'));
-    f.advance(30001); await realtime.retry(f.A);
-    assert.ok(effects.every(row => row.id === next.request_id), 'NOTIFICATION_POLICY_ISOLATED_RETRY');
-    assert.equal(f.snapshot().requests.find(row => row.request_id === old.request_id).attempt, 1);
   });
 
   it('uses meaningful event occurrence instead of filtered array index for same output admission', async function () {

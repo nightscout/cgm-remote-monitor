@@ -5,27 +5,20 @@ const scope = require('../lib/storage/tenant-scope');
 const protocol = require('./fixtures/tenant-alarm-protocol');
 const c = require('../lib/tenant-alarms/contract');
 const { createWriter, createReader } = require('../lib/tenant-alarms/postgres');
-const { validateCatalogue } = require('../lib/migrations/catalogue');
 
 describe('durable tenant alarm state source protocol', function () {
   let mode;
   beforeEach(() => { mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); });
   afterEach(() => scope.setTenancyMode(mode));
-  it('requires explicit transaction authority, narrow namespace and bounded reader', function () {
+  it('requires explicit transaction authority and a bounded reader', function () {
     assert.throws(() => createWriter(), TypeError);
     const f = protocol();
-    assert.throws(() => createWriter({ connection: f.db, namespace: 'safe' }), /authority/);
-    assert.throws(() => createReader({ connection: f.db, namespace: 'public', maxRows: 1, maxBytes: 100 }), /NAMESPACE/);
-    assert.throws(() => createReader({ connection: f.db, namespace: 'safe' }), /bounds/);
-    const candidate = require('../migrations/candidates/postgres-alarm-suppression-v1.json');
-    assert.equal(validateCatalogue(candidate).length, 1);
-    assert.ok(candidate.migrations[0].up.some(sql => sql.includes('FORCE ROW LEVEL SECURITY')), 'ALARM_CANDIDATE_FORCED_RLS required');
-    assert.ok(candidate.migrations[0].up.some(sql => sql.includes('WITH CHECK')));
-    assert.equal(candidate.migrations[0].up.some(sql => /GRANT|TRIGGER/i.test(sql)), false);
+    assert.throws(() => createWriter({ connection: f.db }), /authority/);
+    assert.throws(() => createReader({ connection: f.db }), /bounds/);
   });
   it('requires the explicit read-only capability and binds the reader to it', async function () {
     const f = protocol();
-    assert.throws(() => createReader({ connection: {query() {}, snapshotTransaction() {}}, namespace: 'safe', maxRows: 1, maxBytes: 100 }), /explicit tenant transaction/);
+    assert.throws(() => createReader({ connection: {query() {}, snapshotTransaction() {}}, maxRows: 1, maxBytes: 100 }), /explicit tenant transaction/);
     await f.reader.read({ tenant: f.A, at: f.now });
     assert.equal(f.calls.filter(call => call === 'READ_ONLY').length, 1, 'ALARM_READER_MUST_USE_READ_ONLY_PORT');
   });
@@ -33,7 +26,7 @@ describe('durable tenant alarm state source protocol', function () {
     const f = protocol(), op = f.operation();
     const first = await f.writer.ack(op), expiry = first.rows[0].expiresAt;
     f.now += 100;
-    const fresh = createWriter({ connection: f.db, namespace: 'alarm_protocol', authorizeInTransaction: async () => true });
+    const fresh = createWriter({ connection: f.db, authorizeInTransaction: async () => true });
     const repeated = await fresh.ack({ ...op, args: [1, 'default', 10000] });
     assert.equal(repeated.accepted, false, 'ALARM_REPEAT_NO_SLIDE active repeat is ignored');
     assert.equal(repeated.rows[0].expiresAt, expiry, 'ALARM_RESTART_ORIGINAL_EXPIRY restart retains absolute expiry');
@@ -89,9 +82,9 @@ describe('durable tenant alarm state source protocol', function () {
   });
   it('enforces row and byte bounds without returning partial suppression', async function () {
     const f = protocol(); await f.writer.ack(f.operation(2));
-    const rowReader = createReader({ connection: f.db, namespace: 'alarm_protocol', maxRows: 1, maxBytes: 10000 });
+    const rowReader = createReader({ connection: f.db, maxRows: 1, maxBytes: 10000 });
     await assert.rejects(rowReader.read({ tenant: f.A, at: f.now }), /READ_ROW_BOUND/);
-    const byteReader = createReader({ connection: f.db, namespace: 'alarm_protocol', maxRows: 10, maxBytes: 1 });
+    const byteReader = createReader({ connection: f.db, maxRows: 10, maxBytes: 1 });
     await assert.rejects(byteReader.read({ tenant: f.A, at: f.now }), /READ_BYTE_BOUND/);
   });
 });

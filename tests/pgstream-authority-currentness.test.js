@@ -11,15 +11,12 @@ const trusted = require('../lib/trusted-worker/postgres');
 const config = require('../lib/server/serve/evaluator-config');
 const activity = require('../lib/tenant-activity/eligibility');
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
-const ns = { activity: 'current_activity', clock: 'current_clock', settings: 'current_settings', operatorPolicy: 'current_policy' };
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; };
 
 async function fixture (start = runtime) {
   const rows = new Map([A, B].map(tenant => [tenant, { version: 1, policy: 1, activity: '1', paused: false, suspended: false, seconds: false, pin: undefined }]));
   const scans = [], instances = new Map(); let configReads = 0, fail = false, held = null;
   const connection = { async readOnly (text, values) {
-    if (/FROM pg_class/.test(text)) return { rows: Object.keys(ns).map(() => ({ secured: true, owns: false, writes: false })) };
-    if (/WHERE false/.test(text)) return { rows: [] };
     if (/activity_version/.test(text)) {
       if (fail) throw Error('SYNTHETIC_METADATA_READ_FAILED');
       return { rows: values[0].map(tenant => { const row = rows.get(tenant); return { tenant, activity_version: row.activity, paused: row.paused, suspended: row.suspended,
@@ -29,7 +26,7 @@ async function fixture (start = runtime) {
     return { rows: [{ version: row.version, values: { SHOW_SECONDS: row.seconds }, generation: row.policy,
       policy: { deployment: {}, overrides: row.pin === undefined ? {} : { SHOW_SECONDS: { mode: 'pinned', pin: row.pin } } } }] };
   } };
-  const reader = trusted.create({ connection, namespaces: ns, eventDriven: true, now: () => 100 });
+  const reader = trusted.create({ connection, eventDriven: true, now: () => 100 });
   await reader.verify(); await reader.scan([A, B]);
   const readMetadata = async ids => { scans.push([...ids]); const result = await reader.scan(ids); if (held) { held.entered.resolve(); await held.release.promise; } return result; };
   Object.defineProperty(readMetadata, 'state', { value: reader.state });

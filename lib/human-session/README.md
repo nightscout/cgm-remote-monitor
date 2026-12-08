@@ -32,7 +32,6 @@ configuration files.
 | `OIDC_FALLBACK_ROLES` | Single site: roles for a signed-in person not on the list, separated like `AUTH_DEFAULT_ROLES`, for example `readable`. Unset: such a person is refused, as before. |
 | `OIDC_TENANT_ORIGINS` | Multitenant only: JSON object mapping every configured tenant ID to its canonical HTTPS origin. Register each origin's callback at the provider. |
 | `OIDC_POSTGRES_CONNECTION` | Multitenant only: explicit scoped session service connection from the environment. |
-| `OIDC_NAMESPACE`, `OIDC_AUTHORITY_NAMESPACE`, `OIDC_ACCESS_NAMESPACE` | Multitenant only: distinct operator-migrated human, current authorization and access namespaces. |
 
 No secret is derived from `API_SECRET`, and enabling OIDC never provisions a
 human mapping or management entitlement. Apply the additive catalogue and
@@ -283,11 +282,10 @@ UNMEASURED; earlier per-principal opaque-token results do not prove it.
 
 ## Multitenant PostgreSQL adapter
 
-`await createPostgresStore({connectionString,namespace,authorityNamespace,
-accessNamespace,consumer})` requires explicit multi mode and a non-superuser,
-non-bypass-RLS connection. Apply `candidate.json` through the explicit migration
-runner to the human-session namespace. Serving startup performs no DDL. The
-catalogue adds RLS-forced `human_identities`, `human_sessions`,
+`await createPostgresStore({connectionString,consumer})` requires explicit multi
+mode and a non-superuser, non-bypass-RLS connection. Its tables are in the baseline (`migrations/postgres/`, schema `nightscout`),
+applied by `migrate up`. Serving startup performs no DDL. The
+baseline has RLS-forced `human_identities`, `human_sessions`,
 `human_access_tokens` and `human_logout_events` tables. Additive migration
 `0002_signed_access_binding` preserves the first catalogue and adds the token
 key ID and issuance timestamp. Historical opaque-prototype rows have no key

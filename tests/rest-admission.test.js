@@ -192,7 +192,7 @@ describe('REST admission in the production api composition', function () {
     let role;
     try {
       role = await output.exports.boot({ bindings: new Map([[tenant, { principal: 'synthetic', consumer: 'api' }]]),
-        providers: new Map(), namespaces: { clock: 'synthetic_clock' }, resolver: { resolve: async () => tenant }, socketForwarding: true });
+        providers: new Map(), resolver: { resolve: async () => tenant }, socketForwarding: true });
     } catch (error) { fs.rmSync(directory, { recursive: true, force: true }); scope.setTenancyMode(previousMode); throw error; }
     const server = await listen(role.app);
     return { role, store, internalCalls, port: server.address().port, internal: transport.client(internalOptions, descriptor),

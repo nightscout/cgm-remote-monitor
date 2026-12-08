@@ -9,14 +9,14 @@ const nativeBoot = require('./fixtures/evaluator-native-recovery-protocol');
 const A = '11111111-1111-4111-8111-111111111111';
 const plan=require('./fixtures/multitenant-plan'),layout=plan.layout('consumer_cfg');
 const urls=Object.fromEntries(Object.entries(plan.syntheticUrls(layout)).map(([role,url])=>[role,url.replace('postgres.example.test','127.0.0.1').replace('nightscout_test_plan','composition_test')]));
-const canonical=plan.documents({layout,urls});
+const canonical=plan.documents({urls});
 // The role's durable notification recovery port (discovery mode, the only mode).
 const recovery = () => ({ admit: async () => true, pending: async () => [], acknowledge: async () => {} });
 function document () {const value=structuredClone(canonical.configs.evaluator);delete value.consumers;return value;}
 
 function selected () {
-  return { realtime: { outbox: { connectionEnv: 'OUTBOX_PG', namespace: 'composed_outbox', maxRows: 10, maxBytes: 100000, maxConnections: 2 },
-    suppression: { connectionEnv: 'ALARM_PG', namespace: 'composed_alarm', maxRows: 10, maxBytes: 100000, maxConnections: 2 },
+  return { realtime: { outbox: { connectionEnv: 'OUTBOX_PG', maxRows: 10, maxBytes: 100000, maxConnections: 2 },
+    suppression: { connectionEnv: 'ALARM_PG', maxRows: 10, maxBytes: 100000, maxConnections: 2 },
     route: { id: 'realtime-composed', maxMessageBytes: 20000, operationTimeoutMs: 500 },
     maxPayloadBytes: 10000, maxInflight: 2, attemptTimeoutMs: 1000, retryDelayMs: 100, pollIntervalMs: 100, retryIntervalMs: 200 } };
 }
@@ -32,12 +32,11 @@ describe('explicit evaluator consumer configuration', function () {
     assert.equal(configured.consumers.realtime.outbox.connectionString, source.OUTBOX_PG);
     assert.equal(configured.consumers.realtime.route.socketPath, source.NS_REALTIME_INTERNAL_SOCKET);
   });
-  it('refuses unknown routes unsafe namespace/datastore and missing or non-Node-compatible explicit bounds', function () {
+  it('refuses unknown routes, another datastore and missing or non-Node-compatible explicit bounds', function () {
     for (const change of [d => { d.consumers.unknown = {}; }, d => { d.consumers.realtime.extra = true; }, d => { d.consumers.realtime.backstopIntervalMs = 60000; },
       d => { delete d.consumers.realtime.retryIntervalMs; }, d => { d.consumers.realtime.pollIntervalMs = 2147483648; },
       d => { d.consumers.realtime.attemptTimeoutMs = 2147483648; }, d => { d.consumers.realtime.route.operationTimeoutMs = 1001; },
-      d => { d.consumers.realtime.route.maxMessageBytes = 10000; },
-      d => { d.consumers.realtime.outbox.namespace = 'public'; }, d => { d.consumers.realtime.suppression.namespace = d.postgres.namespaces.entries; }]) {
+      d => { d.consumers.realtime.route.maxMessageBytes = 10000; }]) {
       const d = document(); d.consumers = selected(); change(d); assert.throws(() => parse.parse(d, source), /evaluator consumer/);
     }
     const d = document(); d.consumers = selected();
@@ -56,7 +55,7 @@ describe('selected actual database consumer readiness protocols', function () {
     const connection={transaction:fn=>fn(),async readOnlyTransaction(fn){assert.equal(inRead,false);inRead=true;try{return await fn();}finally{inRead=false;}},end:async()=>{}};
     const mocks={
       '../../storage/postgres-connection':async options=>{assert.equal(options.admitBackend,undefined);return connection;},
-      '../../tenant-notifications/postgres':()=>({own:async()=>{},close:async()=>{},consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},receipts:async()=>[]}),
+      '../../tenant-notifications/postgres':()=>({own:async()=>{},close:async()=>{},consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{}}),
       '../../tenant-alarms/postgres':{createReader:({connection:db})=>{readerPort=db;return {read:()=>db.readOnlyTransaction(()=>{readBodies++;return [];}),allows:async()=>true};}},
       '../realtime/alarm-transport':{createAdapter:()=>({send(){}}),createSliceAdapter:()=>({send(){}})}
     };
@@ -188,7 +187,8 @@ describe('selected evaluator role consumes notification composition', function (
       assert.equal(calls.filter(name => name === 'consumer-close').length, 1);
       assert.equal(calls.filter(name => name === 'clinical-end').length, 1);
       assert.ok(calls.indexOf('consumer-close') < calls.indexOf('clinical-close'));
-      for(const event of ['schema-checked','source-closed'])assert.equal(nativeEvents.filter(value=>value===event).length,1,'NATIVE_BOOT_OWNS_AND_CLOSES_EACH_PORT_ONCE:'+event);
+      assert.equal(calls.filter(name=>name==='clinical-readiness').length,1,'ONE_START_READINESS_CHECK');
+      assert.equal(nativeEvents.filter(value=>value==='source-closed').length,1,'NATIVE_BOOT_OWNS_AND_CLOSES_EACH_PORT_ONCE:source-closed');
     } finally { release(); if (role) await role.close(); await window.close();scope.setTenancyMode(previous); }
   }
   it('boots starts and wakes the actual selected composition without awaiting handoff latency and closes all owned resources',()=>criterion());
@@ -219,7 +219,7 @@ describe('event driven notification recovery without quiet-tenant selection', fu
     // The durable mark and schedule persist across the restart (lab.discovery);
     // a quiet output carries no mark of its own.
     const discovery = quiet ? protocol.discoveryProtocol({files:lab.files,current:tenant=>quietOutputs.get(tenant),route:'realtime-test'}) : lab.discovery;
-    const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish','receipts'].map(method => [method,
+    const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish'].map(method => [method,
       input => lab.files.get(input.tenant).store[method](input)]));
     const value = coordinate(mutate)({tenants:[lab.A,lab.B], route:'realtime-test', store, reader:lab.alarm.reader, discovery,
       current: quiet ? tenant => quietOutputs.get(tenant) : lab.runtime.last,
@@ -289,7 +289,7 @@ describe('event driven notification recovery without quiet-tenant selection', fu
     try {
       const current=new Map([lab.A,lab.B].map(tenant=>[tenant,{...lab.runtime.last(tenant),eligible:false,result:{emitted:[],requested:[]}}]));
       let block=false,entered;const blocked=new Promise(resolve=>{entered=resolve;}),gate=new Promise(resolve=>{release=resolve;}),effects=[];
-      const store=Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish','receipts'].map(method=>[method,async input=>{
+      const store=Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish'].map(method=>[method,async input=>{
         if(method==='consume' && input.tenant===lab.B && block){entered();await gate;}
         return lab.files.get(input.tenant).store[method](input);
       }]));
@@ -338,7 +338,7 @@ describe('event driven notification recovery without quiet-tenant selection', fu
     it('every delivery pass ends the completion-scan reuse when the activity check is ' + mode, async function () {
       const lab = await protocol(); let value; const done = [];
       try {
-        const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish','receipts'].map(method => [method,
+        const store = Object.fromEntries(['enqueue','consume','due','begin','dispatch','finish'].map(method => [method,
           input => lab.files.get(input.tenant).store[method](input)]));
         value = coordinate()({ tenants:[lab.A,lab.B], route:'realtime-test', store, reader:lab.alarm.reader, discovery:lab.discovery,
           current:lab.runtime.last, currentConfig:async tenant=>lab.configs.get(tenant), isCurrent:lab.runtime.isCurrent,
@@ -377,7 +377,7 @@ async function staticReconstructionCriterion (change = text => text) {
   const mocks = {
     '../../storage/postgres-connection': async () => connection,
     '../../tenant-notifications/readiness': async () => {},
-    '../../tenant-notifications/postgres': () => ({consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},receipts:async()=>[],own: async () => {}, close: async () => {closed++;}}),
+    '../../tenant-notifications/postgres': () => ({consume:async()=>{},enqueue:async()=>{},due:async()=>[],begin:async()=>{},dispatch:async()=>{},finish:async()=>{},own: async () => {}, close: async () => {closed++;}}),
     '../../tenant-alarms/postgres': {createReader: () => ({read: async () => [], allows: async () => true})}
   };
   require('node:vm').runInThisContext('(function(require,module,exports){' + change(fs.readFileSync(filename, 'utf8')) + '\n})', {filename})(id => Object.hasOwn(mocks, id) ? mocks[id] : local(id), output, output.exports);

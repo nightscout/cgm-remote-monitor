@@ -5,7 +5,6 @@ const express = require('express');
 const request = require('supertest');
 const createResolver = require('../lib/tenant-resolution');
 const { createTenantSettings } = require('../lib/tenant-settings/component');
-const { createSubjectPolicy } = require('../lib/subject-policy/component');
 const { createOperatorPolicy } = require('../lib/operator-policy/component');
 const { createTenantApp, createOperatorApp } = require('../lib/server/tenant-app');
 const createDataAccess = require('../lib/server/tenant-app/data-access');
@@ -15,17 +14,14 @@ function fixture ({ trustedProxy = () => false, resolver: suppliedResolver, exch
   const events = [];
   const state = {
     revoked: false, unavailable: false, managementDenied: false,
-    verificationError: false, serviceError: false, limitsUnavailable: false
+    verificationError: false, serviceError: false
   };
   const settingsRows = new Map();
   const settingsHistory = new Map();
-  const policyRows = new Map();
   const operatorRows = new Map();
-  const grant = { principal: 'owner', consumer: 'client', operation: 'verify' };
   for (const tenant of ['A', 'B']) {
     settingsRows.set(tenant, { version: 1, values: { SHOW_SECONDS: tenant === 'A' } });
     settingsHistory.set(tenant + ':1', settingsRows.get(tenant));
-    policyRows.set(tenant, { version: 1, grants: [grant] });
     operatorRows.set(tenant, { generation: 1, policy: { enabled: true } });
   }
   const ownerManagement = async context => {
@@ -50,20 +46,6 @@ function fixture ({ trustedProxy = () => false, resolver: suppliedResolver, exch
     },
     policyFor: async () => ({ deployment: {}, overrides: {}, generation: 1 }),
     authorize: ownerManagement
-  });
-  const subjectPolicy = createSubjectPolicy({
-    store: {
-      async read (tenant) { return policyRows.get(tenant); },
-      async write (actor, expected, grants) {
-        const previous = policyRows.get(actor.tenant);
-        if ((previous ? previous.version : 0) !== expected) return null;
-        const next = { version: expected + 1, grants };
-        policyRows.set(actor.tenant, next);
-        return next;
-      }
-    },
-    limitsFor: async () => state.limitsUnavailable ? null : { code: [grant], operator: [grant], generation: 1 },
-    authorizeManagement: ownerManagement
   });
   const tenantResolver = suppliedResolver || createResolver({
     aliases: [
@@ -93,7 +75,7 @@ function fixture ({ trustedProxy = () => false, resolver: suppliedResolver, exch
       if (state.unavailable) throw new Error('authority database secret-value');
       return !state.revoked && (action.plane === 'data' ? context.principal === 'data' : context.principal === 'owner');
     },
-    tenantSettings, subjectPolicy, dataRouter: data, exchange
+    tenantSettings, dataRouter: data, exchange
   };
   const operatorPolicy = createOperatorPolicy({
     store: {
@@ -205,22 +187,6 @@ describe('dormant tenant HTTP composition', function () {
     const other = await tenantRequest(app, '/api/v1/tenant/settings', 'B-owner', 'two.example.org').expect(200);
     assert.equal(other.body.version, 1);
     assert.equal(other.body.effective.SHOW_SECONDS.value, false);
-  });
-
-  it('wires subject-policy management while preserving service ceilings and management checks', async function () {
-    const { app, state } = fixture();
-    const current = await tenantRequest(app, '/api/v1/tenant/subject-policy').expect(200);
-    assert.equal(current.body.grants.length, 1);
-    await tenantRequest(app, '/api/v1/tenant/subject-policy', 'A-owner', 'one.example.org', 'put')
-      .send({ expectedVersion: 1, grants: [{ principal: 'owner', consumer: 'client', operation: 'sign' }] }).expect(403);
-    await tenantRequest(app, '/api/v1/tenant/subject-policy', 'A-owner', 'one.example.org', 'put')
-      .send({ expectedVersion: 1, grants: [] }).expect(200, { version: 2, grants: [] });
-    state.limitsUnavailable = true;
-    await tenantRequest(app, '/api/v1/tenant/subject-policy', 'A-owner', 'one.example.org', 'put')
-      .send({ expectedVersion: 2, grants: [] }).expect(503, { error: 'AUTHORITY_UNAVAILABLE' });
-    state.managementDenied = true;
-    await tenantRequest(app, '/api/v1/tenant/subject-policy').expect(403, { error: 'POLICY_FORBIDDEN' });
-    await tenantRequest(app, '/api/v1/tenant/settings').expect(403, { error: 'SETTINGS_FORBIDDEN' });
   });
 
   it('exposes operator management only in the independently authenticated private app', async function () {

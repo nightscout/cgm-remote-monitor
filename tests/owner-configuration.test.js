@@ -14,6 +14,7 @@ const environment = require('../lib/server/tenant-app/environment');
 const presentation = require('../lib/server/tenant-app/presentation-environment');
 const sharedContext = require('../lib/server/tenant-app/shared-rest-context');
 const settingsConfig = require('../lib/server/serve/settings-config');
+const { files: ledgerFiles } = require('../lib/migrations/postgres-check');
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const actor = { tenant: A, principal: 'manager', consumer: 'owner-configuration' };
@@ -135,17 +136,16 @@ describe('owner configuration serving source composition', function () {
     assert.notEqual(a, b); assert.equal(a.settings.units, 'mmol'); assert.equal(b.settings.units, 'mg/dl');
     assert.equal(base.settings.units, 'mg/dl'); assert.equal(base.settings.showSeconds, false);
   });
-  it('optional config stays absent by default and requires separate scoped identity', function () {
+  it('optional config stays absent by default and stays on the serving database', function () {
     const invalid = () => { throw new TypeError('invalid optional configuration'); };
     const address = user => ['postgres', '://', user, ':', crypto.randomBytes(12).toString('hex'), '@127.0.0.1:5432/settings_test'].join('');
     const original = address('data'), read = address('display');
-    const prior = { namespaces: { entries: 'data_entries' }, connections: [original] };
+    const prior = { connections: [original] };
     assert.equal(settingsConfig(undefined, {}, prior, { invalid }), undefined);
-    const value = { connectionEnv: 'DISPLAY_CONNECTION', namespaces: { settings: 'tenant_config', operatorPolicy: 'operator_config' } };
+    const value = { connectionEnv: 'DISPLAY_CONNECTION' };
     assert.equal(settingsConfig(value, { DISPLAY_CONNECTION: read }, prior, { invalid }).connectionString, read);
-    assert.throws(() => settingsConfig(value, { DISPLAY_CONNECTION: original }, prior, { invalid }), TypeError);
+    assert.throws(() => settingsConfig(value, { DISPLAY_CONNECTION: read.replace('/settings_test', '/another_database') }, prior, { invalid }), TypeError);
     assert.throws(() => settingsConfig({ ...value, unexpected: true }, { DISPLAY_CONNECTION: read }, prior, { invalid }), TypeError);
-    assert.throws(() => settingsConfig({ ...value, namespaces: { ...value.namespaces, settings: 'data_entries' } }, { DISPLAY_CONNECTION: read }, prior, { invalid }), TypeError);
   });
   it('actual owner boot selects settings only explicitly and closes every owned pool on success/failure', async function () {
     const file = path.resolve(__dirname, '../lib/server/serve/owner-preview.js');
@@ -156,9 +156,11 @@ describe('owner configuration serving source composition', function () {
         async end () {}
         async query (sql) {
           seen.queries.push(sql);
-          if (sql.includes('pg_auth_members')) return { rows: [{ member: false }] };
-          if (sql.includes('rolsuper')) return { rows: [{ rolsuper: false, rolbypassrls: false, rolcreaterole: false, rolcreatedb: false, rolreplication: false }] };
-          return { rows: [{ creates: false, mutates: false }] };
+          if (sql.includes('rolsuper')) return { rows: [{ rolsuper: false, rolbypassrls: false }] };
+          if (sql.includes('to_regclass')) return { rows: [{ present: true }] };
+          assert.match(sql, /^SELECT name, checksum FROM nightscout\.schema_migrations/);
+          seen.checks.push(sql);
+          return { rows: ledgerFiles().map(({ name, checksum }) => ({ name, checksum })) };
         }
       }
       const resource = name => { seen.resources.push(name); return { close: async () => { seen.closed.push(name); } }; };
@@ -166,7 +168,6 @@ describe('owner configuration serving source composition', function () {
       const requireOriginal = loaded.require.bind(loaded);
       loaded.require = name => {
         if (name === 'pg') return { Client };
-        if (name === '../../migrations/postgres') return { run: async (operation, input) => { seen.checks.push({ operation, namespace: input.namespace }); } };
         if (name === '../../tenant-authorization/access-postgres') return async () => ({ ...resource('access'), snapshot () {} });
         if (name === '../../subject-admin/postgres') return async () => resource('subjects');
         if (name === '../../subject-admin/component') return { createSubjectAdmin: () => ({ update () {}, remove () {} }) };
@@ -181,18 +182,18 @@ describe('owner configuration serving source composition', function () {
       };
       loaded._compile(fs.readFileSync(file, 'utf8'), file);
       const config = { consumer: actor.consumer, resolver: { resolve: async () => A }, ownerPolicy: { catalogue: ['api:entries:read'] },
-        verification: {}, namespaces: { authorization: 'authority', credentials: 'credentials', access: 'access' },
+        verification: {},
         accessConnectionString: 'synthetic-reader', writerConnectionString: 'synthetic-writer',
-        ...(selected ? { ownerSettings: { connectionString: 'synthetic-settings', namespaces: { settings: 'settings', operatorPolicy: 'policy', authority: 'configure' } } } : {}) };
+        ...(selected ? { ownerSettings: { connectionString: 'synthetic-settings' } } : {}) };
       if (breakPolicy) { await assert.rejects(loaded.exports.boot(config), /synthetic unavailable/); return seen; }
       const running = await loaded.exports.boot(config); await running.close(); await running.close(); return seen;
     }
     const scope = require('../lib/storage/tenant-scope'), previous = scope.getTenancyMode();
     try {
       const unselected = await boot(false); assert.deepEqual(unselected.resources, ['access', 'subjects']);
-      assert.equal(unselected.checks.length, 3);
+      assert.equal(unselected.checks.length, 1, 'one ledger read at boot');
       const selected = await boot(true); assert.deepEqual(selected.resources, ['access', 'subjects', 'settings', 'policy']);
-      assert.equal(selected.checks.length, 6); assert.ok(selected.checks.every(check => check.operation === 'check'));
+      assert.equal(selected.checks.length, 1);
       assert.deepEqual(selected.closed, ['policy', 'settings', 'subjects', 'access']);
       assert.ok(selected.queries.every(sql => !/^(?:CREATE|ALTER|INSERT|UPDATE|DELETE)\b/i.test(sql.trim())));
       const failed = await boot(true, true); assert.deepEqual(failed.closed, ['settings', 'subjects', 'access']);
@@ -275,19 +276,14 @@ describe('owner configuration serving source composition', function () {
     const file = path.resolve(__dirname, '../lib/tenant-settings/effective-postgres.js');
     const lazyFile = path.resolve(__dirname, '../lib/tenant-settings/presentation-reader.js');
     const source = fs.readFileSync(file, 'utf8');
-    const options = { connectionString: 'synthetic-display', namespaces: { settings: 'settings', operatorPolicy: 'policy' } };
+    const options = { connectionString: 'postgres://display:synthetic@127.0.0.1/synthetic' };
     function factory ({ wrongBinding = false, omitScreen = false, unsafe = false } = {}) {
-      const observed = { snapshots: [], metadata: 0, values: 0, ended: 0, catalogues: [] };
+      const observed = { snapshots: [], values: 0, ended: 0, ledgers: 0 };
       const connection = {
-        async readOnly (sql, params) {
+        async readOnly (sql) {
           assert.equal(scope.currentTenant(), undefined, 'the screen binds no tenant');
-          if (sql.includes('pg_auth_members')) return { rows: [{ member: false }] };
-          if (sql.includes('FROM pg_roles')) return { rows: [{ rolsuper: unsafe, rolbypassrls: false, rolcreaterole: false, rolcreatedb: false, rolreplication: false }] };
-          if (sql.includes(' AS creates,')) return { rows: [{ creates: false, mutates: false }] };
-          assert(sql.includes('FROM pg_class'), 'only screen statements run outside a snapshot');
-          observed.metadata++;
-          assert.deepEqual(params, [['"settings".tenant_settings', '"policy".tenant_operator_policy']]);
-          return { rows: [0, 1].map(() => ({ secured: true, owns: false, reads: true, writes: false })) };
+          assert(sql.includes('FROM pg_roles'), 'only the identity screen runs outside a snapshot');
+          return { rows: [{ rolsuper: unsafe, rolbypassrls: false }] };
         },
         readOnlySnapshot (tenant, fn) {
           observed.snapshots.push(tenant);
@@ -302,7 +298,7 @@ describe('owner configuration serving source composition', function () {
       const loaded = new Module(file, module); loaded.filename = file; loaded.paths = Module._nodeModulePaths(path.dirname(file));
       const original = loaded.require.bind(loaded), checks = original('../migrations/postgres-check');
       loaded.require = name => name === '../storage/postgres-connection' ? async () => connection
-        : name === '../migrations/postgres-check' ? { ...checks, options: opts => opts, inspect: async (_query, opts) => { observed.catalogues.push(opts.namespace); return { current: true }; } } : original(name);
+        : name === '../migrations/postgres-check' ? { ...checks, inspect: async () => { observed.ledgers++; return { current: true }; } } : original(name);
       const binding = 'connection.readOnlySnapshot(tenant, async ({ query }) => {';
       const startup = 'try { await check(); }';
       assert(source.includes(binding)); assert(source.includes(startup));
@@ -325,14 +321,14 @@ describe('owner configuration serving source composition', function () {
           await reader.close();
         });
         assert.deepEqual(f.observed.snapshots, [tenant, tenant]);
-        // No store screen at open or on read (C6(1): the start screen was removed).
-        assert.equal(f.observed.metadata, 0); assert.equal(f.observed.values, 2); assert.equal(f.observed.ended, 1);
-        assert.deepEqual(f.observed.catalogues, ['settings', 'policy']);
+        // One ledger read at open, none on a read (C6(1)).
+        assert.equal(f.observed.values, 2); assert.equal(f.observed.ended, 1);
+        assert.equal(f.observed.ledgers, 1);
       }
       const unbound = factory(), resource = await unbound.open(options);
       assert.deepEqual(unbound.observed.snapshots, [], 'opening the lazy resource invents no metadata tenant');
       await assert.rejects(resource.read('not-canonical'), /Canonical settings tenant/);
-      assert.equal(unbound.observed.metadata, 0, 'no store screen at open (C6(1))'); await resource.close();
+      await resource.close();
       assert.throws(() => scope.withTenant(A, () => scope.withTenant(B, () => {})), /cannot rebind/);
       const broken = factory({ wrongBinding: true }), rebound = await broken.open(options);
       await assert.rejects(scope.withTenant(A, () => rebound.read(A)), /cannot rebind/);

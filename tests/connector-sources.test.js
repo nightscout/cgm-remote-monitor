@@ -30,12 +30,12 @@ function runtimeLab () {
 }
 describe('durable connector source configuration', function () {
   it('CS_REGISTRY_CONFIG: registry mode carries no tenant list or per-tenant Vault binding and needs no lab flag', function () {
-    const raw = { version: 1, api: { url: 'http://api:1337/' }, postgres: { connectionEnv: 'SECRET_DB', namespaces: { secrets: 'cs_secrets' } },
-      activity: { connectionEnv: 'ACTIVITY_DB', namespace: 'cs_control' }, sources: { allowHosts: ['source.example.test'] },
-      registry: { namespace: 'cs_registry', refreshMs: 500 }, definitions: { connectionEnv: 'DEFINITION_DB', namespaces: { settings: 'cs_settings', secrets: 'cs_secrets', registry: 'cs_registry', control: 'cs_control' } },
+    const raw = { version: 1, api: { url: 'http://api:1337/' }, postgres: { connectionEnv: 'SECRET_DB' },
+      activity: { connectionEnv: 'ACTIVITY_DB' }, sources: { allowHosts: ['source.example.test'] },
+      registry: { refreshMs: 500 }, definitions: { connectionEnv: 'DEFINITION_DB' },
       vault: { address: 'https://vault.example.test/', mount: 'transit', tokenEnv: 'VAULT_TOKEN' } };
     const source = { SECRET_DB: 'postgres://synthetic:synthetic@127.0.0.1/connector_test', ACTIVITY_DB: 'postgres://activity:synthetic@127.0.0.1/connector_test', DEFINITION_DB: 'postgres://definitions:synthetic@127.0.0.1/connector_test', VAULT_TOKEN: 'synthetic' };
-    const parsed = configuration.parse(raw, source); assert.equal(parsed.tenants.size, 0); assert.equal(parsed.registry.namespace, 'cs_registry');
+    const parsed = configuration.parse(raw, source); assert.equal(parsed.tenants.size, 0); assert.equal(parsed.registry.refreshMs, 500);
     assert.throws(() => configuration.parse({ ...raw, tenants: [] }, source), /registry mode refuses/);
   });
   it('CS_DYNAMIC: sources add/update/delete without restart; all sources of a tenant share one pool slice; credentials are re-read per poll', async function () {

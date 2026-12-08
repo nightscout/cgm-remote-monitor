@@ -16,9 +16,9 @@ const purifier = require('../../lib/server/purifier')();
 // Test-only adapter: real API3 GET, shared validators and M1's commit-owning
 // write step. No legacy global context, cache, sockets or production listener.
 // lean: the storage-port option of the lean layout (entries are lean-only, C3(3)).
-module.exports = function entriesLab ({ connection, table, checkReady, lean }) {
+module.exports = function entriesLab ({ connection, checkReady, lean }) {
   const router = express.Router();
-  const reader = readEntries({ connection, table, lean });
+  const reader = readEntries({ connection, lean });
   router.use(async (req, res, next) => {
     try {
       if (await checkReady() !== true) throw new Error('entries schema unavailable');
@@ -71,7 +71,7 @@ module.exports = function entriesLab ({ connection, table, checkReady, lean }) {
         }
         if (opTools.refuseClientId(doc, res)) return;
         ctx.purifier.purifyObject(doc);
-        const step = entriesIntent({ connection, table, env, bus: ctx.bus, lean });
+        const step = entriesIntent({ connection, env, bus: ctx.bus, lean });
         let target;
         if (op === 'create') {
           if (step.identifiers([doc]).length) return res.status(400).json({ error: 'IDENTIFIER_INVALID' });

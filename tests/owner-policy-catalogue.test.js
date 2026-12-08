@@ -6,8 +6,6 @@ const shiro = require('shiro-trie');
 const { createOwnerPolicy, catalogueDigest, TERMINAL_OPERATIONS } = require('../lib/subject-admin/owner-policy');
 
 describe('owner policy reviewed operation catalogue', function () {
-  const namespace = 'owner_catalogue_test';
-
   it('preserves regular root, subject and default grants while writer policy still fences proposals', async function () {
     const result = await require('../scripts/probe-tenant-authorization-compatibility').run({ quiet: true });
     assert.deepEqual(result.after, { legacy: true, legacySnapshot: true, local: true });
@@ -21,7 +19,7 @@ describe('owner policy reviewed operation catalogue', function () {
     'admin:api:permissions:read'
   ]) {
     it('accepts the explicitly bounded terminal shape ' + permission, function () {
-      const policy = createOwnerPolicy({ namespace, catalogue: [permission] });
+      const policy = createOwnerPolicy({ catalogue: [permission] });
       assert.equal(typeof policy.authorizeUpdate, 'function');
       assert.equal(catalogueDigest([permission]),
         createHash('sha256').update(JSON.stringify([permission])).digest('hex'));
@@ -38,14 +36,14 @@ describe('owner policy reviewed operation catalogue', function () {
   ]) {
     // Adopted single-tenant equivalence supersedes the former terminal-only refusals.
     it('accepts shipped Shiro prefix, wildcard, descendant, or extension ' + permission, function () {
-      assert.doesNotThrow(() => createOwnerPolicy({ namespace, catalogue: [permission] }));
+      assert.doesNotThrow(() => createOwnerPolicy({ catalogue: [permission] }));
       assert.doesNotThrow(() => catalogueDigest([permission]));
     });
   }
 
   it('rejects empty, duplicate, and non-string catalogues', function () {
     for (const catalogue of [[], ['api:entries:read', 'api:entries:read'], [null], 'api:entries:read']) {
-      assert.throws(() => createOwnerPolicy({ namespace, catalogue }), TypeError);
+      assert.throws(() => createOwnerPolicy({ catalogue }), TypeError);
     }
   });
 
@@ -59,7 +57,7 @@ describe('owner policy reviewed operation catalogue', function () {
       if (sql.includes('SELECT name,permissions')) return { rows: [{ name: 'synthetic_reader', permissions: [permission] }] };
       throw new Error('unexpected policy query');
     } };
-    const policy = createOwnerPolicy({ namespace, catalogue: [permission] });
+    const policy = createOwnerPolicy({ catalogue: [permission] });
     const actor = { tenant: '11111111-1111-4111-8111-111111111111', principal: 'synthetic_owner', consumer: 'management' };
     const proposal = { roles: ['synthetic_reader'] };
     await policy.authorizeUpdate(connection, actor, 'synthetic_subject', proposal);
@@ -77,7 +75,7 @@ describe('owner policy reviewed operation catalogue', function () {
     ])).digest('hex');
     assert.equal(catalogueDigest(catalogue), expected);
     assert.deepEqual(catalogue, original);
-    assert.doesNotThrow(() => createOwnerPolicy({ namespace, catalogue }));
+    assert.doesNotThrow(() => createOwnerPolicy({ catalogue }));
   });
 
   it('reproduces Shiro parent implication including a terminal-looking parent of a future operation', function () {
@@ -98,7 +96,7 @@ describe('owner policy reviewed operation catalogue', function () {
     universe.push('api:status:read', 'admin:api:permissions:read');
     assert.equal(Object.isFrozen(TERMINAL_OPERATIONS), true);
     assert.deepEqual(TERMINAL_OPERATIONS.slice().sort(), universe.slice().sort());
-    assert.doesNotThrow(() => createOwnerPolicy({ namespace, catalogue: universe }));
+    assert.doesNotThrow(() => createOwnerPolicy({ catalogue: universe }));
     for (const granted of universe) {
       const permissions = shiro.new();
       permissions.add([granted]);

@@ -324,7 +324,7 @@ describe('Production public API and internal listener isolation', function () {
       name => Object.hasOwn(stubs, name) ? stubs[name] : local(name), output, output.exports);
     try {
       role = await output.exports.boot({ bindings: new Map([[tenant, { principal: 'synthetic', consumer: 'api' }]]),
-        providers: new Map(), namespaces: { clock: 'synthetic_clock' }, resolver: { resolve: async () => tenant }, socketForwarding: true });
+        providers: new Map(), resolver: { resolve: async () => tenant }, socketForwarding: true });
       publicServer = http.createServer(role.app);
       await new Promise((resolve, reject) => { publicServer.once('error', reject); publicServer.listen(0, '127.0.0.1', resolve); });
       const publicEndpoint = { url: 'http://127.0.0.1:' + publicServer.address().port };

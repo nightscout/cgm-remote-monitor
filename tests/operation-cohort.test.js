@@ -15,13 +15,13 @@ function load (relative, overrides, mutate = s => s) {
   return output.exports;
 }
 describe('Explicit operation cohort configuration', function () {
-  it('defaults off without the lifetime identity and refuses an unsafe prefix or connection', function () {
+  it('defaults off without the lifetime identity and refuses an unsafe connection', function () {
     const config = require('../lib/server/serve/operation-cohort-config');
     assert.equal(config.load({}),null);
-    const url = 'postgresql://synthetic:synthetic@127.0.0.1/disposable_test', selected = config.load({NS_PG_PREFIX:'synthetic',NS_LIFETIME_PG:url});
-    assert.equal(selected.namespace,'synthetic_control'); assert.equal(selected.locks,null); assert.equal(selected.poolOptions.max,8);
-    for (const change of [{NS_PG_PREFIX:'pg_shadow'},{NS_PG_PREFIX:'Public'},{NS_LIFETIME_PG:'mysql://synthetic:synthetic@127.0.0.1/disposable_test'},{NS_LIFETIME_PG:'postgresql://synthetic@127.0.0.1/disposable_test'}]) {
-      assert.throws(() => config.load({NS_PG_PREFIX:'synthetic',NS_LIFETIME_PG:url,...change}), /invalid explicit|NS_PG_PREFIX/, JSON.stringify(change));
+    const url = 'postgresql://synthetic:synthetic@127.0.0.1/disposable_test', selected = config.load({NS_LIFETIME_PG:url});
+    assert.equal(selected.locks,null); assert.equal(selected.poolOptions.max,8);
+    for (const change of [{NS_LIFETIME_PG:'mysql://synthetic:synthetic@127.0.0.1/disposable_test'},{NS_LIFETIME_PG:'postgresql://synthetic@127.0.0.1/disposable_test'}]) {
+      assert.throws(() => config.load({NS_LIFETIME_PG:url,...change}), /invalid explicit/, JSON.stringify(change));
     }
   });
 });
@@ -59,7 +59,7 @@ describe('Private IPC lifetime extends through actual response completion', func
 });
 
 describe('Actual serving and CLI selection composition (source protocol)', function () {
-  it('collects every selected store, boots API before realtime and drains contexts before releasing control', async function () {
+  it('boots API before realtime and drains contexts before releasing control', async function () {
     const events=[];
     const scope={ready:async()=>{},close:async()=>events.push('control-close')};
     const serve=load('../lib/server/serve/index.js',{
@@ -72,17 +72,16 @@ describe('Actual serving and CLI selection composition (source protocol)', funct
         boot:async()=>{const role=roles[index];events.push('boot:'+role);return {close:async()=>events.push('close:'+role)};}
       }]))
     });
-    const cfg = key => ({tenantIds:[A],namespaces:{checkpoint:key}});
-    const evaluator=cfg('eval_checkpoint'); evaluator.consumers={outbox:{namespace:'outbox'},suppression:{namespace:'suppression'}};
+    const cfg = () => ({tenantIds:[A]});
+    const evaluator=cfg(); evaluator.consumers={outbox:{},suppression:{}};
     const running=await serve.start(['realtime','evaluator','api','tenant-admin'],{},null,{}, {
-      operationConfig:{namespace:'control',poolOptions:{},locks:[{tenant:A,key:'17'}]},
+      operationConfig:{poolOptions:{},locks:[{tenant:A,key:'17'}]},
       datastoreProbe:{probe:async()=>{},readmit:async()=>({restarted:false}),adopt(){}},
-      preview:{...cfg('api'),writeClock:true},ownerPreview:cfg('owner'),evaluatorPreview:evaluator,realtimePreview:{...cfg('rt_checkpoint'),ownership:{count:1,ordinal:0}}
+      preview:{...cfg(),writeClock:true},ownerPreview:cfg(),evaluatorPreview:evaluator,realtimePreview:{...cfg(),ownership:{count:1,ordinal:0}}
     });
     assert.ok(events.indexOf('boot:api')<events.indexOf('boot:realtime'));
     assert.ok(events.includes('pool-listens:error'),'an idle operation-pool backend loss has a listener');
     assert.equal(running.datastoreRecovery.state().state,'serving');
-    assert.deepEqual([...new Set([cfg('api'),cfg('owner'),evaluator,cfg('rt_checkpoint')].flatMap(require('../lib/server/serve/role-topology').protectedNamespaces))].sort(),['api','owner','eval_checkpoint','rt_checkpoint','outbox','suppression'].sort());
     await running.stop();
     assert.ok(events.filter(x => x.startsWith('close:')).every(x => events.indexOf(x)<events.indexOf('control-close')));
     assert.equal(events.at(-1),'pool-end');
@@ -91,7 +90,7 @@ describe('Actual serving and CLI selection composition (source protocol)', funct
     let loads=0; const captures=[];
     const stop = new Error('synthetic stop before listeners');
     // The role configuration stub is registry-shaped.
-    const noopConfig={load:() => ({registry:{namespace:'synthetic_registry'}})};
+    const noopConfig={load:() => ({registry:{refreshMs:1000}})};
     const cli=load('../lib/cli/commands/multitenant.js',{
       '../../server/serve':{...require('../lib/server/serve'),start:async (...args) => { captures.push(args.at(-1)); throw stop; }},
       '../../server/serve/operation-cohort-config':{load:() => { loads++; return {synthetic:true}; }},

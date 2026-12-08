@@ -18,8 +18,6 @@ async function fixture (tries = { built: 0 }) {
   const connection = {
     async withTenant (tenant, fn) { return fn(); }, async end () {},
     async query (text, values) {
-      if (text.includes('FROM pg_class')) return { rows: Array.from({ length: 4 }, () =>
-        ({ secured: true, owns: false, reads: true, writes: false, column_reads: true })) };
       queries.push({ tenant: values[0], subject: values[1] });
       if (text.includes('s.subject_id, s.display_name')) return { rows: subjects.get(values[0]) || [] };
       return { rows: states.has(values[0]) ? [{ anonymous_roles: states.get(values[0]), found_subject: null,
@@ -30,7 +28,7 @@ async function fixture (tries = { built: 0 }) {
     : name === '../storage/tenant-scope' ? { getTenancyMode: () => 'multi' }
     : name === 'shiro-trie' ? { new: () => { tries.built++; return realRequire(name).new(); } } : realRequire(name);
   vm.runInNewContext('(function(require,module,exports){' + fs.readFileSync(file, 'utf8') + '\n})', {}, { filename: file })(requireMock, output, output.exports);
-  const authority = await output.exports({ connectionString: 'synthetic', namespace: 'synthetic_auth' });
+  const authority = await output.exports({ connectionString: 'synthetic' });
   const socket = principal => createSocketAuthority({ authority,
     secrets: { async verifyLegacyCredential () { return principal; } },
     verifierContext: async tenant => ({ tenant }), admission: { allows: async () => true } });

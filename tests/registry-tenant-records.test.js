@@ -33,8 +33,7 @@ function httpRequest (app, { host = 'one.example.test', method = 'GET', body, ra
 function tenantApp ({ resolver, verifyCredential = async () => null, prepareTenant = async () => {}, dataRouter = express.Router() }) {
   const unavailable = async () => null;
   return createTenantApp({ resolver, prepareTenant, verifyCredential, authorizeRequest: async () => true,
-    tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable },
-    subjectPolicy: { read: unavailable, replace: unavailable }, dataRouter });
+    tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable }, dataRouter });
 }
 
 // The api's registry view as preview-api.js composes it: a binding and the
@@ -64,7 +63,7 @@ async function fixture ({ maxTenants = 1, pin = true, options = {} } = {}) {
     assert.notEqual(changed, source, 'pin-removal control must apply'); source = changed;
   }
   loaded._compile(source, filename);
-  const view = await loaded.exports.create({ settings: { namespace: 'synthetic_registry', maxTenants, refreshMs: 1000 },
+  const view = await loaded.exports.create({ settings: { maxTenants, refreshMs: 1000 },
     connectionString: 'synthetic', binding: { principal: 'api', consumer: 'data' }, vault: {}, ...options });
   return { view, update: async (tenant, changes) => { rows.set(tenant, { ...rows.get(tenant), ...changes }); revision++; await underlying.poll(); },
     close: () => view.close() };

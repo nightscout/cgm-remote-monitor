@@ -7,8 +7,7 @@ existing, active updating owner and named subject; it does not grant ownership.
 Every subsequent use still performs the existing current management-authority
 verification.
 
-Configuration uses `connectionEnv`, distinct `namespaces` for `authorization`,
-`registry`, `access`, and `control`, explicit `issuer`, `audience`, owner
+Configuration uses `connectionEnv`, explicit `issuer`, `audience`, owner
 `consumer`, and `operator: {principal, consumer}`. `maxLifetimeSeconds` defaults
 to 600 and cannot exceed 600. `vault` uses the existing address/mount and
 exclusive tokenFile/tokenEnv capability configuration. Its token needs only
@@ -22,10 +21,9 @@ A current retry returns the same signed claims. Expired or revoked sessions
 require a new explicit request. The token is returned only in this no-store
 response; neither the audit ledger nor logs contain its plaintext.
 
-Install the appended access catalogue migration first. Create distinct issuer
-LOGIN and authority-owner NOLOGIN roles, then apply `grants({namespaces, issuer,
-authorityOwner}).authorityOwner` followed by `.issuer`. The helper does not
-create roles or migrate schemas. The NOLOGIN role has only current authority
+The issuing function `nightscout.management_session_authority` and its grants are in
+the baseline (`migrations/postgres/`, schema `nightscout`): it is owned by the NOLOGIN
+`nightscout_management_authority` and executed by `nightscout_admin`. The NOLOGIN roleThe NOLOGIN role has only current authority
 SELECT and the particular column UPDATE grants PostgreSQL requires for row
 SHARE locking. The login cannot update ownership, registry, key, activity or
 phase metadata: it has EXECUTE on the pinned wrapper, current phase reads, and

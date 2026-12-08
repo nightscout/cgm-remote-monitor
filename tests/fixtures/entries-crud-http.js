@@ -3,12 +3,12 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
-const { Client } = require('pg');
 const { MongoClient } = require('mongodb');
 const express = require('express');
 const request = require('supertest');
 const shiro = require('shiro-trie');
-const { run } = require('../../lib/migrations/postgres');
+const baseline = require('../support/postgres-baseline');
+const layout = require('../../lib/storage/lean-clinical-layout');
 const connect = require('../../lib/storage/postgres-connection');
 const scope = require('../../lib/storage/tenant-scope');
 const createAuthority = require('../../lib/tenant-authorization/postgres');
@@ -22,7 +22,6 @@ const entriesOptions = require('../../lib/server/tenant-app/entries');
 const writeClock = require('./native-write-clock');
 const purifier = require('../../lib/server/purifier');
 const localCredentials = require('./local-data-credentials');
-const storageKeys = require('../../lib/storage/lean-storage-keys');
 const apiDefaults = require('../../lib/api3/const.json');
 
 const A = '11111111-1111-4111-8111-111111111111';
@@ -45,54 +44,40 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
   const hostOf = tenant => tenant === A ? 'one.example.test' : tenant === B ? 'two.example.test'
     : 't' + TENANTS.indexOf(tenant) + '.example.test';
   const name = 'crud_' + crypto.randomBytes(8).toString('hex');
-  // Entries are lean-only (C3(3)): the storage keys namespace is mandatory.
-  const lean = { domain: 'entries', namespace: name, storageKeysNamespace: name + '_keys' };
-  const entriesCatalogue = storageKeys.domainCatalogue('entries');
-  const auth = name + '_auth';
-  const role = name + '_app';
+  // Entries are lean-only (C3(3)).
+  const lean = { domain: 'entries' };
   const roots = TENANTS.map(() => crypto.randomBytes(24).toString('hex'));
   // The api's DATA verifier over one-way verifiers prepared from each root
   // (decision deployment-signing-secret); no secrets component on DATA.
   const credentials = localCredentials.memory();
   const workers = [];
-  const lab = { A, B, tenants: TENANTS, SUBJECT, GRANTS, workers, name, table: name + '.entries', lean, storageKeys: lean.storageKeysNamespace, entriesCatalogue,
+  const lab = { A, B, tenants: TENANTS, SUBJECT, GRANTS, workers, name,
+    // Entries have no SQL view: their documents are the layout's projection of the typed rows.
+    table: '(' + layout.logicalProjection({ domain: 'entries' }) + ') AS entries', lean,
     mongoEvents: [], mongoGrants: GRANTS, mongoName: 'Current Exact Name' };
-  let mode, mongo, admin;
+  let mode, mongo, admin, db;
 
   lab.open = async function () {
     mode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    admin = lab.admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
-    await admin.connect();
-    for (const [namespace, catalogue] of [
-      [lean.storageKeysNamespace, storageKeys.catalogue],
-      [name, entriesCatalogue],
-      [auth, require('../../lib/tenant-authorization/postgres-candidate.json')]
-    ]) await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue, storageKeysNamespace: lean.storageKeysNamespace });
-    const password = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${name}", "${auth}" TO "${role}"`);
-    await require('./tenant-insertion-grants').grant(admin, { namespace: name, domain: 'entries', role,
-      catalogue: entriesCatalogue, storageKeysNamespace: lean.storageKeysNamespace });
-    await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${auth}" TO "${role}"`);
-    await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-      namespace: name + '_clock', role, tenants: TENANTS });
-    const uri = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-    uri.username = role;
-    uri.password = password;
+    db = lab.db = await baseline.open();
+    admin = lab.admin = db.admin;
+    const url = await db.login('api');
+    lab.role = db.roleOf(url);
+    await writeClock.provision(admin, { tenants: TENANTS });
     for (const tenant of TENANTS) {
-      await admin.query(`INSERT INTO "${auth}".tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-      await admin.query(`INSERT INTO "${auth}".tenant_authorization_subjects
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
         (tenant_id, subject_id, display_name) VALUES ($1, $2, 'Current Exact Name')`, [tenant, SUBJECT]);
-      await admin.query(`INSERT INTO "${auth}".tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
-      await admin.query(`INSERT INTO "${auth}".tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
     }
 
     for (let index = 0; index < 2; index++) {
       const worker = { events: [], visible: [], collections: new Map(), environments: new Map(), legacy: new Map() };
       workers.push(worker);
-      worker.connection = await connect({ connectionString: uri.toString(), max: 1, ...pool });
-      worker.authority = { ...await createAuthority({ connectionString: uri.toString(), namespace: auth }) };
+      worker.connection = await connect({ connectionString: url, max: 1, ...pool });
+      worker.authority = { ...await createAuthority({ connectionString: url }) };
       worker.secrets = credentials.verifier;
       const data = express.Router();
       data.use((req, res, next) => scope.withTenant(req.tenantContext.tenant, next));
@@ -115,13 +100,13 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
           ctx: { bus, purifier: purifier({}, {}) }, env, app, colName: 'entries', storageColName: 'entries',
           fallbackGetDate: doc => new Date(doc.srvModified), fallbackDateField: 'date',
           dedupFallbackFields: ['date', 'type'],
-          ...entriesOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: lab.table, catalogue: entriesCatalogue, lean, env, bus })
+          ...entriesOptions({ connection: writeClock.clocked(worker.connection), lean, env, bus })
         });
         col.mapRoutes();
         worker.collections.set(tenant, col);
         worker.environments.set(tenant, env);
         if (legacy) {
-          const port = entriesOptions({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: lab.table, lean, env, bus, source: 'v1/internal' });
+          const port = entriesOptions({ connection: writeClock.clocked(worker.connection), lean, env, bus, source: 'v1/internal' });
           const ctx = { bus, purifier: purifier({}, {}), ddata: require('../../lib/data/ddata')(),
             storagePorts: { rules: require('../../lib/storage/postgres-write-rules'), resolve: selection => selection.logical === 'entries' ? port : null } };
           ctx.cache = require('../../lib/server/cache')(env, ctx);
@@ -137,7 +122,7 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
           verifierContext: async tenant => ({ tenant, principal: 'verifier', consumer: 'api' }) }),
         verifyCredential: async () => null, authorizeRequest: async () => false,
         tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable },
-        subjectPolicy: { read: unavailable, replace: unavailable }, dataRouter: data,
+        dataRouter: data,
         ...(legacy ? { legacyRouter: (req, res, next) => worker.legacy.get(scope.currentTenant())(req, res, next) } : {})
       }).listen(0, '127.0.0.1');
       await once(worker.server, 'listening');
@@ -194,11 +179,11 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
     }
   };
   lab.rows = async (tenant = A) =>
-    (await admin.query(`SELECT doc FROM "${name}".entries WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant])).rows.map(row => row.doc);
+    (await admin.query(`SELECT doc FROM ${lab.table} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant])).rows.map(row => row.doc);
   lab.grants = async (permissions, tenant = A) =>
-    admin.query(`UPDATE "${auth}".tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2 AND name = 'writer'`,
+    admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2 AND name = 'writer'`,
       [permissions, tenant]);
-  lab.displayName = async value => admin.query(`UPDATE "${auth}".tenant_authorization_subjects
+  lab.displayName = async value => admin.query(`UPDATE nightscout.tenant_authorization_subjects
     SET display_name = $1 WHERE tenant_id = $2 AND subject_id = $3`, [value, A, SUBJECT]);
   lab.http = (method, path, { worker = 0, tenant = A, credential = lab.credentials[0] } = {}) => {
     let call = request(workers[worker].server)[method]('/api/v3' + path)
@@ -217,12 +202,12 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
   };
   lab.legacyReference = (method, path) => request(lab.mongoLegacyApp)[method](path).set('Accept', 'application/json');
   lab.seed = async docs => {
-    await admin.query(`DELETE FROM "${name}".entries_rows`);
+    await admin.query('DELETE FROM nightscout.entries_rows');
     await lab.mongoCollection.deleteMany({});
     for (const tenant of TENANTS) for (const doc of docs) {
       const stored = { ...doc, ...(tenant === B ? { sgv: 902 } : {}) };
       const connection = workers[0].connection;
-      const writer = require('../../lib/storage/postgres-entries-write')({ connection, table: lab.table, lean });
+      const writer = require('../../lib/storage/postgres-entries-write')({ connection, lean });
       await scope.withTenant(tenant, () => connection.transaction(() => writer.insertOne(stored)));
     }
     if (docs.length) await lab.mongoCollection.insertMany(docs.map(doc => ({ ...doc })));
@@ -254,14 +239,7 @@ module.exports = function crudHTTP ({ legacy = false, pool = {}, tenants: tenant
         await mongo.db().collection(name).drop();
         await mongo.close();
       }
-      if (admin) {
-        await admin.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
-        await admin.query(`DROP SCHEMA IF EXISTS "${lean.storageKeysNamespace}" CASCADE`);
-        await admin.query(`DROP SCHEMA IF EXISTS "${auth}" CASCADE`);
-        await admin.query(`DROP SCHEMA IF EXISTS "${name}_clock" CASCADE`);
-        await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-        await admin.end();
-      }
+      if (db) await db.close();
     } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
   };
   return lab;

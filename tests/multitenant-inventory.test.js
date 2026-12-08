@@ -33,7 +33,7 @@ describe('multitenant inventory executable environment consumption', function ()
     const recovery=rows.get('tests/evaluator-recovery.integration.test.js');assert(recovery);assert.deepEqual(recovery.flags,{NS_EVALUATOR_RECOVERY_TEST:'1'});assert.deepEqual(recovery.shared,['postgres']);assert.deepEqual(recovery.own,[]);
     assert.equal(rows.has('tests/pgstream-recovery.integration.test.js'),false,'the retired stream recovery suite is not in the corpus');
     assert.equal(rows.has('tests/realtime-sharding-native.integration.test.js'),false,'the retired native sharding suite is not in the corpus');
-    const rest=rows.get('tests/preview-entries-acquisition.integration.test.js');assert.deepEqual(rest.flags,{NS_REST_ACQUISITION_NATIVE:'1'});assert.deepEqual(rest.shared,[]);assert.deepEqual(rest.own,['postgres']);
+    const rest=rows.get('tests/preview-entries-acquisition.integration.test.js');assert.deepEqual(rest.flags,{NS_REST_ACQUISITION_NATIVE:'1'});assert.deepEqual(rest.shared,['postgres']);assert.deepEqual(rest.own,[]);
     const missing = optIn.checkInventory({inventory: [], testFiles: pgstream});
     assert.deepEqual(missing, pgstream.map(file => file + ': opt-in test file missing from tests/tiers.json needs'), 'MISSING_NATIVE_GROUPS_MUST_REFUSE');
   });
@@ -51,18 +51,6 @@ describe('multitenant inventory executable environment consumption', function ()
     assert.equal(needs.producerSelection, undefined, 'RETIRED_STREAM_PRODUCER_SELECTION_REMOVED');
     for (const file of ['tests/fixtures/pgstream-native.js', 'tests/fixtures/realtime-sharding-native.js']) assert.equal(fs.existsSync(path.join(root, file)), false, file + ' is deleted');
     for (const row of INVENTORY) assert(!Object.keys(row.flags).includes('NS_PGSTREAM_RECOVERY_TEST'), row.file + ' needs no stream recovery capability');
-  });
-  it('binds exact recovery source before allocation and refuses a caller mismatch', function () {
-    const selected = select(['tenant-native-recommission.integration']);
-    assert.equal(selected.length, 1);
-    assert.deepEqual(selected[0].shared, []);
-    assert.deepEqual(selected[0].own, ['postgres', 'vault']);
-    const head = 'a'.repeat(40);
-    assert.equal(needs.recommissionSelection(selected, {}, () => head), head);
-    assert.equal(needs.recommissionSelection(selected, { NS_TENANT_RECOMMISSION_SOURCE_COMMIT: head }, () => head), head);
-    assert.throws(() => needs.recommissionSelection(selected, { NS_TENANT_RECOMMISSION_SOURCE_COMMIT: 'b'.repeat(40) }, () => head), /RECOMMISSION_SOURCE_COMMIT_MISMATCH/);
-    assert.throws(() => needs.recommissionSelection(selected, {}, () => 'bad'), /RECOMMISSION_SOURCE_COMMIT_MISMATCH/);
-    assert.equal(needs.recommissionSelection([], {}, () => { throw new Error('unselected'); }), null);
   });
 
   it('accepts the actual source-only bootstrap test without hiding its synthetic admin URI document', function () {

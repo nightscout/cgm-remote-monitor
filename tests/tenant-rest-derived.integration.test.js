@@ -7,13 +7,11 @@ const { mock } = require('node:test');
 const express = require('express');
 const request = require('supertest');
 const shiro = require('shiro-trie');
-const { Client } = require('pg');
 const { MongoClient } = require('mongodb');
 const scope = require('../lib/storage/tenant-scope');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const connect = require('../lib/storage/postgres-connection');
 const catalogue = require('../lib/server/tenant-app/domain-catalogue');
-const postgresDomains = require('../lib/server/serve/postgres-domains');
 const environment = require('../lib/server/tenant-app/environment');
 // The derived reads are compared with a single site that enables the same plugins: the api's one
 // storage environment carries them here (fixtures/preview-domains-environment.js).
@@ -46,18 +44,12 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
   'tenant derived reads through actual preview HTTP and shipping Mongo handlers', function () {
     this.timeout(60000);
     const name = 'derived_test_' + random();
-    const namespaces = Object.fromEntries(catalogue.names.map(n => [n, name + '_' + n]));
-    namespaces.authorization = name + '_auth';
-    // Entries and treatments are lean-only and device status is sealed (C3(3)): the storage keys come first.
-    namespaces.storageKeys = name + '_keys';
     const keyed = logical => ['entries', 'treatments', 'devicestatus'].includes(logical);
-    const catalogueOf = logical => ['entries', 'treatments'].includes(logical) ? require('../lib/storage/lean-storage-keys').domainCatalogue(logical) : postgresDomains.get(logical).catalogue;
-    const leanOf = logical => ({ domain: logical, namespace: namespaces[logical], storageKeysNamespace: namespaces.storageKeys });
-    const role = name + '_app';
+    const leanOf = logical => ({ domain: logical });
     const roots = [random(), random()], local = require('./fixtures/local-data-credentials').memory();
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
     const stores = {}, workers = [];
-    let admin, mongo, mode, uri, reference, oracleGrants = ['api:*:read'];
+    let db, admin, mongo, mode, uri, reference, oracleGrants = ['api:*:read'];
 
     function documents (logical, tenant = A) {
       const n = tenant === A ? 1 : 2;
@@ -79,7 +71,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       return [];
     }
     async function grants (permissions) {
-      await admin.query(`UPDATE ${namespaces.authorization}.tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`,
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=$1 WHERE tenant_id=$2`,
         [permissions, A]);
       oracleGrants = permissions;
     }
@@ -92,10 +84,10 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       const worker = {};
       workers.push(worker);
       worker.connection = await connect({ connectionString: uri, max: 2 });
-      worker.authority = await authorityFor({ connectionString: uri, namespace: namespaces.authorization });
+      worker.authority = await authorityFor({ connectionString: uri, });
       // The api's DATA verifier (one-way verifiers, decision deployment-signing-secret).
       worker.secrets = local.verifier;
-      const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false, namespaces,
+      const config = { domains: [...catalogue.names], legacyEnabled: true, contextEnabled: false,
         bindings: new Map([[A, {}], [B, {}]]) };
       const domains = await previewDomains({ config, connection: worker.connection });
       const unused = async () => { throw new Error('unused management service'); };
@@ -103,7 +95,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
         resolver: require('../lib/tenant-resolution')({ aliases: [
           { host: 'one.example.test', tenant: A }, { host: 'two.example.test', tenant: B }] }),
         verifyCredential: unused, authorizeRequest: unused,
-        tenantSettings: { read: unused, replace: unused, rollback: unused }, subjectPolicy: { read: unused, replace: unused },
+        tenantSettings: { read: unused, replace: unused, rollback: unused },
         dataAccess: dataAccess({ secrets: worker.secrets, authority: worker.authority,
           verifierContext: async tenant => ({ tenant, principal: 'verifier', consumer: 'api' }),
           collections: domains.v3Names, legacyCollections: domains.legacyNames, derivedReads: true }),
@@ -120,27 +112,12 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
     }
     before(async function () {
       mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: namespaces.storageKeys,
-        catalogue: require('../lib/storage/lean-storage-keys').catalogue });
-      for (const logical of catalogue.names) await run('up', { direct: true,
-        connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: namespaces[logical], catalogue: catalogueOf(logical),
-        ...(keyed(logical) ? { storageKeysNamespace: namespaces.storageKeys } : {}) });
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: namespaces.authorization, catalogue: require('../lib/tenant-authorization/postgres-candidate.json') });
-      admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI }); await admin.connect();
-      await admin.query(`CREATE ROLE ${role} LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${random()}'`);
-      const password = random(); await admin.query(`ALTER ROLE ${role} PASSWORD '${password}'`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(namespaces).join(',')} TO ${role}`);
-      for (const logical of catalogue.names) await require('./fixtures/tenant-insertion-grants').grant(admin, {
-        namespace: namespaces[logical], domain: logical, role, catalogue: catalogueOf(logical),
-        ...(keyed(logical) ? { storageKeysNamespace: namespaces.storageKeys } : {}) });
-      await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${namespaces.authorization} TO ${role}`);
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = role; url.password = password; uri = url.toString();
+      db = await baseline.open(); admin = db.admin; uri = await db.login('api');
       for (const tenant of [A, B]) {
-        await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_config VALUES ($1,ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_subjects VALUES ($1,$2,'Synthetic Viewer')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_roles VALUES ($1,'reader',ARRAY['api:*:read'])`, [tenant]);
-        await admin.query(`INSERT INTO ${namespaces.authorization}.tenant_authorization_subject_roles VALUES ($1,$2,'reader')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1,ARRAY['denied'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects VALUES ($1,$2,'Synthetic Viewer')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1,'reader',ARRAY['api:*:read'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,$2,'reader')`, [tenant, SUBJECT]);
         for (const logical of catalogue.names) for (const given of documents(logical, tenant)) {
           // Named 24-hex identities are ObjectIds on the lean and sealed layouts.
           const doc = keyed(logical) ? { ...given, _id: new (require('mongodb').ObjectId)(given._id) } : given;
@@ -151,7 +128,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
           }
           const row = encodeDocument(doc);
           await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
-            admin.query(`INSERT INTO ${namespaces[logical]}.${logical} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
+            admin.query(`INSERT INTO nightscout.${logical} (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
               [tenant, row.id_kind, row.doc]));
         }
       }
@@ -197,10 +174,7 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       mock.timers.reset();
       for (const worker of workers) await closeWorker(worker);
       if (mongo) { for (const store of Object.values(stores)) await store.drop(); await mongo.close(); }
-      if (admin) {
-        for (const ns of Object.values(namespaces)) await admin.query(`DROP SCHEMA IF EXISTS ${ns} CASCADE`);
-        await admin.query(`DROP ROLE IF EXISTS ${role}`); await admin.end();
-      }
+      if (db) await db.close();
       scope.setTenancyMode(mode);
     });
     async function same (path, status = 200) {

@@ -32,10 +32,10 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST==='1'&&!!process.env.NS_TEST_
    for(const arm of ['history-only']){
     await lab.reset();const legacy=require('../lib/storage/postgres-collection-intent');
     const entries=require('../lib/storage/postgres-entries-intent');
-    const clocks=lab.raw.map(raw=>require('../lib/storage/postgres-write-clock')(raw,lab.namespaces.clock));
+    const clocks=lab.raw.map(raw=>require('../lib/storage/postgres-write-clock')(raw));
     // Warm/observe actual backends before measuring the equal workload.
     for(const connection of lab.raw)await scope.withTenant(lab.A,()=>connection.query('SELECT 1'));
-    const ports=clocks.map(connection=>({entries:entries({connection,table:lab.table,lean:lab.lean('entries')}),activity:legacy({connection,table:lab.namespaces.activity+'.activity',logical:'activity',source:'v1/internal'})}));
+    const ports=clocks.map(connection=>({entries:entries({connection,table:lab.table,lean:lab.lean('entries')}),activity:legacy({connection,table:'activity',logical:'activity',source:'v1/internal'})}));
     capture=[];const start=performance.now();
     await Promise.all(Array.from({length:6},async(_,i)=>scope.withTenant(lab.A,async()=>{
      const port=ports[i%replicas];
@@ -44,7 +44,7 @@ optInSuite(process.env.NS_TENANT_COMMIT_CLOCK_TEST==='1'&&!!process.env.NS_TEST_
      await port.entries.write({op:'delete',form:'permanent',target:{identifier:'synthetic-cost-'+i}});
     })));
     const elapsedMs=performance.now()-start,observed=capture;capture=null;
-    assert.equal((await lab.rows()).length,0);assert.equal((await lab.admin.query('SELECT count(*)::int AS n FROM "'+lab.namespaces.activity+'".activity')).rows[0].n,6);
+    assert.equal((await lab.rows()).length,0);assert.equal((await lab.admin.query('SELECT count(*)::int AS n FROM nightscout.activity')).rows[0].n,6);
     const counts = Object.fromEntries(['begin', 'commit', 'clock-select-lock', 'clock-reserve', 'clock-update', 'other']
       .map(kind => [kind, observed.filter(row => row.kind === kind).length]));
     const held = new Map(), holdMs = [], acquisitionMs = [];

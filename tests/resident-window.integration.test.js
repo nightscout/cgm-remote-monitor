@@ -44,8 +44,8 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       await lab.reset();
       const connect = require('../lib/storage/postgres-connection');
       connection = await connect({ connectionString: lab.evaluatorURI, max: 6, statement_timeout: 20000, application_name: 'resident-window-test' });
-      store = require('../lib/pgstream/typed-checkpoint').create({ connection, namespace: lab.base.name + '_work', consumer: lab.CONSUMER,
-        maxBytes: 33554432, timeIntervalMs: 60000, generationFence: { table: lab.lifecycleTable } });
+      store = require('../lib/pgstream/typed-checkpoint').create({ connection, consumer: lab.CONSUMER,
+        maxBytes: 33554432, timeIntervalMs: 60000, generationFence: true });
       await store.own(() => {});
       writers = storageWriters(lab.writer);
       T0 = Math.floor(Date.now() / MIN) * MIN;
@@ -59,7 +59,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     function storageWriters (clock, factory = require('../lib/storage/postgres-entries-write')) {
       const out = {};
       for (const logical of ['entries', 'treatments', 'devicestatus', 'profile', 'food']) {
-        out[logical] = factory({ connection: clock, table: lab.base.tables[logical], lean: lab.base.lean(logical), legacyPatterns: true, windowDomain: logical });
+        out[logical] = factory({ connection: clock, table: logical, lean: lab.base.lean(logical) ? { domain: logical } : undefined, legacyPatterns: true, windowDomain: logical });
       }
       out.clock = clock;
       return out;
@@ -75,7 +75,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       globalThis.__residentWindowUnmarked = unmarkedWriterDriven();
       try {
         const clock = brokenModule('../lib/storage/postgres-write-clock', "const writerDriven = require('../writer-driven');", 'const writerDriven = globalThis.__residentWindowUnmarked;');
-        return storageWriters(clock(lab.base.raw[0], lab.base.namespaces.clock, { pending: { table: lab.workTable, consumer: lab.COMPLETED } }));
+        return storageWriters(clock(lab.base.raw[0], { pending: { table: lab.workTable, consumer: lab.COMPLETED } }));
       } finally { delete globalThis.__residentWindowUnmarked; }
     }
     const write = (tenant, fn, options, set = writers) => scope.withTenant(tenant, () => set.clock.transaction(() => fn(set, () => dates.next()), options));
@@ -122,14 +122,11 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
     // ---- the two readers
     const SIZE = { maxRows: 10000, maxBytes: 16777216 };
     function replays ({ factory = require('../lib/storage/postgres-durable-replay'), checkMs = 86400000 } = {}) {
-      const common = { connection, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
-        clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: lab.base.tables, consumer: 'clinical-level',
+      const common = { connection, domains: require('../lib/data/tenant-projection-evaluator').domains, consumer: 'clinical-level',
         projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: SIZE.maxRows };
-      const lifecycleTable = lab.base.name + '_control.tenant_lifecycle_windows';
       return {
-        resident: factory({ ...common, level: { lifecycleTable, checkMs,
-          work: { table: lab.base.name + '_work.tenant_consumer_checkpoint', consumer: lab.COMPLETED } } }),
-        full: require('../lib/storage/postgres-durable-replay')({ ...common, level: { lifecycleTable } })
+        resident: factory({ ...common, level: { checkMs, work: { consumer: lab.COMPLETED } } }),
+        full: require('../lib/storage/postgres-durable-replay')({ ...common, level: {} })
       };
     }
     function pair (tenant, pairReplays) {
@@ -169,14 +166,14 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       return { p, counts, rows: first.read };
     }
     // Lean rows are keyed by the tenant's storage key ($1 is the tenant id).
-    const leanTenant = () => '(SELECT tenant_key FROM "' + lab.base.storageKeys + '".storage_tenant_keys WHERE tenant_id=$1)';
+    const leanTenant = () => '(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1)';
     // An unsupported writer: one row changed by raw SQL, with no clock transaction and no mark.
     async function unmarked (tenant, id) {
       await lab.admin.query('BEGIN');
       try {
         await lab.admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
         // Lean entries: the typed column of the physical row behind the read view.
-        const changed = await lab.admin.query(`UPDATE "${lab.base.namespaces.entries}".entries_rows SET sgv = 55 WHERE tenant=${leanTenant()} AND object_id=$2`,
+        const changed = await lab.admin.query(`UPDATE nightscout.entries_rows SET sgv = 55 WHERE tenant=${leanTenant()} AND object_id=$2`,
           [tenant, require('../lib/storage/lean-clinical-codec').encodeId(toObjectId(id))]);
         assert.equal(changed.rowCount, 1);
         await lab.admin.query('COMMIT');
@@ -513,58 +510,6 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       } finally { lab.residentCheckMs = undefined; }
     });
 
-    it('a database built from the previous work catalogue is brought forward by migration 0009 and the pending-writer grants', async function () {
-      const { run: migrate } = require('../lib/migrations/postgres');
-      const { check } = require('../lib/writer-driven/schema');
-      const writerDriven = require('../lib/writer-driven');
-      const current = require('../migrations/candidates/postgres-evaluator-work-v2.json');
-      const previous = { ...current, migrations: current.migrations.filter(m => m.name < '0009') };
-      assert.equal(previous.migrations.length, current.migrations.length - 3);
-      const namespace = lab.base.name + '_seed', table = '"' + namespace + '".tenant_consumer_checkpoint', admin = lab.admin, writer = lab.base.role;
-      const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI, tenant = lab.tenants[0], selected = { table, consumer: lab.COMPLETED };
-      const exact = { touched: true, full: false, profile: false, entries: '1700000000000', devicestatus: null, treatments: null };
-      // As the writer role, bound to its tenant, in one transaction that is rolled back or committed.
-      async function asWriter (fn, commit = true) {
-        await admin.query('BEGIN');
-        try {
-          await admin.query('SET LOCAL ROLE "' + writer + '"');
-          await admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant]);
-          const value = await fn((text, values) => admin.query(text, values));
-          await admin.query(commit ? 'COMMIT' : 'ROLLBACK');
-          return value;
-        } catch (error) { await admin.query('ROLLBACK'); throw error; }
-      }
-      const row = async () => (await admin.query('SELECT work_observed, window_mark_version::text AS version, window_mark_full AS full, window_mark_entries::text AS entries FROM ' + table + ' WHERE tenant_id=$1', [tenant])).rows[0];
-      await admin.query('CREATE SCHEMA "' + namespace + '"');
-      try {
-        // The seed: the previous catalogue, a provisioned and completed work row, the previous grants.
-        await migrate('up', { direct: true, connectionString: uri, namespace, catalogue: previous });
-        await admin.query(`INSERT INTO ${table} (tenant_id,consumer,contract_digest,checkpoint,projection,work_version,work_observed,work_completed,work_observed_at)
-          VALUES ($1,$2,$3,0,'[{"kind":"evaluator-work-v2","output":null}]'::jsonb,2,'{4,NULL,NULL,NULL,NULL,1}','{4,NULL,NULL,NULL,NULL,1}','{1,NULL,NULL,NULL,NULL,1}')`, [tenant, lab.COMPLETED, 'a'.repeat(64)]);
-        await admin.query(`GRANT USAGE ON SCHEMA "${namespace}" TO "${writer}"`);
-        await admin.query(`GRANT SELECT(tenant_id,consumer,work_version,work_observed,work_pending_at), UPDATE(work_observed,work_observed_at,work_pending_at) ON ${table} TO "${writer}"`);
-        // This build's evaluator refuses to start on it: one migration is pending.
-        await assert.rejects(check([{ connectionString: uri, namespace, catalogue: current }]), { code: 'EVALUATOR_SCHEMA_REFUSED' });
-        // Brought forward: only 0009 and 0010 run, and existing rows take the defaults.
-        await migrate('up', { direct: true, connectionString: uri, namespace, catalogue: current });
-        await check([{ connectionString: uri, namespace, catalogue: current }]);
-        assert.deepEqual(await row(), { work_observed: ['4', null, null, null, null, '1'], version: null, full: false, entries: null });
-        // With the previous grants: the previous image's mark (without window columns) still works;
-        // this image's mark needs the new column grants.
-        await asWriter(query => unmarkedWriterDriven().mark(query, selected, tenant, { floor: 0, at: 5 }));
-        assert.deepEqual((await row()).work_observed, ['5', null, null, null, null, '1']);
-        await assert.rejects(asWriter(query => writerDriven.mark(query, selected, tenant, { floor: 0, at: 6, window: exact })), { code: '42501' });
-        for (const sql of writerDriven.grants({ namespace, roles: [writer] })) await admin.query(sql);
-        // The row is pending (the mark above) and was never synchronized: this mark accumulates, the version stays unknown, the evaluator reads in full.
-        await asWriter(query => writerDriven.mark(query, selected, tenant, { floor: 0, at: 6, window: exact }));
-        assert.deepEqual(await row(), { work_observed: ['6', null, null, null, null, '1'], version: null, full: false, entries: '1700000000000' });
-        // Once everything observed is completed, the next mark starts afresh and the row is synchronized.
-        await admin.query("UPDATE " + table + " SET work_completed=work_observed, work_pending_at=NULL WHERE tenant_id=$1", [tenant]);
-        await asWriter(query => writerDriven.mark(query, selected, tenant, { floor: 0, at: 7, window: { ...exact, entries: '1700000300000' } }));
-        assert.deepEqual(await row(), { work_observed: ['7', null, null, null, null, '1'], version: '8', full: false, entries: '1700000300000' });
-      } finally { await admin.query('DROP SCHEMA IF EXISTS "' + namespace + '" CASCADE'); }
-    });
-
     // ---- controls: each wrong build must fail the scenario that guards it
     // A replay factory over a resident-window module with one line replaced.
     const PLAN = '  const selected = plan({ resident, tenant, generation, policy, mark, membership });';
@@ -591,14 +536,14 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       const { p } = await warm(lab.tenants[0], 'a', { factory: broken });
       // A restore in flight: data replaced and generation moved, its activation mark not yet written.
       await lab.admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=generation+1 WHERE tenant_id=$1', [p.tenant]);
-      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
+      await lab.admin.query(`DELETE FROM nightscout.entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
       await refused(() => cycle(p, T0 + 2 * MIN, { label: 'after the restore', complete: false }), 'rows of the previous generation');
     });
 
     it('control (green): the same restore in flight with the generation check reads in full', async function () {
       const { p } = await warm(lab.tenants[0], 'a');
       await lab.admin.query('UPDATE ' + lab.lifecycleTable + ' SET generation=generation+1 WHERE tenant_id=$1', [p.tenant]);
-      await lab.admin.query(`DELETE FROM "${lab.base.namespaces.entries}".entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
+      await lab.admin.query(`DELETE FROM nightscout.entries_rows WHERE tenant=${leanTenant()} AND date > $2`, [p.tenant, T0 - HOUR]);
       const step = await cycle(p, T0 + 2 * MIN, { label: 'after the restore', complete: false });
       mode(step, { full: 1 }); assert.deepEqual(step.reasons, { generation: 1 });
     });
@@ -611,7 +556,7 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         'return base.slice(0, at) + windowMark.assignments(i + 1).split(' + JSON.stringify(fresh) + ").join('true') + base.slice(at);") };
       try {
         const brokenClock = brokenModule('../lib/storage/postgres-write-clock', "const writerDriven = require('../writer-driven');", 'const writerDriven = globalThis.__residentWindowBrokenMark;');
-        const clock = brokenClock(lab.base.raw[0], lab.base.namespaces.clock, { pending: { table: lab.workTable, consumer: lab.COMPLETED } });
+        const clock = brokenClock(lab.base.raw[0], { pending: { table: lab.workTable, consumer: lab.COMPLETED } });
         const set = storageWriters(clock);
         const { p } = await warm(lab.tenants[0], 'a');
         // Two writes before one cycle, the older first: the second mark must not clear the first.

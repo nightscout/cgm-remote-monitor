@@ -135,7 +135,7 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
       try {
         const name = (await lab.admin.query('SELECT pg_export_snapshot() AS name')).rows[0].name;
         await lab.persist([{_id: oid('import-order'), sgv: 150}]);
-        const read = () => lab.reader.query('SELECT doc FROM "'+lab.namespaces.entries+'".entries');
+        const read = () => lab.reader.query('SELECT doc FROM '+lab.relation('entries'));
         const old = await scope.withTenant(lab.A, () => lab.reader.importedSnapshotTransaction(name, read));
         assert.equal(old.rows[0].doc.sgv, 111, 'SNAPSHOT_IMPORT_MUST_PRECEDE_FIRST_QUERY');
         let entered = false;
@@ -147,20 +147,20 @@ optInSuite(process.env.NS_TENANT_DURABLE_REPLAY_TEST === '1' && !!process.env.NS
       } finally { await lab.admin.query('ROLLBACK'); }
     });
 
-    it('forces tenant RLS on checkpoints and grants bookkeeping without clinical writes', async function () {
+    it('keeps checkpoint rows tenant-isolated for the api role and grants the evaluator bookkeeping without clinical writes', async function () {
       await lab.provision('evaluator', lab.A);
       await lab.provision('evaluator', lab.B);
+      // The evaluator role's policy spans tenants (it serves all of them); the api role's rows follow the tenant context.
       await scope.withTenant(lab.A, async () => {
-        const foreign = await lab.reader.query(`SELECT checkpoint FROM "${lab.replayNamespace}".tenant_consumer_checkpoint WHERE tenant_id=$1`, [lab.B]);
+        const foreign = await lab.raw[0].query('SELECT work_observed FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1', [lab.B]);
         assert.equal(foreign.rows.length, 0);
-        const changed = await lab.reader.query(`UPDATE "${lab.replayNamespace}".tenant_consumer_checkpoint SET checkpoint=1 WHERE tenant_id=$1`, [lab.B]);
+        const changed = await lab.raw[0].query('UPDATE nightscout.tenant_consumer_checkpoint SET work_pending_at=1 WHERE tenant_id=$1', [lab.B]);
         assert.equal(changed.rowCount, 0);
-        // Lean entries: the physical rows behind the read view.
-        await assert.rejects(lab.reader.query(`DELETE FROM "${lab.namespaces.entries}".entries_rows`), error => error.code === '42501');
-        await assert.rejects(lab.reader.query(`UPDATE "${lab.namespaces.clock}".tenant_write_clock SET last_stamp=last_stamp+1`), error => error.code === '42501');
+        await assert.rejects(lab.reader.query('DELETE FROM nightscout.entries_rows'), error => error.code === '42501');
+        await assert.rejects(lab.reader.query('UPDATE nightscout.tenant_write_clock SET last_stamp=last_stamp+1'), error => error.code === '42501');
       });
-      const security = await lab.admin.query(`SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass`,
-        [lab.replayNamespace + '.tenant_consumer_checkpoint']);
+      const security = await lab.admin.query('SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass',
+        ['nightscout.tenant_consumer_checkpoint']);
       assert.deepEqual(security.rows[0], { relrowsecurity: true, relforcerowsecurity: true });
     });
 

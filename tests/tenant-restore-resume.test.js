@@ -58,8 +58,6 @@ function fixture (options = {}, mutate) {
     if (text.startsWith('INSERT INTO ') && text.includes('tenant_lifecycle_operation_clearance')) {
       target().clearance.push({ operation_id: values[1], generation: values[2], marker_pid: values[3], marker_birth: values[4] }); return { rows: [], rowCount: 1 };
     }
-    // No recommission link for this claim: activation writes nothing.
-    if (text.includes('/* recommission-activate */')) return { rows: [], rowCount: 0 };
     throw new Error('Unexpected simulated query: ' + text);
   };
   client.release = error => { m.released = true; m.releaseError = error; };
@@ -70,7 +68,7 @@ function fixture (options = {}, mutate) {
     const loaded = new Module(FILE, module); loaded.filename = FILE; loaded.paths = Module._nodeModulePaths(require('node:path').dirname(FILE));
     loaded._compile(changed, FILE); exported = loaded.exports;
   } else exported = require(FILE);
-  const api = exported.create({ namespace: 'synthetic_window', locks: [{ tenant: A, key: '41' }, { tenant: B, key: '42' }],
+  const api = exported.create({ locks: [{ tenant: A, key: '41' }, { tenant: B, key: '42' }],
     pool: { connect: async () => { m.connected = true; return client; } }, lockWaitMs: 0, beforeActivation: options.beforeActivation });
   return { m, api };
 }
@@ -82,7 +80,7 @@ describe('restore resume and historical operation inspection (simulated backend 
       const { m, api } = fixture({ durable: suspended(state), pending: [record('p1', true)] });
       const seen = await api.inspect(A);
       assert.deepEqual(seen, { tenant: A, phase: 'suspended', generation: '2', claimId: CLAIM, artifactDigest: DIGEST, restore: { state, ownerPresent: false }, interrupted,
-        operations: { unfinished: 1, ownerGone: 1 }, resumable: true, reasons: [] });
+        resumable: true, reasons: [] });
       assert(!wrote(m) && !m.trace.includes('COMMIT'), 'inspect only reads');
       await api.close();
     }

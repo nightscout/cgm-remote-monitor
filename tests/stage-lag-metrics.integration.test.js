@@ -6,8 +6,7 @@
 // delay must show in M1 and hold M2 up while it lasts; off, M1 stays small.
 const assert = require('node:assert/strict');
 const { optInSuite } = require('./support/opt-in');
-const { create, WORK_COLUMNS } = require('../lib/pgstream/checkpoint');
-const { run } = require('../lib/migrations/postgres');
+const { create } = require('../lib/pgstream/checkpoint');
 const scope = require('../lib/storage/tenant-scope');
 const metrics = require('../lib/metrics');
 const startRuntime = require('../lib/server/serve/evaluator-runtime');
@@ -18,16 +17,11 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST === '1' && !!process.env.NS_TEST_PO
   'stage lag (M1/M2) with the completion delay control on actual PostgreSQL', function () {
     this.timeout(60000);
     const lab = require('./fixtures/tenant-projection-evaluator')();
-    let store, table;
-    before(async () => {
-      await lab.open(); table = '"' + lab.replayNamespace + '".tenant_consumer_checkpoint';
-      await run('up', { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace: lab.replayNamespace, catalogue: require('../migrations/candidates/postgres-evaluator-work-v2.json') });
-      await lab.admin.query('GRANT UPDATE(' + WORK_COLUMNS.join(',') + ') ON ' + table + ' TO "' + lab.readerRole + '"');
-      await lab.admin.query('CREATE POLICY typed_receipts ON ' + table + ' TO "' + lab.readerRole + '" USING (consumer=\'evaluator-typed-completed\') WITH CHECK (consumer=\'evaluator-typed-completed\')');
-    });
+    let store;
+    before(() => lab.open());
     beforeEach(async () => {
       await lab.reset();
-      store = create({ connection: lab.reader, namespace: lab.replayNamespace, consumer: 'evaluator-typed', maxBytes: 4194304, timeIntervalMs: 60000, typed: true });
+      store = create({ connection: lab.reader, consumer: 'evaluator-typed', maxBytes: 4194304, timeIntervalMs: 60000, typed: true });
       await lab.provision(store.consumer, lab.A, null, 0, store.digest);
       await store.own(() => {}); await store.admit([lab.A]);
       metrics.configure(['evaluator'], { NS_METRICS: 'true' });
@@ -70,14 +64,8 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST === '1' && !!process.env.NS_TEST_PO
         }
         await cycle;
         const observed = await lag();
-        const row = (await lab.admin.query('SELECT work_pending_at, work_completed_at, lag_count::int AS count, lag_sum_ms::int AS sum, lag_buckets::int[] AS buckets FROM ' + table + ' WHERE consumer=$1 AND tenant_id=$2', [store.consumer, lab.A])).rows[0];
-        console.log('    ' + JSON.stringify({ delayMs: Number(ms || 0), m1: observed, after: service.pendingSummary(), workPendingAt: row.work_pending_at, durable: { count: row.count, sumMs: row.sum, buckets: row.buckets } }));
-        // Durable M1 on the row (work catalogue 0010): the same count as the
-        // Prometheus M1, and the delay moves it to the 1-2 s bucket.
-        assert.equal(row.count, observed.count, 'DURABLE_COUNT_EQUALS_PROMETHEUS');
-        assert.ok(Math.abs(row.sum / 1000 - observed.sum) < 0.25, 'DURABLE_SUM_NEAR_PROMETHEUS ' + row.sum + ' ' + observed.sum);
-        if (ms) assert.equal(row.buckets[3], 1, 'DELAY_MOVES_DURABLE_BUCKET ' + row.buckets);
-        else assert.equal(row.buckets[0] + row.buckets[1] + row.buckets[2], 1, 'NO_DELAY_DURABLE_BELOW_1S ' + row.buckets);
+        const row = (await lab.admin.query('SELECT work_pending_at FROM nightscout.tenant_consumer_checkpoint WHERE consumer=$1 AND tenant_id=$2', [store.consumer, lab.A])).rows[0];
+        console.log('    ' + JSON.stringify({ delayMs: Number(ms || 0), m1: observed, after: service.pendingSummary(), workPendingAt: row.work_pending_at }));
         assert.equal(observed.count, 1, 'ONE_COVERING_COMPLETION');
         assert.equal(row.work_pending_at, null, 'DURABLE_INPUT_COVERED');
         if (ms) assert.ok(observed.sum >= 1.45 && observed.sum < 5, 'M1_SHOWS_DELAY ' + observed.sum);

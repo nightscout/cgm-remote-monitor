@@ -33,7 +33,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI (disposable PostgreSQL)')('lifecyc
       await admin.query("SELECT set_config('app.current_tenant_id', $1, true)", [A]);
       await copy.configure(admin);
       const columns = [{ name: 'tenant_id', oid: 2950 }, { name: 'doc', oid: 3802 }, { name: 'n', oid: 23 }];
-      const text = await copy.capture(admin, ns, 'docs', columns);
+      const text = await copy.capture(admin, '"' + ns + '".docs', columns);
       assert.ok(text.length > 500000, 'many network reads');
       const rows = copy.rows(text, columns);
       assert.equal(rows.length, 2000);

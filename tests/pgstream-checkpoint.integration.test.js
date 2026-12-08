@@ -5,15 +5,15 @@ const {optInSuite}=require('./support/opt-in');
 // record-identity-parity: a named synthetic reading is keyed by its stable ObjectId.
 const {toObjectId}=require('./support/object-id');
 const scope=require('../lib/storage/tenant-scope');
-const {create,WORK_COLUMNS}=require('../lib/pgstream/checkpoint');
+const {create}=require('../lib/pgstream/checkpoint');
 const workState=require('../lib/pgstream/work-state');
 optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI,'NS_PGSTREAM_ROLE_TEST=1 with disposable NS_TEST_POSTGRES_ADMIN_URI')('pgstream observed and completed checkpoints on actual PostgreSQL',function(){
  this.timeout(30000);const lab=require('./fixtures/tenant-projection-evaluator')();let store;
- before(async()=>{await lab.open();await require('../lib/migrations/postgres').run('up',{direct:true,connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI,namespace:lab.replayNamespace,catalogue:require('../migrations/candidates/postgres-evaluator-work-v2.json')});await lab.admin.query('GRANT UPDATE('+WORK_COLUMNS.join(',')+') ON \"'+lab.replayNamespace+'\".tenant_consumer_checkpoint TO \"'+lab.readerRole+'\"');await lab.admin.query(`CREATE POLICY pgstream_completed_metadata ON "${lab.replayNamespace}".tenant_consumer_checkpoint TO "${lab.readerRole}" USING (consumer='evaluator-roles-completed') WITH CHECK (consumer='evaluator-roles-completed')`);});
- beforeEach(async()=>{await lab.reset();store=create({typed:true,connection:lab.reader,namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});for(const tenant of [lab.A,lab.B]){await lab.provisionView(tenant);await lab.provision(store.consumer,tenant,null,0,store.digest);}await store.own(()=>{});await store.admit([lab.A,lab.B]);});
+ before(async()=>{await lab.open();lab.readerRole=(await scope.withTenant(lab.A,()=>lab.reader.query('SELECT current_user AS role'))).rows[0].role;});
+ beforeEach(async()=>{await lab.reset();store=create({typed:true,connection:lab.reader,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});for(const tenant of [lab.A,lab.B]){await lab.provisionView(tenant);await lab.provision(store.consumer,tenant,null,0,store.digest);}await store.own(()=>{});await store.admit([lab.A,lab.B]);});
  afterEach(async()=>{await store?.close();});after(()=>lab.close());
  const result=()=>({checkpoint:1,signature:{stamp:1,deleted:0},properties:{},emitted:[],requested:[],frame:{delta:false,sgvs:[],lastUpdated:Date.now()},rows:[],due:{dueAt:Date.now()+10000,slow:[]},trigger:'acquisition'});
- const output=async tenant=>{const row=(await lab.admin.query('SELECT * FROM \"'+lab.replayNamespace+'\".tenant_consumer_checkpoint WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];const body=row.projection?.[0]?.output;return {...workState.state(row),output:body?{...body,identity:row.output_identity,contentDigest:row.output_digest,outputRevision:Number(row.output_revision),restoreGeneration:row.output_restore_generation}:null};};
+ const output=async tenant=>{const row=(await lab.admin.query('SELECT * FROM nightscout.tenant_consumer_checkpoint WHERE consumer=$1 AND tenant_id=$2',[store.consumer,tenant])).rows[0];const body=row.projection?.[0]?.output;return {...workState.state(row),output:body?{...body,identity:row.output_identity,contentDigest:row.output_digest,outputRevision:Number(row.output_revision),restoreGeneration:row.output_restore_generation}:null};};
  it('coalesces monotone committed versions before completion, including paused receipt',async()=>{
    await store.observe(lab.A,'clock','3');await store.observe(lab.A,'clock','2');await store.observe(lab.B,'activity','1',false);
    assert.deepEqual((await output(lab.A)).observed,{clock:'3'});assert.deepEqual((await output(lab.A)).completed,{});
@@ -35,7 +35,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    const changed={...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000}};
    const second=await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:changed}));assert.equal(second.changed,false);assert.equal(second.output.outputRevision,1);
    assert.equal((await output(lab.A)).nextDueAt,Math.ceil(cycle.due.dueAt));assert.deepEqual((await output(lab.A)).completed,{clock:'1'});
-   await store.close();const restored=create({typed:true,connection:lab.reader,namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000,now:()=>cycle.due.dueAt+1});
+   await store.close();const restored=create({typed:true,connection:lab.reader,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000,now:()=>cycle.due.dueAt+1});
    assert.equal((await restored.work()).length,1);assert.equal((await restored.work())[0].tenant,lab.A);
  });
  it('refuses persisted output across pause and unpause until current control versions complete',async()=>{await store.observe(lab.A,'clock','1');await store.observe(lab.A,'activity','1',true);let observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));await store.observe(lab.A,'activity','2',false);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);await store.observe(lab.A,'activity','3',true);await assert.rejects(store.output(lab.A,'a'.repeat(64)),/CONTROL_PENDING/);observed=await store.begin(lab.A);await scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));assert(await store.output(lab.A,'a'.repeat(64)));});
@@ -47,7 +47,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    const received=[];const bounded=create({typed:true,connection:{...lab.reader,
      query:async(...args)=>{const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));return value;},
      readOnly:async(...args)=>{const value=await lab.reader.readOnly(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));return value;}
-   },namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
+   },consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
    assert.deepEqual((await bounded.work()).map(row=>({tenant:row.tenant,pending:row.pendingAt!==null})),[{tenant:lab.A,pending:true}]);
    const snapshot=await bounded.begin(lab.A);assert.deepEqual(snapshot,{clock:'2'});snapshot.clock='999';
    assert(received.every(bytes=>bytes<2048),'CHECKPOINT_METADATA_MUST_NOT_TRANSFER_CLINICAL_OUTPUT');
@@ -59,7 +59,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    await store.observe(lab.A,'clock','1');const observed=await store.begin(lab.A),cycle=result();cycle.frame.sgvs=[{synthetic:'x'.repeat(32768)}];
    const first=await store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:cycle});
    const received=[],sent=[];
-   const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[0].includes('projection=$13')?args[1][12]:undefined);return value;}},namespace:lab.replayNamespace,consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
+   const bounded=create({typed:true,connection:{...lab.reader,async query(...args){const value=await lab.reader.query(...args);received.push(Buffer.byteLength(JSON.stringify(value.rows)));if(args[0].startsWith('UPDATE'))sent.push(args[0].includes('projection=$13')?args[1][12]:undefined);return value;}},consumer:'evaluator-roles',maxBytes:4*1024*1024,timeIntervalMs:60000});
    await store.close();await bounded.own(()=>{});
    try{
      const next=await bounded.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:{...cycle,frame:{...cycle.frame,lastUpdated:cycle.frame.lastUpdated+1000},due:{dueAt:cycle.due.dueAt+1000,slow:[]}}});
@@ -72,7 +72,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
  it('aborts completion after actual ownership-backend death while the row update is held',async()=>{
    await store.observe(lab.A,'clock','1');const observed=await scope.withTenant(lab.A,()=>store.begin(lab.A));
    const control=new Client({connectionString:process.env.NS_TEST_POSTGRES_ADMIN_URI});await control.connect();
-   await lab.admin.query('BEGIN');await lab.admin.query(`SELECT 1 FROM "${lab.replayNamespace}".tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2 FOR UPDATE`,[lab.A,store.consumer]);
+   await lab.admin.query('BEGIN');await lab.admin.query(`SELECT 1 FROM nightscout.tenant_consumer_checkpoint WHERE tenant_id=$1 AND consumer=$2 FOR UPDATE`,[lab.A,store.consumer]);
    const completion=scope.withTenant(lab.A,()=>store.complete(lab.A,{readTenant:lab.A,observed,identity:'a'.repeat(64),result:result()}));completion.catch(()=>{});
    try{let pid;const end=Date.now()+5000;while(!pid&&Date.now()<end){pid=(await control.query("SELECT pid FROM pg_stat_activity WHERE usename=$1 AND wait_event_type='Lock'",[lab.readerRole])).rows[0]?.pid;if(!pid)await new Promise(r=>setTimeout(r,10));}
      assert(pid,'completion must reach an actual row-lock wait on the owner backend');await control.query('SELECT pg_terminate_backend($1)',[pid]);await assert.rejects(completion);
@@ -86,7 +86,7 @@ optInSuite(process.env.NS_PGSTREAM_ROLE_TEST==='1' && !!process.env.NS_TEST_POST
    const seed=lab.evaluator(lab.B,{env,includeFrame:true});
    const seeded=await scope.withTenant(lab.B,()=>seed.evaluate({at}));seed.close();
    await store.complete(lab.B,{readTenant:lab.B,observed:await store.begin(lab.B),identity:'a'.repeat(64),result:seeded});
-   await lab.admin.query(`UPDATE "${lab.replayNamespace}".tenant_consumer_checkpoint SET work_due_at=$3::bigint WHERE tenant_id=$1 AND consumer=$2`,[lab.B,store.consumer,String(at-1)]);
+   await lab.admin.query(`UPDATE nightscout.tenant_consumer_checkpoint SET work_due_at=$3::bigint WHERE tenant_id=$1 AND consumer=$2`,[lab.B,store.consumer,String(at-1)]);
    const before=await output(lab.B),clock=await lab.clock(lab.B),work=await store.work();
    const due=work.find(row=>row.tenant===lab.B);assert(due);assert.equal(due.pendingAt,null);
    let release,entered;const gate=new Promise(resolve=>{release=resolve;}),started=new Promise(resolve=>{entered=resolve;});

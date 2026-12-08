@@ -42,7 +42,7 @@ describe('trusted consumer operational catalogue admission', function () {
     // Observe the returned promise too, so the old unawaited implementation's
     // RED is the transaction assertion rather than an unhandled rejection.
     const assertOperational=()=>{const pending=reject();pending.catch(()=>{});return pending;};
-    const store=require('../lib/tenant-notifications/postgres')({connection,namespace:'notification_test',maxRows:10,maxBytes:100000,assertOperational});
+    const store=require('../lib/tenant-notifications/postgres')({connection,maxRows:10,maxBytes:100000,assertOperational});
     try {
       await scope.withTenant(A,()=>assert.rejects(operation==='ready'?store.ready(A):store.consume({tenant:A,consumer:'test',at:1,transform:()=>{bodies++;throw new Error('PRODUCER_BODY_BEFORE_ADMISSION');}}),error=>error===refusal,'ASYNC_GUARD_MUST_REFUSE_BEFORE_TRANSACTION_BODY'));
       assert.equal(queries,0);assert.equal(bodies,0);assert.equal(commits,0);assert.equal(rollbacks,1);

@@ -39,7 +39,7 @@ async function fixture (mutate) {
           { secured: true, owns: false, inserts: true, reads: false, column_reads: false, is_records: false, mutates: false, update_columns: [] }
         ] };
         if (text === 'BEGIN') this.receipts = [];
-        if (text.includes('INSERT INTO "synthetic_secrets".secret_audit')) {
+        if (text.includes('INSERT INTO nightscout.secret_audit')) {
           assert(!text.includes('RETURNING'), 'audit read must not require SELECT on receipts');
           for (let offset = 0; offset < values.length; offset += 9) this.receipts.push(values.slice(offset, offset + 9));
         }
@@ -60,7 +60,7 @@ async function fixture (mutate) {
   class Pool extends pg.Pool { constructor (options) { super({ ...options, Client, idleTimeoutMillis: 0 }); } }
   const connection = load(require.resolve('../lib/storage/postgres-connection'), { pg: { ...pg, Pool, Client } });
   const create = load(require.resolve('../lib/secrets/postgres'), { '../storage/postgres-connection': connection }, mutate).createPostgresSecrets;
-  const persistence = await create({ connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic_test', namespace: 'synthetic_secrets' });
+  const persistence = await create({ connectionString: 'postgres://synthetic:synthetic@127.0.0.1/synthetic_test' });
   calls.length = 0;
   return { persistence, calls, durable, records, clients, action: value => { action = value; }, close: () => persistence.close() };
 }

@@ -50,7 +50,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-api-registry-'));
     Object.assign(env, {
       PATH: process.env.PATH, API_HOSTNAME: '127.0.0.1', API_PORT: '0',
-      NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_REGISTRY_REFRESH_MS: String(REFRESH_MS), NS_SECRETS_DIR: dir,
+      NS_REGISTRY_REFRESH_MS: String(REFRESH_MS), NS_SECRETS_DIR: dir,
       NS_SERVE_INTERNAL_SOCKET: path.join(dir, 'api.sock'),
       NS_VAULT_ADDR: lab.vault.address, NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_VAULT_TOKEN: apiToken, ...require('./fixtures/signing-secret').env(),
       NS_API_PG: lab.urls.api, NS_READINESS_PG: lab.urls.readiness, NS_API_ROOT_WRITER_PG: lab.urls.root_writer,
@@ -91,7 +91,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
       }
     }
     assert.equal(await provisioning.get(crypto.randomUUID()), null);
-    const leaked = (await lab.admin.query(`SELECT count(*)::int AS n FROM "${lab.namespaces.registry}".tenant_registry_hosts WHERE host LIKE 'leak%'`)).rows[0].n;
+    const leaked = (await lab.admin.query(`SELECT count(*)::int AS n FROM nightscout.tenant_registry_hosts WHERE host LIKE 'leak%'`)).rows[0].n;
     assert.equal(leaked, 0, 'nothing provisioned through the public listener');
   });
 
@@ -124,8 +124,8 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const until = Date.now() + REFRESH_MS * 3 + 2000;
     while (await status('gone.example.test') !== 403 && Date.now() < until) await sleep(50);
     assert.equal(await status('gone.example.test'), 403);
-    await lab.admin.query(`DELETE FROM "${lab.namespaces.registry}".tenant_registry_hosts WHERE tenant_id = $1`, [id]);
-    await lab.admin.query(`UPDATE "${lab.namespaces.registry}".tenant_registry SET state = 'removed' WHERE tenant_id = $1`, [id]);
+    await lab.admin.query(`DELETE FROM nightscout.tenant_registry_hosts WHERE tenant_id = $1`, [id]);
+    await lab.admin.query(`UPDATE nightscout.tenant_registry SET state = 'removed' WHERE tenant_id = $1`, [id]);
     const started = Date.now();
     let code;
     while (Date.now() - started < REFRESH_MS * 3 + 2000) { code = await status('gone.example.test'); if (code === 404) break; await sleep(50); }

@@ -7,7 +7,6 @@ const { EventEmitter } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const express = require('express');
 const request = require('supertest');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const { optInSuite } = require('./support/opt-in');
 const writeClock = require('./fixtures/native-write-clock');
@@ -16,7 +15,7 @@ const snapshot = require('../lib/server/tenant-app/snapshot');
 const sharedContext = require('../lib/server/tenant-app/shared-rest-context');
 const settingsOptions = require('../lib/server/tenant-app/settings');
 const scope = require('../lib/storage/tenant-scope');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
 const connect = require('../lib/storage/postgres-connection');
 const authorityFor = require('../lib/tenant-authorization/postgres');
@@ -104,13 +103,12 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
   this.timeout(90000);
   const suffix = random().slice(0, 12);
   const prefix = 'h_' + suffix;
-  const namespaces = { data: prefix + '_data', auth: prefix + '_auth', identity: prefix + '_identity', secrets: prefix + '_secrets' };
   const vaultName = 'ns-rest-context-vault-' + suffix;
   const rootToken = random(), roots = [random(), random()];
   const providers = new Map(), apps = {}, mongoStores = {}, collections = {}, oracleJWT = {};
   const settingsFlags = {};
   const tokens = [], events = [];
-  let mode, admin, connection, authority, legacy, persistence, exchange, verifier, mongo, vaultOwned, address, appURI;
+  let mode, db, admin, connection, authority, legacy, persistence, exchange, verifier, mongo, vaultOwned, address, appURI;
   const signing = localCredentials.signer();
   const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
   const identity = tenant => ({ tenant, principal: 'verifier', consumer: 'api' });
@@ -127,42 +125,23 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     assert.ok(response.ok, 'operator fixture Vault HTTP ' + response.status);
     return response.status === 204 ? {} : response.json();
   }
-  const catalogue = {
-    version: 1,
-    migrations: require('../migrations/candidates/postgres-settings-v1.json').migrations
-  };
 
   before(async function () {
     mode = scope.getTenancyMode();
     scope.setTenancyMode('multi');
-    const adminURI = process.env.NS_TEST_POSTGRES_ADMIN_URI;
-    for (const [namespace, candidate] of [
-      [namespaces.data, catalogue],
-      [namespaces.auth, require('../lib/tenant-authorization/postgres-candidate.json')],
-      [namespaces.identity, require('../lib/secrets/legacy-credentials-candidate.json')],
-      [namespaces.secrets, require('../lib/secrets/postgres-candidate.json')]
-    ]) await run('up', { direct: true, connectionString: adminURI, namespace, catalogue: candidate });
-    admin = new Client({ connectionString: adminURI });
-    await admin.connect();
-    const role = prefix + '_app', password = random();
-    await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-    await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(namespaces).join(',')} TO "${role}"`);
-    await admin.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON ${namespaces.data}.settings TO "${role}"`);
-    await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA ${namespaces.auth},${namespaces.identity} TO "${role}"`);
-    await admin.query(`GRANT SELECT, INSERT ON ${namespaces.secrets}.secret_records TO "${role}"`);
-    await admin.query(`GRANT INSERT ON ${namespaces.secrets}.secret_audit TO "${role}"`);
-    const url = new URL(adminURI);
-    url.username = role; url.password = password; appURI = url.toString();
-    await writeClock.provision(admin, { connectionString: adminURI, namespace: prefix + '_clock', role, tenants: [A, B] });
+    db = await baseline.open();
+    admin = db.admin;
+    appURI = await db.login('api');
+    await writeClock.provision(admin, { tenants: [A, B] });
     for (const [i, tenant] of [A, B].entries()) {
-      await admin.query(`INSERT INTO ${namespaces.identity}.legacy_credential_config VALUES ($1,$2)`, [tenant, 'root-' + i]);
-      await admin.query(`INSERT INTO ${namespaces.identity}.legacy_credential_subjects VALUES ($1,$2,'sameviewer')`, [tenant, SUBJECT]);
-      await admin.query(`INSERT INTO ${namespaces.auth}.tenant_authorization_config VALUES ($1,ARRAY['status-only'])`, [tenant]);
-      await admin.query(`INSERT INTO ${namespaces.auth}.tenant_authorization_subjects
+      await admin.query(`INSERT INTO nightscout.legacy_credential_config VALUES ($1,$2)`, [tenant, 'root-' + i]);
+      await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES ($1,$2,'sameviewer')`, [tenant, SUBJECT]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1,ARRAY['status-only'])`, [tenant]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
         (tenant_id,subject_id,display_name) VALUES ($1,$2,$3)`, [tenant, SUBJECT, 'Same Viewer ' + i]);
-      await admin.query(`INSERT INTO ${namespaces.auth}.tenant_authorization_roles VALUES
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES
         ($1,'viewer',ARRAY['api:settings:read','api:settings:create','api:settings:update','api:settings:delete','api:status:read'])`, [tenant]);
-      await admin.query(`INSERT INTO ${namespaces.auth}.tenant_authorization_subject_roles VALUES ($1,$2,'viewer')`, [tenant, SUBJECT]);
+      await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1,$2,'viewer')`, [tenant, SUBJECT]);
       tokens[i] = 'sameviewer-' + hash(hash(roots[i]) + SUBJECT).slice(0, 16);
     }
     execFileSync('docker', ['run', '--name', vaultName, '-d', '-p', '127.0.0.1::8200',
@@ -193,17 +172,17 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
         allowInsecureLoopback: true, getToken: () => credential }));
       const envelope = Buffer.from(JSON.stringify({ tenant, id: 'root-' + i, data: Buffer.from(roots[i]).toString('base64') }));
       const encrypted = await vault('transit/encrypt/tenant-' + i + '-data', { plaintext: envelope.toString('base64') });
-      await admin.query(`INSERT INTO ${namespaces.secrets}.secret_records (tenant_id,id,format,ciphertext) VALUES ($1,$2,1,$3)`,
+      await admin.query(`INSERT INTO nightscout.secret_records (tenant_id,id,format,ciphertext) VALUES ($1,$2,1,$3)`,
         [tenant, 'root-' + i, encrypted.data.ciphertext]);
     }
     connection = await connect({ connectionString: appURI, max: 2 });
-    authority = await authorityFor({ connectionString: appURI, namespace: namespaces.auth });
-    legacy = await legacyFor({ connectionString: appURI, namespace: namespaces.identity, localVerification: true });
+    authority = await authorityFor({ connectionString: appURI });
+    legacy = await legacyFor({ connectionString: appURI, localVerification: true });
     for (const [i, tenant] of [A, B].entries()) {
-      await localCredentials.seed(admin, { namespace: namespaces.identity, tenant, root: roots[i],
+      await localCredentials.seed(admin, { tenant, root: roots[i],
         subjects: [{ subjectId: SUBJECT, tokenPrefix: 'sameviewer' }], signing });
     }
-    persistence = await createPostgresSecrets({ connectionString: appURI, namespace: namespaces.secrets });
+    persistence = await createPostgresSecrets({ connectionString: appURI });
     const local = localCredentials.postgres({ legacy, signing });
     verifier = local.verifier;
     exchange = local.exchange({ authority, verifierContext: identity, audit: persistence.audit });
@@ -234,7 +213,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
         }
         const mongoStorage = backend === 'mongo' ? new MongoCollection(ctx, env, 'settings', 'settings', []) : undefined;
         const col = new Collection({ ctx, env, app: routeApp, colName: 'settings', storageColName: 'settings',
-          ...(backend === 'pg' ? settingsOptions({ connection: writeClock.clocked(connection, prefix + '_clock'), table: namespaces.data + '.settings', bus, env }) : {
+          ...(backend === 'pg' ? settingsOptions({ connection: writeClock.clocked(connection), bus, env }) : {
             storage: mongoStorage, intentFactory: () => writeIntent.forCollectionResolved(mongoStorage, 'settings', 'v3', { env }),
             validate () {}, classify: () => null
           }) });
@@ -321,11 +300,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     if (mongo) { for (const db of Object.values(mongoStores)) await db.dropDatabase(); await mongo.close(); }
     for (const service of [authority, legacy, persistence]) if (service) await service.close();
     if (connection) await connection.end();
-    if (admin) {
-      for (const namespace of [...Object.values(namespaces), prefix + '_clock']) await admin.query(`DROP SCHEMA "${namespace}" CASCADE`);
-      await admin.query(`DROP ROLE IF EXISTS "${prefix}_app"`);
-      await admin.end();
-    }
+    if (db) await db.close();
     if (vaultOwned) docker(['rm', '-f', '-v', vaultName]);
     if (mode) scope.setTenancyMode(mode);
   });
@@ -477,11 +452,11 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     for (const [tenant, value, stamp] of [[A, 'a', 1000], [B, 'b', 9999999999999]]) {
       for (const id of [hex, new ObjectId(hex)]) {
         const encoded = encodeDocument({ _id: id, identifier: value + (typeof id), value: { sentinel: value }, srvModified: stamp });
-        await admin.query(`INSERT INTO ${namespaces.data}.settings (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
+        await admin.query(`INSERT INTO nightscout.settings (tenant_id,id_kind,doc) VALUES ($1,$2,$3)`,
           [tenant, encoded.id_kind, encoded.doc]);
       }
     }
-    const rows = await connection.withTenant(A, () => connection.query(`SELECT id_kind,doc FROM ${namespaces.data}.settings WHERE "_id"=$1`, [hex]));
+    const rows = await connection.withTenant(A, () => connection.query(`SELECT id_kind,doc FROM nightscout.settings WHERE "_id"=$1`, [hex]));
     assert.equal(rows.rows.length, 2);
     assert.deepEqual(new Set(rows.rows.map(row => row.id_kind)), new Set(['string', 'objectid']));
     assert.equal(JSON.stringify(rows.rows).includes('"sentinel":"b"'), false);
@@ -489,7 +464,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     const two = await http('pg', B, '/api/v3/lastModified', tokens[1]).expect(200);
     assert.notEqual(one.body.result.collections.settings, two.body.result.collections.settings);
     assert.equal(two.body.result.collections.settings, 9999999999999);
-    const table = await admin.query('SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass', [namespaces.data + '.settings']);
+    const table = await admin.query('SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=$1::regclass', ['nightscout.settings']);
     assert.deepEqual(table.rows, [{ relrowsecurity: true, relforcerowsecurity: true }]);
   });
 
@@ -504,19 +479,19 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     await http('pg', A, '/api/v3/settings', undefined, 'post', {
       identifier: 'anonymous-write', app: 'synthetic', date: 1700000000000, utcOffset: 0
     }).expect(403);
-    await admin.query(`REVOKE SELECT ON ${namespaces.data}.settings FROM "${prefix}_app"`);
+    await admin.query(`REVOKE SELECT ON nightscout.settings FROM nightscout_api`);
     try {
       const outage = await http('pg', A, '/api/v3/settings/same-settings', hash(roots[0])).expect(503);
       assert.deepEqual(outage.body, { error: 'STORAGE_UNAVAILABLE' });
     } finally {
-      await admin.query(`GRANT SELECT ON ${namespaces.data}.settings TO "${prefix}_app"`);
+      await admin.query(`GRANT SELECT ON nightscout.settings TO nightscout_api`);
     }
-    await admin.query(`REVOKE SELECT ON ${namespaces.auth}.tenant_authorization_roles FROM "${prefix}_app"`);
+    await admin.query(`REVOKE SELECT ON nightscout.tenant_authorization_roles FROM nightscout_api`);
     try {
       const outage = await http('pg', A, '/api/v3/status', tokens[0]).expect(503);
       assert.deepEqual(outage.body, { error: 'TENANT_AUTHORITY_UNAVAILABLE' });
     } finally {
-      await admin.query(`GRANT SELECT ON ${namespaces.auth}.tenant_authorization_roles TO "${prefix}_app"`);
+      await admin.query(`GRANT SELECT ON nightscout.tenant_authorization_roles TO nightscout_api`);
     }
   });
 
@@ -524,11 +499,11 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
     await http('pg', B, '/api/v3/settings', tokens[1], 'post', {
       identifier: 'rename', app: 'synthetic', date: 1700000000000, utcOffset: 0
     }).expect(201);
-    await admin.query(`UPDATE ${namespaces.auth}.tenant_authorization_subjects SET display_name='Renamed Exact' WHERE tenant_id=$1`, [B]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name='Renamed Exact' WHERE tenant_id=$1`, [B]);
     await http('pg', B, '/api/v3/settings/rename', tokens[1], 'patch', { extension: true }).expect(200);
     const read = await http('pg', B, '/api/v3/settings/rename', tokens[1]).expect(200);
     assert.equal(read.body.result.modifiedBy, 'Renamed Exact');
-    await admin.query(`UPDATE ${namespaces.auth}.tenant_authorization_roles SET permissions=ARRAY[]::text[] WHERE tenant_id=$1`, [B]);
+    await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions=ARRAY[]::text[] WHERE tenant_id=$1`, [B]);
     await http('pg', B, '/api/v3/settings/rename', tokens[1], 'patch', { extension: false }).expect(403);
     await http('pg', B, '/api/v3/settings/rename', tokens[1]).expect(403);
     await http('pg', A, '/api/v3/settings/rename', tokens[1]).expect(401);

@@ -74,7 +74,6 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
     it('always selects the shared clock for the deployed API', function () {
       const config = f.configuration();
       assert.equal(config.writeClock, true);
-      assert.equal(config.postgres.namespaces.clock, 'preview_clock');
     });
 
     it('orders equal-clock writes across API processes and returns the later exclusive-history record', async function () {
@@ -247,14 +246,14 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
       const token = await f.localToken(A);
       await seed(first, token, 'commit-clock-before-constraint');
       const before = await f.floor(A), foreign = await f.foreignRows(B);
-      await f.admin.query("ALTER TABLE preview_entries.entries_rows ADD CONSTRAINT clock_http_reject CHECK (identifier<>'commit-clock-constraint-fail')");
+      await f.admin.query("ALTER TABLE nightscout.entries_rows ADD CONSTRAINT clock_http_reject CHECK (identifier<>'commit-clock-constraint-fail')");
       try {
         const rejected = await call(first, A, 'POST', '/api/v3/entries', token, entry('commit-clock-constraint-fail'));
         assert.ok(rejected.status >= 400 && rejected.status < 600, 'actual constraint failure must refuse HTTP success');
         assert.equal((await f.rows(A, 'commit-clock-constraint-fail')).length, 0);
         assert.equal(await f.floor(A), before, 'failed data insert must not commit a clock allocation');
         console.log('TENANT_COMMIT_CLOCK_CONSTRAINT ' + JSON.stringify({ status: rejected.status, floorUnchanged: true }));
-      } finally { await f.admin.query('ALTER TABLE preview_entries.entries_rows DROP CONSTRAINT clock_http_reject'); }
+      } finally { await f.admin.query('ALTER TABLE nightscout.entries_rows DROP CONSTRAINT clock_http_reject'); }
       const next = await seed(first, token, 'commit-clock-after-constraint');
       assert.equal(next.srvModified, before + 1);
       assert.deepEqual(await f.foreignRows(B), foreign);
@@ -286,7 +285,7 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
       await seed(first, token, 'commit-clock-startup-baseline');
       for (const worker of [...f.workers]) await f.stop(worker);
       const before = await f.floor(A);
-      await f.admin.query('DELETE FROM preview_clock.tenant_write_clock WHERE tenant_id=$1', [A]);
+      await f.admin.query('DELETE FROM nightscout.tenant_write_clock WHERE tenant_id=$1', [A]);
       try {
         const worker = f.start(clockOptions()); await f.ready(worker, B);
         // Provisioning and restore establish the floor. A read does not scan it.
@@ -298,7 +297,7 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
         assert.equal((await call(worker, B, 'GET', '/api/v3/entries', other)).status, 200);
         assert.equal((await call(worker, B, 'POST', '/api/v3/entries', other, entry('commit-clock-healthy'))).status, 201);
         await f.stop(worker);
-      } finally { await f.admin.query('INSERT INTO preview_clock.tenant_write_clock VALUES ($1,$2)', [A, before]); }
+      } finally { await f.admin.query('INSERT INTO nightscout.tenant_write_clock VALUES ($1,$2)', [A, before]); }
       assert.equal(await f.floor(A), before);
     });
 
@@ -318,7 +317,6 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
               await bench.setup();
               const config = bench.configuration();
               assert.equal(config.writeClock, true);
-              assert.ok(config.postgres.namespaces.clock);
               const initialClockFloors = await Promise.all(bench.tenants.map(tenant => bench.floor(tenant)));
               const workers = await bench.pair();
               const credentials = await Promise.all(bench.tenants.map(tenant => bench.localToken(tenant)));
@@ -364,7 +362,7 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
               const result = createFixture.metrics(samples, performance.now() - started, {
                 cohort, clockEnabled: true, sampleCount, concurrency, configuredTenants: bench.tenants.length, processes: workers.length,
                 configuration: { role: 'api', writeClock: config.writeClock ?? 'omitted',
-                  namespaces: config.postgres.namespaces, domains: config.domains,
+                  domains: config.domains,
                   legacy: config.legacy, context: config.context, resolution: config.resolution.mode,
                   accessTokenIssuer: config.accessTokens.issuer, accessTokenAudience: config.accessTokens.audience,
                   unusedClockSchemaProvisioned: false },

@@ -54,9 +54,9 @@ describe('tenant root admin tools routes (no database)', function () {
     assert.throws(() => createRootAuthentication({ secrets, authority, verifierContext }), TypeError);
     assert.throws(() => createRootAuthentication({ secrets, verifierContext, tenants: [A] }), TypeError);
     assert.throws(() => createRootAuthentication({ secrets: { verifyLegacyCredential () {} }, authority, verifierContext, tenants: [A] }), TypeError);
-    assert.throws(() => createOwnerPolicy({ namespace: 'auth', catalogue: ['*'], plane: 'operator' }), TypeError);
-    assert.equal(createOwnerPolicy({ namespace: 'auth', catalogue: ['*'], plane: 'root' }).plane, 'root');
-    assert.equal(createOwnerPolicy({ namespace: 'auth', catalogue: ['*'] }).plane, 'owner');
+    assert.throws(() => createOwnerPolicy({ catalogue: ['*'], plane: 'operator' }), TypeError);
+    assert.equal(createOwnerPolicy({ catalogue: ['*'], plane: 'root' }).plane, 'root');
+    assert.equal(createOwnerPolicy({ catalogue: ['*'] }).plane, 'owner');
   });
 
   it('reads the subject and its roles once per admin-tools authentication and checks every permission in memory', async function () {
@@ -133,17 +133,16 @@ describe('preview root subject administration configuration', function () {
   // The api's validator on a registry-mode configuration value.
   function parse (subjectAdmin, extra = {}) {
     return require('../lib/server/serve/preview-config').parse({ version: 1, writeClock: true,
-      postgres: { connectionEnv: 'RA_API_PG', readinessConnectionEnv: 'RA_READINESS_PG',
-        namespaces: { entries: 'ra_entries', authorization: 'ra_authorization', secrets: 'ra_secrets', legacy: 'ra_legacy', clock: 'ra_clock' } },
+      postgres: { connectionEnv: 'RA_API_PG', readinessConnectionEnv: 'RA_READINESS_PG' },
       vault: { address: 'http://127.0.0.1:8200', mount: 'ra_transit', allowInsecureLoopback: true, tokenEnv: 'RA_VAULT' },
       localDataAuthentication: 'node', accessTokens: { issuer: 'ra-data', audience: 'ra-api' },
-      resolution: { mode: 'direct-alias' }, registry: { namespace: 'ra_registry' },
-      tenantSettings: { connectionEnv: 'RA_SETTINGS_PG', namespaces: { settings: 'ra_settings', operatorPolicy: 'ra_policy' } },
+      resolution: { mode: 'direct-alias' }, registry: {},
+      tenantSettings: { connectionEnv: 'RA_SETTINGS_PG' },
       ...(subjectAdmin === undefined ? {} : { subjectAdmin }) },
     { RA_API_PG: url('api'), RA_READINESS_PG: url('readiness'), RA_SETTINGS_PG: url('settings'), RA_VAULT: 'synthetic', ...require('./fixtures/signing-secret').env(), ...extra });
   }
 
-  it('is absent by default and selects a separate writer identity on the same database', function () {
+  it('is absent by default and selects a writer connection on the same database', function () {
     assert.equal(parse().subjectAdmin, undefined);
     // Decision root-grant-ceiling-default-all: '*' within tenant data unless narrowed.
     assert.deepEqual(parse({ writerConnectionEnv: 'RA_ROOT_PG' }, { RA_ROOT_PG: url('root') }).subjectAdmin.ownerPolicy, { catalogue: ['*'] });
@@ -151,8 +150,7 @@ describe('preview root subject administration configuration', function () {
       .subjectAdmin.ownerPolicy, { catalogue: ['api:entries:read'] });
     const parsed = parse({ writerConnectionEnv: 'RA_ROOT_PG', ownerPolicy: { catalogue: ['*'] } }, { RA_ROOT_PG: url('root') });
     assert.deepEqual(parsed.subjectAdmin, { connectionString: url('root'), ownerPolicy: { catalogue: ['*'] } });
-    for (const [subjectAdmin, extra] of [[{ writerConnectionEnv: 'RA_API_PG', ownerPolicy: { catalogue: ['*'] } }, {}],
-      [{ writerConnectionEnv: 'RA_READINESS_PG', ownerPolicy: { catalogue: ['*'] } }, {}],
+    for (const [subjectAdmin, extra] of [
       [{ writerConnectionEnv: 'RA_ROOT_PG', ownerPolicy: { catalogue: ['*'] } }, { RA_ROOT_PG: url('root').replace('root_admin_test', 'other') }],
       [{ writerConnectionEnv: 'RA_ROOT_PG', ownerPolicy: {} }, { RA_ROOT_PG: url('root') }],
       [{ writerConnectionEnv: 'RA_ROOT_PG', ownerPolicy: { catalogue: [] } }, { RA_ROOT_PG: url('root') }],
@@ -194,7 +192,7 @@ describe('preview API boot composes root subject administration only when select
     Module._load = function (name, ...args) { return Object.hasOwn(stubs, name) ? stubs[name] : oldLoad.call(this, name, ...args); };
     try {
       const role = await require(file).boot({ bindings: new Map([[A, { tenant: A, principal: 'preview-api', consumer: 'tenant-api' }]]),
-        providers: new Map(), namespaces: { authorization: 'ra_authorization', legacy: 'ra_legacy', clock: 'ra_clock' }, ...(subjectAdmin ? { subjectAdmin } : {}) });
+        providers: new Map(), ...(subjectAdmin ? { subjectAdmin } : {}) });
       await role.close();
     } finally { Module._load = oldLoad; delete require.cache[file]; }
     return seen;
@@ -206,8 +204,8 @@ describe('preview API boot composes root subject administration only when select
     const selected = await boot({ connectionString: 'postgres://synthetic-root:synthetic@127.0.0.1/ra', ownerPolicy: { catalogue: ['*'] } });
     // Local DATA authentication always prepares verifiers for new credentials.
     assert.equal(typeof selected.stores[0].prepareCredential, 'function');
-    assert.deepEqual(selected.stores.map(store => { const copy = { ...store }; delete copy.prepareCredential; return copy; }), [{ connectionString: 'postgres://synthetic-root:synthetic@127.0.0.1/ra', namespace: 'ra_authorization',
-      credentialNamespace: 'ra_legacy', ownerPolicy: { catalogue: ['*'] }, plane: 'root' }]);
+    assert.deepEqual(selected.stores.map(store => { const copy = { ...store }; delete copy.prepareCredential; return copy; }), [{ connectionString: 'postgres://synthetic-root:synthetic@127.0.0.1/ra',
+      ownerPolicy: { catalogue: ['*'] }, plane: 'root' }]);
     for (const method of ['authenticate', 'list', 'listRoles', 'create', 'createRole', 'updateRole', 'removeRole', 'update', 'remove']) {
       assert.equal(typeof selected.rootAdmin[method], 'function', method);
     }

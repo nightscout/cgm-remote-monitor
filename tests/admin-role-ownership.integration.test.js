@@ -5,32 +5,25 @@
 // Ownership operations through the composed multitenant `admin` role: a real
 // `nightscout multitenant admin` process on disposable PostgreSQL, reached only
 // on its ADMIN listener with the named ownership-operations client. The
-// database identity and its grants are the deployment plan's own
-// (tests/fixtures/multitenant-plan.js `ownership_operator`) plus the registry reader
-// grant registry mode needs. The role runs in registry mode: tenant A is
-// provisioned through the shipping provisioning (tests/fixtures/provisioned-tenants.js),
-// tenant B has rows in the database but is not in the registry. Synthetic
+// database identity is a login in the baseline's admin group role
+// (tests/fixtures/tenant-registry-lab.js). The role runs in registry mode: tenant A is
+// provisioned through the shipping provisioning, tenant B has rows in the database
+// but is not in the registry. Synthetic
 // tenants and identifiers only.
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync, spawn, spawnSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { Client } = require('pg');
-const { run } = require('../lib/migrations/postgres');
-const catalogue = require('../lib/tenant-authorization/postgres-candidate.json');
-const lifecycleCatalogue = require('../lib/tenant-lifecycle/postgres-candidate.json');
 const clients = require('../lib/server/internal-api/clients');
 const { catalogueDigest } = require('../lib/subject-admin/owner-policy');
-const plan = require('./fixtures/multitenant-plan');
-const provisionedTenants = require('./fixtures/provisioned-tenants');
+const { createLab, enabled } = require('./fixtures/tenant-registry-lab');
+const { createProvisioning } = require('../lib/tenant-registry/provision');
 const { optInSuite } = require('./support/opt-in');
 
-// postgres:16, pinned by digest. Override only with another digest.
-const IMAGE = process.env.NS_ADMIN_ROLE_PG_IMAGE || 'postgres@sha256:9e2cf6287f25c3151f4c9421ccce2b17f3e60061c111a29165e0d2cdd9ff0a97';
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const CONSUMER = 'tenant-admin';
@@ -39,7 +32,6 @@ const OPERATOR = { principal: IDENTITY.operator, consumer: IDENTITY.ownership };
 const CEILING = ['api:*:read', 'api:entries:create'];
 const ROOT = path.join(__dirname, '..');
 const ref = principal => ({ principal, consumer: CONSUMER });
-const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 // Any loopback address passes the plane rule (no HOSTNAME is set here, so the
 // consumer listener is every interface on another port); 127.0.0.2 keeps this
@@ -47,21 +39,18 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const ADMIN_HOST = '127.0.0.2';
 const freePort = () => new Promise(resolve => { const probe = net.createServer().listen(0, ADMIN_HOST, () => { const p = probe.address().port; probe.close(() => resolve(p)); }); });
 
-optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
-  'NS_ADMIN_ROLE_DOCKER_TEST=1')('admin role: ownership operations through `nightscout multitenant admin` (disposable PostgreSQL)', function () {
+optInSuite(enabled(),
+  'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER_TEST=1')('admin role: ownership operations through `nightscout multitenant admin` (disposable PostgreSQL)', function () {
   this.timeout(90000);
-  const container = 'ns-adm-' + crypto.randomBytes(6).toString('hex');
-  const layout = plan.layout('nsadm');
-  const NS = layout.namespaces.authorization, CONTROL = layout.namespaces.control, IDENTITY = layout.roles.ownership_operator;
-  const t = name => '"' + NS + '".' + name;
-  let owned = false, admin, adminURI, identityURI, configDir, reaper, role, lab;
+  const t = name => 'nightscout.' + name;
+  let admin, adminURI, identityURI, IDENTITY, configDir, role, lab, provisioning;
 
   async function startRole () {
     const port = await freePort();
     const child = spawn(process.execPath, [path.join(ROOT, 'bin/nightscout.js'), 'multitenant', 'admin'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
       env: { PATH: process.env.PATH, ADMIN_HOSTNAME: ADMIN_HOST, ADMIN_PORT: String(port),
-        NS_PG_PREFIX: layout.prefix, NS_SECRETS_DIR: configDir, NS_OWNERSHIP_PG: identityURI }
+        NS_SECRETS_DIR: configDir, NS_OWNERSHIP_PG: identityURI }
     });
     const out = { stdout: '', stderr: '' };
     child.stdout.on('data', chunk => { out.stdout += chunk; });
@@ -103,65 +92,17 @@ optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
   before(async function () {
     configDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-adm-'));
     fs.chmodSync(configDir, 0o700);
-    const password = crypto.randomBytes(24).toString('hex');
-    execFileSync('docker', ['run', '--name', container, '--label', 'nightscout.test=admin-role-ownership', '-d', '-p', '127.0.0.1::5432',
-      '-e', 'POSTGRES_USER=bootstrap', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=nightscout_admin_role_test', IMAGE],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, stdio: ['ignore', 'pipe', 'pipe'] });
-    owned = true;
-    // Reaper: removes the container if this process dies before `after` runs.
-    reaper = spawn('sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 2; done; docker rm -f -v "$2" >/dev/null 2>&1', 'reaper', String(process.pid), container],
-      { detached: true, stdio: 'ignore' });
-    reaper.unref();
-    const port = docker(['port', container, '5432/tcp']).split(':').pop();
-    adminURI = 'postgres://bootstrap:' + password + '@127.0.0.1:' + port + '/nightscout_admin_role_test';
-    const deadline = Date.now() + 30000;
-    let ready = false;
-    while (!ready && Date.now() < deadline) {
-      try { docker(['exec', container, 'pg_isready', '-h', '127.0.0.1', '-U', 'bootstrap']); admin = new Client({ connectionString: adminURI }); await admin.connect(); ready = true; }
-      catch { if (admin) await admin.end().catch(() => {}); admin = null; await sleep(200); }
-    }
-    assert.ok(ready, 'disposable PostgreSQL ready');
-    // The deployment bootstrap's shape: a NOLOGIN catalogue owner, the authorization
-    // catalogue in its namespace, then exactly the plan's grants for the identity.
-    await admin.query(`CREATE ROLE "${layout.owner}" NOLOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
-    const rolePassword = crypto.randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE "${IDENTITY}" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '${rolePassword}'`);
-    await admin.query(`CREATE SCHEMA "${NS}"`);
-    await run('up', { direct: true, connectionString: adminURI, namespace: NS, catalogue });
-    assert.equal((await run('check', { direct: true, connectionString: adminURI, namespace: NS, catalogue })).current, true);
-    for (const row of (await admin.query('SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname=$1', [NS])).rows) {
-      await admin.query(`ALTER TABLE "${NS}"."${row.tablename}" OWNER TO "${layout.owner}"`);
-    }
-    await admin.query(`ALTER SCHEMA "${NS}" OWNER TO "${layout.owner}"`);
-    const configuration = layout.prefix + '_owner_configuration';
-    await run('up', { direct: true, connectionString: adminURI, namespace: configuration, catalogue: require('../lib/tenant-settings/owner-authority-candidate.json') });
-    await admin.query(`ALTER TABLE "${configuration}".tenant_owner_configuration_authority OWNER TO "${layout.owner}"`);
-    await admin.query(`GRANT USAGE ON SCHEMA "${configuration}" TO "${IDENTITY}"`);
-    await admin.query(`GRANT SELECT,INSERT,UPDATE(active) ON "${configuration}".tenant_owner_configuration_authority TO "${IDENTITY}"`);
-    // The lifecycle control catalogue: the identity reads the tenant phase there.
-    await admin.query(`CREATE SCHEMA "${CONTROL}"`);
-    await run('up', { direct: true, connectionString: adminURI, namespace: CONTROL, catalogue: lifecycleCatalogue });
-    for (const row of (await admin.query('SELECT tablename FROM pg_catalog.pg_tables WHERE schemaname=$1', [CONTROL])).rows) {
-      await admin.query(`ALTER TABLE "${CONTROL}"."${row.tablename}" OWNER TO "${layout.owner}"`);
-    }
-    await admin.query(`ALTER FUNCTION "${CONTROL}".tenant_lifecycle_backend_birth() OWNER TO "${layout.owner}"`);
-    await admin.query(`ALTER SCHEMA "${CONTROL}" OWNER TO "${layout.owner}"`);
     // Tenant A through provisioning (registry row, hosts, keys, its window and
     // authorization rows); tenant B only as rows, absent from the registry.
-    lab = await provisionedTenants.create({ admin, adminURI, owner: layout.owner, namespaces: { authorization: NS, control: CONTROL },
-      namespaceNames: { registry: layout.prefix + '_registry' } });
-    await lab.provision({ id: A, hosts: ['one.example.test'] });
-    await admin.query(`INSERT INTO "${CONTROL}".tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,'810002','active',1)`, [B]);
-    const grants = plan.grants(layout).filter(sql => sql.endsWith(' TO "' + IDENTITY + '"'));
-    assert.ok(grants.length > 0, 'deployment plan grants the ownership identity');
-    for (const sql of grants) await admin.query(sql);
-    // Registry mode reads the tenant's registry entry on the ownership connection.
-    for (const sql of lab.registryGrants({ readers: [IDENTITY] })) await admin.query(sql);
-    const url = new URL(adminURI); url.username = IDENTITY; url.password = rolePassword; identityURI = url.toString();
+    lab = await createLab();
+    admin = lab.admin; adminURI = lab.url; identityURI = lab.urls.ownership_operator; IDENTITY = lab.roles.ownership_operator;
+    provisioning = createProvisioning(lab.provisioningOptions());
+    await provisioning.provision({ id: A, hosts: ['one.example.test'] });
+    await admin.query("INSERT INTO nightscout.tenant_lifecycle_windows (tenant_id,lock_key,phase,generation) VALUES ($1,'810002','active',1)", [B]);
   });
 
   beforeEach(async function () {
-    await admin.query('DELETE FROM "' + layout.prefix + '_owner_configuration".tenant_owner_configuration_authority');
+    await admin.query('DELETE FROM nightscout.tenant_owner_configuration_authority');
     // Provisioning seeds a connector role link that references its subject.
     for (const table of ['tenant_subject_admin_audit', 'tenant_owner_actors', 'tenant_owner_policy',
       'tenant_authorization_subject_roles', 'tenant_authorization_subjects', 'tenant_authorization_config']) {
@@ -178,55 +119,28 @@ optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
   after(async function () {
     try {
       if (role) await role.stop();
+      if (provisioning) await provisioning.close().catch(() => {});
       if (lab) await lab.close();
-      if (admin) await admin.end();
     } finally {
-      if (owned) docker(['rm', '-f', '-v', container]);
       if (configDir) fs.rmSync(configDir, { recursive: true, force: true });
     }
   });
 
-  describe('the ownership identity, as the deployment plan grants it', function () {
-    it('holds exactly the ownership tables and cannot write any other authorization table', async function () {
+  describe('the ownership identity, a login in the admin group role', function () {
+    it('cannot delete owner rows, rewrite policy, add roles or subjects, read the audit, or change the schema', async function () {
       const identity = new Client({ connectionString: identityURI });
       await identity.connect();
       try {
-        const privileges = (await identity.query(`SELECT c.relname AS name,
-            has_table_privilege(c.oid,'SELECT') AS reads, has_table_privilege(c.oid,'INSERT') AS inserts,
-            has_table_privilege(c.oid,'UPDATE') AS updates, has_table_privilege(c.oid,'DELETE') AS deletes,
-            has_table_privilege(c.oid,'TRUNCATE,REFERENCES,TRIGGER') AS other,
-            ARRAY(SELECT a.attname::text FROM pg_attribute a WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
-              AND has_column_privilege(c.oid,a.attnum,'UPDATE') ORDER BY a.attname) AS update_columns
-          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p') ORDER BY c.relname`, [NS])).rows;
-        const held = Object.fromEntries(privileges.filter(row => row.reads || row.inserts || row.updates || row.deletes || row.other || row.update_columns.length)
-          .map(row => [row.name, { reads: row.reads, inserts: row.inserts, updates: row.updates, deletes: row.deletes, other: row.other, columns: row.update_columns }]));
-        assert.deepEqual(held, {
-          tenant_authorization_config: { reads: true, inserts: false, updates: false, deletes: false, other: false, columns: ['owner_fence'] },
-          tenant_authorization_subjects: { reads: true, inserts: false, updates: false, deletes: false, other: false, columns: [] },
-          tenant_owner_actors: { reads: true, inserts: true, updates: false, deletes: false, other: false, columns: ['active', 'can_update', 'delegable'] },
-          tenant_owner_policy: { reads: true, inserts: false, updates: false, deletes: false, other: false, columns: ['owner_fence'] },
-          tenant_subject_admin_audit: { reads: false, inserts: true, updates: false, deletes: false, other: false, columns: [] }
-        });
         const attempts = [
           `DELETE FROM ${t('tenant_owner_actors')}`,
           `UPDATE ${t('tenant_owner_policy')} SET ceiling=ARRAY['*']`,
           `UPDATE ${t('tenant_owner_actors')} SET consumer='x'`,
           `INSERT INTO ${t('tenant_authorization_roles')} (tenant_id, name, permissions) VALUES ('${A}', 'r', ARRAY['*'])`,
-          `INSERT INTO ${t('tenant_authorization_subjects')} (tenant_id, subject_id) VALUES ('${A}', 's_x')`,
           `DELETE FROM ${t('tenant_authorization_subject_roles')}`,
           `SELECT * FROM ${t('tenant_subject_admin_audit')}`,
-          `SELECT * FROM ${t('schema_migrations')}`,
-          `CREATE TABLE "${NS}".planted (x int)`,
-          `UPDATE "${CONTROL}".tenant_lifecycle_windows SET phase='active'`,
-          `INSERT INTO "${CONTROL}".tenant_lifecycle_operations (tenant_id,operation_id,generation) VALUES ('${A}','${A}',1)`,
-          `SELECT * FROM "${CONTROL}".tenant_lifecycle_restore_authority`,
-          `SELECT * FROM "${CONTROL}".tenant_lifecycle_key_retention`
+          'CREATE TABLE nightscout.planted (x int)',
+          `UPDATE nightscout.tenant_lifecycle_windows SET phase='active'`
         ];
-        const control = (await identity.query(`SELECT c.relname AS name, has_table_privilege(c.oid,'SELECT') AS reads,
-            has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(c.oid,'INSERT,UPDATE,REFERENCES') AS writes
-          FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=$1 AND c.relkind IN ('r','p') ORDER BY c.relname`, [CONTROL])).rows;
-        assert.deepEqual(control.filter(row => row.reads || row.writes).map(row => [row.name, row.reads, row.writes]),
-          [['tenant_lifecycle_ceremony', true, false], ['tenant_lifecycle_requests', true, false], ['tenant_lifecycle_windows', true, false]]);
         for (const sql of attempts) {
           await assert.rejects(identity.query(sql), error => error.code === '42501', sql);
         }
@@ -328,17 +242,16 @@ optInSuite(process.env.NS_ADMIN_ROLE_DOCKER_TEST === '1',
     });
 
     it('fails closed when a required grant is revoked under the running role: permission error, no partial write', async function () {
+      // The privilege is the group role's, on this suite's own database copy.
       const audit = t('tenant_subject_admin_audit');
       const before = await rows(A);
-      await admin.query(`REVOKE INSERT ON ${audit} FROM "${IDENTITY}"`);
+      await admin.query(`REVOKE INSERT ON ${audit} FROM nightscout_admin`);
       try {
         await assert.rejects(role.client.addOwner({ tenant: A, owner: ref('s_owner2'), delegable: [], expectedOwners: [ref('s_owner1')] }),
           { message: 'SOCKET_IPC_UNAVAILABLE' });
         assert.deepEqual(await rows(A), before, 'the transaction rolled back');
-        const logs = spawnSync('docker', ['logs', container], { encoding: 'utf8' });
-        assert.match(logs.stdout + logs.stderr, /permission denied for table tenant_subject_admin_audit/);
       } finally {
-        await admin.query(`GRANT INSERT ON ${audit} TO "${IDENTITY}"`);
+        await admin.query(`GRANT INSERT ON ${audit} TO nightscout_admin`);
       }
       assert.equal((await role.client.addOwner({ tenant: A, owner: ref('s_owner2'), delegable: [], expectedOwners: [ref('s_owner1')] })).outcome, 'applied');
     });

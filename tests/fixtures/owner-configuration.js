@@ -18,13 +18,13 @@ const random = () => crypto.randomBytes(8).toString('hex');
 module.exports = function ownerConfigurationFixture () {
   const { tenants: [A, B], hosts, http: request } = require('./multitenant-preview-replicas')();
   const workers = [], ownerTokens = {}, credentials = {}, connections = {}, roles = {};
-  let settingsTable, historyTable, policyTable, authorityTable, namespaces, lab, dir, scopeBefore, operator, ownership;
+  let settingsTable, historyTable, policyTable, authorityTable, lab, dir, scopeBefore, operator, ownership;
   let servingEnv;
   const host = id => hosts[id === A ? 0 : 1];
   const hash = text => crypto.createHash('sha1').update(text).digest('hex');
   function spawnRole (role, env) {
     const child = spawn(process.execPath, [path.resolve(__dirname, '../../bin/nightscout.js'), 'multitenant', role], {
-      env: { PATH: process.env.PATH, NS_PG_PREFIX: lab.prefix, NS_STORAGE_KEYS_NAMESPACE: lab.storageKeys, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: lab.vault.address,
+      env: { PATH: process.env.PATH, NS_SECRETS_DIR: dir, NS_VAULT_ADDR: lab.vault.address,
         NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'true', NS_REGISTRY_REFRESH_MS: '250',
         // The issuing roles derive tenant signing keys from the deployment secret (decision deployment-signing-secret).
         ...require('./signing-secret').env(), ...env },
@@ -50,7 +50,7 @@ module.exports = function ownerConfigurationFixture () {
     return match && Number(match[1]);
   }
   async function vaultToken (label, policy) {
-    const name = lab.prefix + '_' + label;
+    const name = lab.mount + '_' + label;
     await lab.vaultRequest('sys/policies/acl/' + name, { policy });
     return (await lab.vaultRequest('auth/token/create', { policies: [name], no_default_policy: true, ttl: '30m' })).auth.client_token;
   }
@@ -58,19 +58,12 @@ module.exports = function ownerConfigurationFixture () {
     scopeBefore = scope.getTenancyMode(); scope.setTenancyMode('multi');
     lab = await createLab({ servingApi: true });
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-configuration-'));
-    namespaces = settings.layout({ NS_PG_PREFIX: lab.prefix }).namespaces;
-    settingsTable = namespaces.display_settings + '.tenant_settings';
-    historyTable = namespaces.display_settings + '.tenant_settings_history';
-    policyTable = namespaces.operator_policy + '.tenant_operator_policy';
-    authorityTable = namespaces.owner_configuration + '.tenant_owner_configuration_authority';
+    settingsTable = 'nightscout.tenant_settings';
+    historyTable = 'nightscout.tenant_settings_history';
+    policyTable = 'nightscout.tenant_operator_policy';
+    authorityTable = 'nightscout.tenant_owner_configuration_authority';
     Object.assign(roles, { settings: lab.roles.owner_settings, display: lab.roles.display_reader });
     Object.assign(connections, { settings: lab.urls.owner_settings, display: lab.urls.display_reader });
-    const authorityOwner = lab.prefix + '_management_authority';
-    await lab.admin.query('CREATE ROLE "' + authorityOwner + '" NOLOGIN NOSUPERUSER NOBYPASSRLS');
-    // The function owner is a separate NOLOGIN identity, as in the deployment bootstrap.
-    const ns = Object.fromEntries(['registry', 'access', 'authorization', 'control'].map(k => [k, namespaces[k]]));
-    const grants = require('../../lib/management-sessions/authority').grants({ namespaces: ns, issuer: lab.roles.management_issuer, authorityOwner });
-    for (const sql of [...grants.authorityOwner, ...grants.issuer]) await lab.admin.query(sql);
     // Signing keys are derived in process (decision deployment-signing-secret):
     // no role holds a Transit sign, HMAC or verify grant. The admin holds the
     // deployment's provisioner rule; the serving roles decrypt (and encrypt) data keys.
@@ -92,11 +85,11 @@ module.exports = function ownerConfigurationFixture () {
       for (const id of [A, B]) {
         const provisioned = await provisioning.provision({ id, hosts: [host(id)], issueRootSecret: true });
         const root = provisioned.rootSecret;
-        await lab.admin.query('INSERT INTO ' + ns.authorization + '.tenant_authorization_subjects(tenant_id,subject_id,display_name) VALUES($1,$2,$3)', [id,SUBJECT,'Owner']);
-        await lab.admin.query('INSERT INTO ' + ns.authorization + ".tenant_authorization_roles VALUES($1,'viewer',ARRAY['*'])", [id]);
-        await lab.admin.query('INSERT INTO ' + ns.authorization + ".tenant_authorization_subject_roles VALUES($1,$2,'viewer')", [id,SUBJECT]);
+        await lab.admin.query('INSERT INTO nightscout.tenant_authorization_subjects(tenant_id,subject_id,display_name) VALUES($1,$2,$3)', [id,SUBJECT,'Owner']);
+        await lab.admin.query('INSERT INTO nightscout.tenant_authorization_roles VALUES($1,\'viewer\',ARRAY[\'*\'])', [id]);
+        await lab.admin.query('INSERT INTO nightscout.tenant_authorization_subject_roles VALUES($1,$2,\'viewer\')', [id,SUBJECT]);
         const prefix = 'viewer', material = require('../../lib/secrets/legacy-verifiers').prepare(Buffer.from(root), [{ subjectId: SUBJECT, tokenPrefix: prefix }]);
-        await lab.admin.query('INSERT INTO ' + namespaces.legacy + '.legacy_credential_subjects(tenant_id,subject_id,token_prefix,verifier_token_prefix,verifiers) VALUES ($1,$2,$3,$3,$4)',
+        await lab.admin.query('INSERT INTO nightscout.legacy_credential_subjects(tenant_id,subject_id,token_prefix,verifier_token_prefix,verifiers) VALUES ($1,$2,$3,$3,$4)',
           [id, SUBJECT, prefix, material.subjects[0].verifiers]);
         credentials[id] = prefix + '-' + hash(hash(root) + SUBJECT).slice(0,16);
         assert.equal((await ownership.addOwner({ tenant: id, owner: { principal: SUBJECT, consumer }, expectedOwners: [], delegable: ['*'] })).outcome, 'applied');
@@ -181,14 +174,12 @@ module.exports = function ownerConfigurationFixture () {
   async function cleanup () {
     for (const w of workers) if (!w.exit) await stop(w);
     if (lab) {
-      await lab.admin.query('DROP OWNED BY "' + lab.prefix + '_management_authority"').catch(() => {});
-      await lab.admin.query('DROP ROLE IF EXISTS "' + lab.prefix + '_management_authority"').catch(() => {});
       await lab.close();
     }
     if (dir) fs.rmSync(dir, { recursive: true, force: true });
     scope.setTenancyMode(scopeBefore);
   }
   return { setup, reset, start, stop, cleanup, http, state, configure, policy, barrier, token, data, queryAs, A, B, SUBJECT, consumer, roles,
-    get ownership () { return ownership; }, get namespaces () { return namespaces; }, get settingsTable () { return settingsTable; },
+    get ownership () { return ownership; }, get settingsTable () { return settingsTable; },
     get historyTable () { return historyTable; }, get policyTable () { return policyTable; }, get authorityTable () { return authorityTable; } };
 };

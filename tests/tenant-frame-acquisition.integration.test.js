@@ -8,8 +8,8 @@ const snapshot = require('../lib/server/tenant-app/snapshot');
 const scope = require('../lib/storage/tenant-scope');
 const http = require('node:http'), https = require('node:https');
 
-optInSuite(process.env.NS_FRAME_ACQUISITION_TEST === '1',
-  'NS_FRAME_ACQUISITION_TEST=1 with Docker for disposable PostgreSQL/MongoDB')(
+optInSuite(process.env.NS_FRAME_ACQUISITION_TEST === '1' && !!process.env.NS_TEST_POSTGRES_ADMIN_URI && !!process.env.CUSTOMCONNSTR_mongo,
+  'NS_FRAME_ACQUISITION_TEST=1 with disposable PostgreSQL and MongoDB')(
   'actual shared-frame acquisition boundaries', function () {
     this.timeout(120000);
     const lab = fixture();

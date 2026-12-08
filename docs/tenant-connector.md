@@ -4,21 +4,20 @@
 single-site connector driver and existing static lab configuration remain supported.*
 
 The tenant registry owns tenant membership and public aliases. A tenant's connector
-sources are D15 configuration in the tenant-settings namespace (`display_settings`
-in the reference deployment), distinct from the raw DATA `settings` domain.
+sources are D15 configuration beside the tenant settings
+(`nightscout.tenant_connector_sources`), distinct from the raw DATA `settings` domain.
 Endpoint and credential values remain in the existing encrypted tenant-secrets
 component; definitions contain only three secret-reference IDs.
 
 ## Storage and operator resource
 
-Tenant-settings migration `0003_connector_source_definitions` adds
-`tenant_connector_sources` and `tenant_connector_source_history`. Both force tenant
-row security. Sources have a stable `(tenant_id, source_id)`, monotonic generation,
-enabled/deleted flags, collections, credential kind and three references. History
-records the operator identity and generation. Both tables enter the existing
-lifecycle catalogue: export, deletion and deployment backup include them. Original-
-tenant clinical reconciliation preserves current nonclinical configuration, as it
-does settings and authority. Neither table is deployment-operational inventory.
+The baseline (`migrations/postgres/`) holds `tenant_connector_sources`, with forced
+tenant row security. Sources have a stable `(tenant_id, source_id)`, monotonic
+generation, enabled/deleted flags, collections, credential kind and three
+references. The table is part of the tenant lifecycle: export, deletion and
+deployment backup include it. Original-tenant clinical reconciliation preserves
+current nonclinical configuration, as it does settings and authority. The table
+is not deployment-operational inventory.
 
 The admin listener exposes the resources in the [operator OpenAPI description](../lib/tenant-registry/openapi.json):
 
@@ -26,7 +25,7 @@ The admin listener exposes the resources in the [operator OpenAPI description](.
 - `GET /v1/tenants/{id}/connector-sources/{source}` reads one definition.
 - `PUT` to that source creates or updates with `{ifGeneration, enabled, connector}`.
   Zero selects creation; otherwise the generation must match. An identical retry
-  returns `existing`, without another history row or revision change.
+  returns `existing`, without a revision change.
 - `DELETE` with `If-Match: "<generation>"` writes a disabled tombstone. Matching
   retries are idempotent. A later explicit update can recreate the source at its
   current tombstone generation.
@@ -48,7 +47,7 @@ credential shows in the connector inspection read as status `refused`, code
 on a member that has an egress proxy, because the driver's cookie session does not work behind one.
 The referenced secrets must exist under the requested tenant's RLS binding. Secret
 values never pass through this resource; they enter through the write-only secret resource
-below. Source responses and history contain references, not decrypted values.
+below. Source responses contain references, not decrypted values.
 
 ## Secret entry (write-only)
 
@@ -61,10 +60,8 @@ tenant's row binding and the shared tenant maintenance lock. `ref` is `connector
 `TENANT_SECRET_REQUIRES_ACTIVE`; 404 `TENANT_NOT_FOUND`; 422 `TENANT_SECRET_INVALID`. The value is never
 returned or logged, and no other caller writes secret records for connectors.
 
-On a deployment whose control namespace carries the native lifecycle catalogue, the admin's
-`connectorSources` and the vcpool role receive the deployment's native selection
-(`lib/server/serve/deployment-settings.js`): definition writes admit the lifecycle window with it, and the
-vcpool start check reads the control ledger as the native catalogue.
+The admin's `connectorSources` and the vcpool role receive the deployment's native selection
+(`lib/server/serve/deployment-settings.js`): definition writes admit the lifecycle window with it.
 
 Admin configuration adds:
 
@@ -72,22 +69,16 @@ Admin configuration adds:
 {
   "connectorSources": {
     "connectionEnv": "NS_CONNECTOR_CONFIG_WRITER_PG",
-    "namespaces": {
-      "settings": "ns_display_settings",
-      "registry": "ns_registry",
-      "secrets": "ns_secrets",
-      "control": "ns_control"
-    },
     "operator": { "principal": "deployment-operator", "consumer": "admin" }
   }
 }
 ```
 
-Use `lib/tenant-connector/postgres-sources.grants({namespaces, writer, reader})` for
-the reviewed privileges. The writer can inspect secret-reference IDs but cannot
+The writer's login is a member of `nightscout_admin` and the reader's of
+`nightscout_vcpool` (`migrations/postgres/0008_grants.sql`). The writer can inspect secret-reference IDs but cannot
 read ciphertext, alter clinical rows or write the clinical clock. Configuration
 updates use the existing shared tenant maintenance lock and require its current
-active phase inside the same transaction. CAS/history and one registry revision
+active phase inside the same transaction. The CAS and one registry revision
 increment commit together. This adds no work to clinical data writes.
 
 The admin listener stays on the private operator plane. Definition resources are
@@ -96,19 +87,13 @@ not mounted on DATA, owner or component-private listeners.
 ## Registry-mode worker
 
 The role builds this configuration from its [settings](multitenant-settings.md)
-(`NS_PG_PREFIX`, `NS_VCPOOL_API_URL`, `NS_VCPOOL_ALLOW_HOSTS`, the Vault token file):
+(`NS_VCPOOL_API_URL`, `NS_VCPOOL_ALLOW_HOSTS`, the Vault token file):
 
 ```json
 {
-  "registry": { "namespace": "ns_registry", "maxTenants": 10000, "refreshMs": 2000 },
+  "registry": { "maxTenants": 10000, "refreshMs": 2000 },
   "definitions": {
-    "connectionEnv": "NS_CONNECTOR_CONFIG_READER_PG",
-    "namespaces": {
-      "settings": "ns_display_settings",
-      "registry": "ns_registry",
-      "secrets": "ns_secrets",
-      "control": "ns_control"
-    }
+    "connectionEnv": "NS_CONNECTOR_CONFIG_READER_PG"
   },
   "maxTenants": 10000,
   "maxSources": 10000,
@@ -117,8 +102,7 @@ The role builds this configuration from its [settings](multitenant-settings.md)
 ```
 
 Existing API destination, secrets/activity identities, source host allowlist,
-cycle/poll/retry timing and egress proxy settings are still required. Definitions,
-activity and secrets use separate database identities. A registry configuration
+cycle/poll/retry timing and egress proxy settings are still required. A registry configuration
 refuses a tenant list.
 
 Normal refresh reads one registry revision. A changed revision triggers bounded

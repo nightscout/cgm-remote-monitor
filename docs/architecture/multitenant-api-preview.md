@@ -5,7 +5,7 @@ PostgreSQL collection APIs using Vault Transit. It is configured by
 [environment settings and mounted secret files](../multitenant-settings.md):
 
 ```sh
-NS_PG_PREFIX=nsdemo NS_VAULT_ADDR=https://vault.example.test:8200 NS_SECRETS_DIR=/run/ns-config \
+NS_VAULT_ADDR=https://vault.example.test:8200 NS_SECRETS_DIR=/run/ns-config \
 API_HOSTNAME=127.0.0.1 API_PORT=1337 nightscout multitenant api
 ```
 
@@ -26,13 +26,7 @@ database URLs, passwords, roots, access tokens or Vault tokens.
   "version": 1,
   "postgres": {
     "connectionEnv": "PREVIEW_APP_PG",
-    "readinessConnectionEnv": "PREVIEW_CHECK_PG",
-    "namespaces": {
-      "entries": "preview_data",
-      "authorization": "preview_auth",
-      "secrets": "preview_secrets",
-      "legacy": "preview_legacy"
-    }
+    "readinessConnectionEnv": "PREVIEW_CHECK_PG"
   },
   "vault": {
     "address": "https://vault.example.test",
@@ -66,9 +60,8 @@ name.
 
 Use explicit PostgreSQL connection URLs with host, user, password and database;
 the only supported URL option is `sslmode=verify-full` or `sslmode=disable`.
-Use verified TLS for remote databases. Readiness and serving must use different
-database usernames on the same host, port and database. Namespaces must be
-distinct non-system schema names. API3 flags use the shipping `lib/api3/const.json` defaults, separately per tenant;
+Use verified TLS for remote databases. Readiness and serving use the same host,
+port and database. Every table is in schema `nightscout`. API3 flags use the shipping `lib/api3/const.json` defaults, separately per tenant;
 process-wide single-tenant API3 overrides do not configure tenants. Each tenant
 may supply `settings` and `extendedSettings`: only the typed display allowlist
 and the typed plugin settings in `lib/server/tenant-app/environment.js`
@@ -106,9 +99,7 @@ ports, add these top-level fields:
 }
 ```
 
-`domains` must be a unique explicit list containing `entries`. Add a distinct
-`postgres.namespaces` entry for every selected additional domain. Each domain has
-an independent migration ledger; do not share schemas. `legacy: true` requires
+`domains` must be a unique explicit list containing `entries`. `legacy: true` requires
 all six legacy domains because its real shipping dataloader snapshot reads
 entries, treatments, devicestatus, profile, food and activity. `context: true`
 adds tenant-safe status, verification and discovery routes. The legacy selection
@@ -163,40 +154,20 @@ workload identity, or a production transport acceptance claim.
 ## Operator preparation and readiness
 
 Startup never creates roles, schemas, keys, tenants or grants and never runs
-`migrate up`. Prepare and review these existing candidate catalogues explicitly:
+`migrate up`. The operator installs the baseline in
+[`migrations/postgres/`](../../migrations/postgres/) with `nightscout migrate up
+--backend postgres` ([`lib/migrations/README.md`](../../lib/migrations/README.md));
+schema migration does **not** import tenant identities or roots. The baseline
+creates schema `nightscout`, its one ledger, the NOLOGIN group roles and their
+grants.
 
-| Namespace key | Catalogue |
-|---|---|
-| `entries` | `migrations/candidates/postgres-entries-v1.json` |
-| `authorization` | `lib/tenant-authorization/postgres-candidate.json` |
-| `secrets` | `lib/secrets/postgres-candidate.json` |
-| `legacy` | `lib/secrets/legacy-credentials-candidate.json` |
-
-For each selected additional domain, prepare
-`migrations/candidates/postgres-<domain>-v1.json` in its own configured namespace.
-All selected catalogues are checked read-only before the listener binds.
-Legacy entries natural-order reads require the entries catalogue's insertion
-ordinal migration. Fresh writes preserve their actual insertion order; ordinal
-backfill on an already populated PostgreSQL table has not been measured against
-a MongoDB import's natural order.
-
-Use the existing explicit `nightscout migrate` operator command for schema
-preparation; schema migration does **not** import tenant identities or roots.
-
-The readiness credential needs schema USAGE and SELECT on each
-`schema_migrations` ledger. It must not own candidate tables, have schema CREATE,
-table/column mutation grants, SUPERUSER, BYPASSRLS, CREATEROLE, CREATEDB or
-REPLICATION. The actual migration `check` executes read-only and requires the
-exact known checksummed catalogue prefix to be current.
-
-The distinct serving credential needs schema USAGE, SELECT/INSERT/UPDATE/DELETE
-on each selected domain table, USAGE on their insertion-order sequences,
-read-only current authorization/legacy metadata, and the existing
-secrets adapter's SELECT/INSERT on `secret_records` plus INSERT-only
-`secret_audit`. The adapters reject ownership/bypass and unsafe extra grants;
-all selected domain tables must have enabled **forced** RLS and no TRUNCATE/REFERENCES/TRIGGER
-privileges. Serving must have no candidate-schema CREATE or elevated role
-creation/replication privileges. Do not reuse the migration/operator credential.
+The deployment creates the logins and grants each the group role of its
+process: the api's serving and readiness logins are members of
+`nightscout_api`. A serving login must not be SUPERUSER or BYPASSRLS; start-up
+refuses one that is. Before the listener binds, the role checks read-only that
+the applied ledger is the exact checksummed prefix this release expects. Every
+tenant table has enabled **forced** RLS. Do not reuse the installer's
+credential for serving.
 
 Each configured stable tenant UUID must already have legacy credential config,
 an encrypted root record at its explicit reference, and current authorization
@@ -206,7 +177,7 @@ fabricated: exchange and subject writes refuse, while an otherwise authorized
 GET remains possible. Provisioning is not atomic activation or a general
 credential importer.
 
-Readiness measures catalogue currency, privilege boundaries and these local
+Readiness measures ledger currency, the serving identity and these local
 reference/config presences. It does **not** decrypt every root, prove provider
 key/token availability, or certify all tenant data. Invalid/dangling provider
 bindings and outages fail closed at request time with sanitized 503 responses.
@@ -214,7 +185,7 @@ Recovery is checked on subsequent requests, not hidden by an availability cache.
 
 The API's private process capability is restricted to configured tenants,
 their fixed provider keys, current legacy root references and
-decrypt/sign/verify operations. It cannot encrypt/reveal/rewrap or be selected
+decrypt/sign/verify operations. It cannot encrypt/reveal or be selected
 by client principal/consumer strings. Current data grants are read on every
 operation; exchanged eight-hour credentials do not freeze grants. Anonymous
 writes are never enabled.
@@ -264,14 +235,13 @@ evaluation, connector actors or the complete multitenant platform.
 
 ## Optional PostgreSQL write-clock prototype
 
-The explicit `writeClock: true` configuration field requires a separate
-`postgres.namespaces.clock` namespace. Omitting the field preserves the existing
+The explicit `writeClock: true` configuration field selects the write clock
+(`nightscout.tenant_write_clock`). Omitting the field preserves the existing
 preview behavior. This prototype is awaiting real-database acceptance; enabling
 it is not a claim of production replica readiness or measured throughput.
 
-Before starting any enabled writer, an operator applies
-`migrations/candidates/postgres-write-clock-v1.json` with the explicit migration
-runner and provisions one `tenant_write_clock` row per configured tenant. Its
+Before starting any enabled writer, provisioning creates one
+`tenant_write_clock` row per configured tenant. Its
 `last_stamp` must be at least the ceiling of the largest valid stored
 `srvModified` across every configured domain (zero if none). Quiesce writers
 during initial provisioning or offline import/reseeding. Serving performs no DDL,

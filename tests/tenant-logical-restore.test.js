@@ -3,7 +3,6 @@
 // covers: lib/tenant-lifecycle/logical-restore.js, lib/tenant-lifecycle/index.js
 const assert = require('node:assert/strict');
 const logical = require('../lib/tenant-lifecycle/logical-restore');
-const lifecycle = require('../lib/tenant-lifecycle');
 const scope = require('../lib/storage/tenant-scope');
 const { fixture, withAdmission, A, B, BASE, clone } = require('./fixtures/logical-restore-protocol');
 const security = require('../lib/api3/security');
@@ -12,7 +11,7 @@ const utils = require('../lib/api3/storage/mongoCollection/utils');
 // Post-deletion retention gate: the lifecycle index supplies the SQL gate; these
 // direct protocol calls supply a recording stand-in (no deletion recorded).
 const retention = f => ({ admit: async () => { f.trace.push({ sql: 'retention-admit' }); return { requestIds: [] }; }, mark: async () => { f.trace.push({ sql: 'retention-mark' }); } });
-const args = f => ({ tenant: A, namespaces: f.namespaces, maintenanceClaim: f.token, catalogues: f.catalogues, retention: retention(f) });
+const args = f => ({ tenant: A, maintenanceClaim: f.token, tables: f.tables, retention: retention(f) });
 describe('tenant logical restore forward history', function () {
   let tenancy, now;
   beforeEach(function () { tenancy = scope.getTenancyMode(); scope.setTenancyMode('multi'); now = Date.now; Date.now = () => BASE + 9000; });
@@ -33,7 +32,7 @@ describe('tenant logical restore forward history', function () {
     assert.deepEqual(f.durable.authority, before.authority); assert.equal(f.durable.clock[B], before.clock[B]);
     assert.deepEqual(f.durable.tables.profile.filter(row => row.tenant_id === B), before.tables.profile.filter(row => row.tenant_id === B));
     assert(entries.every(row => BigInt(row.resend_order) > 29n));
-    assert.equal(result.historyScope, 'current-live-and-artifact-identities'); assert(result.preservedKinds.includes('access')); assert(f.admissionCalls >= 2);
+    assert.equal(result.historyScope, 'current-live-and-artifact-identities'); assert(result.preserved.includes('access_tenants')); assert(f.admissionCalls >= 2);
   });
 
   it('actual history handler produces changes/deletion consumed by a synthetic incremental cache', async function () {
@@ -68,10 +67,10 @@ describe('tenant logical restore forward history', function () {
 
   it('keeps artifact relative profile arrival order and physically removes legacy activity without tombstones', async function () {
     const f = fixture(); f.begin(); await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f))); await f.commit();
-    const port = require('../lib/server/tenant-app/profile')({ connection: f.connection, table: 'logical_profile.profile', source: 'socket', naturalOrder: true });
+    const port = require('../lib/server/tenant-app/profile')({ connection: f.connection, source: 'socket', naturalOrder: true });
     const selected = await scope.withTenant(A, () => require('../lib/server/storage-reads').findOne(port.storage, { NSCLIENT_ID: 'synthetic' }));
     assert.equal(selected._id, 'stable'); assert.equal(selected.store.Synthetic.dia, 3);
-    const activityPort = require('../lib/server/tenant-app/activity')({ connection: f.connection, table: 'logical_activity.activity' });
+    const activityPort = require('../lib/server/tenant-app/activity')({ connection: f.connection });
     const activity = require('../lib/server/activity')({}, { storagePorts: { rules: require('../lib/storage/postgres-write-rules'), resolve: () => activityPort } });
     const visible = await scope.withTenant(A, () => activity.list({ count: 10 }));
     assert.deepEqual(visible.map(doc => doc._id), ['activity-old']); assert.equal(visible[0].value, 'old');
@@ -112,17 +111,17 @@ describe('tenant logical restore forward history', function () {
   it('refuses known captured clocks or modification metadata ahead of the live floor before effects', async function () {
     const artifacts = require('../lib/tenant-lifecycle/artifact');
     const cases = [
-      { change: tables => { tables['clock.tenant_write_clock'][0].last_stamp = String(BASE + 50000); }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_AHEAD' },
-      { change: tables => { tables['clock.tenant_write_clock'][0].last_stamp = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
-      { change: tables => { tables['clock.tenant_write_clock'] = []; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
-      { change: tables => { tables['profile.profile'].find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
-      { change: tables => { tables['profile.profile'][0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
-      { change: tables => { tables['profile.profile'][0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' }
+      { change: tables => { tables.tenant_write_clock[0].last_stamp = String(BASE + 50000); }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_AHEAD' },
+      { change: tables => { tables.tenant_write_clock[0].last_stamp = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
+      { change: tables => { tables.tenant_write_clock = []; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_FLOOR_INVALID' },
+      { change: tables => { tables.profile.find(row => row.doc._id === 'changed').doc.srvModified = BASE + 50000; }, code: 'LIFECYCLE_LOGICAL_ARTIFACT_METADATA_AHEAD' },
+      { change: tables => { tables.profile[0].doc.srvModified = 'malformed'; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' },
+      { change: tables => { tables.profile[0].doc.srvModified = -1; }, code: 'LIFECYCLE_LOGICAL_HISTORY_INVALID', field: 'srvModified' }
     ];
     for (const { change, code, field } of cases) {
       const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables); let effects = 0; change(tables);
       f.artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: BASE + 60000,
-        catalogues: f.artifact.manifest.catalogues.map(c => ({ ...c, tables: c.tables.map(t => ({ ...t, rows: tables[c.kind + '.' + t.table] })) })) });
+        ledger: f.artifact.manifest.ledger, tables: f.artifact.manifest.tables.map(t => ({ ...t, rows: tables[t.table] })) });
       f.begin();
       await assert.rejects(withAdmission(f, () => logical.restore(f.connection, f.artifact, { ...args(f), onCommitted: () => effects++ })), error => {
         assert.equal(error.code, code);
@@ -145,10 +144,10 @@ describe('tenant logical restore forward history', function () {
   it('reports a refused captured document, keeps its live row and restores the rest', async function () {
     const artifacts = require('../lib/tenant-lifecycle/artifact');
     const f = fixture(), before = clone(f.durable), tables = clone(f.artifact.tables);
-    const refusedId = tables['profile.profile'][0].doc._id;
-    tables['profile.profile'][0].doc.startDate = ['malformed'];
+    const refusedId = tables.profile[0].doc._id;
+    tables.profile[0].doc.startDate = ['malformed'];
     f.artifact = artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: BASE + 60000,
-      catalogues: f.artifact.manifest.catalogues.map(c => ({ ...c, tables: c.tables.map(t => ({ ...t, rows: tables[c.kind + '.' + t.table] })) })) });
+      ledger: f.artifact.manifest.ledger, tables: f.artifact.manifest.tables.map(t => ({ ...t, rows: tables[t.table] })) });
     f.begin();
     const result = await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f)));
     await f.commit();
@@ -157,27 +156,9 @@ describe('tenant logical restore forward history', function () {
     assert.deepEqual(f.durable.tables.profile.filter(kept).map(row => row.doc), before.tables.profile.filter(kept).map(row => row.doc));
     assert.equal(f.durable.tables.profile.find(row => row.doc._id === 'changed').doc.value, 'old');
   });
-
-  it('default clock-bearing import selects logical reconciliation instead of stale raw metadata replay', async function () {
-    const f = fixture(); f.begin(); const selected = lifecycle.createLifecycle({ catalogues: f.catalogues });
-    const result = await withAdmission(f, () => selected.importArtifact(f.connection, f.artifact, { tenant: A, namespaces: f.namespaces, ledgerNamespace: 'ns_lifecycle', maintenanceClaim: f.token }));
-    assert.equal(result.mode, 'logical-history-reconciliation'); await f.commit(); assert(Number(f.durable.clock[A]) > 1000);
-  });
 });
 
 describe('logical restore with trusted worker read policies', function () {
-  it('retains caller tenant/write isolation with nonapplicable worker SELECT policies', async function () {
-    const previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
-    const f = fixture(), query = f.connection.query;
-    f.connection.query = async (sql, values) => {
-      const result = await query(sql, values);
-      if (sql.includes('logical-restore-clock-security')) result.rows[0].policies.push({ command: 'r', permissive: true, roles: ['12345'], using: 'true', check: null, applies: false });
-      return result;
-    };
-    f.begin();
-    try { await withAdmission(f, () => logical.restore(f.connection, f.artifact, args(f))); await f.commit(); }
-    finally { scope.setTenancyMode(previous); }
-  });
   it('refuses worker policies with PUBLIC, write/ALL authority, or membership applying to this caller', function () {
     const contract = require('../lib/storage/tenant-policy-contract');
     const binding = 'binding', expression = value => value;

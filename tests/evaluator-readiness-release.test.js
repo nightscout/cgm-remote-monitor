@@ -85,7 +85,6 @@ describe('actual evaluator released-acquisition witness facts',function(){
  });
  it('observes an actual trusted metadata pause before the runtime inactive flag changes, with no query from inspection',async()=>{
   let paused=false,queries=0;const reader=require('../lib/trusted-worker/postgres').create({stream:true,
-   namespaces:{activity:'witness_activity',clock:'witness_clock',settings:'witness_settings',operatorPolicy:'witness_policy'},
    connection:{async readOnly(sql,values){queries++;if(sql.includes('FROM pg_class'))return {rows:values[0].map(()=>({secured:true,owns:false,writes:false}))};
     if(sql.includes('WHERE false'))return {rows:[]};assert(sql.includes('activity_version'));
     return {rows:values[0].map(tenant=>({tenant,activity_version:'1',paused,suspended:false,settings:'1',policy:'2',stamp:null,deleted:null}))};}}});

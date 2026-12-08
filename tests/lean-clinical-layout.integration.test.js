@@ -3,13 +3,12 @@
 // covers: lib/storage/lean-clinical-read.js
 
 const assert = require('node:assert/strict');
-const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
 const { ObjectId } = require('mongodb');
 const codec = require('../lib/storage/lean-clinical-codec');
 const layout = require('../lib/storage/lean-clinical-layout');
 const keys = require('../lib/storage/lean-storage-keys');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const { optInSuite } = require('./support/opt-in');
 
 const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
@@ -18,42 +17,23 @@ const oid = name => new ObjectId(require('node:crypto').createHash('sha1').updat
 const hex = name => oid(name).toHexString();
 const A = '11111111-1111-4111-8111-111111111111', B = '22222222-2222-4222-8222-222222222222';
 
-optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physical layout', function () {
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physical layout', function () {
   this.timeout(30000);
-  const ns = 'lean_' + randomBytes(8).toString('hex'), kn = ns + '_keys', role = ns + '_writer';
-  const opts = domain => ({ domain, namespace: ns, storageKeysNamespace: kn });
-  const f = keys.functions(kn);
-  let admin, connection;
+  const opts = domain => ({ domain });
+  // The entries and treatments SQL views are gone: a domain's documents are the layout's projection of its rows.
+  const relation = domain => '(' + layout.logicalProjection(opts(domain)) + ') AS ' + domain;
+  const f = keys.functions();
+  let lab, admin, connection;
 
   before(async function () {
-    assert.match(new URL(uri).pathname, /test/i);
-    admin = new Client({ connectionString: uri });
-    await admin.connect();
-    await run('up', { namespace: kn, catalogue: keys.catalogue, direct: true, connectionString: uri });
-    await admin.query('CREATE SCHEMA ' + ns);
-    for (const domain of ['entries', 'treatments']) {
-      for (const sql of layout.build(opts(domain))) await admin.query(sql);
-    }
-    const password = randomBytes(24).toString('hex');
-    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
-    for (const sql of keys.grants({ namespace: kn, role, mode: 'writer' })) await admin.query(sql);
-    await admin.query('GRANT USAGE ON SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT SELECT ON ALL TABLES IN SCHEMA ' + ns + ' TO ' + role);
-    await admin.query('GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA ' + ns + ' TO ' + role); // lean helpers are not PUBLIC
-    await admin.query('GRANT INSERT,UPDATE,DELETE ON ' + ns + '.entries_rows,' + ns + '.treatments_rows TO ' + role);
-    const url = new URL(uri); url.username = role; url.password = password;
-    connection = new Client({ connectionString: url.toString() });
+    lab = await baseline.open();
+    admin = lab.admin;
+    connection = new Client({ connectionString: await lab.login('api') });
     await connection.connect();
   });
   after(async function () {
     if (connection) await connection.end();
-    if (admin) {
-      try {
-        await admin.query('DROP SCHEMA IF EXISTS ' + ns + ' CASCADE');
-        await admin.query('DROP SCHEMA IF EXISTS ' + kn + ' CASCADE');
-        await admin.query('DROP ROLE IF EXISTS ' + role);
-      } finally { await admin.end(); }
-    }
+    if (lab) await lab.close();
   });
 
   async function bound (tenant, work) {
@@ -72,14 +52,14 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const values = cols.map((col, i) => Object.hasOwn(labels, col)
       ? f.internLabel + "('" + labels[col] + "',$" + (i + 1) + ')' : '$' + (i + 1));
     await connection.query('SELECT ' + f.ensureTenantKey + '()');
-    await connection.query('INSERT INTO ' + ns + '.' + domain + '_rows (' + names.join(',') + ') VALUES (' + values.join(',') + ')',
+    await connection.query('INSERT INTO nightscout.' + domain + '_rows (' + names.join(',') + ') VALUES (' + values.join(',') + ')',
       cols.map(col => row[col]));
   }
 
   // The view computes these columns from the typed columns and extras. Each must
   // equal its definition over the rebuilt document, so filters keep their meaning.
   it('computes the view columns from typed columns and extras exactly as from the rebuilt document', async function () {
-    const instant = (domain, key) => ns + '.' + domain + "_lean_instant_ms(doc->'" + key + "')";
+    const instant = (domain, key) => "nightscout.clinical_instant_ms(doc->'" + key + "')";
     const value = (key, type, sql) => `CASE WHEN jsonb_typeof(doc->'${key}')='${type}' THEN (doc->>'${key}')::${sql} END`;
     const entryInstant = `coalesce(${value('date', 'number', 'double precision')},${instant('entries', 'date')})`;
     const iso = '2026-01-01T00:00:00.000Z', ms = Date.parse(iso);
@@ -119,7 +99,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
         const ids = shapes[domain].map((doc, i) => hex(domain + '-view-shape-' + i));
         for (const [i, doc] of shapes[domain].entries()) await insert(domain, { _id: new ObjectId(ids[i]), ...doc });
         const cols = expected[domain].map(([col, def], i) => `${col} IS NOT DISTINCT FROM (${def}) AS c${i}, ${col}::text AS v${i}, (${def})::text AS d${i}`);
-        const { rows } = await connection.query('SELECT "_id", ' + cols.join(', ') + ' FROM ' + ns + '.' + domain + ' WHERE "_id" = ANY($1::text[])', [ids]);
+        const { rows } = await connection.query('SELECT "_id", ' + cols.join(', ') + ' FROM ' + relation(domain) + ' WHERE "_id" = ANY($1::text[])', [ids]);
         assert.equal(rows.length, shapes[domain].length);
         for (const row of rows) expected[domain].forEach(([col], i) => assert.ok(row['c' + i], domain + ' ' + row._id + ' ' + col + ': ' + row['v' + i] + ' vs ' + row['d' + i]));
       });
@@ -144,9 +124,9 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       for (const [i, doc] of shapes.entries()) {
         await insert('entries', { _id: new ObjectId(ids[i]), ...doc });
         rows.push(...(await connection.query('SELECT "_id", (' + EXCEPTION + ') AS document, lean FROM (' +
-          'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + ns +
-          '.entries WHERE "_id" = $1) document_layout', [ids[i]])).rows);
-        await connection.query('DELETE FROM ' + ns + '.entries_rows WHERE object_id = decode($1, \'hex\')', [ids[i]]);
+          'SELECT "_id", doc, type, floor(date)::bigint AS date, (' + LEAN_EXCEPTION + ') AS lean FROM ' + relation('entries') +
+          ' WHERE "_id" = $1) document_layout', [ids[i]])).rows);
+        await connection.query('DELETE FROM nightscout.entries_rows WHERE object_id = decode($1, \'hex\')', [ids[i]]);
       }
       assert.equal(rows.length, shapes.length);
       for (const row of rows) assert.equal(row.lean, row.document, row._id);
@@ -160,16 +140,16 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const { fromMongo } = require('../lib/storage/filter');
     const read = require('../lib/storage/postgres-entries-read');
     const clock = i => 100 + i;
-    const target = ns + '.entries';
+    const target = 'nightscout.entries_rows';
     const tenant = '77777777-7777-4777-8777-777777777777';
     await bound(tenant, async () => {
       for (const [i, date] of [at - step, at, at + step, at + 2 * step, at + 3 * step].entries()) {
         await insert('entries', { _id: oid('edge-' + i), date, type: 'sgv', srvModified: clock(i) });
       }
-      await connection.query('INSERT INTO ' + target + "_rows (object_id,date) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
+      await connection.query('INSERT INTO ' + target + " (object_id,date) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
         '$1::float8 - 300000 * n FROM generate_series(1,5000) n', [at]);
     });
-    await admin.query('ANALYZE ' + target + '_rows');
+    await admin.query('ANALYZE ' + target);
     const plans = [];
     const query = async (sql, params) => {
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, params);
@@ -182,7 +162,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       inspect(result.rows[0]['QUERY PLAN'][0].Plan);
       return connection.query(sql, params);
     };
-    const store = read({ connection: { query, readOnlyTransaction: fn => bound(tenant, fn) }, table: target,
+    const store = read({ connection: { query, readOnlyTransaction: fn => bound(tenant, fn) }, table: 'entries',
       latestTimeDomain: 'entries', lean: opts('entries') });
     const from = at + step, to = at + 3 * step;
     const expected = [[hex('edge-3'), at + 2 * step, clock(3)], [hex('edge-2'), from, clock(2)]];
@@ -196,7 +176,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     assert.equal(plans.length, 2);
     assert(plans.every(cond => /date </.test(cond)), 'indexed inclusive/exclusive bounds');
     await bound(tenant, async () => {
-      const { rows } = await connection.query('SELECT doc,date FROM ' + target + ' WHERE "_id"=$1', [hex('edge-2')]);
+      const { rows } = await connection.query('SELECT doc,date FROM ' + relation('entries') + ' WHERE "_id"=$1', [hex('edge-2')]);
       assert.equal(rows[0].date, from);
       assert.equal(rows[0].doc.date, from);
     });
@@ -215,28 +195,28 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
           ...(domain === 'entries' ? { date: ms, dateString: '2026-01-02T12:15:00-06:00', type: false, sgv: 11.25 }
             : { created_at: '2026-01-02T18:15:00.000Z', date: ms, timestamp: null, insulin: false }) }
       ];
-      const view = ns + '.' + domain, table = view + '_rows';
+      const view = relation(domain), table = 'nightscout.' + domain + '_rows';
       await bound(A, async () => {
         for (const doc of docs) await insert(domain, doc);
         for (const doc of docs) {
           const id = codec.encodeId(doc._id);
           const source = await connection.query('SELECT * FROM (' + layout.nodeProjection(opts(domain)) + ') native WHERE "_id"=$1', [id]);
           assert.deepEqual(codec.decode(domain, source.rows[0]), doc);
-          const logical = (await connection.query('SELECT * FROM ' + view + ' WHERE lean_object_id=$1', [id])).rows[0];
-          assert.deepEqual(logical.doc, { ...doc, _id: String(doc._id) });
-          assert.equal(logical.tenant_id, A);
+          const logicalRow = (await connection.query('SELECT * FROM ' + view + ' WHERE lean_object_id=$1', [id])).rows[0];
+          assert.deepEqual(logicalRow.doc, { ...doc, _id: String(doc._id) });
+          assert.equal(logicalRow.tenant_id, A);
           const key = domain === 'entries' ? 'lean_type_key' : 'lean_event_type_key';
-          assert.equal(logical[key], source.rows[0][key]);
-          if (typeof doc[domain === 'entries' ? 'type' : 'eventType'] === 'string') assert(Number.isInteger(logical[key]));
-          assert.equal('resend_order' in logical, domain === 'treatments');
-          assert.ok(logical.resend_order !== null && !('received_ms' in logical));
+          assert.equal(logicalRow[key], source.rows[0][key]);
+          if (typeof doc[domain === 'entries' ? 'type' : 'eventType'] === 'string') assert(Number.isInteger(logicalRow[key]));
+          assert.equal('resend_order' in logicalRow, domain === 'treatments');
+          assert.ok(logicalRow.resend_order !== null && !('received_ms' in logicalRow));
           const projected = Object.fromEntries(codec.columns[domain].map(col =>
-            [col, logical[col === '_id' ? 'lean_object_id' : 'lean_' + col]]));
+            [col, logicalRow[col === '_id' ? 'lean_object_id' : 'lean_' + col]]));
           assert.deepEqual(codec.decode(domain, projected), doc);
           const one = layout.logicalProjection({ ...opts(domain), rowAlias: 'target' });
           const locked = await connection.query('SELECT located.doc FROM ' + table + ' target CROSS JOIN LATERAL (' + one +
             ') located WHERE target.object_id=$1 FOR UPDATE OF target', [id]);
-          assert.deepEqual(locked.rows, [{ doc: logical.doc }]);
+          assert.deepEqual(locked.rows, [{ doc: logicalRow.doc }]);
         }
         // PostgreSQL JSONB can represent a nested number beyond JavaScript precision.
         const precise = '{"v":9007199254740993.076543210976543210,"nested":[null,false]}';
@@ -267,25 +247,25 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
   it('uses the treatment time index for canonical evaluator and follower ranges under RLS', async function () {
     const tenant = '44444444-4444-4444-8444-444444444444';
     const at = Date.UTC(2026, 0, 2), hour = 3600000;
-    const table = ns + '.treatments';
+    const table = 'nightscout.treatments_rows';
     const history = n => n.toString(16).padStart(24, '0');
     await bound(tenant, async () => {
       await connection.query('SELECT ' + f.ensureTenantKey + '()');
-      await connection.query('INSERT INTO ' + table + "_rows (object_id,created_ms,flags) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
+      await connection.query('INSERT INTO ' + table + " (object_id,created_ms,flags) SELECT decode(lpad(to_hex(n), 24, '0'), 'hex')," +
         '$1::bigint - n::bigint * 7200000,1 FROM generate_series(0,16000) n', [at]);
       await insert('treatments', { _id: oid('offset'), created_at: '2026-01-01T20:00:00.000Z', eventType: 'Note' });
       await insert('treatments', { _id: oid('own-mills'), created_at: new Date(at - 120000).toISOString(), mills: at - 60000 });
     });
-    await admin.query('ANALYZE ' + table + '_rows');
+    await admin.query('ANALYZE ' + table);
     const worker = require('../lib/storage/clinical-working-set-policy'), { Params } = require('../lib/storage/postgres-filter');
     const policy = worker.create({ extendedSettings: {} }, at), params = new Params();
-    const rule = worker.sql('treatments', policy, params, { lean: true, namespace: ns, storageKeysNamespace: kn });
+    const rule = worker.sql('treatments', policy, params, { lean: true });
     // Lean evaluator branches read typed columns and extras, never the rebuilt document.
     for (const where of rule.branches) assert.doesNotMatch(where, /\bdoc\b/, where);
     const plans = [];
     async function explain (sql, values) {
       // The operation's label map (lean-clinical-decode) reads no clinical rows.
-      if (sql === require('../lib/storage/lean-clinical-decode').labelMapSql(kn)) return;
+      if (sql === require('../lib/storage/lean-clinical-decode').labelMapSql()) return;
       const result = await connection.query('EXPLAIN (FORMAT JSON, COSTS OFF) ' + sql, values);
       const scans = [];
       function visit (plan) {
@@ -296,7 +276,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
       plans.push(scans);
     }
     await bound(tenant, async () => {
-      const data = rule.branches.map(where => 'SELECT "_id" FROM ' + table + ' WHERE ' + where).join(' UNION ALL ');
+      const data = rule.branches.map(where => 'SELECT "_id" FROM ' + relation('treatments') + ' WHERE ' + where).join(' UNION ALL ');
       await explain(data, params.values);
       const found = (await connection.query(data, params.values)).rows.map(row => row._id);
       assert(found.includes(hex('offset')) && found.includes(hex('own-mills')) && found.includes(history(0)));
@@ -305,7 +285,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
     const follower = require('../lib/storage/postgres-follower-window').followerWindow({
       readOnlyTransaction: fn => bound(tenant, fn),
       async query (sql, values) { await explain(sql, values); return connection.query(sql, values); }
-    }, table, opts('treatments'));
+    }, 'treatments', opts('treatments'));
     const page = await follower({ from: new Date(at - hour).toISOString(), to: new Date(at).toISOString(), count: 2 });
     assert.deepEqual(page.docs.map(doc => String(doc._id)).sort(), [history(0), hex('own-mills')].sort());
     assert.equal(plans.length, 2);
@@ -316,7 +296,7 @@ optInSuite(!!uri, 'disposable NS_TEST_POSTGRES_ADMIN_URI')('lean clinical physic
 
   it('reproduces ECMAScript ISO years and milliseconds over the admitted date range', async function () {
     const values = [-8640000000000000, -62167219200001, -62167219200000, -1, 0, 951782400999, 253402300800000, 8640000000000000];
-    const result = await connection.query('SELECT ' + ns + '.entries_lean_iso_ms(ms) AS iso FROM unnest($1::bigint[]) ms', [values]);
+    const result = await connection.query('SELECT nightscout.entries_lean_iso_ms(ms) AS iso FROM unnest($1::bigint[]) ms', [values]);
     assert.deepEqual(result.rows.map(row => row.iso), values.map(ms => new Date(ms).toISOString()));
   });
 });

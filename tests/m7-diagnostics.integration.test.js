@@ -1,4 +1,7 @@
 'use strict';
+
+// Entries are lean only: their documents are the layout's projection of the typed rows.
+const ENTRIES = '(' + require('../lib/storage/lean-clinical-layout').logicalProjection({ domain: 'entries' }) + ') AS entries';
 const assert = require('node:assert/strict'), fs = require('node:fs'), path = require('node:path'), { Pool } = require('pg');
 const { create } = require('../lib/diagnostics/m7');
 const createFixture = require('./fixtures/api-fixed-roster-serving');
@@ -44,8 +47,8 @@ for (const enabled of [false, true]) optInSuite(process.env.NS_M7_DIAGNOSTICS_DO
         .then(value => { responseFinished = true; return { value }; }, error => ({ error }));
       let Bstatus, stored, held, restored;
       try {
-        await f.base.until(async () => f.withAdmin(async client => (await client.query("SELECT count(*)::int AS n FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2", [A, identifier])).rows[0].n === 1), 'actual stored write before wire completion');
-        stored = await f.withAdmin(async client => (await client.query("SELECT doc FROM preview_entries.entries WHERE tenant_id=$1 AND doc->>'identifier'=$2", [A, identifier])).rows[0].doc);
+        await f.base.until(async () => f.withAdmin(async client => (await client.query("SELECT count(*)::int AS n FROM " + ENTRIES + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [A, identifier])).rows[0].n === 1), 'actual stored write before wire completion');
+        stored = await f.withAdmin(async client => (await client.query("SELECT doc FROM " + ENTRIES + " WHERE tenant_id=$1 AND doc->>'identifier'=$2", [A, identifier])).rows[0].doc);
         assert.equal(stored.sgv, 125);
         // Snapshot cadence is not request duration: hold the exact same
         // controlled lifetime ON/OFF rather than inferring elapsed time from it.

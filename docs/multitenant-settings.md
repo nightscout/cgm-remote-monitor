@@ -10,33 +10,28 @@ loader validates from the settings below
 and the loader's own checks still apply. Per-tenant values come from storage,
 administered by owners under policy (D15, D22); they are not settings.
 
-## Names derived from one prefix
+## Fixed names
 
-Ordinary PostgreSQL schemas use `<NS_PG_PREFIX>_<kind>`:
+Every PostgreSQL object lives in the one schema `nightscout`, installed by the
+numbered SQL files in [`migrations/postgres/`](../migrations/postgres/) with
+`nightscout migrate up --backend postgres` ([`lib/migrations/README.md`](../lib/migrations/README.md)).
+No setting names a schema. Grants go to one NOLOGIN group role per process
+(`nightscout_api`, `nightscout_realtime`, `nightscout_evaluator`,
+`nightscout_tenant_admin`, `nightscout_admin`, `nightscout_ui`,
+`nightscout_vcpool`, `nightscout_operator`, `nightscout_migration`, the seal
+pair), written in `0001_tenancy.sql` and `0008_grants.sql`. The deployment
+creates the logins behind the connection secrets below and grants each the
+group role of its process; it grants nothing else.
 
-| kind | used by |
-|---|---|
-| `entries`, `treatments`, `devicestatus`, `profile`, `food`, `activity` | clinical data |
-| `settings`, `authorization`, `secrets`, `legacy`, `access`, `clock` | api, tenant-admin, admin |
-| `rt_checkpoint`, `eval_checkpoint` | realtime and evaluator checkpoints |
-| `alarm`, `outbox` | alarm suppression, notification outbox |
-| `control`, `registry` | lifecycle control and the tenant registry |
-| `display_settings`, `operator_policy` | tenant presentation settings and operator policy |
-| `human_session`, `subject_policy`, `owner_configuration` | migrated by provisioning |
-
-The Vault transit mount is `<prefix>_transit`. These names are byte-identical to the
-ones the deployment's role documents carried, so an existing database keeps its
-schemas (`tests/deployment-settings.test.js` compares them). The checkpoint
-consumers (`evaluator-compose-demo`, `realtime-compose-demo`), token issuers and
-operator principals also keep the documents' values, because checkpoint rows and
-their contract digests are keyed by them.
+The Vault transit mount is `nightscout_transit`. The checkpoint consumers
+(`evaluator-compose-demo`, `realtime-compose-demo`), token issuers and operator
+principals are fixed values, because checkpoint rows and their contract digests
+are keyed by them.
 
 ## Settings
 
 | setting | roles | default | meaning |
 |---|---|---|---|
-| `NS_PG_PREFIX` | all | `nsdemo` | schema prefix, a lower-case SQL name of at most 24 characters |
-| `NS_STORAGE_KEYS_NAMESPACE` | API, evaluator, installation | none (required) | names the shared storage-key schema of lean entries and treatments; the API and evaluator refuse to start without it (`DEPLOYMENT_STORAGE_KEYS_REQUIRED`) and never select the document layout |
 | `NS_SECRETS_DIR` | all | `/run/ns-config` | directory of mounted secret files (below) |
 | `NS_VAULT_ADDR` | api, tenant-admin, admin, vcpool | none (required) | Vault origin |
 | `NS_VAULT_ALLOW_INSECURE_LOOPBACK` | same | `false` | `true` admits `http://` to a loopback Vault (tests, labs) |
@@ -180,8 +175,9 @@ and `pools` services, and the plan-contract schemas. With pgstream (decision
 `writer-driven-transport-direction`): `NS_INPUT_TRANSPORT`,
 `NS_PGSTREAM_RECEIVER_URL`, `NS_PGSTREAM_RECEIVER_BIND_HOST`,
 `NS_PGSTREAM_GENERATION`, `NS_STREAM_RECOVERY_PG`, `NS_POOL_RECEIVER_*`, the
-`<prefix>_pgstream` slot and stream role, and the
-`nightscout_pgstream_receipt_seconds` metric.
+pgstream slot and stream role, and the
+`nightscout_pgstream_receipt_seconds` metric. With the one-schema baseline:
+`NS_PG_PREFIX` and `NS_STORAGE_KEYS_NAMESPACE`.
 
 Admin composes each of its services (provisioning, ownership, connector
 sources, management sessions) when the process has that service's connection

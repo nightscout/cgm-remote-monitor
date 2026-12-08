@@ -27,9 +27,9 @@ authentication, tenant scope and explicit completed collection registrations.
   not itself issue status authorization material. The extraction helper retains
   selected credentials only for the lifetime of that request, including body
   tokens consumed before an inherited v2 status handler runs.
-* `settings({connection, table, bus, env})` returns API3 Collection constructor
-  options over the shared PostgreSQL document intent. Apply the separate
-  `postgres-settings-v1.json` candidate explicitly. Settings documents retain
+* `settings({connection, bus, env})` returns API3 Collection constructor
+  options over the shared PostgreSQL document intent (`nightscout.settings`).
+  Settings documents retain
   generic CRUD/history and strict-read behavior; they are not owner
   configuration, rollback or secret records.
 * `snapshot({tenant, env, language, ports}).load({at})` runs the shipping

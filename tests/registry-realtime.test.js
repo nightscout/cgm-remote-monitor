@@ -12,7 +12,7 @@ const scope = require('../lib/storage/tenant-scope');
 
 const A = randomUUID(), B = randomUUID();
 const SOURCE = { RT_DB: 'postgres://synthetic:synthetic@127.0.0.1/disposable_test', RT_ADMISSION: '/tmp/admission.json', NS_API_INTERNAL_SOCKET: '/tmp/a.sock', RT_SETTINGS_DB: 'postgres://settings:synthetic@127.0.0.1/disposable_test' };
-const realtimeConfig=extra=>require('./fixtures/realtime-completed-config')({registry:{namespace:'rr_registry',refreshMs:500},...extra}).value;
+const realtimeConfig=extra=>require('./fixtures/realtime-completed-config')({registry:{refreshMs:500},...extra}).value;
 const request = host => ({ rawHeaders: ['Host', host], socket: {} });
 // A registry resolver double: hosts map to tenants; the registry decides activity.
 const resolverOf = hosts => ({ resolve: async req => { const host = req.rawHeaders[1]; if (!hosts.has(host)) throw Object.assign(new Error('TENANT_HOST_UNKNOWN'), { code: 'TENANT_HOST_UNKNOWN' }); return hosts.get(host); } });
@@ -109,14 +109,14 @@ describe('registry mode: realtime, socket forwarding and removal', function () {
   it('RR_CONFIG: realtime takes `registry` in place of `tenants` and the admission file, and refuses both together', function () {
     const { parse } = require('../lib/server/realtime/config');
     const parsed = parse(realtimeConfig(), SOURCE);
-    assert.equal(parsed.registry.namespace, 'rr_registry'); assert.equal(parsed.registry.refreshMs, 500);
+    assert.equal(parsed.registry.refreshMs, 500);
     const implicit = realtimeConfig(); delete implicit.maxTenants;
     assert.equal(parse(implicit, SOURCE).maxTenants, parsed.registry.maxTenants);
     assert.equal(parsed.tenants.size, 0); assert.equal(Object.hasOwn(parsed,'admissionFile'),false);
     for (const extra of [{ tenants: [{ id: A, revision: 'v1', settings: {} }] }, { admissionFileEnv: 'RT_ADMISSION' }]) {
       assert.throws(() => parse(realtimeConfig(extra), SOURCE), {code:'REALTIME_REGISTRY_REQUIRED'});
     }
-    assert.throws(() => parse(realtimeConfig({ registry: { namespace: 'rr_registry', refreshMs: 10 } }), SOURCE));
+    assert.throws(() => parse(realtimeConfig({ registry: { refreshMs: 10 } }), SOURCE));
   });
 
   it('RR_ADMISSION: sockets are admitted by registry host lookup and the registry tenant set; definitive denials are SOCKET_ADMISSION_REFUSED', async function () {
@@ -137,8 +137,8 @@ describe('registry mode: realtime, socket forwarding and removal', function () {
 
   it('RR_PRIVATE_CONFIG: socket forwarding in registry mode names no admission file', function () {
     const privateConfig = require('../lib/server/realtime/private-config');
-    const existing = { namespaces: { entries: 'rr_entries' }, connections: ['postgres://app:synthetic@db.example.test/ns'] };
-    const value = { maxTenants: 10, maxMessageBytes: 10000, operationTimeoutMs: 1000, alarm: { connectionEnv: 'ALARM_PG', namespace: 'rr_alarm' } };
+    const existing = { connections: ['postgres://app:synthetic@db.example.test/ns'] };
+    const value = { maxTenants: 10, maxMessageBytes: 10000, operationTimeoutMs: 1000, alarm: { connectionEnv: 'ALARM_PG' } };
     const source = { ALARM_PG: 'postgres://alarm:synthetic@db.example.test/ns', ADMISSION: '/tmp/a.json' };
     assert.equal(privateConfig(value, source, { ...existing, registry: true }).maxTenants, 10);
     assert.throws(() => privateConfig({ ...value, admissionFileEnv: 'ADMISSION' }, source, { ...existing, registry: true }), { code: 'SOCKET_PRIVATE_CONFIG_REFUSED' });
@@ -152,7 +152,7 @@ describe('registry mode: realtime, socket forwarding and removal', function () {
     const registryAdmission = require('../lib/server/realtime/registry-admission').create({ resolver: resolverOf(new Map([['a.example.test', A]])), active: tenant => active.has(tenant) });
     const base = { token, authority: { verify: async () => ({ permissions: {}, collections: [] }) }, executeWrite: async () => [],
       alarmConnection: require('./fixtures/tenant-alarm-protocol')().db, prepareTenant: async tenant => { prepared.push(tenant); } };
-    const config = { bindings: new Map([[A, true]]), aliases: null, socketForwarding: { alarm: { namespace: 'rr_alarm' } }, namespaces: { authorization: 'rr_auth' } };
+    const config = { bindings: new Map([[A, true]]), aliases: null, socketForwarding: { alarm: {} } };
     const ops = operations({ ...base, admission: registryAdmission, config });
     assert.deepEqual(await ops.authorizeSocket({ transport: token }, { tenant: A, namespace: '/', credential: {} }), { denied: true });
     assert.deepEqual(prepared, [A]);
@@ -359,22 +359,5 @@ describe('RR_REGISTRY_RETRY: connected socket admission uncertainty', function (
       await assert.rejects(f.admission.resolve(request('a.example.test')), { code: 'SOCKET_ADMISSION_UNAVAILABLE' });
       assert.equal(await f.admission.allows('invalid'), false);
     } finally { f.close(); }
-  });
-});
-
-
-describe('canonical source fixture background registry grants', function () {
-  it('gives realtime lookup/enumeration and evaluator enumeration without tenant-row or key reads', function () {
-    const layout=require('./fixtures/realtime-preview/bootstrap-plan').layout('eeeeeeeeeeeeeeee');
-    const statements=require('./fixtures/realtime-preview/bootstrap-grants').grants(layout),ns='"'+layout.namespaces.registry+'"';
-    const grants=role=>statements.filter(sql=>sql.endsWith(' TO "'+role+'"'));
-    for(const role of [layout.roles.realtime,layout.roles.evaluator]){
-      const selected=grants(role);assert(selected.some(sql=>sql.includes('tenant_registry_tenants(uuid, integer)')));
-      assert(!selected.some(sql=>sql.includes('GRANT SELECT ON '+ns+'.tenant_registry,')));
-      assert(!selected.some(sql=>sql.includes('tenant_registry_alias(uuid)')));
-    }
-    assert(grants(layout.roles.realtime).some(sql=>sql.includes('tenant_registry_lookup(text, text)')));
-    assert(!grants(layout.roles.evaluator).some(sql=>sql.includes('tenant_registry_lookup(text, text)')));
-    for(const role of [layout.roles.api,layout.roles.owner_reader])assert(grants(role).some(sql=>sql.includes('GRANT SELECT ON '+ns+'.tenant_registry,')));
   });
 });

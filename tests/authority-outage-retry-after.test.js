@@ -62,9 +62,9 @@ function connection (error) {
 }
 async function adapterFailures (error) {
   const conn = connection(error);
-  const authority = await createTenantAuthorization({ namespace: 'tenant_auth', connection: conn, roleAdmitted: true });
-  const access = await createAccessAuthority({ namespace: 'access_ns', authorityNamespace: 'tenant_auth', connection: conn, roleAdmitted: true });
-  const legacy = await createLegacyAuthority({ namespace: 'legacy_ns', connection: conn, localVerification: true, roleAdmitted: true });
+  const authority = await createTenantAuthorization({ connection: conn });
+  const access = await createAccessAuthority({ connection: conn });
+  const legacy = await createLegacyAuthority({ connection: conn, localVerification: true });
   const out = {};
   const claims = { tid: A, sub: 'subject', sid: 'session', kid: 'key', purpose: 'data' };
   for (const [name, call] of Object.entries({

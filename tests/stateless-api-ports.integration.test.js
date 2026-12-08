@@ -35,9 +35,9 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
     connection = await connect({ connectionString: lab.appURI, max: 3, connectionTimeoutMillis: 3000, statement_timeout: 5000, application_name: 'stateless-api-ports' });
     // Every statement the api's ports issue passes through this wrapper.
     const counted = { ...connection, query: (text, values) => { statements.push(String(text?.text || text)); return connection.query(text, values); } };
-    graphConfig = { domains: lab.domains, namespaces: { ...lab.namespaces, storageKeys: lab.storageKeys }, legacyEnabled: true, contextEnabled: true,
+    graphConfig = { domains: lab.domains, legacyEnabled: true, contextEnabled: true,
       socketForwarding: true, bindings: { has: tenant => tenant === A || tenant === B } };
-    graphConnection = require('../lib/storage/postgres-write-clock')(counted, lab.namespaces.clock);
+    graphConnection = require('../lib/storage/postgres-write-clock')(counted);
     graph = await require('../lib/server/serve/preview-domains')({ config: graphConfig, connection: graphConnection, exchange: async () => null });
     app = appFor(graph);
   });
@@ -98,7 +98,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
     const shared = await port(A, 'entries', 'v3');
     const direct = async tenant => (await scope.withTenant(tenant, () => shared.storage.findFiltered(and(), {}))).map(row => row.sgv).sort();
     assert.deepEqual(await direct(A), [123, 125]); assert.deepEqual(await direct(B), [234]);
-    const rows = (await lab.admin.query('SELECT tenant_id, doc->>\'sgv\' AS sgv FROM "' + lab.namespaces.entries + '".entries ORDER BY 2')).rows;
+    const rows = (await lab.admin.query('SELECT tenant_id, doc->>\'sgv\' AS sgv FROM ' + lab.relation('entries') + ' ORDER BY 2')).rows;
     assert.deepEqual(rows.map(row => [row.tenant_id, Number(row.sgv)]), [[A, 123], [A, 125], [B, 234]]);
     // An update for one tenant leaves the other's rows and history untouched.
     await call(A, 'put', '/api/v3/entries/ports-a').send(doc('ports-a', 124)).expect(200);

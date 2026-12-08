@@ -3,7 +3,6 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { EventEmitter, once } = require('node:events');
-const { Client } = require('pg');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
 const request = require('supertest');
@@ -11,7 +10,7 @@ const shiro = require('shiro-trie');
 const { mock } = require('node:test');
 const { parse: parseCSV } = require('csv-parse/sync');
 const { parseStringPromise: parseXML } = require('xml2js');
-const { run } = require('../lib/migrations/postgres');
+const baseline = require('./support/postgres-baseline');
 const connect = require('../lib/storage/postgres-connection');
 const scope = require('../lib/storage/tenant-scope');
 const { encodeDocument } = require('../lib/storage/postgres-identity');
@@ -31,13 +30,6 @@ const defaults = require('../lib/api3/const.json');
 const factories = {
   profile: require('../lib/server/tenant-app/profile'),
   food: require('../lib/server/tenant-app/food')
-};
-const catalogues = {
-  profile: require('../migrations/candidates/postgres-profile-v1.json'),
-  food: require('../migrations/candidates/postgres-food-v1.json'),
-  auth: require('../lib/tenant-authorization/postgres-candidate.json'),
-  secrets: require('../lib/secrets/postgres-candidate.json'),
-  identity: require('../lib/secrets/legacy-credentials-candidate.json')
 };
 const { optInSuite } = require('./support/opt-in');
 const writeClock = require('./fixtures/native-write-clock');
@@ -68,11 +60,6 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
   'tenant profile/food actual legacy and API3 HTTP differential', function () {
     this.timeout(60000);
     const name = 'pf_' + random();
-    const schemas = {
-      profile: name + '_profile', food: name + '_food', auth: name + '_auth',
-      secrets: name + '_secrets', identity: name + '_identity'
-    };
-    const role = name + '_app';
     const roots = [random(), random()];
     const credentials = roots.map(root => 'synthetic-' + hash(hash(root) + SUBJECT).slice(0, 16));
     const workers = [], providers = [];
@@ -81,7 +68,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
     // the root secret's custody, as provisioning does.
     const localCredentials = require('./fixtures/local-data-credentials'), signing = localCredentials.signer();
     const mongoCollections = {};
-    let mode, admin, mongo, uri, referenceApp, mongoGrants = GRANTS, mongoName = 'Exact Synthetic Name';
+    let mode, db, admin, mongo, uri, referenceApp, mongoGrants = GRANTS, mongoName = 'Exact Synthetic Name';
     let writeFault = false;
     let storageFault;
 
@@ -97,15 +84,15 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
     }
 
     const rows = async (logical, tenant = A) =>
-      (await admin.query(`SELECT doc FROM "${schemas[logical]}".${logical} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant]))
+      (await admin.query(`SELECT doc FROM nightscout.${logical} WHERE tenant_id = $1 ORDER BY "_id", id_kind`, [tenant]))
         .rows.map(row => row.doc);
     const grants = async (permissions, tenant = A) => {
-      await admin.query(`UPDATE "${schemas.auth}".tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2`,
+      await admin.query(`UPDATE nightscout.tenant_authorization_roles SET permissions = $1 WHERE tenant_id = $2`,
         [permissions, tenant]);
       if (tenant === A) mongoGrants = permissions;
     };
     const displayName = async value => {
-      await admin.query(`UPDATE "${schemas.auth}".tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2`,
+      await admin.query(`UPDATE nightscout.tenant_authorization_subjects SET display_name = $1 WHERE tenant_id = $2`,
         [value, A]);
       mongoName = value;
     };
@@ -130,7 +117,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         ctx.authorization = legacyAuthorization();
         for (const logical of Object.keys(factories)) {
           ports[logical] = factories[logical]({
-            connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env,
+            connection: writeClock.clocked(worker.connection), bus: ctx.bus, env,
             source: 'v1/internal'
           });
         }
@@ -158,9 +145,9 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         // The reference keeps the factory's collection options over the MongoDB
         // adapter's port, as a single site resolves it.
         const options = reference
-          ? { ...factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical }),
+          ? { ...factories[logical]({ connection: writeClock.clocked(worker.connection) }),
             ...ctx.storagePorts.resolve({ logical, source: 'v3', physical: env[logical + '_collection'] }), rules: ctx.storagePorts.rules }
-          : { ...factories[logical]({ connection: writeClock.clocked(worker.connection, name + '_clock'), table: schemas[logical] + '.' + logical, bus: ctx.bus, env }),
+          : { ...factories[logical]({ connection: writeClock.clocked(worker.connection), bus: ctx.bus, env }),
             rules: require('../lib/storage/postgres-write-rules') };
         const col = new Collection({
           ctx, env, app, colName: logical, storageColName: env[logical + '_collection'], ...options
@@ -179,9 +166,9 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         ? Promise.reject(typeof storageFault === 'string'
           ? Object.assign(new Error('synthetic storage failure'), { code: storageFault }) : storageFault)
         : query(text, values);
-      worker.authority = await createAuthority({ connectionString: uri, namespace: schemas.auth });
-      worker.legacy = await createLegacyAuthority({ connectionString: uri, namespace: schemas.identity, localVerification: true });
-      worker.persistence = await createPostgresSecrets({ connectionString: uri, namespace: schemas.secrets });
+      worker.authority = await createAuthority({ connectionString: uri });
+      worker.legacy = await createLegacyAuthority({ connectionString: uri, localVerification: true });
+      worker.persistence = await createPostgresSecrets({ connectionString: uri });
       worker.secrets = createSecrets({
         ...worker.persistence, providerFor: async tenant => providers[tenant === A ? 0 : 1],
         authorize: async identity => identity.consumer === 'api',
@@ -256,12 +243,12 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
       } finally { mock.timers.reset(); }
     }
     async function seed (logical, docs) {
-      await admin.query(`DELETE FROM "${schemas[logical]}".${logical}`);
+      await admin.query(`DELETE FROM nightscout.${logical}`);
       await mongoCollections[logical].deleteMany({});
       for (const tenant of [A, B]) for (const doc of docs) {
         const row = encodeDocument({ ...doc, tenantMarker: tenant });
         await require('./fixtures/tenant-insertion-grants').withTenant(admin, tenant, () =>
-          admin.query(`INSERT INTO "${schemas[logical]}".${logical} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
+          admin.query(`INSERT INTO nightscout.${logical} (tenant_id, id_kind, doc) VALUES ($1, $2, $3)`,
             [tenant, row.id_kind, row.doc]));
       }
       if (docs.length) await mongoCollections[logical].insertMany(docs.map(doc => ({ ...doc, tenantMarker: A })));
@@ -270,31 +257,8 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
     before(async function () {
       mode = scope.getTenancyMode();
       scope.setTenancyMode('multi');
-      for (const [logical, namespace] of Object.entries(schemas)) {
-        const catalogue = catalogues[logical];
-        const opts = { direct: true, connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI, namespace, catalogue };
-        await run('up', opts);
-        assert.equal((await run('check', opts)).current, true);
-      }
-      admin = new Client({ connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI });
-      await admin.connect();
-      const password = random();
-      await admin.query(`CREATE ROLE "${role}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${Object.values(schemas).map(n => '"' + n + '"').join(',')} TO "${role}"`);
-      for (const logical of ['profile', 'food']) {
-        await require('./fixtures/tenant-insertion-grants').grant(admin, { namespace: schemas[logical], domain: logical, role,
-          catalogue: catalogues[logical] });
-      }
-      await admin.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA "${schemas.food}" TO "${role}"`);
-      for (const logical of ['auth', 'identity']) {
-        await admin.query(`GRANT SELECT ON ALL TABLES IN SCHEMA "${schemas[logical]}" TO "${role}"`);
-      }
-      await admin.query(`GRANT SELECT, INSERT ON "${schemas.secrets}".secret_records TO "${role}"`);
-      await admin.query(`GRANT INSERT ON "${schemas.secrets}".secret_audit TO "${role}"`);
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI);
-      url.username = role; url.password = password; uri = url.toString();
-      await writeClock.provision(admin, { connectionString: process.env.NS_TEST_POSTGRES_ADMIN_URI,
-        namespace: name + '_clock', role, tenants: [A, B] });
+      db = await baseline.open(); admin = db.admin; uri = await db.login('api');
+      await writeClock.provision(admin, { tenants: [A, B] });
       await vault('sys/mounts/transit', { type: 'transit' });
       for (const [i, tenant] of [A, B].entries()) {
         await vault(`transit/keys/${name}-${i}-data`, { type: 'aes256-gcm96' });
@@ -303,18 +267,18 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
           encryptionKey: `${name}-${i}-data`,
           getToken: async () => process.env.NS_PROFILE_FOOD_VAULT_TOKEN, allowInsecureLoopback: true
         }));
-        await admin.query(`INSERT INTO "${schemas.identity}".legacy_credential_config VALUES ($1, 'synthetic-import')`, [tenant]);
-        await admin.query(`INSERT INTO "${schemas.identity}".legacy_credential_subjects VALUES ($1, $2, 'synthetic')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_subjects
+        await admin.query(`INSERT INTO nightscout.legacy_credential_config VALUES ($1, 'synthetic-import')`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.legacy_credential_subjects VALUES ($1, $2, 'synthetic')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_config VALUES ($1, ARRAY['denied'])`, [tenant]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subjects
           (tenant_id, subject_id, display_name) VALUES ($1, $2, 'Exact Synthetic Name')`, [tenant, SUBJECT]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
-        await admin.query(`INSERT INTO "${schemas.auth}".tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_roles VALUES ($1, 'writer', $2)`, [tenant, GRANTS]);
+        await admin.query(`INSERT INTO nightscout.tenant_authorization_subject_roles VALUES ($1, $2, 'writer')`, [tenant, SUBJECT]);
       }
       await makeWorker();
       for (const [i, tenant] of [A, B].entries()) {
         await workers[0].secrets.encrypt({ tenant, principal: 'issuer', consumer: 'api' }, 'synthetic-import', Buffer.from(roots[i]));
-        await localCredentials.seed(admin, { namespace: schemas.identity, tenant, root: roots[i],
+        await localCredentials.seed(admin, { tenant, root: roots[i],
           subjects: [{ subjectId: SUBJECT, tokenPrefix: 'synthetic' }], signing });
       }
       await makeWorker();
@@ -351,11 +315,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
           for (const collection of Object.values(mongoCollections)) await collection.drop();
           await mongo.close();
         }
-        if (admin) {
-          for (const namespace of [...Object.values(schemas), name + '_clock']) await admin.query(`DROP SCHEMA IF EXISTS "${namespace}" CASCADE`);
-          await admin.query(`DROP ROLE IF EXISTS "${role}"`);
-          await admin.end();
-        }
+        if (db) await db.close();
       } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
     });
 
@@ -541,7 +501,7 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
           { _id: new ObjectId(ID), created_at: '2026-01-01', startDate: '2026-01-01', type: 'food', name: 'objectid' }
         ]);
         await same('get', `/api/v3/${logical}/${ID}`);
-        const kinds = await admin.query(`SELECT id_kind FROM "${schemas[logical]}".${logical} WHERE tenant_id = $1`, [A]);
+        const kinds = await admin.query(`SELECT id_kind FROM nightscout.${logical} WHERE tenant_id = $1`, [A]);
         assert.deepEqual(kinds.rows.map(row => row.id_kind).sort(), ['objectid', 'string']);
         await same('put', `/api/v2/${logical}`, { _id: ID, type: 'food', name: 'replacement',
           created_at: '2026-01-01T00:00:00Z', startDate: '2026-01-01' });

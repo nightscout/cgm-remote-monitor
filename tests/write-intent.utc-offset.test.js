@@ -35,7 +35,7 @@ describe('derived UTC offsets remain representable without weakening document va
     }
   });
   it('accepts finite signed zero and refuses non-finite numbers in storage documents', function () {
-    const storage = writer({ connection: { query () {}, transaction () {} }, table: 'test_entries.entries' });
+    const storage = writer({ connection: { query () {}, transaction () {} }, table: 'entries' });
     storage.validateDocument({ type: 'sgv', date: 1700000000000, utcOffset: -0, sgv: -0 });
     for (const value of [NaN, Infinity, -Infinity]) {
       assert.throws(() => storage.validateDocument({ type: 'sgv', date: 1700000000000, utcOffset: value }), /unsupported document value for utcOffset/);

@@ -1,85 +1,48 @@
 'use strict';
 
-// Lab for the tenant archive (lib/tenant-archive): a commissioned lean
-// multitenant layout with a restore-mode identity, MongoDB source databases
-// with a per-tenant user and a cluster read role, and synthetic history.
-// Synthetic data only.
+// Lab for the tenant archive (lib/tenant-archive): a database copied from the baseline
+// (tests/support/postgres-baseline.js) with a login in the operator group role (the
+// restore identity and the load identity), MongoDB source databases with a per-tenant user and a
+// cluster read role, and synthetic history. Synthetic data only.
 const { randomBytes } = require('node:crypto');
 const { Client } = require('pg');
 const { MongoClient, ObjectId, Int32, Double, Long, Decimal128, Binary, Timestamp } = require('mongodb');
-const { run } = require('../../lib/migrations/postgres');
-const keys = require('../../lib/storage/lean-storage-keys');
-const { insertionGrants } = require('../../lib/server/ordinary-deployment-grants');
+const baseline = require('../support/postgres-baseline');
+const layout = require('../../lib/storage/lean-clinical-layout');
 const days = require('../../lib/storage/devicestatus-days');
 const { encodeDocument } = require('../../lib/storage/postgres-identity');
 
-const CATALOGUES = {
-  entries: () => keys.domainCatalogue('entries'),
-  treatments: () => keys.domainCatalogue('treatments'),
-  devicestatus: () => require('../../migrations/candidates/postgres-devicestatus-socket-order-v1.json'),
-  profile: () => require('../../migrations/candidates/postgres-profile-socket-order-v1.json'),
-  food: () => require('../../migrations/candidates/postgres-food-v1.json'),
-  activity: () => require('../../migrations/candidates/postgres-activity-v1.json')
-};
-const DOMAINS = Object.keys(CATALOGUES);
+const DOMAINS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity'];
 const LEAN = new Set(['entries', 'treatments', 'devicestatus']);
 
-// commission(adminUri, tenants, { mode }) -> { namespaces, roleUri, drop() }
-// mode: the identity's insertion grant mode, 'restore' (default) or 'load'.
+// commission(adminUri, tenants, { mode }) -> { url, roleUri, role, admin, drop() }
+// url: the suite database as the superuser; roleUri: a login in nightscout_operator (mode 'restore',
+// the default: it may delete for a window repair) or in nightscout_migration (mode 'load': insert only).
 async function commission (adminUri, tenants, { mode = 'restore' } = {}) {
-  const prefix = 'ta_' + randomBytes(4).toString('hex');
-  const namespaces = Object.fromEntries([...DOMAINS, 'storageKeys', 'clock'].map(kind => [kind, prefix + '_' + kind.toLowerCase()]));
-  const role = prefix + '_restore';
-  const password = randomBytes(18).toString('hex');
-  const admin = new Client({ connectionString: adminUri });
-  await admin.connect();
-  try {
-    await run('up', { namespace: namespaces.storageKeys, catalogue: keys.catalogue, connectionString: adminUri, direct: true });
-    await run('up', { namespace: namespaces.clock, catalogue: require('../../migrations/candidates/postgres-write-clock-v1.json'), connectionString: adminUri, direct: true });
-    await admin.query(`CREATE ROLE ${role} LOGIN PASSWORD '${password}'`);
-    for (const domain of DOMAINS) {
-      const catalogue = CATALOGUES[domain]();
-      const lean = ['entries', 'treatments', 'devicestatus'].includes(domain);
-      await run('up', { namespace: namespaces[domain], catalogue, ...(lean ? { storageKeysNamespace: namespaces.storageKeys } : {}), connectionString: adminUri, direct: true });
-      await admin.query(`GRANT USAGE ON SCHEMA ${namespaces[domain]} TO ${role}`);
-      for (const sql of insertionGrants({ namespace: namespaces[domain], domain, role, mode, catalogue, ...(lean ? { storageKeysNamespace: namespaces.storageKeys } : {}) })) await admin.query(sql);
-    }
-    await admin.query(`GRANT USAGE ON SCHEMA ${namespaces.clock} TO ${role}`);
-    await admin.query(`GRANT SELECT${mode === 'load' ? '(tenant_id,last_stamp)' : ''}, UPDATE(last_stamp) ON ${namespaces.clock}.tenant_write_clock TO ${role}`);
-    for (const tenant of tenants) await admin.query(`INSERT INTO ${namespaces.clock}.tenant_write_clock (tenant_id, last_stamp) VALUES ($1, 1000)`, [tenant]);
-  } finally {
-    await admin.end();
-  }
-  const url = new URL(adminUri);
-  url.username = role; url.password = password;
-  async function drop () {
-    const c = new Client({ connectionString: adminUri });
-    await c.connect();
-    try {
-      for (const ns of Object.values(namespaces)) await c.query(`DROP SCHEMA IF EXISTS ${ns} CASCADE`);
-      await c.query(`DROP OWNED BY ${role}`).catch(() => {});
-      await c.query(`DROP ROLE IF EXISTS ${role}`);
-    } finally { await c.end(); }
-  }
-  return { prefix, namespaces, role, roleUri: url.toString(), drop };
+  const db = await baseline.open(adminUri);
+  const roleUri = await db.login(mode === 'load' ? 'migration' : 'operator');
+  for (const tenant of tenants) await db.admin.query('INSERT INTO nightscout.tenant_write_clock (tenant_id, last_stamp) VALUES ($1, 1000) ON CONFLICT DO NOTHING', [tenant]);
+  return { url: db.url, roleUri, role: db.roleOf(roleUri), admin: db.admin, drop: () => db.close() };
 }
 
-// Read one tenant back as the product stores it: lean views, document tables,
+// Read one tenant back as the product stores it: lean projections, document tables,
 // hot device status and sealed days decoded with core's codec.
-async function readBack (adminUri, namespaces, tenant, roleUri) {
-  const c = new Client({ connectionString: roleUri || adminUri });
+async function readBack (connectionString, tenant) {
+  const c = new Client({ connectionString });
   await c.connect();
   try {
     await c.query('BEGIN READ ONLY');
     await c.query("SELECT set_config('app.current_tenant_id',$1,true)", [tenant]);
     const out = {};
-    for (const domain of ['entries', 'treatments', 'profile', 'food', 'activity']) {
-      const { rows } = await c.query(`SELECT id_kind, doc FROM ${namespaces[domain]}.${domain} WHERE tenant_id=$1`, [tenant]);
-      out[domain] = rows;
+    for (const domain of ['entries', 'treatments']) {
+      out[domain] = (await c.query(`SELECT id_kind, doc FROM (${layout.logicalProjection({ domain })}) AS ${domain} WHERE tenant_id=$1`, [tenant])).rows;
     }
-    // Round-3 hot rows: integer tenant key, ObjectId only (no tenant_id, no id_kind column).
-    const hot = (await c.query(`SELECT 'objectid' AS id_kind, doc FROM ${namespaces.devicestatus}.devicestatus_rows WHERE tenant=${namespaces.storageKeys}.storage_tenant_key()`)).rows;
-    const sealed = (await c.query(`SELECT day::text, body FROM ${namespaces.devicestatus}.devicestatus_days WHERE tenant=${namespaces.storageKeys}.storage_tenant_key()`)).rows;
+    for (const domain of ['profile', 'food', 'activity']) {
+      out[domain] = (await c.query(`SELECT id_kind, doc FROM nightscout.${domain} WHERE tenant_id=$1`, [tenant])).rows;
+    }
+    // Hot rows: integer tenant key, ObjectId only (no tenant_id, no id_kind column).
+    const hot = (await c.query("SELECT 'objectid' AS id_kind, doc FROM nightscout.devicestatus_rows WHERE tenant=nightscout.storage_tenant_key()")).rows;
+    const sealed = (await c.query('SELECT day::text, body FROM nightscout.devicestatus_days WHERE tenant=nightscout.storage_tenant_key()')).rows;
     out.devicestatus = [...hot, ...sealed.flatMap(r => days.decode(r.body).map(m => ({ id_kind: m.id_kind, doc: JSON.parse(m.text) })))];
     out.sealedDays = sealed.length;
     out.hot = hot.length;

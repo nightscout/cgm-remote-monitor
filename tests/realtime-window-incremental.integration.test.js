@@ -22,8 +22,6 @@ const createLab = require('./fixtures/s1-level-lab');
 const { optInSuite } = require('./support/opt-in');
 const { toObjectId } = require('./support/object-id');
 const windowRead = require('../lib/server/realtime/window-read');
-const windowRole = require('../lib/storage/realtime-window-role');
-const { insertionGrants } = require('../lib/server/ordinary-deployment-grants');
 const connect = require('../lib/storage/postgres-connection');
 const durableReplay = require('../lib/storage/postgres-durable-replay');
 const environment = require('../lib/server/tenant-app/environment');
@@ -45,23 +43,9 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     before(async function () {
       previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
       lab = createLab({ tenants: 2 });
-      // Device status in the layout serving selects (sealed: hot rows and days).
-      lab.base.catalogues.devicestatus = require('../lib/server/tenant-socket-order-port').catalogues.devicestatus;
       await lab.open();
-      const base = lab.base, admin = lab.admin, password = crypto.randomBytes(24).toString('hex');
-      for (const sql of insertionGrants({ namespace: base.namespaces.devicestatus, domain: 'devicestatus', role: base.readerRole, mode: 'reader',
-        catalogue: base.catalogues.devicestatus, storageKeysNamespace: base.storageKeys })) await admin.query(sql);
-      login = base.name + '_realtime'; const role = base.name + '_realtime_window';
-      await admin.query(`CREATE ROLE "${role}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-      await admin.query(`CREATE ROLE "${login}" LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '${password}'`);
-      for (const sql of windowRole.grants({ namespaces: base.namespaces, storageKeysNamespace: base.storageKeys, role, member: login })) await admin.query(sql);
-      // Realtime's own grants: the write clock and the lifecycle generation (no work row).
-      await admin.query(`GRANT USAGE ON SCHEMA "${base.namespaces.clock}" TO "${login}"`);
-      await admin.query(`GRANT SELECT ON "${base.namespaces.clock}".tenant_write_clock TO "${login}"`);
-      await admin.query(`GRANT USAGE ON SCHEMA ${lab.lifecycleTable.split('.')[0]} TO "${login}"`);
-      await admin.query(`GRANT SELECT ON ${lab.lifecycleTable} TO "${login}"`);
-      const url = new URL(process.env.NS_TEST_POSTGRES_ADMIN_URI); url.username = login; url.password = password;
-      const raw = await connect({ connectionString: url.toString(), max: 4, statement_timeout: 60000, application_name: 'rt-incremental-test' });
+      const url = await lab.base.db.login(['realtime', 'realtime_window']); login = lab.base.db.roleOf(url);
+      const raw = await connect({ connectionString: url, max: 4, statement_timeout: 60000, application_name: 'rt-incremental-test' });
       captured = [];
       connection = new Proxy(raw, { get (target, key) {
         if (key === 'query') return (...args) => { captured.push({ text: typeof args[0] === 'string' ? args[0] : args[0].text, values: args[1] }); return target.query(...args); };
@@ -71,18 +55,14 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     after(async function () {
       await connection?.end().catch(() => {});
       if (lab) {
-        for (const name of [login, lab.base.name + '_realtime_window']) { await lab.admin.query(`DROP OWNED BY "${name}"`).catch(() => {}); await lab.admin.query(`DROP ROLE IF EXISTS "${name}"`).catch(() => {}); }
         await lab.close();
       }
       scope.setTenancyMode(previous);
     });
 
     // ---- realtime handles over the login: stamped (resident) and non-resident (the reference)
-    const handle = level => durableReplay({ connection, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
-      clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: Object.fromEntries(FRAME.map(logical => [logical, lab.base.tables[logical]])),
-      leanDomains: FRAME.filter(logical => lab.base.lean(logical)), storageKeysNamespace: lab.base.storageKeys,
-      consumer: 'realtime-window', projectionVersion: 'clinical-current-rows-v1', pageSize: 100, maxRows: 10000,
-      level: { lifecycleTable: lab.lifecycleTable.replace(/"/g, ''), ...level } });
+    const handle = (level, conn = connection, consumer = 'realtime-window', projectionVersion = 'clinical-current-rows-v1') => durableReplay({ connection: conn, domains: FRAME,
+      consumer, projectionVersion, pageSize: 100, maxRows: 10000, level });
     const projectionOf = (replay, tenant, env = lab.base.env) => windowRead.projection({ replay, current: { tenant, identity: lab.IDENTITY, env },
       maxRows: 10000, maxBytes: 8388608, language: lab.base.language });
 
@@ -90,8 +70,8 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
     function writers () {
       const make = require('../lib/storage/postgres-entries-write');
       const out = { clock: lab.writer };
-      for (const logical of ['entries', 'treatments', 'profile']) out[logical] = make({ connection: lab.writer, table: lab.base.tables[logical], lean: lab.base.lean(logical), legacyPatterns: true, windowDomain: logical });
-      out.devicestatus = make({ connection: lab.writer, table: lab.base.tables.devicestatus, legacyPatterns: true, windowDomain: 'devicestatus', objectKeyed: true });
+      for (const logical of ['entries', 'treatments', 'profile']) out[logical] = make({ connection: lab.writer, table: logical, lean: lab.base.lean(logical) ? { domain: logical } : undefined, legacyPatterns: true, windowDomain: logical });
+      out.devicestatus = make({ connection: lab.writer, table: 'devicestatus', legacyPatterns: true, windowDomain: 'devicestatus', objectKeyed: true });
       return out;
     }
     const keyed = logical => ['entries', 'treatments', 'devicestatus'].includes(logical);
@@ -283,12 +263,9 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
         const read = await scope.withTenant(A, () => handle({}).window({ maxRows: 10000, maxBytes: 8388608, policy }));
         const statement = captured.find(c => /level-window-read/.test(c.text));
         // Every stored row of the tenant, through the evaluator reader's full scan.
-        await lab.base.provision('p3-all', A);
         const reader = await connect({ connectionString: lab.evaluatorURI, max: 2, statement_timeout: 60000, application_name: 'p3-reference' });
-        const all = durableReplay({ connection: reader, checkpointTable: lab.base.replayNamespace + '.tenant_consumer_checkpoint',
-          clockTable: lab.base.namespaces.clock + '.tenant_write_clock', domains: Object.fromEntries(FRAME.map(logical => [logical, lab.base.tables[logical]])),
-          leanDomains: FRAME.filter(logical => lab.base.lean(logical)), storageKeysNamespace: lab.base.storageKeys,
-          consumer: 'p3-all', projectionVersion: 'current-rows-v1', pageSize: 500, maxRows: 10000 });
+        const all = handle({}, reader, 'p3-all', 'current-rows-v1');
+        await lab.admin.query('INSERT INTO nightscout.tenant_consumer_checkpoint(tenant_id,consumer,contract_digest,checkpoint,projection) VALUES($1,$2,$3,0,NULL)', [A, 'p3-all', all.digest]);
         const stored = await scope.withTenant(A, () => all.reconcile({ maxRows: 10000, maxBytes: 33554432 })).finally(() => reader.end());
         const { encodeDocument } = require('../lib/storage/postgres-identity');
         const expected = require('../lib/storage/clinical-working-set-policy').select(stored.rows.map(row => ({ domain: row.domain, ...encodeDocument(row.document) })), policy);
@@ -327,18 +304,18 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       const COHORT = 200;
       it('one loop cycle reads at most ' + PAGE_BOUND + ' pages; a lone write as well', async function () {
         await lab.reset();
-        const w = writers(), A = lab.tenants[0], base = lab.base, admin = lab.admin, T0 = Math.floor(Date.now() / MIN) * MIN;
+        const w = writers(), A = lab.tenants[0], admin = lab.admin, T0 = Math.floor(Date.now() / MIN) * MIN;
         await seed(w, A, 'e', T0);
-        const key = (await admin.query(`SELECT tenant_key FROM "${base.storageKeys}".storage_tenant_keys WHERE tenant_id=$1`, [A])).rows[0].tenant_key;
+        const key = (await admin.query(`SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$1`, [A])).rows[0].tenant_key;
         // Time-major interleave: A's rows are rewritten among the same rows of
         // COHORT other tenants in time order, so each heap page holds many
         // tenants' rows (DIAG's interleave; the stamps are A's own).
-        await admin.query(`INSERT INTO "${base.storageKeys}".storage_tenant_keys(tenant_id) SELECT gen_random_uuid() FROM generate_series(1,$1)`, [COHORT]);
-        const cohort = `(SELECT tenant_key FROM "${base.storageKeys}".storage_tenant_keys WHERE tenant_key<>${key} ORDER BY tenant_key DESC LIMIT ${COHORT})`;
+        await admin.query(`INSERT INTO nightscout.storage_tenant_keys(tenant_id) SELECT gen_random_uuid() FROM generate_series(1,$1)`, [COHORT]);
+        const cohort = `(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_key<>${key} ORDER BY tenant_key DESC LIMIT ${COHORT})`;
         const keys = cohort + ` UNION ALL SELECT ${key}`;
         const columns = async relation => (await admin.query(`SELECT string_agg(quote_ident(attname), ',' ORDER BY attnum) c FROM pg_attribute WHERE attrelid=$1::regclass AND attnum>0 AND NOT attisdropped AND attgenerated='' AND attidentity='' AND attname<>'tenant'`, [relation])).rows[0].c;
-        const relations = [[`"${base.namespaces.entries}".entries_rows`, 'date'], [`"${base.namespaces.treatments}".treatments_rows`, 'created_ms'],
-          [`"${base.namespaces.devicestatus}".devicestatus_rows`, "(doc->>'created_at')"]];
+        const relations = [[`nightscout.entries_rows`, 'date'], [`nightscout.treatments_rows`, 'created_ms'],
+          [`nightscout.devicestatus_rows`, "(doc->>'created_at')"]];
         for (const [relation, order] of relations) {
           const c = relation.endsWith('devicestatus_rows') ? 'doc,day' : await columns(relation);
           const temp = 'effect_' + crypto.randomBytes(4).toString('hex');
@@ -350,7 +327,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
           await admin.query(`INSERT INTO ${relation} (tenant,${c}) SELECT k.tenant_key,${c.split(',').map(expr).join(',')} FROM ${temp} t CROSS JOIN (${keys}) k ORDER BY ${order.startsWith('(') ? '(t.doc->>\'created_at\')' : 't.' + order}, k.tenant_key`);
         }
         for (const [relation] of relations) await admin.query(`VACUUM ANALYZE ${relation}`);
-        await admin.query(`VACUUM ANALYZE "${base.namespaces.devicestatus}".devicestatus_rows_default`).catch(() => {});
+        await admin.query(`VACUUM ANALYZE nightscout.devicestatus_rows_default`).catch(() => {});
 
         const replay = handle({ stamped: true, checkMs: 86400000 }), rt = projectionOf(replay, A);
         try {
@@ -359,7 +336,7 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
           let round = 0;
           const cohortRound = async () => {
             round++;
-            const relation = `"${base.namespaces.entries}".entries_rows`, c = await columns(relation);
+            const relation = `nightscout.entries_rows`, c = await columns(relation);
             const expr = x => x === 'object_id' ? `substring(decode(md5(random()::text||k.tenant_key::text),'hex') for 12)` : x === 'date' ? `t.date + ${round}` : 't.' + x;
             await admin.query(`INSERT INTO ${relation} (tenant,${c}) SELECT k.tenant_key,${c.split(',').map(expr).join(',')} FROM (SELECT * FROM ${relation} WHERE tenant=$1 ORDER BY date DESC LIMIT 1) t CROSS JOIN ${cohort} k`, [key]);
           };

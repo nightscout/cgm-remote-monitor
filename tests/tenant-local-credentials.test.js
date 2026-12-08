@@ -219,19 +219,18 @@ describe('local data credential persistence and preparation protocols', function
     let revoked = false, unavailable = false, rootChanged = false, prefixChanged = false;
     const connection = { async withTenant (tenant, fn) { return fn(); }, async end () {},
       async query (sql, values) {
-        if (sql.includes('FROM pg_class')) return { rows: Array.from({ length: 3 }, () => ({ secured: true, owns: false, reads: true, writes: false })) };
         calls.push({ sql, values }); if (unavailable) throw Error('sensitive synthetic database detail');
         if (sql.includes('SELECT kid, public_key')) return { rows: [{ kid: key.kid, public_key: key.spki }] };
         return { rows: prepared.subjects.map(subject => ({ root_verifiers: prepared.rootVerifiers, root_version: 1,
           root_reference_id: rootChanged ? 'root-new' : 'root', verifier_root_reference_id: 'root',
           token_prefix: prefixChanged ? 'changed' : 'named', verifier_token_prefix: 'named',
-          subject_id: subject.subjectId, verifiers: subject.verifiers, credential_version: 1,
+          subject_id: subject.subjectId, verifiers: subject.verifiers, credential_version: 1, previous_profile_allowed: true,
           keys: [{ kid: key.kid, publicKey: key.spki, active: !revoked }] })) };
       } };
     loaded.require = name => name === '../storage/postgres-connection' ? async () => connection
       : name === '../storage/tenant-scope' ? { getTenancyMode: () => 'multi' } : realRequire(name);
     loaded._compile(fs.readFileSync(file, 'utf8'), file);
-    const store = await loaded.exports({ connectionString: 'synthetic', namespace: 'local_auth', localVerification: true });
+    const store = await loaded.exports({ connectionString: 'synthetic', localVerification: true });
     assert.equal((await store.readVerification(A)).keys[0].active, true);
     revoked = true; assert.equal((await store.readVerification(A)).keys[0].active, false);
     assert.equal(calls.length, 2, 'ONE_FRESH_PUBLIC_METADATA_QUERY_PER_OPERATION');
@@ -253,18 +252,17 @@ describe('local data credential persistence and preparation protocols', function
     const prepared = material.prepare(Buffer.from(ROOT), SUBJECTS), own = [], borrowed = [];
     const rows = () => ({ rows: prepared.subjects.map(subject => ({ root_verifiers: prepared.rootVerifiers, root_version: 1, root_reference_id: 'root',
       verifier_root_reference_id: 'root', subject_id: subject.subjectId, verifiers: subject.verifiers, credential_version: 1, token_prefix: 'named',
-      verifier_token_prefix: 'named', keys: [] })) });
+      verifier_token_prefix: 'named', keys: [], previous_profile_allowed: true })) });
     const connection = { withTenant: async (_tenant, fn) => fn(), end: async () => {}, query: async sql => {
-      if (sql.includes('FROM pg_class')) return { rows: Array.from({ length: 3 }, () => ({ secured: true, owns: false, reads: true, writes: false })) };
       own.push(sql); return rows();
     } };
     const request = { withTenant: async (tenant, fn) => { borrowed.push('tenant:' + tenant); return fn(); },
       query: async input => { borrowed.push(input); return rows(); } };
     loaded.require = name => name === '../storage/postgres-connection' ? async () => connection : name === '../storage/tenant-scope' ? { getTenancyMode: () => 'multi' } : original(name);
     loaded._compile(fs.readFileSync(file, 'utf8'), file);
-    await assert.rejects(loaded.exports({ connectionString: 'synthetic', namespace: 'local_auth', verificationConnection: request }), /local verification connection/);
-    await assert.rejects(loaded.exports({ connectionString: 'synthetic', namespace: 'local_auth', localVerification: true, verificationConnection: {} }), /local verification connection/);
-    const store = await loaded.exports({ connectionString: 'synthetic', namespace: 'local_auth', localVerification: true, verificationConnection: request });
+    await assert.rejects(loaded.exports({ connectionString: 'synthetic', verificationConnection: request }), /local verification connection/);
+    await assert.rejects(loaded.exports({ connectionString: 'synthetic', localVerification: true, verificationConnection: {} }), /local verification connection/);
+    const store = await loaded.exports({ connectionString: 'synthetic', localVerification: true, verificationConnection: request });
     assert.equal(store.usesConnection(request), true); assert.equal(store.usesConnection(connection), false);
     assert.equal((await store.readVerification(A)).rootVersion, 1);
     assert.equal(borrowed[0], 'tenant:' + A);
@@ -273,40 +271,32 @@ describe('local data credential persistence and preparation protocols', function
     await store.read(A); assert.equal(own.length, 1, 'METADATA_READ_ON_OWN_POOL');
     request.query = async () => { throw Error('sensitive synthetic database detail'); };
     await assert.rejects(store.readVerification(A), error => error.code === 'SECRETS_LEGACY_AUTHORITY_UNAVAILABLE' && !error.message.includes('sensitive'));
-    const unshared = await loaded.exports({ connectionString: 'synthetic', namespace: 'local_auth', localVerification: true });
+    const unshared = await loaded.exports({ connectionString: 'synthetic', localVerification: true });
     assert.equal(unshared.usesConnection(request), false);
     const credentials = material.create({ read: store.readVerification, verifyToken: () => null, usesConnection: store.usesConnection });
     assert.equal(credentials.usesConnection(request), true);
     assert.equal(material.create({ read: store.readVerification, verifyToken: () => null }).usesConnection, undefined);
   });
 
-  it('reads the retained activation barrier in the same tenant-bound metadata statement and refuses absent authority', async function () {
+  it('reads verification metadata in one tenant-bound statement with no private key and no recommission read', async function () {
     const file = require.resolve('../lib/secrets/legacy-postgres'), loaded = new Module(file, module);
     loaded.filename = file; loaded.paths = Module._nodeModulePaths(path.dirname(file)); const original = loaded.require.bind(loaded);
-    const prepared = material.prepare(Buffer.from(ROOT), SUBJECTS); let missing = false; const calls = [];
+    const prepared = material.prepare(Buffer.from(ROOT), SUBJECTS); const calls = [];
     const connection = { withTenant: async (_tenant, fn) => fn(), end: async () => {}, query: async (sql, values) => {
-      if (sql.includes('FROM pg_class')) return { rows: Array.from({ length: 3 }, () => ({ secured: true, owns: false, reads: true, writes: false })) };
       calls.push(sql); assert.deepEqual(values.length, 1);
-      assert(sql.includes('"synthetic_control".tenant_lifecycle_recommission x WHERE x.tenant_id=c.tenant_id AND x.activated'));
+      assert(!sql.includes('tenant_lifecycle_recommission'));
       return { rows: prepared.subjects.map(subject => ({ root_verifiers: prepared.rootVerifiers, root_version: 9, root_reference_id: 'root', verifier_root_reference_id: 'root',
-        subject_id: subject.subjectId, verifiers: subject.verifiers, credential_version: 9, token_prefix: 'named', verifier_token_prefix: 'named', keys: [],
-        ...(missing ? {} : { previous_profile_allowed: values[0] !== A }) })) };
+        subject_id: subject.subjectId, verifiers: subject.verifiers, credential_version: 9, token_prefix: 'named', verifier_token_prefix: 'named', keys: [] })) };
     } };
     loaded.require = name => name === '../storage/postgres-connection' ? async () => connection : name === '../storage/tenant-scope' ? { getTenancyMode: () => 'multi' } : original(name);
     loaded._compile(fs.readFileSync(file, 'utf8'), file);
-    const store = await loaded.exports({ connectionString: 'synthetic', namespace: 'synthetic_legacy', localVerification: true, recommissionNamespace: 'synthetic_control' });
-    assert.equal((await store.readVerification(A)).previousProfileAllowed, false);
-    assert.equal((await store.readVerification(B)).previousProfileAllowed, true);
+    const store = await loaded.exports({ connectionString: 'synthetic', localVerification: true });
+    assert.equal((await store.readVerification(A)).rootVersion, 9);
+    assert.equal((await store.readVerification(B)).previousProfileAllowed, undefined);
     assert.equal(calls.length, 2); assert(calls.every(sql => !sql.includes('private_key')));
-    missing = true; await assert.rejects(store.readVerification(A), { code: 'SECRETS_LEGACY_AUTHORITY_INVALID' });
     await store.close();
-    missing = false;
-    const originalQuery = connection.query;
-    connection.query = async (sql, values) => sql.includes('FROM pg_class')
-      ? { rows: Array.from({ length: 2 }, () => ({ secured: true, owns: false, reads: true, writes: false })) } : originalQuery(sql, values);
-    const legacyOnly = await loaded.exports({ connectionString: 'synthetic', namespace: 'synthetic_legacy', localVerification: false, recommissionNamespace: 'synthetic_control' });
-    assert.deepEqual((await legacyOnly.read(A)).sessionEpoch, { tenant: A, version: 9, enforced: true });
-    assert.deepEqual((await legacyOnly.read(B)).sessionEpoch, { tenant: B, version: 9, enforced: false });
+    const legacyOnly = await loaded.exports({ connectionString: 'synthetic', localVerification: false });
+    assert.deepEqual((await legacyOnly.read(A)).reference, { tenant: A, id: 'root' });
     await legacyOnly.close();
   });
 
@@ -335,7 +325,7 @@ describe('local data credential persistence and preparation protocols', function
         throw Error('Unexpected preparation SQL');
       }
     };
-    const prepare = require('../lib/secrets/prepare-local-auth')({ connection, namespace: 'local_auth',
+    const prepare = require('../lib/secrets/prepare-local-auth')({ connection,
       withCurrentTenant: async (tenant, fn) => { assert.equal(tenant, A); calls.push('exclusive-window'); return fn(); },
       readRoot: async reference => {
         assert.deepEqual(reference, { tenant: A, id: 'root' }); if (failRead) throw Error('synthetic audited root failure');

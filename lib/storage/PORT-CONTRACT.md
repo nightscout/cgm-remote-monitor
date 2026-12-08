@@ -37,7 +37,7 @@ Entries and treatments keep the public document and two or three independent tim
 | `event_ms` | Clinical instant in Unix milliseconds. Entries take the first convertible value in `date`, `dateString`, `sysTime` order. Treatments use `created_at`. |
 | `srvModified` | Public modification stamp from the tenant write clock. The public creation stamp `srvCreated` also follows the write clock. |
 
-The [shared conversion](clinical-instant.sql) accepts integral Unix milliseconds in the JavaScript Date range and Gregorian ISO strings with an explicit zone, seconds and at most three fraction digits. Unsupported values have a NULL instant. Public reads retain their field types, spellings, array comparisons, lexical ranges and history cursors. Positive string equality can use the instant to locate candidates before evaluating the original filter.
+The shared conversion (`nightscout.clinical_instant_ms`, [0003_devicestatus.sql](../../migrations/postgres/0003_devicestatus.sql)) accepts integral Unix milliseconds in the JavaScript Date range and Gregorian ISO strings with an explicit zone, seconds and at most three fraction digits. Unsupported values have a NULL instant. Public reads retain their field types, spellings, array comparisons, lexical ranges and history cursors. Positive string equality can use the instant to locate candidates before evaluating the original filter.
 
 The parameterized corpus covers MongoCollection, the lower PostgreSQL reader and
 writer, and the entries v3 `postgres-collection-intent.storage` object. Intent
