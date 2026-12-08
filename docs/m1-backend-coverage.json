@@ -600,7 +600,6 @@
     {"file": "tests/tenant-rest-profile-food.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
     {"file": "tests/tenant-rest-settings-differential.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
     {"file": "tests/postgres-migrations.integration.test.js", "scope": "entries-native-assertions-cited"},
-    {"file": "tests/mongodb-migrations.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
     {"file": "tests/postgres-secrets.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
     {"file": "tests/vault-secrets.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
     {"file": "tests/tenant-entries-http.integration.test.js", "scope": "supporting-control-plane/domain/startup-suite-not-a-blanket-entries-proof"},
