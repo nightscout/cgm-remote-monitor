@@ -334,44 +334,26 @@ describe('AAPS Client Document Handling', function() {
 
   describe('AAPS utcOffset Handling', function() {
 
-    it('utcOffset is recalculated from dateString timezone info', function(done) {
-      // QUIRK/FEATURE: Nightscout recalculates utcOffset from the dateString's timezone
-      // See lib/server/entries.js:113 - doc.utcOffset = _sysTime.utcOffset()
-      // This means the client's utcOffset value is overwritten with the value
-      // parsed from dateString. If dateString is UTC (ends in 'Z'), utcOffset becomes 0.
-      
+    it('utcOffset is recalculated from dateString timezone info', async function () {
+      const date = Date.now();
+      const dateString = new Date(date + 2 * 60 * 60 * 1000).toISOString().replace(/Z$/, '+02:00');
       const entry = {
-        type: 'sgv',
-        sgv: 120,
-        date: Date.now(),
-        dateString: '2026-01-18T10:30:00+02:00', // UTC+2 timezone
-        device: 'AndroidAPS-DexcomG6',
-        direction: 'Flat',
-        app: 'AAPS',
-        utcOffset: 999 // This will be overwritten to 120 (from +02:00)
+        type: 'sgv', sgv: 120, date, dateString,
+        device: 'AndroidAPS-DexcomG6', direction: 'Flat', app: 'AAPS', utcOffset: 999
       };
-      
-      request(self.app)
+
+      const response = await request(self.app)
         .post('/api/entries/')
         .set('api-secret', api_secret_hash)
         .set('Accept', 'application/json')
         .send([entry])
-        .expect(200)
-        .end(function(err, res) {
-          should.not.exist(err);
-          
-          self.ctx.entries.list({}, function(err, list) {
-            should.not.exist(err);
-            const stored = list[0];
-            
-            // utcOffset is recalculated from dateString, not preserved from input
-            should.exist(stored.utcOffset);
-            stored.utcOffset.should.equal(120); // +02:00 = 120 minutes
-            
-            console.log(`      ✓ utcOffset recalculated from dateString: ${stored.utcOffset} minutes (from ${entry.dateString})`);
-            done();
-          });
-        });
+        .expect(200);
+
+      const stored = await self.ctx.store.collection(self.env.entries_collection)
+        .findOne({ date, device: entry.device });
+      stored.utcOffset.should.equal(120);
+      stored.dateString.should.equal(new Date(date).toISOString());
+      response.body[0].utcOffset.should.equal(120);
     });
   });
 });

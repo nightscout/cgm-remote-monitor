@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient} = require('mongodb');
@@ -19,7 +21,7 @@ describe('Complete authorization reload boundary', function () {
       if (event.commandName === 'find' && event.command.find.startsWith(prefix)) commands.push(event.command);
     });
     storage = require('../lib/authorization/storage')({authentication_collections_prefix:prefix,
-      enclave:{isApiKeySet:() => false}}, {store:db, settings:{}, moment:require('moment'), language:{translate:v => v}});
+      enclave:{isApiKeySet:() => false}}, withPorts({store:db, settings:{}, moment:require('moment'), language:{translate:v => v}}));
     await roles.insertMany([{name:'zulu', permissions:['api:entries:read']}, {name:'alpha', permissions:['api:profile:read']}]);
     await subjects.insertMany([{name:'second', roles:['zulu']}, {name:'first', roles:['alpha']}]);
   });
@@ -46,6 +48,28 @@ describe('Complete authorization reload boundary', function () {
         assert.equal(commands.length, before);
       }
     }
+  });
+
+  it('treats a non-string access token as no subject instead of throwing', async function () {
+    await new Promise((resolve, reject) => storage.reload(error => error ? reject(error) : resolve()));
+    for (const value of [{a:'x'}, ['x', {a:'x'}], [['x']], 42]) {
+      assert.equal(storage.findSubject(value), null);
+      assert.equal(storage.doesAccessTokenExist(value), false);
+    }
+  });
+
+  it('matches a valid token inside a repeated-parameter array and only a string element', async function () {
+    const crypto = require('node:crypto');
+    const enclave = {isApiKeySet:() => true,
+      getSubjectHash:id => crypto.createHash('sha1').update('synthetic-' + id).digest('hex')};
+    const keyed = require('../lib/authorization/storage')({authentication_collections_prefix:prefix, enclave},
+      withPorts({store:client.db(), settings:{}, moment:require('moment'), language:{translate:v => v}}));
+    await new Promise((resolve, reject) => keyed.reload(error => error ? reject(error) : resolve()));
+    const first = keyed.subjects.find(s => s.name === 'first');
+    assert.equal(keyed.findSubject(first.accessToken).name, 'first');
+    assert.equal(keyed.findSubject(['not-a-valid-token-at-all', first.accessToken]).name, 'first');
+    assert.equal(keyed.findSubject([[first.accessToken]]), null);
+    assert.equal(keyed.findSubject({token:first.accessToken}), null);
   });
 
   it('reloads complete sorted role/subject snapshots and changed grants twice', async function () {

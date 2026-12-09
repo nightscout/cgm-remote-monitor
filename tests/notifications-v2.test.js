@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var assert = require('node:assert/strict');
 var express = require('express');
 var request = require('supertest');
@@ -52,7 +54,7 @@ describe('Loop notifications API v2', function () {
     };
     apn.Notification = function MockNotification () {};
 
-    var ctx = {
+    var ctx = withPorts({
       language: require('../lib/language')(),
       store: { collection: function () { return {}; } },
       ddata: {
@@ -64,7 +66,7 @@ describe('Loop notifications API v2', function () {
         }]
       },
       wares: require('../lib/middleware')(env)
-    };
+    });
     ctx.loop = require('../lib/server/loop')(env, ctx);
     ctx.authorization = require('../lib/authorization')(env, ctx);
     var shiro = shiroTrie.new();

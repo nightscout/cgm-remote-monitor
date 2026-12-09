@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
@@ -17,8 +19,8 @@ describe('status bootstrap authentication headers', function () {
     enclave.setJWTKey('status-fixture-jwt-key');
     const env = {name: 'status fixture', version: 'test', enclave, trustProxy: false,
       settings: {authDefaultRoles: '', enable: [], filteredSettings: value => value}};
-    const ctx = {store: {collection: () => ({})}, bus: new EventEmitter(),
-      language: {translate: text => text}, runtimeState: 'loaded'};
+    const ctx = withPorts({store: {collection: () => ({})}, bus: new EventEmitter(),
+      language: {translate: text => text}, runtimeState: 'loaded'});
     authorization = ctx.authorization = require('../lib/authorization')(env, ctx);
     authorization.storage.roles = [{name: 'status-reader', permissions: ['api:status:read']}];
     authorization.storage.subjects = [{name: 'status-fixture', roles: ['status-reader'],

@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient} = require('mongodb');
@@ -29,16 +31,17 @@ describe('Profile query JavaScript HTTP boundary', function () {
     app.set('query parser', 'extended');
     const env = {settings:{authDefaultRoles:'owned-profile-role', authFailDelay:0},
       authentication_collections_prefix:collectionName + '_auth_'};
-    authorization = require('../lib/authorization')(env, {store:db,
-      settings:{units:'mg/dl'}, moment:require('moment-timezone'), language:require('../lib/language')()});
+    authorization = require('../lib/authorization')(env, withPorts({store:db,
+      settings:{units:'mg/dl'}, moment:require('moment-timezone'), language:require('../lib/language')()}));
     authorization.storage.roles = [{name:'owned-profile-role', permissions:['api:profile:read']}];
     const pass = (req, res, next) => next();
     app.use(require('../lib/api/profile')(app, {
       sendJSONStatus:require('../lib/middleware/send-json-status')(), rawParser:pass, jsonParser:express.json(), urlencodedParser:express.urlencoded({extended:true})
-    }, {
-      profile:require('../lib/server/profile')(collectionName, {store:db}),
+    }, withPorts({
+      store:db,
+      profile:require('../lib/server/profile')(collectionName, withPorts({store:db})),
       authorization
-    }));
+    })));
     server = await new Promise(resolve => {const listening = app.listen(0, '127.0.0.1', () => resolve(listening));});
   });
   after(async function () {

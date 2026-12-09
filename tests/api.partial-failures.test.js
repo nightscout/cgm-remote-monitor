@@ -547,32 +547,30 @@ describe('v1 API Partial Failures and Edge Cases', function() {
 
   describe('Validation Error Handling', function() {
 
-    it('batch with a non-numeric sgv in the middle: every entry stored, one slot each, in order', function(done) {
-      // Measured (ID-BATCH, 2026-10-31): v1 entries do not type-check `sgv`,
-      // so the middle entry is not a refusal and the whole batch is stored;
-      // the reply has one slot per entry, in order, each with its _id.
+    it('refuses a nonnumeric sgv in its slot and stores the other entries in the batch', async function () {
       const batch = fixtures.partialFailures.batchWithValidationErrorInMiddle.input;
-
-      request(self.app)
+      const res = await request(self.app)
         .post('/api/entries/')
         .set('api-secret', api_secret_hash)
         .set('Accept', 'application/json')
         .send(batch)
-        .expect(200)
-        .end(function(err, res) {
-          if (err) return done(err);
-          res.body.length.should.equal(batch.length, 'one slot per submitted entry');
-          res.body.map(function (slot) { return slot.sgv; }).should.eql([120, 'invalid', 125], 'slots in the order sent');
-          res.body.forEach(function (slot) { slot._id.should.be.a.String(); should.not.exist(slot.refused); });
-          should.not.exist(res.headers.warning);
+        .expect(200);
 
-          self.ctx.entries.list({}, function(err, list) {
-            should.not.exist(err);
-            list.length.should.equal(3, 'every entry of the batch is stored');
-            list.filter(function (item) { return typeof item.sgv === 'number'; }).length.should.equal(2);
-            done();
-          });
-        });
+      res.body.length.should.equal(batch.length, 'one slot per submitted entry');
+      res.body[0].sgv.should.equal(120);
+      res.body[2].sgv.should.equal(125);
+      res.body[0]._id.should.be.a.String();
+      res.body[2]._id.should.be.a.String();
+      should.not.exist(res.body[1]._id);
+      res.body[1].refused.status.should.equal(400);
+      res.body[1].refused.message.should.match(/sgv must be a finite decimal number/);
+      res.headers.warning.should.match(/1 of 3 entries refused/);
+
+      const docs = await new Promise((resolve, reject) => self.ctx.entries.list({}, (err, list) => {
+        if (err) return reject(err);
+        resolve(list);
+      }));
+      docs.map(doc => doc.sgv).sort((a, b) => a - b).should.eql([120, 125]);
     });
   });
 

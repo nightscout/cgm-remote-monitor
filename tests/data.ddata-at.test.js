@@ -7,6 +7,7 @@ const request = require('supertest');
 const dataloaderInit = require('../lib/data/dataloader');
 const createDData = require('../lib/data/ddata');
 const ddataEndpoints = require('../lib/data/endpoints');
+const shape = require('./support/shape');
 
 // Storage stubs answer on a later tick, as the database driver does, and
 // record the queries the loader sends.
@@ -131,25 +132,15 @@ describe('ddata at a past time (BF-204)', function () {
     console.log = originalLog;
   });
 
-  function sgv (id, date) {
-    return { _id: id, type: 'sgv', sgv: 120, date: date, dateString: new Date(date).toISOString() };
-  }
-  function treatment (id, mills) {
-    return { _id: id, eventType: 'Note', created_at: new Date(mills).toISOString() };
-  }
-  function status (id, mills) {
-    return { _id: id, device: 'test', created_at: new Date(mills).toISOString() };
-  }
-
-  // Readings, treatments and device statuses every 5 minutes for the last
-  // 4 days; the live cache is filled from the newest of them first.
+  // Five days of readings, treatments and device statuses on the 5-minute
+  // grid, ending now (a committed shape, shifted to the moment of load); the
+  // live cache is filled from the newest of them first.
   function seed (now) {
-    const stored = { entries: [], treatments: [], devicestatus: [] };
-    for (let t = now - 96 * HOUR, i = 0; t <= now; t += 5 * 60 * 1000, i++) {
-      stored.entries.push(sgv('e' + i, t));
-      stored.treatments.push(treatment('t' + i, t));
-      stored.devicestatus.push(status('d' + i, t));
-    }
+    const docs = shape.materialize('days-of-history', { now: now });
+    const stored = {};
+    ['entries', 'treatments', 'devicestatus'].forEach(function (name) {
+      stored[name] = docs[name].map(function (doc, i) { return Object.assign({ _id: name[0] + i }, doc); });
+    });
     return stored;
   }
 

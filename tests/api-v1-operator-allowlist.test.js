@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 // BF-04 -- API v1's query operator allowlist.
 //
 // Three things are asserted here, in the order they matter:
@@ -172,7 +174,7 @@ describe('API v1 query operator allowlist', function ( ) {
       const wares = require('../lib/middleware/')(env);
       const permit = {isPermitted: function ( ) { return function (req, res, next) { next(); }; }};
       const entriesList = stubList({dateField: 'date', useEpoch: true, walker: { }});
-      const ctx = {
+      const ctx = withPorts({
         authorization: permit
         , cache: {
           treatments: [ ], devicestatus: [ ], entries: [ ]
@@ -198,7 +200,7 @@ describe('API v1 query operator allowlist', function ( ) {
         , devicestatus: {list: stubList({dateField: 'created_at', walker: { }})}
         , activity: {list: stubList({dateField: 'created_at', walker: { }})}
         , profile: {list_query: stubList({dateField: 'startDate', walker: { }})}
-      };
+      });
       app.enable('api');
       app.use('/api/v1', require('../lib/api/entries')(app, wares, ctx, env));
       app.use('/api/v1', require('../lib/api/treatments')(app, wares, ctx, env));
@@ -273,7 +275,7 @@ describe('API v1 query operator allowlist', function ( ) {
         , {date: 1700000600000, type: 'mbg', mbg: 120, device: 'xdrip'}
       ]);
       entries = require('../lib/server/entries')({entries_collection: collectionName}
-        , {store: db, bus: {emit: function ( ) { }}});
+        , withPorts({store: db, bus: {emit: function ( ) { }}}));
     });
 
     after(async function ( ) {

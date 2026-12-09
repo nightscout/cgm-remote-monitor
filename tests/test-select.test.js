@@ -195,11 +195,62 @@ describe('Non-vacuous test lanes', function () {
   });
 });
 
+describe('Isolated test-file commands', function () {
+  it('keeps tier wrappers but leaves concurrency to the outer runner', function () {
+    const execution = path.join(require('node:os').tmpdir(), 'execution.json');
+    const [program, args, env] = tiers.isolatedMocha('integration', 'tests/api.test.js', true, execution, {
+      CUSTOMCONNSTR_mongo: 'mongodb://127.0.0.1/nightscout_test_unique'
+    });
+    assert.equal(program, process.execPath);
+    assert.ok(args.includes('./tests/00_production-safety.test.js'));
+    assert.ok(args.includes('./tests/api.test.js'));
+    assert.ok(args.includes('./tests/XX_clean.test.js'));
+    assert.ok(!args.includes('--parallel'));
+    assert.equal(env.CUSTOMCONNSTR_mongo, 'mongodb://127.0.0.1/nightscout_test_unique');
+    assert.equal(env.NS_TEST_EXECUTION_JSON, execution);
+    assert.equal(env.NS_TEST_ISOLATED_FILE, 'tests/api.test.js');
+  });
+
+  it('replaces only the database path in injected service URLs', function () {
+    assert.equal(tiers.databaseUrl('postgres://operator:secret@127.0.0.1:5432/admin?sslmode=disable', 'nightscout_test_a'),
+      'postgres://operator:secret@127.0.0.1:5432/nightscout_test_a?sslmode=disable');
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '0', '--summary', 'out.json']), /--jobs/);
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '2']), /--summary/);
+  });
+});
+
 
 describe('Executed test-file accounting', function () {
   this.timeout(15000);
   const fs = require('node:fs'), os = require('node:os');
   const reporter = path.resolve(__dirname, '../scripts/execution-reporter.js');
+  it('accounts for disabled opt-in labs but still rejects enabled skips, failures and empty labs', function () {
+    const fixture = path.join(__dirname, 'fixtures/opt-in.fixture.js');
+    for (const parallel of [[], ['--parallel', '--jobs', '2']]) {
+      for (const [settings, expected] of [
+        [{NS_OPT_IN_FIXTURE: ''}, 0],
+        [{NS_OPT_IN_FIXTURE: '1'}, 0],
+        [{NS_OPT_IN_FIXTURE: '1', NS_OPT_IN_SKIP: '1'}, 1],
+        [{NS_OPT_IN_FIXTURE: '1', NS_OPT_IN_FAIL: '1'}, 1],
+        [{NS_OPT_IN_FIXTURE: '', NS_OPT_IN_EMPTY: '1'}, 1]
+      ]) {
+        const env = {...process.env, NS_OPT_IN_SKIP: '', NS_OPT_IN_FAIL: '', NS_OPT_IN_EMPTY: '', ...settings};
+        const run = spawnSync(process.execPath, [require.resolve('mocha/bin/mocha'), '--no-config', '--no-package',
+          '--fail-zero', '--reporter', reporter, ...parallel, fixture], {env, encoding: 'utf8', timeout: 5000});
+        assert.ifError(run.error);
+        assert.equal(run.status === 0, expected === 0, run.stdout + run.stderr);
+        if (!settings.NS_OPT_IN_FIXTURE && !settings.NS_OPT_IN_EMPTY) {
+          assert.match(run.stdout, /0 passing/);
+          assert.match(run.stdout, /1 pending/);
+          assert.match(run.stdout, /\[pending opt-in: NS_OPT_IN_FIXTURE=1\]/);
+        }
+        if (settings.NS_OPT_IN_SKIP || settings.NS_OPT_IN_EMPTY) {
+          assert.match(run.stderr, /TEST_EXECUTION: no test body completed/);
+        }
+      }
+    }
+  });
+
   it('fails empty/pending intended files even alongside passing helpers, serially and in parallel', function () {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-execution-'));
     try {
@@ -231,5 +282,39 @@ describe('Executed test-file accounting', function () {
     const reporter = new Reporter(runner, {files});
     files.forEach(file => runner.emit('pass', {file, title: 'helper', slow: () => 1000, duration: 0}));
     reporter.done(0, failures => assert(failures > 0));
+  });
+});
+
+describe('Opt-in needs, title filter and stdin list in test-tiers', function () {
+  this.timeout(30000);
+  const root = path.resolve(__dirname, '..');
+  const cli = (args, input) => spawnSync(process.execPath, [path.join(root, 'scripts', 'test-tiers.js'), ...args], {cwd: root, encoding: 'utf8', input, timeout: 25000});
+  const listed = result => result.stdout.split('\n').filter(line => /^tests\//.test(line));
+
+  it('selects an opt-in suite when every service it shares is named, and always one that shares none', function () {
+    const run = needs => listed(cli(['run', 'integration,measurement', '--needs', needs, '--list']));
+    const rows = new Map(tiers.needsRows().map(row => [row.file, row]));
+    const postgresOnly = run('postgres'), all = run('postgres,mongo,vault');
+    assert.equal(all.length, rows.size, 'every row is selected when all three services are named');
+    assert(postgresOnly.length > 0 && postgresOnly.length < all.length);
+    for (const file of all) assert.equal(postgresOnly.includes(file), rows.get(file).shared.every(s => s === 'postgres'), file);
+    assert(postgresOnly.includes('tests/postgres-migrations.integration.test.js'), 'a suite that starts its own containers needs no service');
+  });
+  it('refuses an unknown service and an empty stdin list', function () {
+    assert.equal(cli(['run', 'integration', '--needs', 'redis', '--list']).status, 2);
+    const empty = cli(['run', 'unit', '-'], '');
+    assert.equal(empty.status, 2);
+    assert.match(empty.stderr, /file list on stdin is empty/);
+  });
+  it('reads the file list from stdin and narrows it with --only', function () {
+    const result = cli(['run', 'integration', '--needs', 'postgres,mongo,vault', '--list', '-'], 'tests/tenant-archive.integration.test.js\ntests/role-readiness.integration.test.js\n');
+    assert.deepEqual(listed(result), ['tests/tenant-archive.integration.test.js', 'tests/role-readiness.integration.test.js']);
+    assert.deepEqual(listed(cli(['run', 'integration', '--needs', 'postgres,mongo,vault', '--list', '--only', 'role-readiness'])), ['tests/role-readiness.integration.test.js']);
+  });
+  it('passes --grep to mocha in a tier run and an opt-in run, and drops first/last in the opt-in run', function () {
+    assert(tiers.command('unit', ['tests/bus.test.js'], true, undefined, '@shape').slice(1)[0].join(' ').includes('--grep @shape'));
+    const args = tiers.optInArgs('integration', ['tests/role-readiness.integration.test.js'], 'x');
+    assert.deepEqual(args.slice(-3), ['--grep', 'x', './tests/role-readiness.integration.test.js']);
+    for (const f of tiers.MAP.tiers.integration.first.concat(tiers.MAP.tiers.integration.last)) assert(!args.includes('./' + f));
   });
 });

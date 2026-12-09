@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient} = require('mongodb');
@@ -29,7 +31,7 @@ describe('Public count query boundary', function () {
     require('../lib/middleware/configure-request')(app);
     app.set('query parser', 'extended');
     const pass = (req, res, next) => next();
-    const storage = require('../lib/server/entries')({entries_collection:entries.collectionName}, {store:db});
+    const storage = require('../lib/server/entries')({entries_collection:entries.collectionName}, withPorts({store:db}));
     app.use(require('../lib/api/entries')(app, {
       sendJSONStatus:pass, rawParser:pass, bodyParser:express,
       urlencodedParser:express.urlencoded({extended:true}), extensions:() => pass, obscure_device:pass

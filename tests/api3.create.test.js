@@ -243,7 +243,7 @@ describe('API3 CREATE', function() {
       .expect(400);
 
     res.body.status.should.equal(400);
-    res.body.message.should.equal('Bad or missing utcOffset field');
+    res.body.message.should.equal('record: utcOffset must be a finite decimal number');
   });
 
 
@@ -263,13 +263,13 @@ describe('API3 CREATE', function() {
   });
 
 
-  it('should reject invalid utcOffset null', async () => {
-    let res = await self.instance.post(self.url, self.jwt.create)
-      .send(Object.assign({}, self.validDoc, { utcOffset: null }))
-      .expect(400);
-
-    res.body.status.should.equal(400);
-    res.body.message.should.equal('Bad or missing utcOffset field');
+  it('infers utcOffset when the client sends null', async () => {
+    const doc = { ...self.validDoc, date: '2026-02-28T15:18:27+05:30', utcOffset: null };
+    await self.instance.post(self.url, self.jwt.create).send(doc).expect(201);
+    (await self.get(doc.identifier)).utcOffset.should.equal(330);
+    await self.cache.nextShouldEql(self.col, { ...doc, date: Date.parse(doc.date), utcOffset: 330 });
+    await self.delete(doc.identifier);
+    await self.cache.nextShouldDeleteLast(self.col);
   });
 
 
