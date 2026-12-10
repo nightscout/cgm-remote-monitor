@@ -69,3 +69,45 @@ describe('scheduler exclusion bounded by work in flight, not by the roster',()=>
   assert(large.steady<=1,'only work in flight is excluded after one retry interval');
  });
 });
+
+// A cycle the scheduler's own close interrupts is not a failure: the role is
+// stopping, the work stays owed durably (the pending mark, the due instant) and
+// the next owner runs it. Control inside: the same rejection before close is
+// logged and counted, so the instrument sees a failure when there is one.
+describe('a cycle interrupted by the scheduler closing',()=>{
+ function lab(){
+  const lines=[],codes=[],entered=new Map(),holds=new Map();
+  const hold=tenant=>{if(!holds.has(tenant)){let reject,started;const promise=new Promise((_,fail)=>{reject=fail;});const running=new Promise(done=>{started=done;});holds.set(tenant,{promise,reject,running,started});}return holds.get(tenant);};
+  const value=scheduler.start({store:{async work(){return [];}},scan:async()=>{},retryMs:1000,
+   run:async tenant=>{entered.set(tenant,(entered.get(tenant)||0)+1);hold(tenant).started();await hold(tenant).promise;},
+   log:{warn:line=>lines.push(line)},metrics:{cycleFailure:code=>codes.push(code)}});
+  return {value,lines,codes,entered,hold};
+ }
+ it('logs and counts a run that fails while the scheduler is open (control)',async()=>{
+  const l=lab();
+  try{l.value.wake('A');await l.hold('A').running;l.hold('A').reject(new Error('Evaluator runtime is closed'));
+   for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
+   assert.deepEqual(l.codes,['OTHER']);assert.equal(l.lines.length,1);assert.match(l.lines[0],/entered failure: code=OTHER class=Error/);
+  }finally{await l.value.close();}
+ });
+ it('starts no run when close began while the metadata scan was out',async()=>{
+  let scanned,release;const scanning=new Promise(done=>{scanned=done;}),held=new Promise(done=>{release=done;});const runs=[],codes=[],lines=[];
+  const value=scheduler.start({store:{async work(){return [];}},scan:async()=>{scanned();await held;},retryMs:1000,
+   run:async tenant=>{runs.push(tenant);throw new Error('Evaluator runtime is closed');},log:{warn:line=>lines.push(line)},metrics:{cycleFailure:code=>codes.push(code)}});
+  value.wake('A');value.wake('B');await scanning;
+  const closing=value.close();release();await closing;for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(runs,[],'CLOSED_SCHEDULER_STARTED_A_RUN');assert.deepEqual(codes,[]);assert.deepEqual(lines,[]);
+ });
+ it('logs no failure line and counts no failure for runs that end after close began',async()=>{
+  const l=lab();
+  l.value.wake('A');l.value.wake('B');await l.hold('A').running;await l.hold('B').running;
+  const closing=l.value.close();
+  // What the role's fence does to work in flight: an uncoded error and a coded refusal.
+  l.hold('A').reject(new Error('Evaluator runtime is closed'));l.hold('B').reject(new Error('EVALUATOR_ACTIVITY_RETRY'));
+  await closing;for(let i=0;i<5;i++)await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(l.codes,[],'SHUTDOWN_INTERRUPTED_CYCLE_COUNTED_AS_FAILURE');
+  assert.deepEqual(l.lines,[],'SHUTDOWN_INTERRUPTED_CYCLE_LOGGED_AS_FAILURE');
+  assert.equal(l.value.stats().failing,0);
+  assert.equal(l.entered.get('A'),1);assert.equal(l.entered.get('B'),1,'a closed scheduler starts nothing again');
+ });
+});

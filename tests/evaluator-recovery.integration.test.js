@@ -212,6 +212,43 @@ optInSuite(enabled, 'NS_EVALUATOR_RECOVERY_TEST=1 with disposable NS_TEST_POSTGR
       }
     });
 
+    // The role's own close while a cycle is in flight (a rolling restart's SIGTERM reaches the same
+    // close): the interrupted cycle is not a failure. It logs no failure line, certifies nothing,
+    // stays owed by its durable pending mark, and the next owner completes it once.
+    it('ends a cycle interrupted by the role closing without a failure line and leaves it owed for the next owner', async function () {
+      await write(110);
+      const config = lab.configure(), worker = await startExisting(config, { detached: true });
+      await firstUsefulOutput(worker, [{ tenant: lab.A, id: 'synthetic-recovery', value: 110 }]);
+      const before = await lab.previewCompleted();
+      const pending = await holdNext(worker, 151), clockBefore = (await lab.clock()).stamp, inputBefore = await inputBookend();
+      const closing = worker.call('close');
+      closing.catch(() => {});
+      // The fence is up (the runtime reports closed) while the clinical computation is still held.
+      await wait(async () => { try { return (await worker.call('health')).closed === true; } catch { return true; } }, 5000, 'ROLE_CLOSE_MUST_FENCE_BEFORE_HELD_WORK_DRAINS');
+      await worker.call('release');
+      await closing;
+      const exited = new Promise(resolve => worker.child.once('exit', (code, signal) => resolve({ code, signal })));
+      worker.child.send({ id: 0, action: 'exit' });
+      assert.deepEqual(await exited, { code: 0, signal: null }, 'CLOSED_ROLE_EXITS_CLEAN');
+      const failures = worker.logs().stderr.split('\n').filter(line => /entered failure/.test(line)).map(line => line.replace(/tenant \S+/, 'tenant <id>'));
+      assert.deepEqual(failures, [], 'SHUTDOWN_INTERRUPTED_CYCLE_LOGGED_AS_FAILURE');
+      const owed = await state();
+      assert(floor(owed.completed.clock) < pending, 'INTERRUPTED_CYCLE_MUST_NOT_BE_CERTIFIED');
+      assert(Number(owed.work_pending_at) > 0, 'INTERRUPTED_CYCLE_STAYS_OWED');
+      assert.equal((await lab.previewCompleted()).output_revision, before.output_revision, 'FENCED_CYCLE_MUST_NOT_PUBLISH');
+      const next = await lab.worker(config, { detached: true });
+      try {
+        assert.equal(next.startup.ready, true, 'NEXT_OWNER_READY');
+        await wait(() => covers(pending), 15000, 'NEXT_OWNER_MUST_COMPLETE_OWED_WORK');
+        assert.equal(await frameValue('synthetic-recovery'), 151, 'NO_OUTPUT_LOST');
+        await wait(async () => (await state()).work_pending_at === null, 5000, 'OWED_WORK_MUST_CLEAR');
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        assert.equal(Number((await lab.previewCompleted()).output_revision), Number(before.output_revision) + 1, 'NO_DUPLICATE_OUTPUT');
+        assert.equal((await lab.clock()).stamp, clockBefore, 'NEXT_OWNER_NEEDS_NO_INPUT_WRITE');
+        assert.deepEqual(await inputBookend(), inputBefore);
+      } finally { await lab.stopWorker(next); }
+    });
+
     // C2(1), review S3: the running role picks up a tenant provisioned after it started, through the
     // demand path (hint, scheduler, registry lookup, evaluation) with no acquire, tick or wake from
     // the test, and a tenant paused before its first write is admitted when it resumes. The periodic

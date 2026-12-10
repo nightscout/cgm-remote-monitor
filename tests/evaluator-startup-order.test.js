@@ -6,7 +6,7 @@ const scope=require('../lib/storage/tenant-scope');
 const A='11111111-1111-4111-8111-111111111111',identity='a'.repeat(64);
 const deferred=()=>{let resolve,reject;const promise=new Promise((ok,no)=>{resolve=ok;reject=no;});return {promise,resolve,reject};};
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
-function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupError,streamErrors={},registryError,cleanupError,quietStart=false,futureDue=false,holdAdmission=false,pgstreamEnabled=true,partitioned=false,sourceTransform=text=>text,pendingRace=false,notificationStartup=false,consumerTransform=text=>text,runtimeFactory=require('../lib/server/serve/evaluator-runtime')}={}){
+function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupError,streamErrors={},registryError,cleanupError,quietStart=false,futureDue=false,holdAdmission=false,pgstreamEnabled=true,partitioned=false,sourceTransform=text=>text,pendingRace=false,admitHold,notificationStartup=false,consumerTransform=text=>text,runtimeFactory=require('../lib/server/serve/evaluator-runtime')}={}){
  const producerEntered=deferred(),producerRelease=deferred(),consumerTimers=[],notificationFiles=notificationStartup?require('./fixtures/tenant-notifications')():null;
  const prepare=deferred(),admission=deferred(),evaluating=deferred(),finishCycle=deferred(),trace=[],current={tenant:A,identity,env:{settings:{language:'en'}},settingsVersion:1,policyGeneration:1,sourceIdentity:'source'};
  const completions=[];let selectedAssignment;let commitWake,notificationConsumer,blockSource;let peerClosed=0;let schemaAvailable=true;let runtime,output,evaluatingEntered=false,cycle=0,revision=0,closed=false,started=false,delivered=0,componentClosed=false,checks=0;
@@ -60,7 +60,7 @@ function fixture({registryRace,clinicalTenants=0,sourceBlocked=false,startupErro
    if(text.startsWith('UPDATE')){Object.assign(row,{work_completed:args[3],work_due_at:args[4],work_pending_at:args[5],output_identity:args[6],output_digest:args[7],output_revision:String(args[8]),output_restore_generation:args[9]});if(args[10])row.projection=JSON.parse(args[10]);completions.push(snapshot());return {rowCount:1};}
    throw Error('UNEXPECTED_SYNTHETIC_SQL '+text);
   }};
-  const backend={...connection,query:sql.query,readOnly:sql.query,admitEvaluatorTyped:async({tenants})=>{trace.push(['admit',...tenants]);},holdAdvisoryLock:async()=>({available:true,withTenant:async(tenant,fn)=>fn(),close:async()=>{}}),observeEvaluatorTyped:options=>work.observeInTransaction({client:sql,...options})};
+  const backend={...connection,query:sql.query,readOnly:sql.query,admitEvaluatorTyped:async({tenants})=>{trace.push(['admit',...tenants]);await admitHold?.(tenants);},holdAdvisoryLock:async()=>({available:true,withTenant:async(tenant,fn)=>fn(),close:async()=>{}}),observeEvaluatorTyped:options=>work.observeInTransaction({client:sql,...options})};
   store=require('../lib/pgstream/typed-checkpoint').create({connection:backend,consumer:'evaluator-test',maxBytes:100000,timeIntervalMs:60000});row.contract_digest=store.digest;
   const owned=store.own(()=>{}),begin=store.begin;store={...store,begin:async tenant=>{await owned;return begin(tenant);},snapshot};
  }
@@ -253,6 +253,40 @@ const pgstreamEnabled=true;const KEPT=require('../lib/server/serve/role-readines
    assert(f.completions.length,'COLD_DUE_MUST_COMPLETE');
    assert.deepEqual(f.trace.filter(Array.isArray),[['lookup',A],['admit',A]],'ONLY_DUE_TENANT_MATERIALIZED');
   } finally { f.finishCycle.resolve();await service?.close();await f.window.close(); }
+ });
+ // The role's close fences the runtime, then waits for admissions in flight
+ // before the scheduler's drain is awaited. The scheduler stops admitting in
+ // the fence's own turn, so the cycle the fence interrupts is not reported as
+ // a failure however long that wait is. Control: with the scheduler closed
+ // only after the wait (the earlier order) the same close logs a failure line.
+ it('a cycle the closing role interrupts logs no failure while an admission is still in flight; closing the scheduler after that wait is red',async function(){
+  const B='22222222-2222-4222-8222-000000000000';
+  const late=source=>{const a='const scheduled = Promise.allSettled([workScheduler?.close()]);',b='(await scheduled)';assert(source.includes(a)&&source.includes(b));return source.replace(a,'let scheduled;').replace(b,'(await (scheduled = Promise.allSettled([workScheduler?.close()])))');};
+  const criterion=async sourceTransform=>{
+   const held=deferred(),f=fixture({clinicalTenants:2,quietStart:true,pendingRace:true,futureDue:true,sourceTransform,admitHold:tenants=>tenants.includes(B)?held.promise:undefined});
+   const lines=[],warn=console.warn;let service,closing,admitting;
+   console.warn=(...args)=>{lines.push(args.join(' '));};
+   try{
+    service=await f.boot();
+    await Promise.race([f.evaluating.promise,new Promise((_,reject)=>{const timeout=setTimeout(()=>reject(new Error('DUE_CYCLE_MUST_START')),1500);timeout.unref();})]);
+    admitting=service.acquire(B).catch(error=>error);
+    for(let n=0;n<80&&!f.trace.some(row=>Array.isArray(row)&&row[0]==='admit'&&row[1]===B);n++)await settle();
+    assert(f.trace.some(row=>Array.isArray(row)&&row[0]==='admit'&&row[1]===B),'ADMISSION_MUST_BE_IN_FLIGHT');
+    closing=service.close();closing.catch(()=>{});
+    for(let n=0;n<10;n++)await settle();
+    assert.equal(service.health().closed,true,'RUNTIME_FENCED_BEFORE_THE_ADMISSION_DRAINS');
+    assert.deepEqual(lines.filter(line=>/entered failure/.test(line)),[],'SHUTDOWN_INTERRUPTED_CYCLE_LOGGED_AS_FAILURE');
+    assert.equal(f.completions.length,0,'FENCED_CYCLE_MUST_NOT_COMPLETE');
+   }finally{
+    held.resolve();f.finishCycle.resolve();await admitting;await (closing??service?.close());await f.window.close();console.warn=warn;
+   }
+   assert.deepEqual(lines.filter(line=>/entered failure/.test(line)),[],'SHUTDOWN_INTERRUPTED_CYCLE_LOGGED_AS_FAILURE');
+   assert.equal(f.completions.length,0,'FENCED_CYCLE_MUST_NOT_COMPLETE');
+   assert.notEqual(f.snapshot().work_due_at,null,'INTERRUPTED_DUE_WORK_STAYS_OWED');
+  };
+  await criterion();
+  await assert.rejects(criterion(late),/SHUTDOWN_INTERRUPTED_CYCLE_LOGGED_AS_FAILURE/);
+  await criterion();
  });
  it('refuses evaluator pool max one before constructing a zero-slot scheduler',async()=>{
   const prior=process.env.NS_POOL_EVALUATOR_MAX;process.env.NS_POOL_EVALUATOR_MAX='1';const f=fixture();
