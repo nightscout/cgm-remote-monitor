@@ -172,11 +172,13 @@ describe('IOB', function() {
       iob.calcTotal(treatments, devicestatus, profile, time).iob.should.equal(treatmentIOB);
     });
 
-    it('should fall back to treatments if openaps devicestatus is present but too stale', function() {
-      var devicestatus = [deepMerge(OPENAPS_DEVICESTATUS, { mills: time - iob.RECENCY_THRESHOLD - 1, openaps: {iob: {timestamp: time - iob.RECENCY_THRESHOLD - 1} } })];
+    it('should return the latest openaps IOB however old, not a treatment estimate', function() {
+      var oldMills = time - 3 * 60 * 60 * 1000;
+      var devicestatus = [deepMerge(JSON.parse(JSON.stringify(OPENAPS_DEVICESTATUS)), { mills: oldMills, openaps: {iob: {timestamp: oldMills} } })];
       iob.calcTotal(treatments, devicestatus, profile, time).should.containEql({
-        source: 'Care Portal',
-        iob: treatmentIOB
+        source: 'OpenAPS',
+        iob: 0.047,
+        mills: oldMills
       });
     });
 

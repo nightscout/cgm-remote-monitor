@@ -189,11 +189,13 @@ describe('COB', function ( ) {
       cob.cobTotal(treatments, devicestatus, profile, time).cob.should.equal(treatmentCOB);
     });
 
-    it('should fall back to treatments if openaps devicestatus is present but too stale', function() {
-      var devicestatus = [deepMerge(OPENAPS_DEVICESTATUS, { mills: time - cob.RECENCY_THRESHOLD - 1, openaps: {enacted: {COB: 5, timestamp: time - cob.RECENCY_THRESHOLD - 1} } })];
+    it('should return the latest openaps COB however old, not a treatment estimate', function() {
+      var oldMills = time - 3 * 60 * 60 * 1000;
+      var devicestatus = [deepMerge(OPENAPS_DEVICESTATUS, { mills: oldMills, openaps: {enacted: {COB: 5, timestamp: oldMills} } })];
       cob.cobTotal(treatments, devicestatus, profile, time).should.containEql({
-        source: 'Care Portal',
-        cob: treatmentCOB
+        source: 'OpenAPS',
+        cob: 5,
+        mills: oldMills
       });
     });
 
@@ -227,7 +229,7 @@ describe('COB', function ( ) {
       });
     });
 
-    it('should fall back to treatments when historical OpenAPS COB is stale for retro time', function() {
+    it('should return the latest historical OpenAPS COB however old for retro time', function() {
       var viewTime = time - (60 * 60 * 1000);
       var staleCobTime = viewTime - (11 * 60 * 1000);
       var retroTreatments = [{
@@ -247,9 +249,10 @@ describe('COB', function ( ) {
       }];
 
       cob.cobTotal(retroTreatments, devicestatus, profile, viewTime).should.containEql({
-        source: 'Care Portal',
-        cob: retroTreatmentCOB
+        source: 'OpenAPS',
+        cob: 6
       });
+      retroTreatmentCOB.should.be.above(0);
     });
 
     it('should return COB data from Loop', function () {
@@ -289,10 +292,10 @@ describe('COB', function ( ) {
       });
     });
 
-    it('should have no COB without a profile once uploader COB goes stale', function () {
-      var staleMills = time - (11 * 60 * 1000);
-      var devicestatus = [deepMerge(OPENAPS_DEVICESTATUS, { mills: staleMills, openaps: {enacted: {COB: 5, timestamp: staleMills} } })];
-      cob.cobTotal(treatments, devicestatus, undefined, time).should.eql({});
+    it('should keep the latest uploader COB without a profile once it is old', function () {
+      var oldMills = time - (11 * 60 * 1000);
+      var devicestatus = [deepMerge(OPENAPS_DEVICESTATUS, { mills: oldMills, openaps: {enacted: {COB: 5, timestamp: oldMills} } })];
+      cob.cobTotal(treatments, devicestatus, undefined, time).should.containEql({ cob: 5, source: 'OpenAPS' });
     });
 
     it('should have no COB without a profile and without uploader COB', function () {
