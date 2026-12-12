@@ -135,7 +135,7 @@
     "moment-timezone": "^0.5.31",
     "moment-timezone-data-webpack-plugin": "^1.5.0",
     "mongo-url-parser": "^1.0.2",
-    "mongodb": "^5.9.2",
+    "mongodb": "^7.9.0",
     "mongomock": "^0.1.2",
     "nightscout-connect": "0.1.0",
     "node-cache": "^4.2.1",
