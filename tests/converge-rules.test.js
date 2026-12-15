@@ -70,4 +70,51 @@ describe('converge rules: a failed write is answered and not announced (BF-255, 
     var res = await request(self.app).delete('/api/activity/5f3300000000000000000d01').set('api-secret', known);
     res.status.should.equal(500);
   });
+
+
+
+  it('BF-256: a treatment POST whose storage failed is not announced', async function () {
+    failing = self.env.treatments_collection;
+    var res = await request(self.app).post('/api/treatments/').set('api-secret', known)
+      .send({ eventType: 'Carb Correction', created_at: '2021-08-09T10:11:00.000Z', carbs: 10, notes: 'converge-rules' });
+    res.status.should.equal(500);
+    events.should.eql([]);
+  });
+
+  it('BF-256: a treatment whose pre-bolus record failed announces only the stored treatment (BF-256)', async function () {
+    failing = self.env.treatments_collection;
+    letThrough = 1;
+    var res = await request(self.app).post('/api/treatments/').set('api-secret', known)
+      .send({ eventType: 'Meal Bolus', created_at: '2021-08-09T10:12:00.000Z', carbs: 10, preBolus: 15, notes: 'converge-rules' });
+    res.status.should.equal(500);
+    var updates = events.filter(function (e) { return e.name === 'data-update'; });
+    updates.length.should.equal(1);
+    updates[0].arg.changes.length.should.equal(1);
+    updates[0].arg.changes[0].created_at.should.equal('2021-08-09T10:12:00.000Z'); // the treatment, not its pre-bolus record (+15 min)
+    events.filter(function (e) { return e.name === 'data-received'; }).length.should.equal(1);
+  });
+
+  it('BF-256: a treatment PUT whose storage failed is not announced', async function () {
+    failing = self.env.treatments_collection;
+    var res = await request(self.app).put('/api/treatments/').set('api-secret', known)
+      .send({ _id: '5f3300000000000000000d04', eventType: 'Carb Correction', created_at: '2021-08-09T10:11:00.000Z', carbs: 10, notes: 'converge-rules' });
+    res.status.should.equal(500);
+    events.should.eql([]);
+  });
+
+  it('BF-256: a profile POST whose storage failed is not announced', async function () {
+    failing = self.env.profile_collection;
+    var res = await request(self.app).post('/api/profile/').set('api-secret', known)
+      .send({ defaultProfile: 'Default', startDate: '2021-08-09T10:11:00.000Z', mills: '1628503860000', store: { Default: { dia: 4 } } });
+    res.status.should.equal(500);
+    events.should.eql([]);
+  });
+
+  it('BF-256: a profile PUT whose storage failed is not announced', async function () {
+    failing = self.env.profile_collection;
+    var res = await request(self.app).put('/api/profile/').set('api-secret', known)
+      .send({ _id: '5f3300000000000000000d05', defaultProfile: 'Default', startDate: '2021-08-09T10:11:00.000Z', mills: '1628503860000', store: { Default: { dia: 4 } } });
+    res.status.should.equal(500);
+    events.should.eql([]);
+  });
 });
