@@ -187,15 +187,25 @@ decided 2026-10-31) puts one
 partial unique index, `identifier_unique`, on each collection: entries, treatments, devicestatus,
 profile, food, activity and settings. It covers every record whose `identifier` is a non-empty string,
 soft-deleted records included, and leaves out records whose `identifier` is absent, `null`, empty or not
-a string (`partialFilterExpression: { identifier: { $type: 'string', $gt: '' } }`). The build and the
-duplicate count run at boot, in `lib/storage/identifier-index.js`:
+a string (`partialFilterExpression: { identifier: { $type: 'string', $gt: '' } }`). A legacy array
+containing a non-empty string contributes each of its elements as an index key.
+
+New indexes use `{ identifier: -1 }` so they coexist with API v3's ascending `identifier_1` even on
+MongoDB 4.4. The direction has no effect on uniqueness. An existing ascending `identifier_unique`
+with the same options is reused. A different definition, such as a filter that excludes deleted
+records, is reported as `failed` and left in place in every mode, including `drop`. Inspect the
+definition before deciding how to resolve a conflict.
+
+The build and duplicate count run at boot in `lib/storage/identifier-index.js`.
 
 - `try`: the index is built online on each collection where no stored records share an identifier.
   Where some do, the server logs, per collection, how many identifiers are shared and by how many
   records (never the values), shows the same counts under `identifierIndex` in `/api/v1/status.json`,
   raises an admin notification, and runs without the index there. Records whose stored `identifier` is
   not a string (null, a number, an array: written before identifier-format treated such a value as absent)
-  are counted on their own line and under `nonStringIdentifiers`.
+  are counted on their own line and under `nonStringIdentifiers`. After 20 seconds startup can
+  continue with collections marked `building`. As each finishes, the status page updates readiness
+  and any duplicate counts, and the server logs and notifies administrators of late duplicates.
 - `require`: as `try`, but a collection without the index stops the boot.
 - `off`: nothing is built and nothing is dropped. An index already there is left as it is and is still
   enforced; the server logs, per collection, `identifier index on <name>: present and enforced: ...`, and
@@ -219,23 +229,22 @@ the error cannot arise, so the entry does nothing.
 
 - Report the records that block the index:
   `node tools/identifier-duplicates.js report [--collections treatments,entries] [--show-identifiers]`.
-  It connects as the server does (`MONGODB_URI` and the `MONGO_*_COLLECTION` settings).
+  It uses the server's MongoDB connection settings, including the `MONGODB-AWS` credential
+  provider and the `MONGO_*_COLLECTION` names. The report counts current index conflicts,
+  including shared array elements.
 - Resolve them: `node tools/identifier-duplicates.js resolve` prints what it would do;
-  `resolve --apply` does it. Stop the server and take a backup first. It first unsets each stored
-  identifier that is not a string (its value kept in `identifierReleased`). In each group the record P4
+  `resolve --apply` does it. Stop the server and take a backup first. The preview groups only
+  the strings that will remain after the first step. That step unsets each non-string identifier
+  and keeps its value in `identifierReleased`. In each group the record P4
   picks (`p4Pick`; with no write to compare, the newest by `_id`) among the live holders (`isValid` not
   false), or among all of them when none is live, keeps the identifier. A twin of it
   (the same `_id` stored as an ObjectId and as its string) is removed. Every other record is kept, with
   its identifier moved to `identifierReleased` and a new `srvModified`. Then start the server: under
   `try` it builds the index.
-- Remove the index, for example before reverting this change or to go back to running without it:
-  start once with `WRITE_IDENTIFIER_INDEX=drop` and check the log lines, then keep `drop` or set `off`.
-  Where that is not possible (a version without the setting is already running), drop it in the MongoDB
-  shell, once per collection:
-  `db.treatments.dropIndex('identifier_unique')` (and `entries`, `devicestatus`, `profile`, `food`,
-  `activity`, `settings`, under their configured names). A version without the index does not need it
-  dropped to run, but it then refuses a second record with a stored identifier on every path,
-  including the ones that do not match on identifier yet.
+- Rolling back the application leaves the index in place. MongoDB still rejects duplicates
+  even when the older application has no index setting. If you deliberately want to remove
+  the verified indexes, start once with `WRITE_IDENTIFIER_INDEX=drop`, check the log lines,
+  then set `off`. Keep cleanup and index removal separate from an application upgrade or rollback.
 
 ## What the step does not do
 

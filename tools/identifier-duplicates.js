@@ -28,19 +28,19 @@
 //   - a twin of the pick (the string spelling of the pick's ObjectId _id, or
 //     the reverse: one record stored twice, BF-130) is removed, as a write
 //     removes a string twin;
-//   - any other record is kept, with its identifier (the whole stored value,
-//     an array as it is) moved to `identifierReleased` and srvModified set to
+//   - any other record is kept, with its identifier moved to
+//     `identifierReleased` and srvModified set to
 //     now, so a client that syncs by srvModified sees the change. Two halves
 //     of a chart split are both real records; neither is removed.
-// Groups are by index key, as the index sees them: a stored identifier array
-// is one key per element, so a record can be in more than one group (run
-// report again after resolve).
+// Report groups by index key, so a stored array can be in several groups.
+// Resolve groups only the strings that remain after releasing non-strings.
 // Without --apply, resolve prints what it would do and writes nothing. Run the
 // server again afterwards: under WRITE_IDENTIFIER_INDEX=try it builds the index
 // at boot once no group is left.
 
 const path = require('path');
 const { MongoClient, ObjectId } = require('mongodb');
+const mongoClientConfiguration = require('../lib/storage/mongo-client-configuration');
 const identifierIndex = require('../lib/storage/identifier-index');
 const writeIntent = require('../lib/storage/write-intent');
 
@@ -104,14 +104,14 @@ async function run (db, names, which, options) {
         , [{ $set: { identifierReleased: '$identifier', srvModified: Date.now() } }, { $unset: 'identifier' }]);
       nonStringReleased = released.modifiedCount;
     }
-    const counts = await identifierIndex.duplicateCounts(collection);
     const groups = [ ];
-    if (counts.identifiers > 0) {
-      for (const group of await identifierIndex.duplicateGroups(collection)) {
-        groups.push(await planGroup(collection, name, group));
-      }
+    const duplicates = await identifierIndex.duplicateGroups(collection, undefined, { stringsOnly: opts.resolve });
+    let records = 0;
+    for (const group of duplicates) {
+      groups.push(await planGroup(collection, name, group));
+      records += group.n;
     }
-    const result = { identifiers: counts.identifiers, records: counts.records, groups: groups, applied: false
+    const result = { identifiers: groups.length, records, groups, applied: false
       , nonString: nonString, nonStringReleased: nonStringReleased };
     if (opts.resolve && opts.apply && nonStringReleased > 0) result.applied = true;
     if (opts.resolve && opts.apply && groups.length > 0) {
@@ -121,7 +121,6 @@ async function run (db, names, which, options) {
           if (other.action === 'remove-twin') {
             await collection.deleteOne({ _id: other._id });
           } else {
-            // The whole stored value moves (an array identifier as it is).
             await collection.updateOne({ _id: other._id, identifier: { $exists: true } }
               , [{ $set: { identifierReleased: '$identifier', srvModified: now } }, { $unset: 'identifier' }]);
           }
@@ -143,8 +142,9 @@ function print (result, options) {
     const r = result[name];
     console.log(name + ': ' + r.identifiers + ' identifier(s) held by more than one record (' + r.records + ' records)'
       + (r.applied ? '; resolved' : ''));
+    const preview = options.preview && r.nonString ? ' (would unset first and keep in identifierReleased)' : '';
     console.log(name + ': ' + r.nonString + ' record(s) store an identifier that is not a string'
-      + (r.nonStringReleased > 0 ? '; ' + r.nonStringReleased + ' unset (kept in identifierReleased)' : ''));
+      + (r.nonStringReleased > 0 ? '; ' + r.nonStringReleased + ' unset (kept in identifierReleased)' : preview));
     r.groups.forEach(function (group, index) {
       console.log('  group ' + (index + 1) + (options.showIdentifiers ? ' identifier ' + JSON.stringify(group.identifier) : '')
         + ': ' + group.count + ' records; keeps it: ' + printable(group.pick));
@@ -154,6 +154,11 @@ function print (result, options) {
       });
     });
   });
+}
+
+function createClient (uri) {
+  const configuration = mongoClientConfiguration(uri);
+  return new MongoClient(configuration.uri, configuration.options);
 }
 
 async function main (argv) {
@@ -175,12 +180,14 @@ async function main (argv) {
     console.error('no MongoDB connection string (MONGODB_URI, MONGO_CONNECTION, ...)');
     return 2;
   }
-  const client = await MongoClient.connect(env.storageURI);
+  const client = createClient(env.storageURI);
   try {
+    await client.connect();
     const result = await run(client.db(), collectionNames(env), which
       , { resolve: command === 'resolve', apply: flag('--apply') });
-    print(result, { showIdentifiers: flag('--show-identifiers') });
-    if (command === 'resolve' && !flag('--apply')) console.log('(dry run: nothing written; add --apply)');
+    const preview = command === 'resolve' && !flag('--apply');
+    print(result, { showIdentifiers: flag('--show-identifiers'), preview });
+    if (preview) console.log('(dry run: nothing written; add --apply)');
     return 0;
   } finally {
     await client.close();
@@ -194,4 +201,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { run, planGroup, collectionNames, COLLECTIONS };
+module.exports = { run, planGroup, collectionNames, COLLECTIONS, createClient };
