@@ -105,7 +105,14 @@ For API v3 treatment creates, `mealMatch: 'components'` distinguishes
 match takes priority, including a v1 record addressed by its displayed ID.
 On a miss, an ID-less upload can reuse a v15 generated ID. Only then can
 the optional time fallback select a live v1 record with the same components.
-Two candidates at the winning fallback level return 409 without a write.
+For multiple v1 candidates, an ID-less POST can be acknowledged without a
+write (200) if exactly one live row matches all amounts and compatible
+client metadata and its displayed ID addresses only that row. Search all
+matching rows, since the retry can refer to an older one. A shared legacy
+ID or an unresolved tie is refused after the update permission check
+(`ambiguous-meal`, HTTP 400, no ID or write). This avoids assigning a
+guessed ID to later client edits. The admin notice contains no meal data.
+This is separate from the configurable 409 for `WRITE_RESEND=refuse`.
 The usual P4 rule still applies to exact identifier matches.
 
 ### The re-send switch: `WRITE_RESEND` and `WRITE_DELETED_RESEND`

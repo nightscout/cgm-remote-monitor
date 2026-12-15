@@ -65,7 +65,7 @@ describe('API3: writes to a record created through API v1', function () {
   before(async () => {
     self.instance = await instance.create({});
     self.env = self.instance.env;
-    const authResult = await authSubject(self.instance.ctx.authorization.storage, ['all'], self.instance.app);
+    const authResult = await authSubject(self.instance.ctx.authorization.storage, ['all', 'create'], self.instance.app);
     self.jwt = authResult.jwt;
   });
 
@@ -110,13 +110,89 @@ describe('API3: writes to a record created through API v1', function () {
       (await storedAt(T)).length.should.equal(2);
     });
 
-    it('refuses an ambiguous same-time v1 meal retry and leaves both rows intact', async function ambiguousMeal () {
+    it('acknowledges a unique v1 amount match without rewriting it, even beyond the newest two rows', async function exactRetry () {
+      const T = nextT();
+      const first = await careportal(T, 20);
+      const second = await careportal(T, 30);
+      await careportal(T, 40);
+      const before = await storedAt(T);
+      const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(200);
+      res.body.isDeduplication.should.equal(true);
+      res.body.identifier.should.equal(first._id.toString());
+      (await storedAt(T)).should.eql(before);
+      const identifier = res.body.identifier;
+      await self.instance.post(url, self.jwt.all).send({ ...aapsCarbs(T, 22), identifier }).expect(200);
+      (await stored(first._id)).carbs.should.equal(22);
+      await self.instance.delete(`${url}/${identifier}`, self.jwt.all).expect(200);
+      (await stored(first._id)).isValid.should.equal(false);
+      (await stored(second._id)).carbs.should.equal(30);
+    });
+
+    it('returns 400 on an unresolved meal, names no row and alerts the admin only after authorization', async function ambiguousMeal () {
       const T = nextT();
       await careportal(T, 20);
       await careportal(T, 30);
       const before = await storedAt(T);
+      const alerts = [];
+      const bus = self.instance.ctx.bus;
+      function onAlert (event) { alerts.push(event); }
+      bus.on('admin-notify', onAlert);
+      try {
+        await self.instance.post(url, self.jwt.create).send(aapsCarbs(T, 25)).expect(403);
+        alerts.should.have.length(0);
+        const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 25)).expect(400);
+        res.body.message.should.match(/ambiguous meal/i);
+        for (const field of ['identifier', 'deduplicatedIdentifier', 'isDeduplication']) {
+          res.body.should.not.have.property(field);
+        }
+        res.headers.should.not.have.property('location');
+        alerts.should.have.length(1);
+        alerts[0].message.should.match(/not saved/i);
+        JSON.stringify(alerts).includes(String(T)).should.equal(false);
+        (await storedAt(T)).should.eql(before);
+      } finally {
+        bus.removeListener('admin-notify', onAlert);
+      }
+    });
+
+    it('does not bind an exact amount to a conflicting client identity', async function differentClient () {
+      const T = nextT();
+      await careportal(T, 20, { syncIdentifier: 'client-one' });
+      await careportal(T, 30);
+      const before = await storedAt(T);
+      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(400);
+      (await storedAt(T)).should.eql(before);
+    });
+
+    it('does not acknowledge a replay from a different pump', async function differentPump () {
+      const T = nextT();
+      await careportal(T, 20, { pumpSerial: 'other' });
+      await careportal(T, 30);
+      const before = await storedAt(T);
+      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(400);
+      (await storedAt(T)).should.eql(before);
+    });
+
+    it('does not return a v1 row ID that another treatment claims', async function shadowedId () {
+      const T = nextT();
+      const first = await careportal(T, 20);
+      await careportal(T, 30);
+      await careportal(nextT(), 40, { identifier: first._id.toString() });
+      const before = await storedAt(T);
+      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(400);
+      (await storedAt(T)).should.eql(before);
+    });
+
+    it('does not choose among identical amounts without a unique identity', async function tiedAmount () {
+      const T = nextT();
+      await careportal(T, 20, { syncIdentifier: 'first' });
+      await careportal(T, 20, { syncIdentifier: 'second' });
+      const before = await storedAt(T);
       before.should.have.length(2);
-      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(409);
+      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(400);
+      const res = await self.instance.post(url, self.jwt.all)
+        .send({ ...aapsCarbs(T, 20), syncIdentifier: 'first' }).expect(200);
+      res.body.identifier.should.equal(before.find(function first (row) { return row.syncIdentifier === 'first'; })._id.toString());
       (await storedAt(T)).should.eql(before);
     });
 

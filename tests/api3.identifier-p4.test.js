@@ -102,8 +102,16 @@ describe('API3 PUT and PATCH: an identifier that names two stored records reache
     await treatments.insertOne({ ...stored });
     await treatments.insertOne({ ...stored, insulin: 3 });
     const before = await treatments.find({ date }).sort({ _id: 1 }).toArray();
-    await self.instance.post('/api/v3/treatments', self.jwt.all).send(meal).expect(409);
+    // The amounts differ but the shared UUID cannot address either row safely on a later edit.
+    const res = await self.instance.post('/api/v3/treatments', self.jwt.all).send(meal).expect(400);
+    res.body.message.should.match(/ambiguous meal/i);
+    res.body.should.not.have.property('identifier');
     (await treatments.find({ date }).sort({ _id: 1 }).toArray()).should.eql(before);
+    // A different component also makes the ID unsafe for a later edit by ID alone.
+    await treatments.updateOne({ _id: before[1]._id }, { $unset: { insulin: '' }, $set: { carbs: 20 } });
+    const mixed = await treatments.find({ date }).sort({ _id: 1 }).toArray();
+    await self.instance.post('/api/v3/treatments', self.jwt.all).send(meal).expect(400);
+    (await treatments.find({ date }).sort({ _id: 1 }).toArray()).should.eql(mixed);
   });
 
   it('PUT with A\'s time replaces A, not B, and the pick is logged without the identifier', async () => {
