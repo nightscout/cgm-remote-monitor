@@ -22,6 +22,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
+- **Dependency security updates:** Update the MongoDB driver, Engine.IO,
+  Socket.IO adapter, ws and node-forge. Refresh the build tools and the
+  DOMPurify test dependency. The MongoDB server version is unchanged.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.

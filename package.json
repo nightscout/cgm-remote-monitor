@@ -134,7 +134,7 @@
     "mime-types": "3.0.2",
     "moment": "^2.31.0",
     "moment-timezone": "^0.6.3",
-    "mongodb": "^7.6.0",
+    "mongodb": "^7.10.0",
     "mongodb-connection-string-url": "7.0.2",
     "nightscout-connect": "0.1.0",
     "process": "^0.11.10",
@@ -145,7 +145,7 @@
     "shiro-trie": "^0.4.9",
     "socket.io": "~4.8.3",
     "socks": "2.8.10",
-    "swagger-ui-dist": "5.32.15",
+    "swagger-ui-dist": "5.36.0",
     "swagger-ui-express": "5.0.1"
   },
   "devDependencies": {
@@ -155,7 +155,7 @@
     "@types/tough-cookie": "^4.0.0",
     "babel-loader": "^10.1.1",
     "csv-parse": "^7.0.3",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.1",
     "eslint": "^10.10.0",
     "eslint-plugin-security": "^4.0.1",
     "globals": "^17.12.0",
@@ -178,7 +178,7 @@
   },
   "overrides": {
     "follow-redirects": "1.16.1",
-    "node-forge": "1.4.0",
+    "node-forge": "1.4.5",
     "lodash": "4.18.1",
     "ip-address": "10.7.5",
     "postcss": "8.5.28",

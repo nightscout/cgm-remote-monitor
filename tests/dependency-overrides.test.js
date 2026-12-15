@@ -60,7 +60,14 @@ describe('advisory floors in the installed tree', function () {
     // 2.4.0, the first 2.x that survives tests/fixtures/http-middleware-probe.js
     // (2.3.0 crashes it, as 1.20.8 did).
     'axios': { 1: '1.20.0' },
-    'dompurify': { 3: '3.4.17' },
+    'dompurify': { 3: '3.5.0' },
+    'mongodb': { 7: '7.9.0' },
+    'engine.io': { 6: '6.6.13' },
+    'socket.io-adapter': { 2: '2.5.9' },
+    'ws': { 8: '8.23.2' },
+    'node-forge': { 1: '1.4.4' },
+    'terser': { 5: '5.51.4' },
+    'cross-spawn': { 7: '7.1.2' },
     'webpack-dev-middleware': { 8: '8.3.0' },
     'body-parser': { 2: '2.4.0' },
     'compression': { 1: '1.8.2' },
