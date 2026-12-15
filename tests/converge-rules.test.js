@@ -117,4 +117,17 @@ describe('converge rules: a failed write is answered and not announced (BF-255, 
     res.status.should.equal(500);
     events.should.eql([]);
   });
+
+  it('BF-257: a devicestatus write whose storage failed hands the route the error, not its text', async function () {
+    failing = self.env.devicestatus_collection;
+    var err = await new Promise(function (resolve) {
+      self.ctx.devicestatus.create([{ device: 'converge-rules', created_at: '2021-08-09T10:11:00.000Z', uploaderBattery: 50 }], resolve);
+    });
+    should(err).be.instanceOf(Error);
+    err.message.should.containEql('synthetic storage failure');
+    var res = await request(self.app).post('/api/devicestatus/').set('api-secret', known)
+      .send({ device: 'converge-rules', created_at: '2021-08-09T10:11:00.000Z', uploaderBattery: 50 });
+    res.status.should.equal(500);
+    res.body.message.should.equal('Mongo Error');
+  });
 });

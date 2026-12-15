@@ -214,6 +214,7 @@ function unnamed (timeline) {
 // Everything else (every driver call, the commit events, the reply otherwise) is still db3b9e4e's.
 // `ref` is the reference run, `now` the module now; `ref` is changed to what the ruling expects.
 const CONVERGED = new Set(['a batch whose bulk write fails', 'one document whose write fails', 'save whose write fails'
+  , 'any other insert error fails the batch', 'a failed read fails the batch'
   , 'a changing re-send without update permission: nothing written, refused'
   , 'an insert failure is logged and answered', 'a failed read fails the create']);
 function converge (name, ref, now) {
