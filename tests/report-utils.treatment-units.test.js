@@ -1,6 +1,6 @@
 'use strict';
 
-require('should');
+const should = require('should');
 const moment = require('moment');
 
 // The day-to-day report places a treatment's glucose bubble with
@@ -64,5 +64,22 @@ describe('report utils: a treatment glucose in either spelling of its units', fu
 
   it('an mg/dL treatment on an mg/dl site is placed at its own value', function () {
     scaledTreatmentBG('mg/dl', { glucose: 126, units: 'mg/dL' }).should.equal(126);
+  });
+
+  it('uses the event profile for missing units without estimating from the value', function checkProfile () {
+    const created_at = '2025-10-26T01:30:37.456Z';
+    const profile = {
+      getUnits (name, at) {
+        should(name).equal(undefined);
+        at.should.equal(Date.parse(created_at));
+        return 'mmol';
+      }
+    };
+    global.window = { moment };
+    const utils = require('../lib/report_plugins/utils')();
+    utils.treatmentGlucose({created_at, glucose: 5.67}, 'mg/dl', profile).should.equal(102);
+    utils.treatmentGlucose({created_at, glucose: 18, units: 'mgdl'}, 'mmol', profile).should.equal(1);
+    utils.treatmentGlucose({created_at, glucose: 0, units: 'mg/dL'}, 'mmol', profile).should.equal(0);
+    utils.treatmentGlucose({created_at}, 'mmol', profile).should.equal('');
   });
 });
