@@ -128,6 +128,12 @@ describe('API3 devicestatus: a re-POST with a stored identifier is acknowledged,
     after[0].srvModified.should.be.above(before[0].srvModified);
   });
 
+  it('keeps the pre-v16 ID outside treatments even with a meal event type', async function statusId () {
+    const doc = status({ device: 'test-pump', date: 1770651532123, eventType: 'Meal Bolus', insulin: 2 });
+    const res = await post('devicestatus', doc).expect(201);
+    res.body.identifier.should.equal('43eb6dca-504c-5ff2-a937-9c547058e0c3');
+  });
+
   it('a re-POST without identifier computes the same identifier and is acknowledged too', async function () {
     const doc = status();
     const created = await post('devicestatus', Object.assign({}, doc)).expect(201);

@@ -100,6 +100,14 @@ named vocabularies in the same file:
 | `resend` (a rule's `resend: true`) | the re-send switch (ID-RESEND-SWITCH, below): marks the create rules whose matched outcome `WRITE_RESEND` and `WRITE_DELETED_RESEND` may change. Edits, the preBolus record and deletes never carry it | `true` |
 | `ON_DELETED` (a rule's `deleted`) | on-deleted (ID-Q4, ID-Q3): what a write does when the record its match reaches is soft-deleted, by the kind of key that reached it (`identifier`, `identity`, API v3's `computed` identifier, `time`). A re-send on an identity is acknowledged and writes nothing; a time key does not see the deleted record, so a new one is stored; an edit is not applied (`WRITE_DELETED_EDIT=ignore\|refuse`, `DeletedRecordError` 410). API v3's computed identifier by collection (`V3_COMPUTED_IDENTIFIER`: acknowledged, except treatments, which revive in 16.0.0) | `stays-deleted`, `stays-deleted-edit`, `revive`, `hidden`, `matched` (the socket's profile, Q-R) |
 
+For API v3 treatment creates, `mealMatch: 'components'` distinguishes
+`Meal Bolus` uploads by the presence of insulin and carbs. An exact identifier
+match takes priority, including a v1 record addressed by its displayed ID.
+On a miss, an ID-less upload can reuse a v15 generated ID. Only then can
+the optional time fallback select a live v1 record with the same components.
+Two candidates at the winning fallback level return 409 without a write.
+The usual P4 rule still applies to exact identifier matches.
+
 ### The re-send switch: `WRITE_RESEND` and `WRITE_DELETED_RESEND`
 
 The table's `onMatch`, `onIdentifier`, `onIdentifierMatch` and `onExact` values are the outcomes under

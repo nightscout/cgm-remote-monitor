@@ -110,6 +110,51 @@ describe('API3: writes to a record created through API v1', function () {
       (await storedAt(T)).length.should.equal(2);
     });
 
+    it('refuses an ambiguous same-time v1 meal retry and leaves both rows intact', async function ambiguousMeal () {
+      const T = nextT();
+      await careportal(T, 20);
+      await careportal(T, 30);
+      const before = await storedAt(T);
+      before.should.have.length(2);
+      await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 20)).expect(409);
+      (await storedAt(T)).should.eql(before);
+    });
+
+    it('ignores deleted v1 meals when counting time matches', async function oneLiveMeal () {
+      const T = nextT();
+      const live = await careportal(T, 20);
+      const deleted = await careportal(T, 30);
+      await self.instance.delete(`${url}/${deleted._id}`, self.jwt.all).expect(200);
+      const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 25)).expect(200);
+      res.body.deduplicatedIdentifier.should.equal(live._id.toString());
+      (await stored(deleted._id)).isValid.should.equal(false);
+    });
+
+    it('prefers a v15 generated ID over two v1 time matches', async function legacyIdWins () {
+      const T = 1770651292123;
+      const identifier = 'fc2530f9-4efd-57e3-9bc1-91aafb762472';
+      await self.instance.post(url, self.jwt.all).send({ ...aapsCarbs(T, 30), identifier }).expect(201);
+      const first = await careportal(T, 20);
+      const second = await careportal(T, 40);
+      const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 35)).expect(200);
+      res.body.identifier.should.equal(identifier);
+      (await stored(first._id)).carbs.should.equal(20);
+      (await stored(second._id)).carbs.should.equal(40);
+      (await storedAt(T)).should.have.length(3);
+    });
+
+    it('prefers the v1 ID shown by v3 even when two meals match by time', async function namedMeal () {
+      const T = nextT();
+      const first = await careportal(T, 20);
+      const second = await careportal(T, 30);
+      const identifier = first._id.toString();
+      const doc = { ...aapsCarbs(T, 25), identifier };
+      const res = await self.instance.post(url, self.jwt.all).send(doc).expect(200);
+      res.body.identifier.should.equal(identifier);
+      (await stored(first._id)).carbs.should.equal(25);
+      (await stored(second._id)).carbs.should.equal(30);
+    });
+
     it('POST without identifier deduplicates onto a v1 record that carries date', async () => {
       const T = nextT();
       await careportal(T, 20, { date: T });
