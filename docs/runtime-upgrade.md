@@ -4,7 +4,9 @@ Nightscout requires **Node 22.24.0+ within Node 22, 24.24.0+ within Node 24, or 
 
 ## December 2026 Node.js security updates
 
-The [December security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) raise the minimum supported versions to [22.24.0](https://nodejs.org/en/blog/release/v22.24.0), [24.24.0](https://nodejs.org/en/blog/release/v24.24.0) and [26.15.0](https://nodejs.org/en/blog/release/v26.15.0). Sites that already installed the October security patches must update again. Upgrade both the build and application runtimes before deploying v16.
+The [December security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) fix a crash in Node.js HTTP/2 file responses and several TLS certificate validation issues. Exposure depends on which features your deployment uses and where it handles TLS. Nightscout v16 enforces the same minimum versions on every site, including sites behind a reverse proxy.
+
+Upgrade both the build and application runtimes to at least [22.24.0](https://nodejs.org/en/blog/release/v22.24.0), [24.24.0](https://nodejs.org/en/blog/release/v24.24.0) or [26.15.0](https://nodejs.org/en/blog/release/v26.15.0) on the corresponding Node.js release line before deploying v16. Sites that installed only the October security patches must update again.
 
 Nightscout excludes Node 20, 23 and 25. The `>=26.15.0` range continues to allow later stable majors. Confirm compatibility before adopting a new major.
 
