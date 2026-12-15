@@ -338,6 +338,27 @@ jobs:
       - name: Build development bundle with ESLint integration
         run: NODE_ENV=development npm run bundle-dev
 
+  windows-build:
+    name: Validate Windows install and build
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          check-latest: true
+          cache: npm
+      - name: Install dependencies and build production bundle
+        run: npm ci
+      - name: Check Windows build tool dependencies
+        run: npm ls cross-spawn terser --all
+
   tests-pass:
     name: Tests pass
     # One check for branch protection to require, so the matrices above can
@@ -345,7 +366,7 @@ jobs:
     # failed or was cancelled; Docker validation is skipped outside pull
     # requests and dispatched runs.
     if: always()
-    needs: [test, test-no-db, maintained-mongo, browser-test, npm12-build, docker-build-pr]
+    needs: [test, test-no-db, maintained-mongo, browser-test, npm12-build, windows-build, docker-build-pr]
     runs-on: ubuntu-latest
     steps:
       - name: Every test job succeeded or was skipped
@@ -395,6 +416,16 @@ jobs:
 
       - name: Validate pruned runtime and startup
         run: |
+          # The runtime image has no npm. Read the installed manifests, including nested copies.
+          docker run --rm -i "$IMAGE" node - <<'NODE'
+          const assert = require('node:assert/strict');
+          for (const [dir, pkg] of Object.entries(require('./package-lock.json').packages)) {
+            if (!dir || pkg.dev || pkg.optional) continue;
+            const installed = require('./' + dir + '/package.json');
+            assert.equal(installed.version, pkg.version, dir);
+            console.log(dir, installed.version);
+          }
+          NODE
           docker run --rm "$IMAGE" node -e "require('./lib/server/runtime-policy')(); console.log(process.version)"
           docker run --rm "$IMAGE" node -e 'const load = require("node:module").createRequire(require.resolve("mongodb")); require("node:assert/strict").equal(load("@mongodb-js/saslprep").saslprep("I\u00ADX"), "IX")'
           docker run --detach --name nightscout-smoke -p 127.0.0.1:1337:1337 "$IMAGE"

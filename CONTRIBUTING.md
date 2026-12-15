@@ -263,6 +263,7 @@ Ordinary and release PRs run these validation jobs:
 | Run Tests | (22.24.0, MongoDB 8.0) and (26, MongoDB 5.0), plus the two required lanes | the `integration` and `stress` tiers, then the pruned runtime check |
 | Maintained MongoDB | Node 26 against MongoDB 8.0.29 | the whole suite in one process (`test-ci`) and `test:core` |
 | Browser tests | chromium, firefox, webkit on Node 26 | the `browser` tier |
+| Windows build | Node 24 on pull requests and manual runs | clean install, production build and cross-spawn/Terser dependency check |
 | npm 12, Docker (amd64, arm64), CodeQL | one each | install, build and image start-up |
 | Tests pass | one | succeeds only if every job above succeeded or was skipped |
 
