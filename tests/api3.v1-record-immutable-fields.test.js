@@ -98,6 +98,18 @@ describe('API3: writes to a record created through API v1', function () {
       after[0].carbs.should.equal(20);
     });
 
+    it('does not overwrite a v1 carb entry with same-time meal insulin', async () => {
+      const T = nextT();
+      const original = await careportal(T, 20);
+      const insulin = aapsCarbs(T, 20);
+      delete insulin.carbs;
+      insulin.insulin = 2;
+      await self.instance.post(url, self.jwt.all).send(insulin).expect(201);
+      const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 25)).expect(200);
+      res.body.deduplicatedIdentifier.should.equal(original._id.toString());
+      (await storedAt(T)).length.should.equal(2);
+    });
+
     it('POST without identifier deduplicates onto a v1 record that carries date', async () => {
       const T = nextT();
       await careportal(T, 20, { date: T });

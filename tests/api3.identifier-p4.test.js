@@ -93,6 +93,19 @@ describe('API3 PUT and PATCH: an identifier that names two stored records reache
     updates = null;
   });
 
+  it('refuses an ambiguous v15 meal replay without editing either record or adding another', async () => {
+    const date = 1770651232123;
+    const meal = { date, utcOffset: 60, app: 'AAPS', eventType: 'Meal Bolus', insulin: 2 };
+    const stored = { ...meal, created_at: iso(date), identifier: 'cf206255-2bb6-55b8-8e9a-05278102cfd0',
+      srvCreated: date, srvModified: date };
+    const treatments = col('treatments');
+    await treatments.insertOne({ ...stored });
+    await treatments.insertOne({ ...stored, insulin: 3 });
+    const before = await treatments.find({ date }).sort({ _id: 1 }).toArray();
+    await self.instance.post('/api/v3/treatments', self.jwt.all).send(meal).expect(409);
+    (await treatments.find({ date }).sort({ _id: 1 }).toArray()).should.eql(before);
+  });
+
   it('PUT with A\'s time replaces A, not B, and the pick is logged without the identifier', async () => {
     const identifier = newId();
     const t = Date.now() - 60 * MIN;
