@@ -47,8 +47,38 @@ describe('Body parsers are scoped to their routes', function () {
     env.insecureUseHttp = true;
     env.secureCsp = true;
     require('../lib/server/bootevent')(env, language).boot(function booted (ctx) {
+      self.ctx = ctx;
       self.app = require('../lib/server/app')(env, ctx);
       done();
+    });
+  });
+
+  describe('on the shared v1 app (BF-242)', function () {
+    [
+      ['/api/v1/activity/', { eventType: 'Note' }]
+      , ['/api/v1/food/', { type: 'food', name: 'synthetic' }]
+    ].forEach(function ([path, base]) {
+      it('admits a 160 KB upload on ' + path, async function () {
+        const res = await request(self.app).post(path).set('api-secret', known).send(payload(160 * KB, base));
+        res.status.should.not.equal(413, path + ' refused 160 KB for size');
+      });
+    });
+
+    it('still parses a form body on the Pushover callback', async function () {
+      const acks = [];
+      const saved = self.ctx.pushnotify.pushoverAck;
+      self.ctx.pushnotify.pushoverAck = function (body) { acks.push(body); };
+      try {
+        await request(self.app).post('/api/v1/notifications/pushovercallback')
+          .type('form').send({ receipt: 'synthetic', acknowledged: '1' }).expect(200);
+        await request(self.app).post('/api/v1/notifications/pushovercallback')
+          .send({ receipt: 'synthetic-json', acknowledged: '1' }).expect(200);
+      } finally {
+        self.ctx.pushnotify.pushoverAck = saved;
+      }
+      acks.should.have.length(2);
+      acks[0].receipt.should.equal('synthetic');
+      acks[1].receipt.should.equal('synthetic-json');
     });
   });
 
