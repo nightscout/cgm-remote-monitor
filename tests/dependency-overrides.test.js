@@ -73,7 +73,8 @@ describe('advisory floors in the installed tree', function () {
     'compression': { 1: '1.8.2' },
     'sanitize-html': { 2: '2.18.1' },
     'moment': { 2: '2.31.0' },
-    'follow-redirects': { 1: '1.16.1' },
+    'follow-redirects': { 1: '1.16.3' },
+    'qs': { 6: '6.17.2' },
     'source-map-js': { 1: '1.2.2' },
     'serialize-javascript': { 7: '7.1.4' },
     'csv-parse': { 7: '7.0.3' }

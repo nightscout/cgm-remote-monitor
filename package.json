@@ -139,7 +139,7 @@
     "nightscout-connect": "0.1.0",
     "process": "^0.11.10",
     "proxy-addr": "^2.0.8",
-    "qs": "6.16.0",
+    "qs": "6.17.2",
     "sanitize-html": "2.18.1",
     "semver": "^7.8.5",
     "shiro-trie": "^0.4.9",
@@ -177,12 +177,12 @@
     "xss": "^1.0.15"
   },
   "overrides": {
-    "follow-redirects": "1.16.1",
+    "follow-redirects": "1.16.3",
     "node-forge": "1.4.5",
     "lodash": "4.18.1",
     "ip-address": "10.7.5",
     "postcss": "8.5.28",
-    "qs": "6.16.0",
+    "qs": "6.17.2",
     "flatted": "3.4.2",
     "picomatch": "2.3.2",
     "ajv@^6.0.0": "6.15.0",
