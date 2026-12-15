@@ -45,7 +45,7 @@ No deployment platform is retired by this change. An unavailable or unverified p
 
 **MongoDB 4.4 and earlier are retired from Nightscout support.** Nightscout supports MongoDB 5.0 through 8.0: 5.0.32+ within the 5.0 series, 6.0.27+ within the 6.0 series, and MongoDB 7.0 and 8.0. CI tests the edges of that range, 5.0 and 8.0. This is a transitional compatibility policy, not a claim of upstream security support: MongoDB 4.4 reached end of life on February 29, 2024; 5.0 on October 31, 2024; and 6.0 on July 31, 2025. See the [official lifecycle schedule](https://www.mongodb.com/legal/support-policy/lifecycles).
 
-This change removes CI jobs and updates the support policy. It does not change the MongoDB driver, schema, connection protocol, or startup behavior, and does not migrate or delete data. An existing 4.4 connection may still work; that does not make it supported. There is no new startup version query or database permission requirement.
+Existing single-site 4.4 installations retain best-effort compatibility outside the supported CI matrix. The [identifier index](architecture/write-intent.md#the-unique-index-on-identifier) uses a different key direction from the API v3 lookup index so both can coexist on 4.4. This requires no startup version query, extra database permissions for version detection or automatic database upgrade.
 
 ### Docker Compose default in Nightscout 16.0.0
 
