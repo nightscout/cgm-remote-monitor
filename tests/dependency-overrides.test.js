@@ -2,6 +2,7 @@
 
 const assert = require('assert');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { createRequire } = require('module');
 const semver = require('semver');
@@ -18,6 +19,27 @@ function resolvedFrom (parent, name) {
 }
 
 describe('overridden dependency versions', function () {
+  // NYC's test-exclude uses both glob and minimatch. A successful coverage
+  // command alone cannot tell us whether the right files were instrumented.
+  it('keeps NYC file selection consistent for sync and async discovery', async function checkCoverageFiles () {
+    const fromNyc = createRequire(require.resolve('nyc/package.json'));
+    const TestExclude = fromNyc('test-exclude');
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'nightscout-coverage-'));
+    try {
+      for (const file of ['lib/main.js', 'lib/sub/extra.js', 'lib/sub/data.json', 'lib/node_modules/pkg/index.js', 'tests/test.js']) {
+        const target = path.join(cwd, file);
+        fs.mkdirSync(path.dirname(target), { recursive: true });
+        fs.writeFileSync(target, '');
+      }
+      const selector = new TestExclude({ ...require('../.nycrc.json'), cwd });
+      const expected = ['lib/main.js', 'lib/sub/extra.js'];
+      assert.deepStrictEqual(selector.globSync().sort(), expected);
+      assert.deepStrictEqual((await selector.glob()).sort(), expected);
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+
   const ajvConsumers = ['har-validator', 'style-loader/node_modules/schema-utils', 'eslint'];
 
   ajvConsumers.forEach(function (parent) {
@@ -68,6 +90,8 @@ describe('advisory floors in the installed tree', function () {
     'node-forge': { 1: '1.4.4' },
     'terser': { 5: '5.51.4' },
     'cross-spawn': { 7: '7.1.2' },
+    'glob': { 14: '14.0.6' },
+    'minimatch': { 11: '11.0.8' },
     'webpack-dev-middleware': { 8: '8.3.0' },
     'body-parser': { 2: '2.4.0' },
     'compression': { 1: '1.8.2' },
@@ -101,6 +125,10 @@ describe('advisory floors in the installed tree', function () {
         const installed = JSON.parse(fs.readFileSync(path.join(root, packagePath, 'package.json'), 'utf8'));
         assert.strictEqual(installed.version, entry.version, packagePath + ' does not match the lockfile');
         const floor = floors[name][semver.major(installed.version)];
+        // Nested tool dependencies must not reintroduce the old matching libraries.
+        if (name === 'glob' || name === 'minimatch') {
+          assert.ok(floor && entry.dev, packagePath + ' must be a reviewed development-only major');
+        }
         if (!floor) this.skip();
         assert.ok(semver.gte(installed.version, floor), packagePath + ' installs ' + installed.version + ', below ' + floor);
       });
