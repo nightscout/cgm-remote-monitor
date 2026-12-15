@@ -4,6 +4,8 @@ require('should');
 
 const instance = require('./fixtures/api3/instance');
 const authSubject = require('./fixtures/api3/authSubject');
+const { onlyIn } = require('./fixtures/api3/role');
+const { on } = require('node:events');
 
 describe('API3 simultaneous AAPS meal treatments', function () {
   this.timeout(30000);
@@ -14,7 +16,7 @@ describe('API3 simultaneous AAPS meal treatments', function () {
   const url = '/api/v3/treatments';
 
   before(async function () {
-    server = await instance.create({ useHttps: false });
+    server = await instance.create({ useHttps: false, enable: ['careportal', 'api', 'treatmentnotify'] });
     const auth = await authSubject(server.ctx.authorization.storage, ['all'], server.app);
     jwt = auth.jwt.all;
     if (server.role === 'single') {
@@ -45,9 +47,92 @@ describe('API3 simultaneous AAPS meal treatments', function () {
     return res.body.identifier;
   }
 
+  const meal = { app: 'AAPS', eventType: 'Meal Bolus', utcOffset: 60, isValid: true };
+
+  onlyIn('single', 'requires the data loader and push notifications').it(
+    'processes API v3 meal retries without creating another treatment or sending another push'
+    , async function checkMealNotifications () {
+      const { ctx } = server;
+      const original = ctx.pushover;
+      const sent = [];
+      const created = [];
+      const updated = [];
+      function onCreate (event) { if (event.colName === 'treatments') created.push(event.doc.identifier); }
+      function onUpdate (event) { if (event.colName === 'treatments') updated.push(event.doc.identifier); }
+      ctx.bus.on('storage-socket-create', onCreate);
+      ctx.bus.on('storage-socket-update', onUpdate);
+      // Keep the real plugin and delivery cache. Only replace the external transport.
+      ctx.pushover = {
+        send (notification, done) {
+          if (notification.plugin.name === 'treatmentnotify') sent.push(notification.message);
+          done(null, '{}');
+        }
+      };
+
+      async function uploadAndProcess (doc, status) {
+        // The first reload can be the server's startup load. Wait for the
+        // snapshot containing this write, including the retry's new revision.
+        const snapshots = on(ctx.bus, 'data-processed', { signal: AbortSignal.timeout(10000) });
+        try {
+          const res = await server.post(url, jwt).send(doc).expect(status);
+          const { identifier, lastModified } = res.body;
+          identifiers.add(identifier);
+          for await (const [sbx] of snapshots) {
+            if (sbx.data.treatments.some(function isRevision (row) {
+              return row.identifier === identifier && row.srvModified === lastModified;
+            })) return identifier;
+          }
+        } finally {
+          await snapshots.return();
+        }
+      }
+
+      try {
+        const doc = { ...meal, date: Date.now() - 2000, insulin: 2 };
+        const id = await uploadAndProcess(doc, 201);
+        sent.should.have.length(1);
+        sent[0].should.match(/Insulin/);
+        (await uploadAndProcess(doc, 200)).should.equal(id);
+        (await uploadAndProcess(doc, 200)).should.equal(id);
+        created.should.eql([id]);
+        updated.should.eql([id, id]);
+        sent.should.have.length(1);
+
+        // Positive control: the provider still receives a distinct timestamped meal.
+        const date = doc.date + 1000;
+        await uploadAndProcess({ ...meal, date, timestamp: new Date(date).toISOString(), carbs: 30 }, 201);
+        sent.should.have.length(2);
+        sent[1].should.match(/Carbs/);
+      } finally {
+        ctx.pushover = original;
+        ctx.bus.removeListener('storage-socket-create', onCreate);
+        ctx.bus.removeListener('storage-socket-update', onUpdate);
+      }
+    });
+
+  for (const [change, from, to] of [['adding', {}, { insulin: 2 }], ['removing', { insulin: 2 }, { insulin: 0 }]]) {
+    it(`treats ${change} insulin as a separate meal unless the client supplies the ID`, async function changeComponents () {
+      const common = { ...meal, date: Date.now(), carbs: 30 };
+      const first = await post({ ...common, ...from }, 201);
+      const changed = { ...common, ...to };
+      const second = await post(changed, 201);
+      second.should.not.equal(first);
+      (await post(changed, 200)).should.equal(second);
+      const saved = await server.get(`${url}/${first}`, jwt).expect(200);
+      if (from.insulin) saved.body.result.insulin.should.equal(from.insulin);
+      else saved.body.result.should.not.have.property('insulin');
+
+      const another = { ...common, date: common.date - 60000 };
+      const identifier = await post({ ...another, ...from }, 201);
+      (await post({ ...another, ...to, identifier }, 200)).should.equal(identifier);
+      const result = await server.get(url, jwt).query({ 'date$eq': another.date }).expect(200);
+      result.body.result.should.have.length(1);
+      result.body.result[0].insulin.should.equal(to.insulin);
+    });
+  }
+
   // Fixed IDs from POST /api/v3/treatments on 15.0.9. Do not derive them
   // from the implementation under test.
-  const meal = { app: 'AAPS', eventType: 'Meal Bolus', utcOffset: 60, isValid: true };
   const legacy = [
     [1770651232123, 'cf206255-2bb6-55b8-8e9a-05278102cfd0', { insulin: 2 }, { insulin: 3 }, { carbs: 30 }],
     [1770651292123, 'fc2530f9-4efd-57e3-9bc1-91aafb762472', { carbs: 30 }, { carbs: 35 }, { insulin: 2 }],
