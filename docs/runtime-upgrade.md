@@ -35,6 +35,10 @@ nonzero value to another keeps the same ID.
 Adding insulin to a carbs-only upload or setting the insulin in a combined
 upload to zero changes which record an ID-less POST targets. It can create a
 second record and count the carbs twice. To edit the original, send its ID.
+After that edit, keep using the same ID. If a v16 meal kept its original
+generated ID and the components have changed, an ID-less replay of the old
+body is refused. A unique replay matching the edited amounts and compatible
+uploader details returns the original ID without writing a duplicate.
 After a soft delete, a retry with that ID leaves the record deleted by
 default. A retry matched by a server-generated ID can revive a treatment.
 
@@ -47,14 +51,21 @@ retry includes new notes. Send an explicit ID for corrections.
 
 **An ambiguous meal is not saved.** A 25 g upload in that example, two
 indistinguishable matches or a shared legacy ID result in HTTP 400 with no
-record ID. Nightscout preserves the original rows, logs a warning and sends
-a “Meal upload needs review” notice when admin notifications are enabled.
+record ID. Nightscout preserves the original rows. Search the server logs
+for `Ambiguous meal upload` and use the treatment time in UTC to find
+the entry. This time may be much earlier than the failed upload.
+When admin notifications are enabled, the “Meal upload needs review” notice
+stays visible until the server restarts. Repeated notices are grouped.
 Compare the uploader's history with the stored meals. If a correction is
 needed, verify which record it belongs to before editing it.
 
 AAPS 4.0.0 [logs the failed upload](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/NSClientV3Plugin.kt#L1077-L1092)
 and [continues its bolus or carb queue](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/DataSyncSelectorV3.kt#L159-L265)
 after this 400. The next sync does not automatically retry the skipped item.
+An uploader also needs `api:treatments:update` to deduplicate an upload.
+With create permission alone, a matching upload returns HTTP 403 before
+the ambiguity check reports an error. AAPS can stop the affected queue
+until the permissions are corrected.
 Other clients may handle errors differently.
 
 **Rolling back to 15.0.9** leaves v16 IDs in the database. A retry without

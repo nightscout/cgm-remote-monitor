@@ -101,9 +101,14 @@ named vocabularies in the same file:
 | `ON_DELETED` (a rule's `deleted`) | on-deleted (ID-Q4, ID-Q3): what a write does when the record its match reaches is soft-deleted, by the kind of key that reached it (`identifier`, `identity`, API v3's `computed` identifier, `time`). A re-send on an identity is acknowledged and writes nothing; a time key does not see the deleted record, so a new one is stored; an edit is not applied (`WRITE_DELETED_EDIT=ignore\|refuse`, `DeletedRecordError` 410). API v3's computed identifier by collection (`V3_COMPUTED_IDENTIFIER`: acknowledged, except treatments, which revive in 16.0.0) | `stays-deleted`, `stays-deleted-edit`, `revive`, `hidden`, `matched` (the socket's profile, Q-R) |
 
 For API v3 treatment creates, `mealMatch: 'components'` distinguishes
-`Meal Bolus` uploads by the presence of insulin and carbs. An exact identifier
+`Meal Bolus` uploads by the presence of insulin and carbs. An explicit identifier
 match takes priority, including a v1 record addressed by its displayed ID.
-On a miss, an ID-less upload can reuse a v15 generated ID. Only then can
+An ID-less POST cannot use a computed ID to revert an edit that changed
+the stored components. On a miss, check the other v16 keys for that device
+and time as well as the v15 generated ID. An edited v16 meal under its old
+key can only be acknowledged without writing when the current amounts and
+uploader identity match a unique live row. A stale or conflicting replay
+is refused. There is no change to the stored ID. Only then can
 the optional time fallback select a live v1 record with the same components.
 For multiple v1 candidates, an ID-less POST can be acknowledged without a
 write (200) if exactly one live row matches all amounts and compatible
@@ -111,7 +116,9 @@ client metadata and its displayed ID addresses only that row. Search all
 matching rows, since the retry can refer to an older one. A shared legacy
 ID or an unresolved tie is refused after the update permission check
 (`ambiguous-meal`, HTTP 400, no ID or write). This avoids assigning a
-guessed ID to later client edits. The admin notice contains no meal data.
+guessed ID to later client edits. The admin notice contains no meal data
+and stays in memory until restart. The warning uses the UTC treatment
+time as its reference. Debug logging adds component names only.
 This is separate from the configurable 409 for `WRITE_RESEND=refuse`.
 The usual P4 rule still applies to exact identifier matches.
 
@@ -144,8 +151,9 @@ in-process entries matched that way merge as on 15.0.9.
 which brings it back, as one record, on every path. Under `acknowledge` or `refuse` nothing is revived. A
 time key stores a new record beside the deleted one under either value.
 
-An answer without a write (acknowledged or refused) is still a `write(intent)`: its item names the stored
-record and `isNotWritten()` is true for it, so no module announces it, and `WriteResult.updated` is absent
+An answer without a write (acknowledged or refused) is still a `write(intent)`. Its item names the stored
+record unless the meal is ambiguous, in which case both IDs are null.
+`isNotWritten()` is true for it, so no module announces it, and `WriteResult.updated` is absent
 or empty. API v3 answers such a POST in the route; the route calls the step's `settle()`, which returns
 exactly `{ items, event: null, adapter: null }` (one item, `unchanged` or `refused`, `removed` and `updated`
 absent) and, through `forCollectionIntent`, emits one D-EVENT with one record, also for the on-deleted

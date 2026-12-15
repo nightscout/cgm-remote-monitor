@@ -111,6 +111,30 @@ describe('API3 simultaneous AAPS meal treatments', function () {
     });
 
   for (const [change, from, to] of [['adding', {}, { insulin: 2 }], ['removing', { insulin: 2 }, { insulin: 0 }]]) {
+    for (const replay of ['original', 'edited']) {
+      it(`protects an edit ${change} insulin on an ID-less replay of the ${replay} meal`, async function replayAfterEdit () {
+        const common = { ...meal, date: Date.now(), carbs: 30 };
+        const original = { ...common, ...from };
+        const edited = { ...common, ...to };
+        const identifier = await post(original, 201);
+        await post({ ...edited, identifier }, 200);
+        const rows = () => server.ctx.store.collection(server.env.treatments_collection).find({ date: common.date }).toArray();
+        const before = await rows();
+        before.should.have.length(1);
+        if (replay === 'original') {
+          const refused = await server.post(url, jwt).send(original).expect(400);
+          refused.body.should.not.have.property('identifier');
+        } else {
+          (await post(edited, 200)).should.equal(identifier);
+          await server.post(url, jwt).send({ ...edited, carbs: 31 }).expect(400);
+        }
+        (await rows()).should.eql(before);
+        // The client that knows the ID can still correct the record.
+        (await post({ ...edited, identifier, carbs: 32 }, 200)).should.equal(identifier);
+        (await rows())[0].carbs.should.equal(32);
+      });
+    }
+
     it(`treats ${change} insulin as a separate meal unless the client supplies the ID`, async function changeComponents () {
       const common = { ...meal, date: Date.now(), carbs: 30 };
       const first = await post({ ...common, ...from }, 201);
@@ -130,6 +154,21 @@ describe('API3 simultaneous AAPS meal treatments', function () {
       result.body.result[0].insulin.should.equal(to.insulin);
     });
   }
+
+  it('does not pick between two edited meals that now have the same components', async function tiedEdits () {
+    const common = { ...meal, date: Date.now() };
+    const carbs = await post({ ...common, carbs: 30 }, 201);
+    const insulin = await post({ ...common, insulin: 2 }, 201);
+    const combined = { ...common, insulin: 2, carbs: 30 };
+    for (const identifier of [carbs, insulin]) {
+      await post({ ...combined, identifier }, 200);
+    }
+    const rows = () => server.ctx.store.collection(server.env.treatments_collection).find({ date: common.date }).sort({ _id: 1 }).toArray();
+    const before = await rows();
+    before.should.have.length(2);
+    await server.post(url, jwt).send(combined).expect(400);
+    (await rows()).should.eql(before);
+  });
 
   // Fixed IDs from POST /api/v3/treatments on 15.0.9. Do not derive them
   // from the implementation under test.

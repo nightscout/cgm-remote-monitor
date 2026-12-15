@@ -134,25 +134,56 @@ describe('API3: writes to a record created through API v1', function () {
       await careportal(T, 30);
       const before = await storedAt(T);
       const alerts = [];
+      const warnings = [];
+      const warn = console.warn;
+      const debug = self.env.debug.logging;
+      self.env.debug.logging = false;
+      console.warn = (...args) => warnings.push(args.join(' '));
       const bus = self.instance.ctx.bus;
       function onAlert (event) { alerts.push(event); }
       bus.on('admin-notify', onAlert);
       try {
         await self.instance.post(url, self.jwt.create).send(aapsCarbs(T, 25)).expect(403);
         alerts.should.have.length(0);
-        const res = await self.instance.post(url, self.jwt.all).send(aapsCarbs(T, 25)).expect(400);
+        const res = await self.instance.post(url, self.jwt.all).send({ ...aapsCarbs(T, 25), notes: 'private text' }).expect(400);
         res.body.message.should.match(/ambiguous meal/i);
         for (const field of ['identifier', 'deduplicatedIdentifier', 'isDeduplication']) {
           res.body.should.not.have.property(field);
         }
         res.headers.should.not.have.property('location');
         alerts.should.have.length(1);
+        alerts[0].persistent.should.equal(true);
         alerts[0].message.should.match(/not saved/i);
         JSON.stringify(alerts).includes(String(T)).should.equal(false);
+        const logged = warnings.filter(line => line.includes('Ambiguous meal'));
+        logged.should.have.length(1);
+        logged[0].should.containEql(iso(T));
+        logged[0].should.not.containEql('private text');
+        logged[0].should.not.containEql('pumpSerial');
+        logged[0].should.not.containEql('carbs');
+        self.env.debug.logging = true;
+        await self.instance.post(url, self.jwt.all).send({ ...aapsCarbs(T, 25), notes: 'private text' }).expect(400);
+        const detail = warnings.filter(line => line.includes('Ambiguous meal')).pop();
+        detail.should.containEql('"components":["carbs"]');
+        detail.should.not.containEql('private text');
+        detail.should.not.containEql('pumpSerial');
+        detail.should.not.containEql('"carbs":25');
         (await storedAt(T)).should.eql(before);
       } finally {
+        self.env.debug.logging = debug;
+        console.warn = warn;
         bus.removeListener('admin-notify', onAlert);
       }
+    });
+
+    it('does not insert a third meal when a new client ID hits two v1 time matches', async function unknownId () {
+      const T = nextT();
+      await careportal(T, 20);
+      await careportal(T, 30);
+      const before = await storedAt(T);
+      await self.instance.post(url, self.jwt.all)
+        .send({ ...aapsCarbs(T, 20), identifier: 'new-client-meal' }).expect(400);
+      (await storedAt(T)).should.eql(before);
     });
 
     it('does not bind an exact amount to a conflicting client identity', async function differentClient () {
