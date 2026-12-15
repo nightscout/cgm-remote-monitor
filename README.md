@@ -157,6 +157,8 @@ Older versions or other browsers might work, but are untested and unsupported. W
 - [MongoDB](https://www.mongodb.com/download-center?jmp=nav#community) 5.0 through 8.0: 5.0.32+ within the 5.0 series, 6.0.27+ within the 6.0 series, or MongoDB 7.0 or 8.0. CI tests the edges of that range, 5.0 and 8.0.
   MongoDB 4.4 and earlier are unsupported. MongoDB 5/6 are upstream end-of-life, so use 7.0 or 8.0 for new deployments. See the [MongoDB support and upgrade notice](docs/runtime-upgrade.md#mongodb-support-during-modernization) before upgrading an existing deployment.
 
+**Docker Compose users** must set `NS_MONGO_IMAGE` before starting v16. Keep the current MongoDB image and data directory when upgrading. See the [Compose upgrade and fresh install instructions](docs/runtime-upgrade.md#docker-compose-in-nightscout-1600).
+
 As a non-root user clone this repo then install dependencies into the root of the project:
 
 ```bash

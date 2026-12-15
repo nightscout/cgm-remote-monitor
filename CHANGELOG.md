@@ -12,6 +12,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Changed
 
+- **Docker Compose** now requires `NS_MONGO_IMAGE`. Keep the existing MongoDB
+  image and data mount when upgrading Nightscout. New sites can use the
+  [fresh install example](docs/runtime-upgrade.md#docker-compose-in-nightscout-1600).
 - **Node.js runtime:** Upgrade to Node 22.24.0+, 24.24.0+ or 26.15.0+
   on the respective supported lines before installing v16. Docker and nvm
   now use Node 24.24.0. See the [runtime upgrade guide](docs/runtime-upgrade.md).

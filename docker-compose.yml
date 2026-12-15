@@ -8,8 +8,9 @@ x-logging: &default-logging
 
 services:
   mongo:
-    # Existing data: follow docs/runtime-upgrade.md before changing MongoDB majors.
-    image: mongo:6.0.27
+    # Keep the exact image that owns this data directory. For new sites only,
+    # see docs/compose.fresh.env.example and docs/runtime-upgrade.md.
+    image: "${NS_MONGO_IMAGE:?Set NS_MONGO_IMAGE to your existing MongoDB image. See docs/runtime-upgrade.md for new sites.}"
     restart: always
     # Docker's default of 1024 open files is too low for MongoDB, which can then
     # stop with "Too many open files". 64000 is MongoDB's recommended minimum.

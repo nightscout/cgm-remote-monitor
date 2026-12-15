@@ -9,6 +9,8 @@ bundle/bundle.out.js
 *.iml
 my.env
 *.env
+mongo-data/
+mongo-data-fresh/
 static/bower_components/
 .*.sw?
 .DS_Store

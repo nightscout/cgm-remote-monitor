@@ -47,26 +47,83 @@ No deployment platform is retired by this change. An unavailable or unverified p
 
 Existing single-site 4.4 installations retain best-effort compatibility outside the supported CI matrix. The [identifier index](architecture/write-intent.md#the-unique-index-on-identifier) uses a different key direction from the API v3 lookup index so both can coexist on 4.4. This requires no startup version query, extra database permissions for version detection or automatic database upgrade.
 
-### Docker Compose default in Nightscout 16.0.0
+### Docker Compose in Nightscout 16.0.0
 
-The bundled `docker-compose.yml` now selects **mongo:6.0.27**, replacing the
-**mongo:5.0.32** default shipped through 15.0.9. MongoDB 5 remains supported during
-migration; changing the example default does not require externally managed
-MongoDB 5 deployments to upgrade immediately.
+The bundled [Compose file](../docker-compose.yml) requires `NS_MONGO_IMAGE`.
+With the setting missing or empty, [Compose interpolation](https://docs.docker.com/reference/compose-file/interpolation/)
+stops before any service starts. Compose cannot tell whether a supplied image
+matches your database. Never point a new MongoDB major at an existing data directory
+as part of a Nightscout update.
 
-For an existing Compose deployment, this is a database major-version upgrade,
-not just a Nightscout image update. Back up and rehearse against a restored copy
-before recreating the Mongo service. Follow MongoDB's standalone 5-to-6 upgrade
-procedure (or the matching replica/sharded procedure), including the required
-5.0 feature compatibility version before starting 6.0. Retain the existing
-`NS_MONGO_DATA_DIR`/data mount; do not delete the data directory or volume.
-Verify Nightscout reads, uploads, profiles and settings after the upgrade before
-raising FCV to 6.0. An application rollback does not downgrade MongoDB or FCV;
-use the documented database recovery procedure and your verified backup.
+#### Existing installations
 
-See MongoDB's [archived 6.0 standalone upgrade procedure](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt)
-and [legacy documentation](https://www.mongodb.com/docs/legacy/). The existing
-MongoDB end-of-life and final upgrade/restore validation gates above still apply.
+1. Before replacing your current Compose file, record the running database image,
+   data mount, MongoDB version and feature compatibility version (FCV). Keep your
+   application image and configuration for rollback. Verify a backup on a separate host.
+
+   ```sh
+   db=$(docker compose ps -q mongo)
+   docker inspect --format '{{.Config.Image}}' "$db"
+   docker image inspect --format '{{json .RepoDigests}}' "$(docker inspect --format '{{.Image}}' "$db")"
+   docker inspect --format '{{range .Mounts}}{{if eq .Destination "/data/db"}}{{.Source}}{{end}}{{end}}' "$db"
+   ```
+
+2. Add `NS_MONGO_IMAGE` to your existing Compose environment (shell or Compose
+   env file). Set it outside the container, alongside `NS_MONGO_DATA_DIR`. For example, set
+   `NS_MONGO_IMAGE=mongo:5.0.32` **only** if that is the image already in use.
+   Keep a 6.0.27 installation on `mongo:6.0.27`. Use an exact tag or matching
+   registry digest. If the current tag floats, verify the running version and
+   digest first. Keep the same project, directory and `NS_MONGO_DATA_DIR`
+   (default `./mongo-data`). Preserve site settings and overrides.
+3. With the v16 file and your chosen Nightscout release image, verify the
+   resolved image and mount. Use your usual `--env-file` and project options
+   on every command. Shell variables can override the file. The mount check
+   below requires `jq` and prints only the database settings.
+
+   ```sh
+   docker compose config --format json | jq '.services.mongo | {image, volumes}'
+   ```
+
+4. Stop if either value differs from your records. With MongoDB already running,
+   [update only Nightscout](https://docs.docker.com/reference/cli/docker/compose/up/).
+
+   ```sh
+   docker compose pull nightscout
+   docker compose up -d --no-deps nightscout
+   ```
+
+5. Verify the same MongoDB container, image, data mount and FCV. Check historical
+   records, new uploads, profiles and settings. To roll back, restore the previous
+   Nightscout image and configuration and repeat the app-only update. Preserve
+   data written since the upgrade and leave indexes in place. Avoid pulling
+   `latest` for rollback. Use the exact previous Nightscout tag or digest.
+
+#### Fresh installations only
+
+Start in a new project directory with no existing data or Compose overrides.
+Configure the Nightscout release image, a private `API_SECRET` of at least
+12 characters, hostname and certificate email in the Compose file. The
+[fresh example](compose.fresh.env.example) uses MongoDB 8.0.29 and a separate
+directory. Run from the repository root. Stop if the directory or environment
+file already exists.
+
+```sh
+unset NS_MONGO_IMAGE NS_MONGO_DATA_DIR
+test ! -e my.compose.env &&
+  mkdir ./mongo-data-fresh &&
+  cp docs/compose.fresh.env.example my.compose.env &&
+  docker compose --env-file my.compose.env config --images &&
+  docker compose --env-file my.compose.env up -d
+```
+
+Keep `my.compose.env` and use `--env-file my.compose.env` on subsequent commands.
+Follow the existing installation instructions for future upgrades.
+
+#### Separate database upgrades
+
+Plan any server or FCV change independently. See MongoDB's
+[archived 6.0 standalone upgrade procedure](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt)
+and [legacy documentation](https://www.mongodb.com/docs/legacy/).
 
 The [owned upgrade and recovery rehearsal](test-specs/database-upgrade-recovery.md)
 now verifies successive MongoDB 5→6→7→8 standalone upgrades and fresh-volume
