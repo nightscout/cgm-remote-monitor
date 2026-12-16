@@ -82,6 +82,25 @@ describe('durable producer reuses actual shipping notification semantics', funct
     } finally { console.warn = warn; }
     assert.ok(logged.length <= 1, 'logged once');
   });
+  // C2(8) as amended 2026-12-16: a group whose selected alarm changes event
+  // sends the single-site "alarm replaced" clear before the new alarm.
+  const urgent = eventName => ({kind: 'notify', level: 2, title: 'Urgent ' + eventName, message: 'Synthetic', plugin: {name: 'synthetic'}, group: 'default', eventName});
+  it('emits the replaced alarm clear before the new alarm, as the single site does', function () {
+    feed([urgent('high')]); consume([urgent('high')]); now++;
+    const before = legacyEvents.length, origins = new Set(state.effects.map(row => row.origin));
+    feed([urgent('low')]); consume([urgent('low')]);
+    const added = state.effects.filter(row => !origins.has(row.origin)).map(row => row.payload);
+    assert.equal(legacyEvents[before].superseded, true);
+    assert.deepEqual(added, plain(legacyEvents.slice(before)), 'PRODUCER_REPLACED_CLEAR');
+  });
+  it('keeps an ACK clear applied in the same pass as a fresh alarm of the other direction', function () {
+    feed([urgent('high')]); consume([urgent('high')]); now++;
+    const before = legacyEvents.length, origins = new Set(state.effects.map(row => row.origin));
+    legacy.ack(2, 'default', 1800000, true, 'high'); feed([urgent('low')]);
+    consume([urgent('low')], [{group: 'default', level: 2, direction: 'high', ackedAt: now, expiresAt: now + 1800000}]);
+    const added = state.effects.filter(row => !origins.has(row.origin)).map(row => row.payload);
+    assert.deepEqual(added, plain(legacyEvents.slice(before)), 'PRODUCER_ACK_CLEAR_WITH_FRESH_ALARM');
+  });
   it('retires old clear provenance when a newer alarm is emitted and never creates late historical ACK clear after expiry', function () {
     consume([notice]); now++; consume([]); const clearOrigin = state.effects[0].origin;
     now += 2; consume([notice]);
