@@ -42,7 +42,9 @@ The default `WRITE_IDENTIFIER_INDEX=try` attempts to create unique indexes for i
 
 ### Check request limits
 
-Inspect your reverse proxy and hosting provider's request limits as well as Nightscout's. The smallest limit on the path determines which batches can arrive. Test realistic device status and profile history batches with your usual proxy and Content Security Policy settings. Check that saved rows appear exactly once after a retry. Keep API v1 profile and food JSON requests within 1 MiB, including the array wrapper. A valid number of records can still be too large in bytes.
+Inspect your reverse proxy and hosting provider's request limits as well as Nightscout's. The smallest limit on the path determines which batches can arrive. Test realistic device status and profile history batches with your usual proxy and Content Security Policy settings. Check that saved rows appear exactly once after a retry. Measure the entire JSON request, including the array wrapper. A valid number of records can still be too large in bytes.
+
+Check the [README](../README.md) for your build. Where `UPLOAD_BODY_LIMIT` covers API v1 entries, treatments, device status, profile and food, all five share a 50 MiB default per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
 
 ### Meal retries and corrections
 
