@@ -26,15 +26,55 @@ All notable changes to cgm-remote-monitor are documented in this file.
   including new deployments from the application templates. Preserve explicit
   server settings and saved browser preferences. Keep the previous `default`
   theme available as Classic in Settings.
+- **API v1 upload limits** default to 50 MiB per JSON request for entries,
+  treatments, device status, profiles or food. Review
+  `UPLOAD_BODY_LIMIT` and any smaller proxy limit. Status requests now share
+  a per-address budget on each server process. See the
+  [request limit checklist](docs/upgrade-to-v16.md#check-request-limits).
+- **API v3 settings** now require `api:settings:admin` by default to read
+  a document by ID. A read-only follower can keep receiving glucose data
+  while missing settings updates. [Check follower access](docs/upgrade-to-v16.md#check-follower-access-and-token-renewal)
+  before upgrading.
+- **Query filters** are screened by default for API v1 and v3 regular
+  expressions. API v3 limits `$re` to supported fields in each collection.
+  [Check custom reports and queries](docs/upgrade-to-v16.md#check-custom-reports-and-queries)
+  for affected fields, patterns and UTC date searches.
+- **Live connections** require clients to renew expired tokens. Nightscout
+  rechecks permissions on socket actions and disconnects clients whose
+  credentials expire or are revoked. Verify that followers reconnect.
 
 ### Fixed
 
+- **API v3 permissions** in `GET /api/v3/status` now show collection-specific
+  grants in `result.apiPermissions`. The settings read flag reflects whether
+  the client can read a document by ID.
+- **API v3 token renewal** still starts with HTTP 401 when a client presents
+  an expired JWT. Expiry alone no longer triggers a failed-login notice
+  or adds a delay to the next request. Invalid credentials still count
+  as failed attempts.
+- **Treatment edits** in Classic and Modern preserve the original glucose
+  reading, units and full timestamp when only notes change. Check historical
+  records with missing unit labels against the original source.
+- The **dashboard** shows current readings before a profile exists, displays
+  a reported zero for insulin or carbs on board and clears expired device
+  values. Modern shows the glucose unit once while waiting for a second
+  reading.
+- The **Distribution report** calculates Below, In Range and Above totals
+  from counts before rounding. See the
+  [range boundary examples](docs/upgrade-to-v16.md#verify-the-dashboard-and-reports).
+- **Failed treatment writes** no longer appear as saved on connected
+  pages. Distinct treatments with a date but no separate timestamp can
+  now send distinct notifications.
+- **API v3 history** keeps changes with the same modification time together
+  when they fit on a page. AAPS 4.0.0 can still miss changes when a group
+  exceeds its page size. [Check incremental history](docs/upgrade-to-v16.md#check-incremental-history)
+  after a large import or offline sync.
 - **Meal Bolus uploads:** Keep insulin-only, carb-only and combined records
   distinct at the same time. Preserve existing IDs on matching retries.
   Check refused ambiguous uploads against the uploader history.
 - **Dependency security updates:** Update the MongoDB driver, Engine.IO,
   Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
-  the build tools and the DOMPurify test dependency.
+  the build tools, semver and DOMPurify.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.

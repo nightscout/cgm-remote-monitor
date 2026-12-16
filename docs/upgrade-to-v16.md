@@ -37,14 +37,52 @@ The default `WRITE_IDENTIFIER_INDEX=try` attempts to create unique indexes for i
 
 - **Dexcom Share** moves to the [Connect Share source](runtime-upgrade.md#legacy-dexcom-bridge-retirement). Verify the account, region or custom server. Check the first backfill and subsequent refreshes. Update filters that expect the old `share2` device name to include `nightscout-connect`.
 - **MiniMed CareLink** needs `connect` in `ENABLE`, the `minimedcarelink` source and `CONNECT_COUNTRY_CODE` for the country where the account was created. Verify region, patient and pump status. Missing country or conflicting source credentials can prevent startup. Follow the [MiniMed mapping](runtime-upgrade.md#legacy-minimed-mmconnect-retirement). Connect runs one source per instance.
-- **AAPS, Loop and Trio** need a live upload check after a disconnect and restart. Compare the uploader's history with stored treatments, device status, temporary targets, profile changes and the follower display. Confirm token renewal and watch for duplicate uploads. Check request limits in the app and reverse proxy. Split oversized batches instead of repeatedly sending an unchanged rejected body.
-- **Permissions** remain scoped. A Care Portal role can create treatments. Dashboard reading, updating and deleting are separate grants. Confirm that read-only subjects cannot write. Check [count and slice permissions](runtime-upgrade.md#count-and-slice-storage-permissions) and [profile batch validation](runtime-upgrade.md#api-v1-profile-uploads) before moving integrations.
+- **AAPS, Loop and Trio** need a live upload check after a disconnect and restart. Compare the uploader's history with stored treatments, device status, temporary targets, profile changes and the follower display. Watch for duplicate uploads after token renewal. Check request limits in the app and reverse proxy. Split oversized batches instead of repeatedly sending an unchanged rejected body.
+
+### Check follower access and token renewal
+
+Before upgrading, identify which followers need settings updates. On the test site, use each client's own token with `GET /api/v3/status`. Compare `result.apiPermissions` with the assigned roles. Nightscout now reports collection-specific grants without changing the roles. Verify that read-only users cannot write. Care Portal allows treatment creation. Dashboard reads, edits and deletions need separate grants.
+
+**Settings access has changed on both new and upgraded sites.** By default, `GET /api/v3/settings/{identifier}` requires `api:settings:admin`. Look for `r` in `result.apiPermissions.settings`. For example, `cu` allows creating and updating settings but omits read access.
+
+| Client access | Expected result for an existing settings document | What to verify |
+| --- | --- | --- |
+| Settings admin, including the standard AAPSClient 4.0.0 paired role | HTTP 200 | Confirm that the follower receives a settings update after reconnecting. |
+| Settings read without settings admin | HTTP 404, as for a missing document | AAPSClient 4.0.0 continues syncing without refreshing settings. Check glucose, treatments and device status separately. |
+| Neither permission | HTTP 403 | Check the assigned role if this client needs settings. |
+
+Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
+
+If a client needs temporary compatibility, review the [settings and follower guide](runtime-upgrade.md#api-v3-settings-and-followers) first. Setting `API3_SETTINGS_STRICT_READ_ENABLED=false` and restarting restores reads by ID for **every** client with settings read permission. Remove the override and restart after updating affected clients.
+
+**Test renewal and reconnect.** An expired JWT still returns HTTP 401. Confirm that the client obtains a new token, retries the request and resumes syncing without duplicate uploads. Expiry alone should cause neither a failed-login notice nor an extra delay. Investigate repeated 401 responses after renewal. Check that live updates resume when the socket reconnects.
+
+### Check custom reports and queries
+
+Review [count and slice permissions](runtime-upgrade.md#count-and-slice-storage-permissions) and [profile batch validation](runtime-upgrade.md#api-v1-profile-uploads). Replay saved searches and uploader queries against the test site. Compare the returned records with 15.0.9, including the first and last records of each day. Nightscout screens API v1 `$regex` and `/pattern/flags` filters and API v3 `$re` filters by default.
+
+- **Check the field.** API v3 accepts `$re` on specific text fields in each collection, including queries sent through `filter_parameters`. For a custom text field, add its exact path to `API3_REGEX_EXTRA_FIELDS` (for example, `entries.vendor.model`) and restart. This grants no additional read access.
+- **Check the pattern.** Use a single string of up to 512 characters. For an API v1 case-insensitive filter, replace `^(s|m)+` with `^[sm]+` and keep the `i` flag.
+- **Check UTC dates.** In API v3, `created_at$re=2026-01-10` matches midnight UTC. Use `created_at$re=^2026-01-10` to match the whole UTC day.
+
+For HTTP 400 on a regex filter, check the field and simplify the pattern before retrying. For HTTP 503 with `Query took too long`, narrow the date range or use an equality filter. See the [supported fields and regular expression limits](runtime-upgrade.md#regular-expression-filters).
 
 ### Check request limits
 
 Inspect your reverse proxy and hosting provider's request limits as well as Nightscout's. The smallest limit on the path determines which batches can arrive. Test realistic device status and profile history batches with your usual proxy and Content Security Policy settings. Check that saved rows appear exactly once after a retry. Measure the entire JSON request, including the array wrapper. A valid number of records can still be too large in bytes.
 
-Check the [README](../README.md) for your build. Where `UPLOAD_BODY_LIMIT` covers API v1 entries, treatments, device status, profile and food, all five share a 50 MiB default per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
+Check the [README](../README.md) for your build. `UPLOAD_BODY_LIMIT` sets one limit for API v1 entries, treatments, device status, profile and food. All five default to 50 MiB per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
+
+API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56) on each Nightscout process. Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
+
+### Check incremental history
+
+**AAPS 4.0.0 can report success with missing treatments.** In a test with 501 changes sharing one server modification time, the client received 500. Treatments recorded hours apart can share that timestamp after a bulk import. After an import or offline sync, compare treatment counts and identifiers with the source before replaying any uploads.
+
+For integrations using the API v3 millisecond history URL, check each response before moving the cursor.
+
+1. If `Nightscout-History-Incomplete: true` is present, **keep the previous cursor**, even on HTTP 200. Retry from that cursor with a larger page, up to `API3_MAX_LIMIT` (1,000 by default). If the group still exceeds the limit, reconcile the collection separately before resuming.
+2. Stop on an empty page. Otherwise, use the modification timestamp from the page's `ETag` for the next request. A short page can mean the server held back a group for the following page.
 
 ### Meal retries and corrections
 
