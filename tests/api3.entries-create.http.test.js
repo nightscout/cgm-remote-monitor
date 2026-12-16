@@ -116,8 +116,9 @@ describe('API3 entries create actual Mongo HTTP reference', function () {
     assert.equal(stored.padding.length, 70 * 1024);
     assert.equal(stored.notes, 'synthetic');
     const before = await db.collection(name).countDocuments();
-    const malformed = await request(app).post('/entries').type('json').send('{').expect(500);
-    assert.equal(malformed.body.status, 500);
+    // Dev's API3 parser answers malformed JSON with 400 (lib/api3/shared/jsonError.js).
+    const malformed = await request(app).post('/entries').type('json').send('{').expect(400);
+    assert.equal(malformed.body.status, 400);
     assert.equal(await db.collection(name).countDocuments(), before);
   });
 

@@ -577,7 +577,8 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
         assert.equal(stored.notes, 'text');
         await post(input).expect(200);
         const before = await rows();
-        await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries').type('json').send('{').expect(500);
+        // As a single site: dev's API3 parser answers malformed JSON with 400.
+        await http(0, A, secret(hash(roots[0])), 'post', '/api/v3/entries').type('json').send('{').expect(400);
         assert.deepEqual(await rows(), before);
         await admin.query('DELETE FROM nightscout.entries_rows WHERE tenant = ' + entryKey() + ' AND identifier = $2', [A, identifier]);
       });
