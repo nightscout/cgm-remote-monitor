@@ -351,6 +351,13 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#glucosedistribution-chartstyle-bar').isChecked(), true);
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution').click();
+        const totals = page.locator('#glucosedistribution-totals');
+        const expected = ['25.0%', '50.0%', '25.0%'];
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
+        await page.emulateMedia({media: 'print'});
+        assert.ok(await totals.locator('table').isVisible());
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
+        await page.emulateMedia({media: 'screen'});
         await page.locator('#glucosedistribution-chartstyle-bar').focus();
         await page.keyboard.press('ArrowRight');
         assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
@@ -363,8 +370,11 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution-rangemode-tight').check();
         assert.ok((await overview.locator('svg').getAttribute('aria-label')).includes('In Tight Range'));
+        assert.equal(await totals.locator('th').last().textContent(), 'Above (>140)');
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
         await page.locator('#glucosedistribution-0').uncheck();
         assert.equal(await overview.locator('svg path').count(), 2);
+        assert.deepEqual(await totals.locator('td').allTextContents(), ['0.0%', '50.0%', '50.0%']);
         const filteredStats = await page.locator('#glucosedistribution-report').textContent();
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         assert.equal(await overview.locator('.gd-vbar').count(), 1);
@@ -372,6 +382,7 @@ describe('legacy reports in a real browser', function () {
         await page.locator('#glucosedistribution-chartstyle-pie').check();
         await page.locator('#glucosedistribution-1').uncheck();
         assert.equal(await overview.locator('svg, .gd-vbar').count(), 0, 'empty hour selections clear the chart');
+        assert.equal(await totals.textContent(), '');
         assert.equal(await page.locator('#glucosedistribution-days').textContent(), 'Result is empty');
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         await page.locator('#glucosedistribution-chartstyle-pie').check();
