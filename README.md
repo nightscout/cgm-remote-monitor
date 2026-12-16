@@ -311,6 +311,8 @@ autonomy for your data:
   * `BG_LOW` (`55`) - the low BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)
   * On a `DISPLAY_UNITS=mmol` site each of the four `BG_` thresholds is read on its own: a value below 30 is taken as mmol/L and converted, and a value of 30 or more (including the defaults above, for any you leave unset) is taken as mg/dl. So you can set only some of them in mmol/L. The server log shows one line for each threshold it converts.
   * `ALARM_URGENT_HIGH` (`on`) - possible values `on` or `off`
+  * `ALARM_SNOOZE_SHARING` (`off`) - Set to `on` on every process serving one site to share acknowledged alarm snoozes through MongoDB. The receiving process must have the alarm active. Other processes apply the snooze on their next evaluation. See [setup and verification](docs/upgrade-to-v16.md#share-snoozes-across-server-processes).
+  * `ALARM_REFRESH_TIMEOUT_MS` (`500`) - Maximum wait in milliseconds for a shared snooze read or write. Accepts integers from 1 to 2000. On timeout the server uses local alarm state.
   * `ALARM_URGENT_HIGH_MINS` (`30 60 90 120`) - Number of minutes to snooze urgent high alarms, space separated for options in browser, first used for pushover
   * `ALARM_HIGH` (`on`) - possible values `on` or `off`
   * `ALARM_HIGH_MINS` (`30 60 90 120`) - Number of minutes to snooze high alarms, space separated for options in browser, first used for pushover
@@ -328,6 +330,7 @@ autonomy for your data:
   * `MONGO_DEVICESTATUS_COLLECTION`(`devicestatus`) - The collection used to store device status information such as uploader battery
   * `MONGO_PROFILE_COLLECTION`(`profile`) - The collection used to store your profiles
   * `MONGO_FOOD_COLLECTION`(`food`) - The collection used to store your food database
+  * `MONGO_ALARMSNOOZE_COLLECTION` (`alarmsnooze`) - Dedicated [snooze collection](docs/data-schemas/alarmsnooze-schema.md) when sharing is enabled. Use a unique name per site if multiple sites use the same database.
   * `MONGO_ACTIVITY_COLLECTION`(`activity`) - The collection used to store activity data
   * `MONGO_POOL_SIZE` (`5`) - MongoDB connection pool size. Adjust for your deployment needs.
   * `MONGO_MIN_POOL_SIZE` (`0`) - Minimum pool connections to keep open.
