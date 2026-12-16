@@ -203,7 +203,7 @@ describe('API3 UPDATE', function() {
 
   it('should reject utcOffset alteration', async () => {
     let res = await self.instance.put(self.urlIdent, self.jwt.update)
-      .send(Object.assign({}, self.validDoc, { utcOffset: self.utcOffset - 120 }))
+      .send(Object.assign({}, self.validDoc, { utcOffset: self.validDoc.utcOffset - 120 }))
       .expect(400);
 
     res.body.status.should.equal(400);

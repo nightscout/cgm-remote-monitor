@@ -55,12 +55,12 @@ describe('Food API', function ( ) {
         const owned = response.body.filter(row => ids.some(id => id.toHexString() === row._id));
         const expected = cycle === 0 ? [ids[1], ids[0]] : ids;
         assert.deepEqual(owned.map(row => row._id), expected.map(id => id.toHexString()));
-        assert.deepEqual(owned.map(row => row.position), ['0', '1']);
+        assert.deepEqual(owned.map(row => row.position), [0, 1]);
         for (let index = 0; index < ids.length; index++) {
           const row = owned.find(row => row._id === ids[index].toHexString());
           const raw = stored.find(row => row._id.equals(ids[index]));
           const portions = index === 0 ? 2 : (cycle === 0 ? 0 : 3);
-          assert.equal(row.carbs, String(portions * 10));
+          assert.equal(row.carbs, portions * 10);
           assert.equal(raw.carbs, row.carbs);
           assert.equal(row.hidden, 'false');
           assert.equal(row.hideafteruse, 'true');
