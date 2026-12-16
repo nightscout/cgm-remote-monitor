@@ -176,10 +176,15 @@ and uploader queries against the following rules.
   class such as `[A-Za-z]+`. The check uses JavaScript regex syntax and can refuse
   MongoDB-specific syntax. It rejects nested quantifiers, backreferences, more
   than 25 quantifiers and repeated alternatives unless they are demonstrably
-  disjoint single characters. The server-generated patterns for `/times` and
-  `/slice` keep their separate expansion checks.
+  disjoint single characters. With the case-insensitive `i` flag, use a
+  character class such as `[SM]+` in place of a repeated choice like `(S|M)+`.
+  The server-generated patterns for `/times` and `/slice` keep their separate
+  expansion checks.
 - API v3 accepts regex filters on the fields below, both directly and inside
   `filter_parameters`. Other comparison operators keep their existing field rules.
+- For `created_at$re`, Nightscout converts date literals to UTC. A date such as
+  `2026-01-10` matches midnight UTC. To match the whole UTC day, use an anchored
+  prefix such as `^2026-01-10`.
 
 | Collection | Fields supporting `$re` |
 | --- | --- |

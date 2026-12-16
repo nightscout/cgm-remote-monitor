@@ -139,6 +139,13 @@ describe('regular-expression query limits', function () {
       }
     });
 
+    it('supports the case-insensitive character class in the upgrade guide', async function checkClass () {
+      const query = { 'find[device][$options]': 'i', count: DOCS };
+      await v1('/entries.json').query({ ...query, 'find[device][$regex]': '^(s|m)+' }).expect(400);
+      const res = await v1('/entries.json').query({ ...query, 'find[device][$regex]': '^[sm]+' }).expect(200);
+      res.body.length.should.equal(DOCS);
+    });
+
     it('checks the v3 collection, field and operand without changing equality searches', async function () {
       const entries = () => self.instance.get('/api/v3/entries', self.jwt.read);
       for (const query of [{ 'eventType$re': 'Temp.*' }, { 'sgv$re': '1' }, { 'device$re': ['a', 'b'] },

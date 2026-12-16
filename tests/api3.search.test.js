@@ -88,6 +88,19 @@ describe('API3 SEARCH INPUT', function() {
     regexFields('entries').has('vendor.model').should.equal(false);
   });
 
+  it('normalizes created_at dates while preserving regex prefixes in both filter forms', function checkDates () {
+    const fields = regexFields('treatments');
+    const utc = '2026-01-10T00:00:00.000Z';
+    const ms = Date.parse(utc);
+    const prefix = '^2026-01-10';
+    for (const value of [String(ms), String(ms / 1000), '2026-01-10', '2026-01-10T02:00:00+02:00', utc, prefix]) {
+      const expected = value === prefix ? prefix : utc;
+      for (const query of [{ 'created_at$re': value }, { filter_parameters: 'created_at$re=' + value }]) {
+        input.parseFilter({ query }, {}, fields).should.eql([{ field: 'created_at', operator: 're', value: expected }]);
+      }
+    }
+  });
+
   it('preserves numeric-looking patterns as text in both filter forms', function () {
     const fields = regexFields('entries');
     for (const query of [{ 'device$re': '0001' }, { filter_parameters: "device$re='0001'" }]) {
