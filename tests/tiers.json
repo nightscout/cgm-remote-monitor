@@ -164,6 +164,8 @@
         "tests/boluscalc.quickpick.test.js",
         "tests/calibrations-report.test.js",
         "tests/client.alarm-no-reading.test.js",
+        "tests/client.mbg-marker.test.js",
+        "tests/client.bg-check-marker.test.js",
         "tests/client.alarm-snooze.test.js",
         "tests/client.renderer.tooltip-units.test.js",
         "tests/clock-token-link.test.js",
