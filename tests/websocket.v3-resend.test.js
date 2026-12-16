@@ -122,6 +122,17 @@ onlyIn('single', 'needs API v3 and the websocket in the process').describe('BF-2
     seen.length.should.equal(0, 'no data-update should announce a new record');
   });
 
+  it('recognises a v15 meal retry without dropping the separate insulin upload', async () => {
+    const t = Date.parse('2019-06-10T07:40:00.000Z');
+    const meal = body(t, { device: 'legacy-lab', eventType: 'Meal Bolus' });
+    await v3Create({ ...meal, identifier: 'a8f5f0ed-91ca-5569-b2d7-050c5c3dd024' });
+    const { seen } = await dataUpdatesDuring(() => dbAdd(meal));
+    seen.length.should.equal(0);
+    (await stored()).length.should.equal(1);
+    await dbAdd({ ...meal, carbs: 0, insulin: 2 });
+    (await stored()).length.should.equal(2);
+  });
+
   it('keeps a socket write whose device differs as a second record (the limit of the computed-identifier rule)', async () => {
     const t = Date.parse('2019-06-11T07:40:00.000Z');
     await v3Create(body(t));
