@@ -12,6 +12,13 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Changed
 
+- **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
+  The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
+  An app-only upgrade can keep the operator's database image unchanged.
+  Identifier indexes created at startup persist after an app rollback.
+- **Uploader migration:** Dexcom Share and MiniMed CareLink use Connect.
+  Verify the selected source, credentials and region. CareLink requires
+  `CONNECT_COUNTRY_CODE` and the Connect plugin.
 - **Node.js runtime:** Upgrade to Node 22.24.0+, 24.24.0+ or 26.15.0+
   on the respective supported lines before installing v16. Docker and nvm
   now use Node 24.24.0. See the [runtime upgrade guide](docs/runtime-upgrade.md).
@@ -22,10 +29,12 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
+- **Meal Bolus uploads:** Keep insulin-only, carb-only and combined records
+  distinct at the same time. Preserve existing IDs on matching retries.
+  Check refused ambiguous uploads against the uploader history.
 - **Dependency security updates:** Update the MongoDB driver, Engine.IO,
   Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
-  the build tools and the DOMPurify test dependency. The MongoDB server
-  version is unchanged.
+  the build tools and the DOMPurify test dependency.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.
