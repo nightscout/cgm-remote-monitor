@@ -32,6 +32,24 @@ describe('durable alarm API and successful-cycle composition', function () {
     assert.equal(f.rows().length, 2);
     assert.ok(f.calls.indexOf('AUTHORITY_IN_TRANSACTION') < f.calls.indexOf('COMMIT'));
   });
+  // C2(8) as amended 2026-12-16: the api's ACK decision reaches the sender as
+  // single site answers it (lib/api3/alarmSocket.js): { success } to a
+  // callback, or ack_error when a refused ACK carries no callback.
+  it('answers the sender with the ACK decision, and ack_error for a refused ACK without a callback', async function () {
+    const f = protocol(), replies = [], emitted = [];
+    const socket = { emit: (...args) => emitted.push(args) };
+    const ack = (args, acknowledge) => f.forwarder.forward({ socket, namespace: '/alarm', event: 'ack', args, acknowledge });
+    assert.equal((await ack([1, 'default', 1000], (...reply) => replies.push(reply))).delivered, true);
+    assert.equal((await ack([1, 'default', 1000], (...reply) => replies.push(reply))).delivered, true);
+    assert.equal((await ack([1, 'default', 0], (...reply) => replies.push(reply))).delivered, true);
+    assert.deepEqual(replies, [[{ success: true }], [{ success: false }], [{ success: false }]], 'ALARM_ACK_DECISION_REPLY');
+    assert.deepEqual(emitted, []);
+    assert.equal((await ack([1, 'default', 1000])).delivered, true);
+    assert.deepEqual(emitted, [['ack_error', { success: false }]], 'ALARM_ACK_ERROR_WITHOUT_CALLBACK');
+    f.now += 2000; emitted.length = 0;
+    assert.equal((await ack([1, 'default', 1000])).delivered, true);
+    assert.deepEqual(emitted, [], 'an accepted ACK without a callback sends nothing');
+  });
   it('keeps failed COMMIT and revoked/current socket authority as no-ack failures', async function () {
     const f = protocol(); let replies = 0;
     const input = { namespace: '/alarm', event: 'ack', args: [1, 'default'], acknowledge: () => { replies++; } };

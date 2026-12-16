@@ -147,7 +147,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
 
   it('a forwarded ack is authorized once at admission: one credential verification, one authority read', async function () {
     const f = compose();
-    assert.deepEqual((await f.ack({ token: 'synthetic-writer' })).replyArgs, []);
+    assert.deepEqual((await f.ack({ token: 'synthetic-writer' })).replyArgs, [{ success: true }]);
     assert.deepEqual(f.effects, ['ack']);
     assert.deepEqual(counts, { credential: 1, authority: 1 }, 'Z2_ONE_VERIFICATION_PER_SOCKET_ACK');
   });
@@ -164,7 +164,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
     });
     it(label + ' after an ack was admitted: that ack completes, the next ack is refused', async function () {
       const f = compose({ beforeEffect: change });
-      assert.deepEqual((await f.ack({ token: 'synthetic-writer' })).replyArgs, []);
+      assert.deepEqual((await f.ack({ token: 'synthetic-writer' })).replyArgs, [{ success: true }]);
       await assert.rejects(f.ack({ token: 'synthetic-writer' }));
       assert.deepEqual(f.effects, ['ack']);
     });
