@@ -159,6 +159,25 @@ describe('dataloader', function () {
       should(data.lastProfileFromSwitch).equal(null);
     });
 
+    it('keeps the switch, device changes and cached window when unrelated deletes outlast the retries', async function unrelatedDeletes () {
+      const at = new Date(Date.now() - 60000).toISOString();
+      const earlier = new Date(Date.now() - 120000).toISOString();
+      let lookups = 0;
+      const data = await load((query, cb, bus) => {
+        const event = query.find.eventType;
+        if (!event) return cb(null, [{_id: 'note', eventType: 'Note', created_at: earlier}]);
+        if (event === 'Profile Switch') {
+          bus.emit('data-update', {type: 'treatments', op: 'remove', changes: ['unrelated' + (++lookups)]});
+          return cb(null, [{_id: 'switch', eventType: 'Profile Switch', created_at: at, duration: 0, profile: 'Night'}]);
+        }
+        if (event.$eq === 'Sensor Change') return cb(null, [{_id: 'sensor', eventType: 'Sensor Change', created_at: at}]);
+        cb(null, []);
+      });
+      lookups.should.equal(3);
+      data.treatments.map(t => t._id).should.eql(['note', 'sensor', 'switch']);
+      data.lastProfileFromSwitch.should.equal('Night');
+    });
+
     for (const hoursAgo of [1, 72]) {
       it('keeps the same Profile Switch in both callback orders ' + (hoursAgo < 60 ? 'inside' : 'outside') + ' the recent window', async function () {
         const at = new Date(Date.now() - hoursAgo * 3600000).toISOString();
