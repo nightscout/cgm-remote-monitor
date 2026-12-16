@@ -223,7 +223,7 @@ describe('Write-boundary gate controls', function () {
   it('pins actual acquisition adapters and the separately checked socket wrapper', function () {
     assert.deepEqual(ADAPTERS, ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity',
       'socket-write-handlers'].map(name => 'lib/server/' + name + '.js')
-      .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js'));
+      .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js', 'lib/storage/alarmStorage.js'));
     assert.equal(SOCKET_WRAPPER, 'lib/server/websocket.js');
     const source = fs.readFileSync(path.resolve(__dirname, '..', SOCKET_WRAPPER), 'utf8');
     assert.deepEqual(checkSocketWrapper(source), []);

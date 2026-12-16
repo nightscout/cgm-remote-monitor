@@ -271,7 +271,8 @@ describe('independent tenant startup admission (source protocol)', function () {
     // not change that downstream response or reinterpret its parser errors.
     const malformed=[];
     for(const prepare of [false,true]) {const response=await request({prepare,json:'{'});malformed.push({status:response.status,body:response.body});}
-    assert.equal(malformed[0].status,500);assert.deepEqual(malformed[1],malformed[0]);
+    // Dev's API3 parser answers malformed JSON with 400 (lib/api3/shared/jsonError.js).
+    assert.equal(malformed[0].status,400);assert.deepEqual(malformed[1],malformed[0]);
   });
 
 });
