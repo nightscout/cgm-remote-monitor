@@ -86,12 +86,12 @@ describe('storage ports: the handlers answer what the port classifies', function
   }
 
   for (const name of ['treatments', 'devicestatus']) {
-    it('API v1 ' + name + ' DELETE: the port\'s 503; unclassified, 500 "Storage Error" (converge rules, 2026-12-07)', async function () {
+    it('API v1 ' + name + ' DELETE: the port\'s 503; unclassified, the 500 of the final handler', async function () {
       const id = '0123456789abcdef01234567';
       assertRefused(await request(v1(name, refuse, [])).delete('/api/v1/' + name + '/' + id));
       const answered = await request(v1(name, nothing, [])).delete('/api/v1/' + name + '/' + id);
       assert.equal(answered.status, 500);
-      assert.equal(answered.body.message, 'Storage Error');
+      assert.notDeepEqual(answered.body, { error: 'STORAGE_BUSY' });
     });
   }
 

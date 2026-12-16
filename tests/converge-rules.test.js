@@ -1,11 +1,12 @@
 'use strict';
 
-// The four rules the storage seam (X-2) kept per backend now follow the
-// multitenant behaviour in both modes (maintainer ruling 2026-12-07):
+// The rules the storage seam (X-2) kept per backend follow one behaviour in
+// both modes (maintainer ruling 2026-12-07):
 //   BF-255  a failed activity DELETE answers 500, not 200 {}
 //   BF-256  a failed treatment write is not announced (no data-update, no data-received)
 //   BF-257  a failed device-status write keeps its error, the route classifies it
-//   (no id) a failed treatments or devicestatus DELETE answers 500 "Storage Error"
+// A failed treatments or devicestatus bulk DELETE follows dev: next(err), the
+// final handler's 500 (dev bb2579aaf; coordinator ruling 2026-12-16).
 // A storage failure is injected under the booted server's store: every write
 // on the named collection fails while `failing` is set. Synthetic values only.
 
@@ -71,22 +72,6 @@ describe('converge rules: a failed write is answered and not announced (BF-255, 
     res.status.should.equal(500);
   });
 
-  it('a treatments DELETE whose storage failed answers 500 Storage Error', async function () {
-    failing = self.env.treatments_collection;
-    var res = await request(self.app).delete('/api/treatments/5f3300000000000000000d02').set('api-secret', known);
-    res.status.should.equal(500);
-    should(res.body.message).equal('Storage Error');
-    res.status.should.equal(500);
-  });
-
-  it('a devicestatus DELETE whose storage failed answers 500 Storage Error', async function () {
-    failing = self.env.devicestatus_collection;
-    var res = await request(self.app).delete('/api/devicestatus/5f3300000000000000000d03').set('api-secret', known);
-    res.status.should.equal(500);
-    should(res.body.message).equal('Storage Error');
-    res.status.should.equal(500);
-  });
-
   it('BF-256: a treatment POST whose storage failed is not announced', async function () {
     failing = self.env.treatments_collection;
     var res = await request(self.app).post('/api/treatments/').set('api-secret', known)
@@ -126,6 +111,8 @@ describe('converge rules: a failed write is answered and not announced (BF-255, 
     var res = await request(self.app).post('/api/devicestatus/').set('api-secret', known)
       .send({ device: 'converge-rules', created_at: '2021-08-09T10:11:00.000Z', uploaderBattery: 50 });
     res.status.should.equal(500);
-    res.body.message.should.equal('Mongo Error');
+    // Dev's answer (#8942): 'Storage Error', without the error in the body.
+    res.body.message.should.equal('Storage Error');
+    res.text.should.not.containEql('synthetic storage failure');
   });
 });
