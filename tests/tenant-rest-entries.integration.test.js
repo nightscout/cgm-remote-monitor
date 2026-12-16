@@ -101,7 +101,8 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         const history = await explain(connection, lab.A, 'entries', () =>
           lab.http('get', '/entries/history/' + (BASE + 580) + '?limit=10&fields=identifier').expect(200));
         assert.deepEqual(history.reply.body.result.map(d => d.identifier), Array.from({ length: 10 }, (_, i) => 'sample-' + (581 + i)));
-        assert(history.examined <= 11, 'ten-item history page examined ' + history.examined + ' clinical rows');
+        // Dev's history reads one row past the page to keep a tie whole (#8978): eleven asked, at most twelve examined.
+        assert(history.examined <= 12, 'ten-item history page examined ' + history.examined + ' clinical rows');
         assert(history.indexes.some(([index, cond]) => index === 'entries_tenant_history' && cond?.includes('srv_modified >')));
         assert(history.indexes.some(([index, cond]) => index === 'entries_tenant_history' && cond?.includes('srv_modified IS NULL')));
         const byDate = await explain(connection, lab.A, 'entries', () => lab.legacyHttp('get',

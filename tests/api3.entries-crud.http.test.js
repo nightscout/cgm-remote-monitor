@@ -230,10 +230,13 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       ];
       // A lean entry holds a date (entries-date-always-present) and each (date, type) once.
       await lab.seed(docs.map((doc, index) => ({ date: BASE + 100 + index, ...doc })));
+      // Dev's history never ends a page inside a tie (#8978): the two-row page
+      // stops before tie-a and tie-b, which the next page returns whole.
       const split = await page(BASE, 2);
-      assert.equal(split[0].isValid, false);
-      assert.equal(split[1].srvModified, stamp + 1);
-      assert.deepEqual((await page(split[1].srvModified, 2)).map(d => d.identifier), [hexOf('later')]);
+      assert.deepEqual(split.map(d => d.isValid), [false]);
+      const ties = await page(split[0].srvModified, 2);
+      assert.deepEqual(ties.map(d => d.identifier).sort(), [hexOf('tie-a'), hexOf('tie-b')].sort());
+      assert.deepEqual((await page(ties[1].srvModified, 2)).map(d => d.identifier), [hexOf('later')]);
       assert.equal((await page(BASE, 4)).length, 4);
       await lab.seed([...docs.map((doc, index) => ({ date: BASE + 100 + index, ...doc })), { _id: 'fraction', srvModified: stamp + 0.5, date: BASE + 200 }]);
       assert.equal((await page(stamp, 1))[0].identifier, hexOf('fraction'));

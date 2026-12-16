@@ -1054,7 +1054,8 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
     await search(0, A, bearer(tokens[0]), query).expect(200);
     await search(1, A, bearer(tokens[0]), {}, '/api/v3/entries/history').expect(400);
     await search(1, A, bearer(tokens[0]), {}, '/api/v3/entries/history/1793664000000').expect(200);
-    await search(1, A, bearer(jwt[0]), { 'sgv$re': '.*' }).expect(500);
+    // Dev's search refuses a regular expression on a field outside its regex list with 400 (regex-fields.js).
+    await search(1, A, bearer(jwt[0]), { 'sgv$re': '.*' }).expect(400);
     await search(1, A, bearer(jwt[0]), { limit: '1' }).expect(200);
 
     await revoke('SELECT', 'nightscout.entries_rows');
