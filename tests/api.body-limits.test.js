@@ -1,7 +1,7 @@
 'use strict';
 
-// Request-body size policy. Entries, treatments and device status share one
-// JSON limit, UPLOAD_BODY_LIMIT (default 50mb). Synthetic data only.
+// Request-body size policy. Entries, treatments, device status, profile and
+// food share one JSON limit, UPLOAD_BODY_LIMIT (default 50mb). Synthetic data only.
 
 const request = require('supertest');
 require('should');
@@ -33,6 +33,8 @@ const DATA_ROUTES = [
   ['/api/v1/devicestatus/', {}]
   , ['/api/v1/entries/', { type: 'sgv', sgv: 100, date: Date.UTC(2019, 0, 1, 1) }]
   , ['/api/v1/treatments/', { eventType: 'Note' }]
+  , ['/api/v1/profile/', { defaultProfile: 'Default', startDate: '2019-01-01T01:00:00.000Z' }]
+  , ['/api/v1/food/', { type: 'food', name: 'test' }]
 ];
 
 function post (app, path, body) {
@@ -102,6 +104,13 @@ describe('Request body limits', function () {
     (await statuses.countDocuments({device})).should.equal(docs.length);
   });
 
+  it('stores a profile batch above 1 MB at the default limit (BF-245)', async function largeProfile () {
+    const docs = payload(2048 * KB, { defaultProfile: 'Default', startDate: '2019-01-01T01:00:00.000Z' });
+    await post(buildApp(), '/api/v1/profile/', docs).expect(200);
+    const profiles = self.ctx.store.collection(self.env.profile_collection);
+    (await profiles.countDocuments({device})).should.equal(docs.length);
+  });
+
   function padded (size, extra) {
     const record = Object.assign({device, created_at: '2019-01-01T01:00:00.000Z', padding: ''}, extra);
     record.padding = 'x'.repeat(size - Buffer.byteLength(JSON.stringify(record)));
@@ -122,13 +131,8 @@ describe('Request body limits', function () {
         });
       }
 
-      it('keeps the activity, food and profile limits independent of earlier parsers', async function otherRoutes () {
+      it('keeps the activity limit independent of earlier parsers', async function otherRoutes () {
         await post(app, '/api/v1/activity/', padded(300 * KB, {activity: 'Walk'})).expect(200);
-        for (const path of ['/api/v1/food/', '/api/v1/profile/']) {
-          const data = {type: 'food', name: 'test', startDate: '2019-01-01T01:00:00.000Z'};
-          await post(app, path, padded(1024 * KB, data)).expect(200);
-          await post(app, path, padded(1024 * KB + 1, data)).expect(413);
-        }
       });
 
       it('keeps the small callback limit and accepts valid form callbacks', async function callback () {
