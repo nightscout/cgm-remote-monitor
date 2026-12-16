@@ -716,8 +716,8 @@ for configuration, changed behavior and validation before upgrading.
 ##### `pump` (Pump Monitoring)
   Generic Pump Monitoring for OpenAPS, MiniMed Connect, RileyLink, t:slim, with more on the way
   * Requires `DEVICESTATUS_ADVANCED="true"` to be set
-  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable notifications for Pump battery and reservoir.
-  * `PUMP_WARN_ON_SUSPEND` (`false`) - Set to `true` to get an alarm when the pump is suspended.
+  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable pump alerts for low battery, low reservoir and stale pump data.
+  * `PUMP_WARN_ON_SUSPEND` (`false`) - With `PUMP_ENABLE_ALERTS=true`, set this to `true` to also warn when the pump reports a suspension. Battery and reservoir readings are optional for this warning.
   * `PUMP_FIELDS` (`reservoir battery`) - The fields to display by default.  Any of the following fields: `reservoir`, `battery`, `clock`, `status`, and `device`
   * `PUMP_RETRO_FIELDS` (`reservoir battery clock`) - The fields to display in retro mode. Any of the above fields.
   * `PUMP_WARN_CLOCK` (`30`) - The number of minutes ago that needs to be exceed before an alert is triggered.

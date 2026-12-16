@@ -40,6 +40,33 @@ describe('Socket origin policy', function () {
     }
   });
 
+  it('requires trusted proxy and browser metadata on both halves of a rewritten polling session', function () {
+    const headers = { host: 'site.region.test', 'x-forwarded-host': 'site.region.test',
+      'x-forwarded-proto': 'https', 'sec-fetch-site': 'same-origin', 'sec-fetch-mode': 'cors' };
+    function retry (trustProxy, initial = {}, later = {}, transport = 'polling') {
+      const socket = { remoteAddress: '127.0.0.1' };
+      const get = { method: 'GET', socket, headers: { ...headers, ...initial }, _query: { transport: 'polling' } };
+      const post = { method: 'POST', socket, headers: { ...headers, origin: 'https://site.test', ...later },
+        _query: { transport, sid: 'active' } };
+      const origins = policy({ trustProxy }, sid => sid === 'active' ? get : undefined);
+      origins.check(get, {}, assert.ifError);
+      let accepted;
+      origins.check(post, {}, err => { accepted = !err; });
+      return accepted;
+    }
+    assert.ok(retry('127.0.0.1'));
+    assert.equal(retry('false'), false);
+    assert.equal(retry('192.0.2.1'), false);
+    assert.equal(retry('1', { origin: 'https://site.region.test' }), false);
+    assert.equal(retry('1', {}, {}, 'websocket'), false);
+    for (const change of [{ 'sec-fetch-site': undefined }, { 'sec-fetch-mode': 'navigate' },
+      { 'x-forwarded-proto': 'http' }, { 'x-forwarded-host': undefined },
+      { 'x-forwarded-host': 'site.region.test, other.test' }]) {
+      assert.equal(retry('1', change), false);
+      assert.equal(retry('1', {}, change), false);
+    }
+  });
+
   it('keeps HTTP CORS independent and exceptions exact and per instance', function () {
     const headers = { host: 'site.test', origin: 'https://remote.test' };
     const env = { extendedSettings: { cors: { allowOrigin: '*' } } };
@@ -134,6 +161,33 @@ onlyIn('single', 'uses the live Socket.IO server').describe('Socket origin enfor
     } finally {
       client.disconnect();
     }
+  });
+
+  it('keeps same-origin polling working when a trusted HTTPS proxy rewrites the host', async function () {
+    const http = request(baseUrl);
+    const edge = { Host: 'site.region.test', 'X-Forwarded-Host': 'site.region.test',
+      'X-Forwarded-Proto': 'https', 'Sec-Fetch-Site': 'same-origin', 'Sec-Fetch-Mode': 'cors' };
+    const dashboard = { ...edge, Origin: 'https://site.test' };
+    const res = await http.get(polling).set(edge).expect(200);
+    const { sid } = JSON.parse(res.text.slice(1));
+    const session = polling + '&sid=' + encodeURIComponent(sid);
+    const post = headers => http.post(session).set(headers).type('text').send('40');
+
+    await http.get(polling).set(dashboard).expect(400);
+    await http.get(session).set(dashboard).expect(400);
+    for (const site of ['same-site', 'cross-site', 'none', 'same-origin, cross-site']) {
+      await post({ ...dashboard, 'Sec-Fetch-Site': site }).expect(400);
+    }
+    for (const origin of ['null', 'http://site.test', 'https://site.test:444', 'https://site.test/']) {
+      await post({ ...dashboard, Origin: origin }).expect(400);
+    }
+    await post({ ...dashboard, 'X-Forwarded-Host': 'other.region.test' }).expect(400);
+    const response = await post(dashboard).expect(200);
+    assert.equal(response.headers['access-control-allow-origin'], undefined);
+    const connected = await http.get(session).set(edge).expect(200);
+    assert.match(connected.text, /^40/);
+    await post({ ...dashboard, Origin: 'https://different.test' }).expect(400);
+    await http.post(session).set(dashboard).type('text').send('1').expect(200);
   });
 
   it('limits polling CORS and checks subsequent requests on the session', async function () {
