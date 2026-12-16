@@ -21,14 +21,12 @@ function run (impl, input, rawbg) {
   settings.enable = rawbg ? ['rawbg'] : [];
   settings.units = input.units;
   var ddata = require('../lib/data/ddata')();
-  ddata.sgvs = JSON.parse(JSON.stringify(input.sgvs, nanSafe)).map(restore(input.sgvs));
+  ddata.sgvs = input.sgvs.map(function (e) { return Object.assign({}, e); });
   ddata.cals = [{ slope: 1000, intercept: 0, scale: 1 }];
   ddata.treatments = input.treatments.map(function (t) { return Object.assign({}, t); });
   impl(ddata, { settings: settings }, { language: require('../lib/language')() });
   return ddata.treatments.map(function (t) { return [t.mgdl, t.mmol]; });
 }
-function nanSafe (k, v) { return v; }
-function restore (orig) { return function (_, i) { return Object.assign({}, orig[i]); }; }
 
 function generate (r, mode) {
   var base = 1700000000000;
@@ -38,7 +36,11 @@ function generate (r, mode) {
   for (var i = 0; i < n; i++) {
     mills += mode === 'dup' && r() < 0.5 ? 0 : Math.floor(r() * 4) * 60000; // ties
     var e = { mills: mills, mgdl: r() < 0.15 ? 30 + Math.floor(r() * 10) : 40 + Math.floor(r() * 300) };
-    if (r() < 0.5) e.unfiltered = 100000 + Math.floor(r() * 50000), e.filtered = 100000, e.noise = 1;
+    if (r() < 0.5) {
+      e.unfiltered = 100000 + Math.floor(r() * 50000);
+      e.filtered = 100000;
+      e.noise = 1;
+    }
     sgvs.push(e);
   }
   if (mode === 'unsorted') sgvs.sort(function () { return r() - 0.5; });
