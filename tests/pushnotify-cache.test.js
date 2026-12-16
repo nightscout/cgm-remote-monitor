@@ -174,7 +174,8 @@ describe('push notification deduplication cache', function () {
   });
 
   it('preserves actual snooze selection for high, low and plugin alarms', function () {
-    const settings = require('../lib/server/env')().settings;
+    // Keep these custom durations out of the shared server environment.
+    const settings = require('../lib/settings')();
     Object.assign(settings, {alarmHigh: true, alarmLow: true, alarmUrgentHigh: true, alarmUrgentLow: true,
       alarmHighMins: [11], alarmLowMins: [13], alarmUrgentHighMins: [17], alarmUrgentLowMins: [19],
       alarmWarnMins: [23], alarmUrgentMins: [29]});

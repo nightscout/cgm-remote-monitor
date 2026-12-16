@@ -80,6 +80,31 @@ describe('Notifications API', function ( ) {
     notifications.getAlarmForTests(1).silenceTime.should.equal(30 * 60000);
   });
 
+  it('applies the urgent event limit over HTTP independently of display flags', async function urgentLimits () {
+    const settings = require('../lib/settings')();
+    settings.alarmUrgentLow = false;
+    settings.alarmUrgentHigh = false;
+    settings.alarmUrgentHighMins = [10, 20];
+    const ctx = {
+      bus: new Stream()
+      , ddata: { lastUpdated: Date.now() }
+      , levels
+      , authorization: { isPermitted: () => (req, res, next) => next() }
+    };
+    const service = ctx.notifications = require('../lib/notifications')({ settings }, ctx);
+    const app = require('express')();
+    app.enable('api');
+    app.use('/', notificationsAPI(app, {}, ctx));
+    for (const [eventName, minutes] of [['low', 45], ['high', 20]]) {
+      service.initRequests();
+      service.requestNotify({ title: 'test', message: 'test', plugin: examplePlugin, level: 2, group: eventName, eventName });
+      service.process();
+      const ack = time => request(app).get('/notifications/ack').query({ level: 2, group: eventName, time });
+      await ack(minutes * 60000 + 1).expect(400);
+      await ack(minutes * 60000).expect(200);
+    }
+  });
+
   it('answers 200 to a Pushover callback for an unknown receipt', function (done) {
     var acks = [];
     var ctx = { pushnotify: { pushoverAck: function (body) { acks.push(body); return false; } } };

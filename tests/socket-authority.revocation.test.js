@@ -160,10 +160,14 @@ describe('Socket authorization follows the current credential', function () {
       await settle();
       (self.acked.length - before).should.equal(1, 'three subscribes, one ack');
 
+      const refusals = [];
+      socket.on('ack_error', function onRefusal (event) { refusals.push(event); });
       await setRoles(acker, ['readable']);
       socket.emit('ack', 2, 'default', 60000);
-      await settle();
+      const refused = await socket.timeout(3000).emitWithAck('ack', 2, 'default', 60000);
       (self.acked.length - before).should.equal(1, 'ack refused after the role is stripped');
+      refused.should.eql({ success: false });
+      refusals.should.eql([{ success: false }], 'only the callback-free refusal emits an error');
 
       await setRoles(acker, ['admin']);
       socket.emit('ack', 2, 'default', 60000);

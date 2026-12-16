@@ -101,8 +101,10 @@ configured on the server for that alarm. Omitting it selects 30 minutes or the c
 maximum, whichever is shorter. Acknowledging an urgent alarm also silences warnings in that group.
 
 An optional final callback receives `{ success: true }` or `{ success: false }` from the acknowledgement handler.
-Without a callback, a rejected duration or inactive alarm sends `ack_error` to the sender only.
-A viewer without acknowledgement permission can still snooze locally. This does not silence other devices.
+Without a callback, a rejected duration, inactive alarm or missing acknowledgement permission
+sends `ack_error` to the sender only. The dashboard keeps the local snooze and warns that other
+devices may still sound. Automatic recovery from stale data stops the local alarm without
+requesting a shared snooze.
 
 ### Receiving events
 After the successful subscription the client can start listening to `announcement`, `alarm` , `urgent_alarm` and/or `clear_alarm` events of the socket.

@@ -1,23 +1,22 @@
 'use strict';
 
 /*
- * A snooze chosen on a page whose ack the server ignores.
+ * Snoozes on a page without shared acknowledgement permission.
  *
  * On a site with the default `readable` role, a page that has not entered
  * the API secret subscribes to alarms without the notifications:*:ack
- * permission. The server ignores the ack that "Silence for N minutes" sends
+ * permission. The server declines the ack that "Silence for N minutes" sends
  * from that page and sends the alarm again on its next heartbeat, so the page
  * sounded again within a minute whatever snooze was chosen.
  *
- * The recording socket below never answers an ack, which is how the server
- * treats that page. These run against the production bundle, so rebuild it
+ * The recording socket only receives replies explicitly delivered by a test. These run against the production bundle, so rebuild it
  * with `npm run bundle` after changing lib/client.
  */
 
 require('should');
 var benv = require('./fixtures/benv-loader');
 
-describe('client alarm snooze when the server ignores the ack', function ( ) {
+describe('client alarm snooze and recovery', function ( ) {
   this.timeout(60000);
 
   var headless = require('./fixtures/headless')(benv, this);
@@ -58,7 +57,7 @@ describe('client alarm snooze when the server ignores the ack', function ( ) {
     return { level: 1, group: 'Pump', title: 'Warning, Pump Reservoir Low', message: 'Pump Reservoir Low', timestamp: Date.now() };
   }
 
-  var client, container;
+  var client, container, checkTimeAgo;
 
   before(function (done) {
     // Another headless suite may already have loaded the bundle in this
@@ -83,7 +82,21 @@ describe('client alarm snooze when the server ignores the ack', function ( ) {
     };
     container = $('#container');
     container.removeClass('alarming urgent warning');
-    client.init();
+    // Run the scheduled stale-data check on demand, without a ten-second wait.
+    const schedule = global.setTimeout;
+    checkTimeAgo = undefined;
+    global.setTimeout = function captureClock (fn, ms, ...args) {
+      if (ms === 10000 && !checkTimeAgo) {
+        checkTimeAgo = fn;
+        return;
+      }
+      return schedule(fn, ms, ...args);
+    };
+    try {
+      client.init();
+    } finally {
+      global.setTimeout = schedule;
+    }
     client.dataUpdate({
       sgvs: [{ mgdl: 44, mills: Date.now(), direction: 'Flat', type: 'sgv' }]
       , treatments: []
@@ -91,16 +104,42 @@ describe('client alarm snooze when the server ignores the ack', function ( ) {
     }, true);
   });
 
-  it('explains a declined server snooze without retrying it', function () {
+  it('stops a recovered stale alarm without requesting a shared snooze', function automaticRecovery () {
+    const original = client.timeago.checkStatus;
+    try {
+      client.timeago.checkStatus = () => 'warn';
+      checkTimeAgo();
+      alarming().should.equal(true);
+      client.timeago.checkStatus = () => 'current';
+      stopping(checkTimeAgo);
+      alarming().should.equal(false);
+      container.hasClass('alarming-timeago').should.equal(false);
+      acks.should.eql([]);
+    } finally {
+      client.timeago.checkStatus = original;
+    }
+  });
+
+  it('still sends a manual snooze for a server Time Ago alarm', function manualTimeAgo () {
+    deliver('alarm', { level: 1, group: 'Time Ago', eventName: 'timeago', title: 'Stale', message: 'Stale' });
+    silenceFor(30);
+    acks.should.eql([[1, 'Time Ago', 30 * 60000]]);
+  });
+
+  it('explains a declined snooze and keeps the local timer without retrying', function localSnooze () {
     const previous = client.browserUtils.showNotification;
     const notices = [];
     try {
       client.browserUtils.showNotification = (text, type) => notices.push({ text, type });
+      deliver('urgent_alarm', urgentLow());
+      silenceFor(30);
       deliver('ack_error', { success: false });
+      deliver('urgent_alarm', urgentLow());
+      alarming().should.equal(false);
       notices.length.should.equal(1);
       notices[0].type.should.equal('warn');
       notices[0].text.should.match(/Other devices/);
-      acks.length.should.equal(0);
+      acks.should.eql([[2, 'default', 30 * 60000]]);
     } finally {
       client.browserUtils.showNotification = previous;
     }
