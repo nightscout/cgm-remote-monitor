@@ -69,6 +69,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
   also covers warnings in the same direction. A warning still allows
   escalation to urgent. Reload dashboards after upgrading so they send
   the alarm direction with each glucose acknowledgement.
+- **Pump alerts** for suspension and stale pump data now reach the
+  notification queue even when the uploader omits both battery and
+  reservoir readings. Existing alert settings and priorities still apply.
 - **API v3 permissions** in `GET /api/v3/status` now show collection-specific
   grants in `result.apiPermissions`. The settings read flag reflects whether
   the client can read a document by ID.
