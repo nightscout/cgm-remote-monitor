@@ -44,7 +44,17 @@ The default `WRITE_IDENTIFIER_INDEX=try` attempts to create unique indexes for i
 
 Inspect your reverse proxy and hosting provider's request limits as well as Nightscout's. The smallest limit on the path determines which batches can arrive. Test realistic device status and profile history batches with your usual proxy and Content Security Policy settings. Check that saved rows appear exactly once after a retry. Measure the entire JSON request, including the array wrapper. A valid number of records can still be too large in bytes.
 
-Check the [README](../README.md) for your build. Where `UPLOAD_BODY_LIMIT` covers API v1 entries, treatments, device status, profile and food, all five share a 50 MiB default per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
+Check the [README](../README.md) for your build. `UPLOAD_BODY_LIMIT` sets one limit for API v1 entries, treatments, device status, profile and food. All five default to 50 MiB per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
+
+API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56) on each Nightscout process. Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
+
+### Check incremental history
+
+After a large import or a long offline period, compare treatment counts and identifiers with the source. Several records can share one server modification time even when the treatments occurred hours apart.
+
+For API v3 clients using the millisecond history URL, continue from each page's `ETag` until you receive an empty page. A short page can mean the server held back a group for the next page. If `Nightscout-History-Incomplete: true` is present, keep the previous cursor and retry with a larger page up to the server maximum. If that still cuts through a group, reconcile that collection separately before resuming.
+
+AAPS 4.0.0 can report success after receiving only 500 of 501 treatment changes with the same server modification time. Check both histories before replaying anything. A successful sync alone cannot rule out a missing record in this case.
 
 ### Meal retries and corrections
 
