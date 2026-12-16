@@ -12,6 +12,8 @@ window.NightscoutTestModules = {
   boluscalc: require('../../lib/client/boluscalc'),
   profileeditor: require('../../lib/profile/profileeditor'),
   makeChart: require('./chart.source'),
+  iob: require('../../lib/plugins/iob'),
+  cob: require('../../lib/plugins/cob'),
   pluginbase: require('../../lib/plugins/pluginbase'),
   adminnotifies: require('../../lib/client/adminnotifiesclient')
 };
