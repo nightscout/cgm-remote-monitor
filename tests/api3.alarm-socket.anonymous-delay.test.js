@@ -284,8 +284,9 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     // Record acks that reach the notifications layer instead of acting on
     // them; each ack carries a group of its own.
     self.readable.acks = [];
-    self.readable.ctx.notifications.ack = function recordAck (level, group) {
+    self.readable.ctx.notifications.ackFromClient = function recordAck (level, group) {
       self.readable.acks.push({ level, group });
+      return true;
     };
 
     self.notified = [];
