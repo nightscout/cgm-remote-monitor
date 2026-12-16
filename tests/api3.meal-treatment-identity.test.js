@@ -105,11 +105,17 @@ describe('API3 simultaneous AAPS meal treatments', function () {
         updated.should.eql([id, id]);
         sent.should.have.length(1);
 
-        // Positive control: the provider still receives a distinct timestamped meal.
-        const date = doc.date + 1000;
-        await uploadAndProcess({ ...meal, date, timestamp: new Date(date).toISOString(), carbs: 30 }, 201);
+        const second = { ...meal, date: doc.date + 1000, carbs: 30 };
+        const other = await uploadAndProcess(second, 201);
+        (await uploadAndProcess(second, 200)).should.equal(other);
         sent.should.have.length(2);
         sent[1].should.match(/Carbs/);
+
+        // Positive control: the provider still receives a distinct timestamped meal.
+        const date = doc.date + 1500;
+        await uploadAndProcess({ ...meal, date, timestamp: new Date(date).toISOString(), carbs: 30 }, 201);
+        sent.should.have.length(3);
+        sent[2].should.match(/Carbs/);
       } finally {
         ctx.pushover = original;
         ctx.bus.removeListener('storage-socket-create', onCreate);
