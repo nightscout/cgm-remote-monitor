@@ -75,6 +75,26 @@ describe('selected ACK and producer share durable state admission', function () 
     const omitted = await writer.ack({...a.operation(), args:[1,'default']});
     assert.equal(omitted.accepted,true); assert.equal(omitted.rows[0].expiresAt - at, 30 * 60000);
   });
+  // C2(8) as amended 2026-12-16: on a single site an ACK retires the active
+  // alarm; with no producer pass since, a later ACK finds none and is refused,
+  // also after the first ACK's row has expired.
+  it('refuses an ACK after the active alarm\'s ACK row expired with no producer pass since', async function () {
+    const f = setup({eventName:'high'}), {a, at} = f, {writer} = await writerFor(f);
+    a.now = at + 1000; assert.equal((await writer.ack(a.operation(1,'default',60000,a.A,'high'))).accepted,true);
+    a.now = at + 1000 + 60000 + 1;
+    const again = await writer.ack(a.operation(1,'default',60000,a.A,'high'));
+    assert.equal(again.accepted,false,'ACK_AFTER_UNREPEATED_EXPIRY');
+    assert.equal(Number(a.rows()[0].acked_at),at + 1000,'the expired row is not replaced');
+  });
+  it('admits an ACK of an alarm delivered again after an earlier ACK row', async function () {
+    const f = setup({eventName:'high'}), {a, at, producer} = f;
+    const timer = producer.alarms.alarms.find(row => row.level === 1);
+    timer.lastEmitTime = at + 5000; producer.ackPending = true;
+    const {writer} = await writerFor(f);
+    await scope.withTenant(a.A, () => a.db.transaction(() => a.db.query('INSERT', [a.A,'default',1,'high',at + 1000,at + 2000])));
+    a.now = at + 6000;
+    assert.equal((await writer.ack(a.operation(1,'default',60000,a.A,'high'))).accepted,true,'ACK_AFTER_REDELIVERY');
+  });
   it('stores the active alarm direction and refuses the opposite one', async function () {
     const f = setup({eventName:'high'}), {a} = f, {writer} = await writerFor(f);
     assert.equal((await writer.ack(a.operation(1,'default',1000,a.A,'low'))).accepted,false,'ACK_DIRECTION_MISMATCH');
