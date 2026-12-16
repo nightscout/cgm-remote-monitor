@@ -53,6 +53,7 @@ function copy (value) {
 }
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
+const { isReadOnlyRead } = require('./lib/read-only-read');
 
 // The storage interface (lib/api3/storage/mongoCollection) as the socket's
 // rules use it, recording every call. Each read answers the next of `reads`
@@ -67,8 +68,9 @@ function recorder (reads, failAt, failure, matchedCount) {
   const storage = {
     findFiltered: async function (ast, opts) {
       // ID-FIRST-MATCH slice 3: the on-deleted read finds no deleted record
-      // here and is left out of the calls (tests/lib/on-deleted-read.js).
-      if (isOnDeletedRead(ast)) return [ ];
+      // here and is left out of the calls (tests/lib/on-deleted-read.js);
+      // so does BF-250's read-only read (tests/lib/read-only-read.js).
+      if (isOnDeletedRead(ast) || isReadOnlyRead(ast)) return [ ];
       step('findFiltered', [ast, opts]);
       return copy(queue.shift() || [ ]);
     },
