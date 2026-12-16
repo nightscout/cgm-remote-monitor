@@ -49,15 +49,13 @@ policy to decide whether to use forwarded values. With `TRUST_PROXY=false`,
 it uses the direct connection. Check a live dashboard update and reconnect
 each external viewer before deploying widely.
 
-Some HTTPS proxies replace both host headers with a regional hostname.
-Dashboard polling still works without extra settings when the trusted
-proxy sends a single HTTPS forwarded host and scheme, preserves the port
-and passes through the browser's `Sec-Fetch-Site` and `Sec-Fetch-Mode`
-headers. Never set these headers on behalf of a browser. Nightscout requires
-same-origin polling on both the opening GET and subsequent POSTs, and
-keeps the first accepted public origin for that session. For browsers
-without Fetch Metadata and for WebSocket upgrades, make sure Nightscout
-receives the public host and scheme.
+Some proxies replace the host with an internal or regional name and send
+no X-Forwarded-Host. On HTTPS pages the browser itself reports a request
+to the page's own site in `Sec-Fetch-Site`, and Nightscout accepts it, so
+the dashboard keeps working on these sites without extra settings. Pass
+that header through unchanged and never set it on behalf of a browser.
+Browsers do not send it on plain-HTTP pages or in some older releases;
+there Nightscout needs the public host and scheme, as described above.
 
 ### API v3 settings and followers
 
