@@ -33,6 +33,16 @@ function defineConfigurable (obj, name, value) {
   }
 }
 
+// Minimal ResizeObserver stand-in for jsdom. Svelte's bind:clientWidth
+// bindings construct a ResizeObserver lazily; jsdom never fires real resize
+// events, so the mock just records the element without touching it.
+class ResizeObserverMock {
+  constructor (callback) { this.callback = callback; this.elements = new Set(); }
+  observe (element) { this.elements.add(element); }
+  unobserve (element) { this.elements.delete(element); }
+  disconnect () { this.elements.clear(); }
+}
+
 /**
  * @param {{window: Window, document: Document}} env
  *   The result of createSecureDOM().
@@ -60,17 +70,25 @@ function installDomGlobals (env, opts) {
   defineConfigurable(global, 'window', env.window);
   defineConfigurable(global, 'document', env.document);
   defineConfigurable(global, 'navigator', env.window.navigator);
+  const priorResizeObserver = global.ResizeObserver;
+  defineConfigurable(global, 'ResizeObserver', ResizeObserverMock);
+  defineConfigurable(env.window, 'ResizeObserver', ResizeObserverMock);
 
   if (options.jquery) {
     defineConfigurable(global, '$', env.window.$);
     defineConfigurable(global, 'jQuery', env.window.jQuery);
   }
 
-  return { env: env, jquery: options.jquery };
+  return {
+    env: env
+    , jquery: options.jquery
+    , priorResizeObserver: priorResizeObserver
+  };
 }
 
 function restoreDomGlobals (state) {
   if (!state) return;
+  const priorResizeObserver = state.priorResizeObserver;
   if (state.jquery) {
     try { delete global.$; } catch (e) { /* ignore */ }
     try { delete global.jQuery; } catch (e) { /* ignore */ }
@@ -78,6 +96,8 @@ function restoreDomGlobals (state) {
   }
   try { delete global.window; } catch (e) { /* ignore */ }
   try { delete global.document; } catch (e) { /* ignore */ }
+  if (priorResizeObserver !== undefined) defineConfigurable(global, 'ResizeObserver', priorResizeObserver);
+  else try { delete global.ResizeObserver; } catch (e) { /* ignore */ }
   // Leave navigator alone — Node >= 21 may own it.
   if (state.env && state.env.cleanup) state.env.cleanup();
 }

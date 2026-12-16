@@ -503,6 +503,24 @@ a, a:visited, a:link {
   font-size: 12px;
 }
 
+.authentication-status .auth-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.authentication-status .auth-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 @media (max-width: 1000px) {
   .bgStatus {
     width: 450px;

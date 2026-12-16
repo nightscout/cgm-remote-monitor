@@ -89,6 +89,28 @@ const rules = [
     }
   },
   {
+    // Svelte 5 views for reports (REPORTS-concept_DE.md, Abschnitt 9/5).
+    // Compiled components run through babel-loader afterwards for the
+    // same browser targets as the rest of the bundle.
+    test: /\.svelte$/,
+    use: [
+      {
+        loader: 'babel-loader',
+        options: {
+          babelrc: true,
+          cacheDirectory: true,
+          extends: path.join(projectRoot, '/.babelrc')
+        }
+      },
+      {
+        loader: 'svelte-loader',
+        options: {
+          compilerOptions: { dev: process.env.NODE_ENV === 'development' }
+        }
+      }
+    ]
+  },
+  {
     test: /\.css$/i,
     // Keep ordinary selectors global and inject CSS with webpack's own runtime.
     type: 'css/global',
@@ -157,6 +179,9 @@ module.exports = {
     rules
   },
   resolve: {
+    extensions: ['...', '.svelte'],
+    mainFields: ['browser', 'module', 'main'],
+    conditionNames: ['svelte', 'browser', 'import', 'default'],
     fallback: {
       'process/browser': require.resolve('process/browser'),
       events: require.resolve('events/'),

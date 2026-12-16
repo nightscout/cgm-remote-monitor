@@ -15,7 +15,7 @@ const HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
   '<ul id="tabnav"></ul><div id="pluginchartplaceholders"></div>' +
   '<button id="rp_show">Show</button><input id="rp_from"><input id="rp_to">' +
   '<input id="rp_targetlow"><input id="rp_targethigh">' +
-  '<input id="rp_linear" type="radio"><input id="wrp_linear" type="radio">' +
+  '<select id="rp_scale"><option value="linear">linear</option></select><input id="wrp_linear" type="radio">' +
   '<input id="rp_oldestontop" type="radio" checked>' +
   '<input id="rp_enabledate" type="checkbox" checked>' +
   '<input id="rp_mo" type="checkbox" checked><input id="rp_tu" type="checkbox" checked>' +
@@ -146,7 +146,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
               distribution.report(storage, days, options);
               pentagonResult = {
                 score: container.find('.gd-pentagon-score').text(),
-                coverage: container.find('.gd-pentagon-coverage').text(),
+                coverage: container.find('.report-note').first().text(),
                 message: container.find('.gd-pentagon-message').text(),
                 values: container.find('.gd-pentagon-values dd').toArray().map(node => node.textContent)
               };

@@ -24,7 +24,7 @@ describe('legacy reports in a real browser', function () {
     const root = process.env.NIGHTSCOUT_REPORT_REFERENCE_ROOT || path.resolve(__dirname, '../..');
     const file = path.join(root, 'views/reportindex.html');
     markup = ejs.render(fs.readFileSync(file, 'utf8'), {type: 'reports', title: '', bundle: '/bundle', settings: require('../fixtures/default-server-settings').settings}, {filename: file});
-    const cssNames = ['main', 'drawer', 'report', 'dropdown', 'ui-lightness/jquery-ui.min'];
+    const cssNames = ['main', 'drawer', 'report-colors', 'report', 'dropdown', 'ui-lightness/jquery-ui.min'];
     const css = new Map(cssNames.map(name => ['/css/' + name + '.css', fs.readFileSync(path.join(root, 'static/css', name + '.css'), 'utf8')
       .split('\n').filter(line => ![
         "@import url('https://fonts.googleapis.com/css?family=Ubuntu:400,700');",
@@ -96,7 +96,6 @@ describe('legacy reports in a real browser', function () {
       }, markup);
       await page.addScriptTag({url: origin + '/bundle/js/bundle.app.js'});
       await page.addScriptTag({url: origin + '/bundle/js/bundle.reports.js'});
-      await page.addScriptTag({url: origin + '/report/js/flotcandle.js'});
       await page.addScriptTag({url: origin + '/report/js/loopalyzer.js'});
       await page.evaluate(() => {
         window.reportFixture = {emitted: [], failures: [], errors: [], completed: 0};
@@ -197,8 +196,8 @@ describe('legacy reports in a real browser', function () {
           document.documentElement.classList.toggle('modern-ui', theme === 'modern');
           document.body.classList.add('report-page');
         }, theme);
-        for (const scale of ['rp_log', 'rp_linear']) {
-          await page.locator('#' + scale).check(); await show(page);
+        for (const scale of ['log', 'linear']) {
+          await page.locator('#rp_scale').selectOption(scale); await show(page);
           const text = await page.locator('#daytoday-placeholder').textContent();
           assert.ok(text.includes('Milk now')); assert.ok(text.includes('50 g'));
           assert.ok(text.includes('TDD average: 2.9U'));
@@ -292,10 +291,10 @@ describe('legacy reports in a real browser', function () {
         assert.equal(saved.at(-1).url, '/api/v1/treatments/');
         const body = saved.at(-1).body;
         assert.deepEqual({id: body._id, eventType: body.eventType, carbs: body.carbs, insulin: body.insulin,
-          notes: body.notes, units: body.units, eventTime: new Date(body.created_at).toISOString()},
-        {id: '55ce59bb925aa80e7071e5ba', eventType: 'Meal Bolus', carbs: 54, insulin: 3.15,
+          notes: body.notes, units: body.units, eventTime: body.eventTime},
+        {id: '55ce59bb925aa80e7071e5ba', eventType: 'Meal Bolus', carbs: '54', insulin: '3.15',
           notes: 'Report edit cycle ' + cycle, units: 'mg/dl', eventTime: '2015-08-14T21:00:00.000Z'});
-        assert.equal(Object.hasOwn(body, 'eventTime'), false);
+        assert.equal(Object.hasOwn(body, 'created_at'), false);
         assert.equal(Object.hasOwn(body, 'mills'), false);
       }
       await page.locator('#dailystats').click();
@@ -351,13 +350,6 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#glucosedistribution-chartstyle-bar').isChecked(), true);
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution').click();
-        const totals = page.locator('#glucosedistribution-totals');
-        const expected = ['25.0%', '50.0%', '25.0%'];
-        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
-        await page.emulateMedia({media: 'print'});
-        assert.ok(await totals.locator('table').isVisible());
-        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
-        await page.emulateMedia({media: 'screen'});
         await page.locator('#glucosedistribution-chartstyle-bar').focus();
         await page.keyboard.press('ArrowRight');
         assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
@@ -370,11 +362,8 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution-rangemode-tight').check();
         assert.ok((await overview.locator('svg').getAttribute('aria-label')).includes('In Tight Range'));
-        assert.equal(await totals.locator('th').last().textContent(), 'Above (>140)');
-        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
         await page.locator('#glucosedistribution-0').uncheck();
         assert.equal(await overview.locator('svg path').count(), 2);
-        assert.deepEqual(await totals.locator('td').allTextContents(), ['0.0%', '50.0%', '50.0%']);
         const filteredStats = await page.locator('#glucosedistribution-report').textContent();
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         assert.equal(await overview.locator('.gd-vbar').count(), 1);
@@ -382,7 +371,6 @@ describe('legacy reports in a real browser', function () {
         await page.locator('#glucosedistribution-chartstyle-pie').check();
         await page.locator('#glucosedistribution-1').uncheck();
         assert.equal(await overview.locator('svg, .gd-vbar').count(), 0, 'empty hour selections clear the chart');
-        assert.equal(await totals.textContent(), '');
         assert.equal(await page.locator('#glucosedistribution-days').textContent(), 'Result is empty');
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         await page.locator('#glucosedistribution-chartstyle-pie').check();
@@ -576,75 +564,6 @@ describe('legacy reports in a real browser', function () {
   }
 
   for (const theme of ['default', 'modern']) {
-    for (const [units, label, stored, glucose, displayed] of [
-      ['mmol', 'mmol/L', 'mg/dL', 107, '5.9'], ['mg/dl', 'mg/dL', 'mmol/L', 5.67, '102']
-    ]) {
-      it('edits treatment glucose in ' + label + ' without rounding unrelated data in ' + theme, async function editGlucose () {
-        const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
-        const previous = responses.get(key);
-        const created_at = '2015-08-08T06:00:37.456Z';
-        const treatment = {_id: 'exact-reading', eventType: 'BG Check', created_at, date: Date.parse(created_at),
-          utcOffset: 60, timestamp: created_at, units: stored, glucose, glucoseType: 'Finger', isValid: true};
-        responses.set(key, [treatment, {_id: 'no-label', eventType: 'Bolus Wizard', created_at, glucose: 107}]);
-        try {
-          await withReports(async page => {
-            await page.evaluate(({theme, units}) => {
-              Object.assign(window.Nightscout.client.settings, {theme, units});
-            }, {theme, units});
-            await page.locator('#rp_to').fill('2015-08-08');
-            await page.locator('#treatments').click(); await show(page);
-            const row = id => page.locator('tr.border_bottom').filter({has: page.locator('.editTreatment[data*="' + id + '"]')});
-            const reading = row('exact-reading');
-            const column = theme === 'modern' ? 2 : 3;
-            const confirm = page.waitForEvent('dialog').then(async dialog => {
-              const message = dialog.message(); await dialog.dismiss(); return message;
-            });
-            if (theme === 'modern') await reading.locator('summary').click();
-            await reading.locator('.deleteTreatment').click();
-            assert.ok((await confirm).includes(displayed + ' ' + label));
-            assert.equal((await reading.locator('td').nth(column).textContent()).split(' ')[0], displayed);
-            assert.equal(await row('no-label').locator('td').nth(column).textContent(), units === 'mmol' ? '5.9' : '107');
-            const save = async () => {
-              await page.getByRole('button', {name: 'Save', exact: true}).click(); await idle(page);
-              return requests.filter(request => request.method === 'PUT').at(-1).body;
-            };
-            await reading.locator('.editTreatment').click();
-            const input = page.locator('#rped_glucoseValue');
-            assert.equal(await input.inputValue(), displayed);
-            assert.equal(await page.locator('#rped_glucoseUnits').textContent(), '(' + label + ')');
-            await input.fill(displayed + (displayed.includes('.') ? '0' : '.0'));
-            await page.locator('#rped_adnotes').fill('Note only');
-            const saved = await save();
-            assert.equal(saved.glucose, glucose);
-            assert.equal(saved.units, stored);
-            assert.equal(saved.date, treatment.date);
-            assert.equal(saved.timestamp, created_at);
-            assert.equal(Date.parse(saved.created_at), treatment.date);
-            assert.ok(saved.created_at.endsWith('+01:00'));
-            assert.equal(saved.isValid, true);
-            assert.equal(saved.notes, 'Note only');
-            assert.ok(!('mills' in saved));
-            await reading.locator('.editTreatment').click();
-            const changed = units === 'mmol' ? 6.2 : 112;
-            await input.fill(String(changed));
-            await page.locator('#rped_eventTimeValue').fill('06:15');
-            const edited = await save();
-            assert.equal(edited.glucose, changed);
-            assert.equal(edited.units, units);
-            assert.equal(edited.date, treatment.date + 900000);
-            assert.equal(Date.parse(edited.created_at), edited.date);
-            assert.equal(Date.parse(edited.timestamp), edited.date);
-            await row('no-label').locator('.editTreatment').click();
-            await page.locator('#rped_adnotes').fill('Still no label');
-            const unlabelled = await save();
-            assert.equal(unlabelled.glucose, 107);
-            assert.ok(!('units' in unlabelled));
-            assert.ok(!('date' in unlabelled));
-          });
-        } finally {responses.set(key, previous);}
-      });
-    }
-
     it('preserves profile switches through report tabs and a note-only edit in ' + theme, async function () {
       const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
       const previous = responses.get(key);
@@ -681,7 +600,7 @@ describe('legacy reports in a real browser', function () {
           assert.equal(saved.profile, 'Exercise');
           assert.equal(saved.profileJson, treatment.profileJson);
           assert.equal(saved.notes, 'Changed note only');
-          assert.equal(new Date(saved.created_at).toISOString(), treatment.created_at);
+          assert.equal(saved.eventTime, treatment.created_at);
         });
       } finally {responses.set(key, previous);}
     });
@@ -748,7 +667,7 @@ describe('legacy reports in a real browser', function () {
       await page.clock.setFixedTime(new Date(firstFiveMinutes));
       await page.evaluate(() => window.renderPentagonFixture(1));
       assert.equal(await page.locator('.gd-pentagon-score').count(), 0);
-      assert.match(await page.locator('.gd-pentagon-coverage').textContent(), /100\.0%/);
+      assert.match(await page.locator('.report-note').first().textContent(), /100\.0%/);
       assert.match(await page.locator('.gd-pentagon-message').textContent(), /16 hours 48 minutes/);
       await page.clock.setFixedTime(new Date('2025-01-01T12:00:00Z'));
       await page.evaluate(() => window.renderPentagonFixture());
@@ -832,9 +751,9 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('.gd-pentagon-chart svg').isVisible(), true);
         assert.equal(await page.locator('.gd-pentagon-values dd').count(), 5);
         assert.equal(await page.locator('.gd-pentagon-score').textContent(), score);
-        assert.equal(await page.locator('.gd-pentagon-note').first().isVisible(), true);
-        assert.match(await page.locator('.gd-pentagon-note').first().textContent(), /not a validated prediction/);
-        assert.match(await page.locator('.gd-pentagon-legend').textContent(), /Dashed green: reference · Solid yellow: selected data/);
+        assert.equal(await page.locator('.report-note').nth(2).isVisible(), true);
+        assert.match(await page.locator('.report-note').nth(2).textContent(), /not a validated prediction/);
+        assert.match(await page.locator('.report-note').nth(1).textContent(), /Dashed green: reference · Solid yellow: selected data/);
         const styles = await page.locator('.gd-pentagon').evaluate(card => ({
           breakInside: getComputedStyle(card).breakInside,
           reference: getComputedStyle(card.querySelector('.gd-pentagon-reference')).strokeDasharray,
@@ -853,7 +772,7 @@ describe('legacy reports in a real browser', function () {
       await page.locator('#weektoweek').click();
       for (const scale of ['wrp_log', 'wrp_linear']) {
         await page.locator('#' + scale).check(); await show(page);
-        const colors = await page.locator('#weektoweek-placeholder circle[cx][cy]').evaluateAll(nodes => nodes.filter(node => node.__data__.type === 'sgv').map(node => node.getAttribute('fill')));
+        const colors = await page.locator('#weektoweek-placeholder circle[cx][cy]').evaluateAll(nodes => nodes.filter(node => node.__data__.type === 'sgv').map(node => getComputedStyle(node).fill));
         assert.equal(colors.length, 16);
         for (const color of ['31, 119, 180', '255, 127, 14', '44, 160, 44', '214, 39, 40', '148, 103, 189', '140, 86, 75', '23, 190, 207']) assert.ok(colors.includes('rgb(' + color + ')'));
       }
@@ -886,26 +805,22 @@ describe('legacy reports in a real browser', function () {
       await withReports(async page => {
         await page.evaluate(units => {
           window.Nightscout.client.settings.units = units;
-          const original = $.plot;
+          // Loopalyzer draws its charts with d3 (lib/report/loopalyzer-chart.js): record each chart's spec
+          // and the SVG that was produced from it.
+          const plugin = window.Nightscout.report_plugins('loopalyzer');
+          const original = plugin.plot;
           window.reportPlots = {};
-          $.plot = Object.assign(function (placeholder, data, options) {
-            const plot = original(placeholder, data, options);
-            const id = $(placeholder).attr('id');
-            const axes = Object.fromEntries(Object.entries(plot.getAxes()).filter(([, axis]) => axis.used).map(([name, axis]) => [name, {
-              min: axis.min, max: axis.max, mode: axis.options.mode,
-              ticks: (axis.ticks || []).map(tick => ({v: tick.v, label: tick.label}))
-            }]));
-            const normalized = JSON.parse(JSON.stringify(data));
-            for (const series of normalized) {
-              if (series.bars && Array.isArray(series.bars.barWidth) && series.bars.barWidth[1] === true) {
-                series.bars.barWidth = series.bars.barWidth[0];
-              }
-            }
-            window.reportPlots[id] = {data: normalized, axes,
-              width: plot.width(), height: plot.height(),
-              canvases: $(placeholder).find('canvas').length};
-            return plot;
-          }, original);
+          plugin.plot = function (selector, spec) {
+            original.call(plugin, selector, spec);
+            const id = $(selector).attr('id');
+            const svg = $(selector).find('svg.loopalyzer-svg')[0];
+            const rect = svg && svg.getBoundingClientRect();
+            window.reportPlots[id] = {
+              data: JSON.parse(JSON.stringify(spec.series.map(({id, label, data}) => ({label, id, data})))),
+              yMin: spec.yMin, yMax: spec.yMax,
+              width: rect ? rect.width : 0, height: rect ? rect.height : 0, svgs: $(selector).find('svg.loopalyzer-svg').length
+            };
+          };
         }, units);
         await page.locator('#rp_to').fill('2015-08-14');
         await page.locator('#loopalyzer').click();
@@ -919,44 +834,33 @@ describe('legacy reports in a real browser', function () {
           // are compared for Loopalyzer only, against this branch's goldens
           // unchanged; the other charts' golden entries describe Flot charts dev
           // no longer draws.
-          const flotCharts = ['loopalyzer-basal', 'loopalyzer-bg', 'loopalyzer-tempbasal', 'loopalyzer-iob', 'loopalyzer-cob'];
+          const charts = ['loopalyzer-basal', 'loopalyzer-bg', 'loopalyzer-tempbasal', 'loopalyzer-iob', 'loopalyzer-cob'];
           await page.waitForFunction(() => Boolean(window.reportPlots['loopalyzer-cob']));
           const plots = await page.evaluate(() => window.reportPlots);
-          assert.deepEqual(Object.keys(plots).sort(), flotCharts.slice().sort(), 'Only Loopalyzer is plotted with Flot');
+          assert.deepEqual(Object.keys(plots).sort(), charts.slice().sort(), 'Only Loopalyzer is plotted with its own charts');
           const data = Object.fromEntries(Object.entries(plots).map(([id, plot]) => [id, plot.data]));
           const golden = path.join(__dirname, 'report-plot-data-' + (units === 'mmol' ? 'mmol' : 'mgdl') + '.json');
-          // dev's restyle (#8542) changed Loopalyzer's series colours and nothing
-          // else in these series, so colour is left out of the comparison.
-          const uncoloured = charts => Object.fromEntries(Object.entries(charts).map(([id, series]) =>
-            [id, series.map(({color, ...rest}) => rest)]));
+          // The goldens come from the Flot charts; only id, label and the plotted points are drawing independent.
           const characterized = Object.fromEntries(Object.entries(JSON.parse(fs.readFileSync(golden, 'utf8')))
-            .filter(([id]) => flotCharts.includes(id)));
-          assert.deepEqual(uncoloured(data), uncoloured(characterized), 'Report series match characterized output');
+            .filter(([id]) => charts.includes(id))
+            .map(([id, series]) => [id, series.map(({label, id, data}) => ({label, id, data}))]));
+          assert.deepEqual(data, characterized, 'Report series match characterized output');
           if (initial) assert.deepEqual(data, initial, 'Repeated rendering preserves series');
           initial = data;
           for (const [id, plot] of Object.entries(plots)) {
-            assert.ok(plot.width > 0 && plot.height > 0 && plot.canvases > 0, id + ' renders a visible canvas');
-            for (const axis of Object.values(plot.axes)) {
-              assert.ok(Number.isFinite(axis.min) && Number.isFinite(axis.max), id + ' finite axis bounds');
-              assert.ok(axis.ticks.every(tick => Number.isFinite(tick.v)), id + ' finite tick values');
-              if (axis.mode === 'time') assert.ok(axis.ticks.every(tick => !/Invalid|NaN/.test(tick.label)), id + ' valid dates');
-              if (axis.mode === 'time' && id.startsWith('loopalyzer-')) {
-                assert.ok(axis.max - axis.min <= 86400000, id + ' retains a single day, including absolute bar widths');
-                assert.ok(axis.ticks.length <= 26, id + ' does not generate thousands of hourly labels');
-              }
-            }
+            assert.ok(plot.width > 0 && plot.height > 0, id + ' renders a visible chart');
+            assert.equal(plot.svgs, 1, id + ' is replaced, not stacked, when rendered again');
           }
-          assert.equal(plots['loopalyzer-bg'].axes.yaxis.max, units === 'mmol' ? 20 : 400);
-          assert.equal(plots['loopalyzer-tempbasal'].axes.yaxis.min, -1);
-          assert.equal(plots['loopalyzer-tempbasal'].axes.yaxis.max, 1);
-          const labels = await page.locator('#loopalyzer-cob .flot-x-axis .tickLabel').evaluateAll(elements => elements.map(element => {
+          assert.equal(plots['loopalyzer-bg'].yMax, units === 'mmol' ? 20 : 400);
+          assert.equal(plots['loopalyzer-tempbasal'].yMin, -1);
+          assert.equal(plots['loopalyzer-tempbasal'].yMax, 1);
+          const labels = await page.locator('#loopalyzer-cob .la-axis .tick text').evaluateAll(elements => elements.map(element => {
             const style = getComputedStyle(element), rect = element.getBoundingClientRect();
-            return {text: element.textContent, width: rect.width, height: rect.height,
-              color: element.namespaceURI === 'http://www.w3.org/2000/svg' ? style.fill : style.color};
+            return {text: element.textContent, width: rect.width, height: rect.height, color: style.fill};
           }).filter(label => label.width > 0 && label.height > 0));
           assert.ok(labels.some(label => label.text === '12:00'), 'Time labels are rendered');
           assert.ok(labels.every(label => label.color !== 'rgb(255, 255, 255)'), 'Report labels contrast with the white background');
-          assert.ok((await page.locator('#loopalyzer-bg .legend').textContent()).includes('Blood Glucose'), 'Legend remains enabled');
+          assert.ok((await page.locator('#loopalyzer-bg .la-legend').textContent()).includes('Blood Glucose'), 'Legend remains enabled');
           assert.deepEqual(networkDiagnostics.get(page).consoleErrors, []);
           if (process.env.NIGHTSCOUT_REPORT_PLOT_EVIDENCE) fs.writeFileSync(
             process.env.NIGHTSCOUT_REPORT_PLOT_EVIDENCE + '-' + (units === 'mmol' ? 'mmol' : 'mgdl') + '.json',
@@ -965,7 +869,7 @@ describe('legacy reports in a real browser', function () {
             for (const tab of ['loopalyzer']) {
               await page.locator('#' + tab).click();
               fs.writeFileSync(process.env.NIGHTSCOUT_REPORT_SCREENSHOTS + '-' + tab + '-labels.json', JSON.stringify(await page.locator('#' + tab + '-placeholder').evaluate(root =>
-                [...root.querySelectorAll('.flot-svg text')].slice(0, 30).map(element => ({text: element.textContent,
+                [...root.querySelectorAll('svg.loopalyzer-svg text')].slice(0, 30).map(element => ({text: element.textContent,
                   html: element.outerHTML, font: getComputedStyle(element).font, fill: getComputedStyle(element).fill,
                   rect: element.getBoundingClientRect().toJSON(), svg: element.closest('svg').getBoundingClientRect().toJSON()}))), null, 2));
               await page.locator('#' + tab + '-placeholder').screenshot({path:

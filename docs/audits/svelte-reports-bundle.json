@@ -1,0 +1,112 @@
+{
+  "purpose": "Measure the impact of migrating report views to Svelte 5 on the reports bundle, after 'migrate to svelte' (a22f9ae99) and 'use svelte as much as possible' (964328deb) pulled the Svelte client runtime into the reports entry.",
+  "parentRevision": "964328deb95f3dfbcc7993839d62af978034d37f",
+  "gzipLevel": 9,
+  "webpackVersion": "5.110.3",
+  "lockfileSha256": "31855ca55070340c98bdf0945683499b95c158129e3ac34bc5c974b0adaa31ba",
+  "measurementNotes": [
+    "Measured against a clean production build (webpack --mode production) emitted to node_modules/.cache/_ns_cache/public/js.",
+    "The full mocha suite is not a valid measurement source: its headless dev server overwrites the same public/js cache with a non-minified dev bundle, inflating every artifact. Use a clean production build instead.",
+    "webpack's own performance report confirms the cause: bundle.reports.js's largest modules are node_modules/svelte/src/internal/client/index.js + 51 modules (320 KiB), reactivity/batch.js (101 KiB) and runtime.js (76.2 KiB)."
+  ],
+  "before": {
+    "runtime": {
+      "node": "24.22.1",
+      "zlib": "1.3.2.1-motley-285e94b"
+    },
+    "bundles": {
+      "app": {
+        "bytes": 1101792,
+        "gzipBytes": 321226
+      },
+      "reports": {
+        "bytes": 245081,
+        "gzipBytes": 72792
+      },
+      "admin": {
+        "bytes": 32053,
+        "gzipBytes": 7926
+      },
+      "profile": {
+        "bytes": 19456,
+        "gzipBytes": 7012
+      },
+      "food": {
+        "bytes": 15798,
+        "gzipBytes": 5293
+      },
+      "clock": {
+        "bytes": 155643,
+        "gzipBytes": 63028
+      }
+    },
+    "allApplicationGzipBytes": 414249,
+    "source": "Last documented pre-Svelte reports baseline (loopalyzerReview in docs/audits/hourly-basal-bundle.json), which the reports limit 73033 was measured against."
+  },
+  "after": {
+    "runtime": {
+      "node": "26.14.0",
+      "zlib": "1.2.12"
+    },
+    "bundles": {
+      "app": {
+        "bytes": 1103228,
+        "gzipBytes": 318783
+      },
+      "reports": {
+        "bytes": 364443,
+        "gzipBytes": 106387
+      },
+      "admin": {
+        "bytes": 32053,
+        "gzipBytes": 7925
+      },
+      "profile": {
+        "bytes": 19456,
+        "gzipBytes": 6988
+      },
+      "food": {
+        "bytes": 15798,
+        "gzipBytes": 5287
+      },
+      "clock": {
+        "bytes": 155642,
+        "gzipBytes": 63251
+      }
+    },
+    "allApplicationGzipBytes": 445370,
+    "sha256": {
+      "app": "384050f0655855cc1d41bc394baee79268694170cb58db4bb064a6b021ac0a5b",
+      "reports": "b22de64790fdf9513ec397918546718fe975eec3e0bef10d8de2bf84f46db9a8",
+      "admin": "9c0f02e2a64294e81403191933b6954ec97041d98545aef6a10336db9b8d3d0e",
+      "profile": "57e564a7671e53686e07119b627c3b3172ab79e619bf5a3ee5388302d3d99739",
+      "food": "7f05729791002feeefcaf653043d71017e256228ba6d472fe40c7aab0669db67",
+      "clock": "b120fa8c30c0c04078721efd908a27efe211d23090e8840980a8fcf17c9ab9dd"
+    }
+  },
+  "sourceSha256": {
+    "lib/report/dailystats-view.svelte": "940d5c92f06caa8d7105083058d5abbd37b0fb8095dafd63547c22e492a990f4",
+    "lib/report/donut-chart.svelte": "57f093fe2d4f509f85423cac692eda74258d4dbc87de2728d17e707576b27bfc",
+    "lib/report/tir-bar.svelte": "514bae09130343cedc10e0644a0772c92affa64c461f498ea5f8245371ffbbe9",
+    "lib/report/calibrations-view.svelte": "b90a099a54fe8131e0962b91565c12ea49a7b55633d3906da8f59549dab105e1",
+    "lib/report/svelte-mount.js": "8ce8abdc4d88099cec80103668c55dfd05d9fc58c01a978012736434ad99103a",
+    "lib/report_plugins/dailystats.js": "d8df7cda5fbaa6f817eed12701eb1466d037941e9ad78f151789ca614c0159ae",
+    "lib/report_plugins/index.js": "b6f87927c1d363df9982937de21799810745d66337919d49acde618c1bc5b7ad"
+  },
+  "reportsGzipDeltaBytes": 33595,
+  "limits": {
+    "reports": {
+      "before": 73033,
+      "after": 106727,
+      "preservedHeadroomBytes": 340
+    },
+    "allApplicationGzipBytes": 426000
+  },
+  "limitsOfEvidence": [
+    "Reports grows only by the measured 33,595 gzip bytes of the Svelte client runtime and compiled .svelte views. The prior 340-byte headroom is retained (106,387 + 340 = 106,727).",
+    "Only the reports allowance must change. Admin, profile and food bundles have hashes identical to the documented baseline; app and clock differ only by unrelated, pre-existing drift.",
+    "The Svelte runtime lives solely in the reports entry (verified via bundle source maps); app and clock contain no svelte internals.",
+    "The combined application limit (426000) is left unchanged and is a separate, non-Svelte concern (app/clock drift), tracked outside this audit.",
+    "These measurements describe emitted production JavaScript only; they exclude static CSS transfers, startup latency and retained heap."
+  ]
+}

@@ -39,21 +39,19 @@ describe('AGP report values and gaps', function () {
     render([record('2026-10-25T08:00:00+01:00')]);
     assert.ok($('#agp-chart svg').length);
     render([], ['2026-10-26']);
-    assert.equal($('#agp-days').text(), 'Result is empty');
-    for (const selector of ['#agp-stats', '#agp-tir', '#agp-chart', '#agp-daily', '#agp-cgmactive']) {
+    for (const selector of ['#agp-stats', '#agp-tir', '#agp-chart', '#agp-daily']) {
       assert.equal($(selector).text(), '');
       assert.equal($(selector).children().length, 0);
     }
     render([record('2026-10-26T09:00:00+01:00', 180)], ['2026-10-26']);
-    assert.ok($('#agp-days').text().includes('2026-10-26'));
-    assert.equal($('.agp-stat-value').first().text(), '180mg/dL');
+    assert.equal($('.report-stat-value').first().text(), '180mg/dL');
   });
   for (const units of ['mg/dl', 'mmol']) {
     it('keeps numerical statistics consistent in ' + units, function () {
       render([record('2026-10-25T08:00:00+01:00', 100), record('2026-10-25T08:05:00+01:00', 200)], [DAY], units);
-      assert.equal($('.agp-stat-value').eq(0).text(), units === 'mmol' ? '8.3mmol/L' : '150mg/dL');
-      assert.equal($('.agp-stat-value').eq(1).text(), '6.9%');
-      assert.equal($('.agp-stat-value').eq(2).text(), '33.3%');
+      assert.equal($('.report-stat-value').eq(0).text(), units === 'mmol' ? '8.3mmol/L' : '150mg/dL');
+      assert.equal($('.report-stat-value').eq(1).text(), '6.9%');
+      assert.equal($('.report-stat-value').eq(2).text(), '33.3%');
       const point = median().__data__[32];
       assert.ok(Math.abs(point.v - (units === 'mmol' ? 150 / 18.0182 : 150)) < 0.01);
     });
@@ -83,6 +81,13 @@ describe('AGP report values and gaps', function () {
       }
     });
   }
+  it('positions every chart coordinate on whole pixels and styles only through classes', function () {
+    const {fractionalCoordinates, stylingAttributes} = require('./fixtures/svg-coordinates');
+    render(Array.from({length: 288}, (_, i) => record(Date.parse('2026-10-25T00:00:00Z') + i * 5 * 60000, 90 + (i * 37) % 113)));
+    assert.ok(env.document.querySelectorAll('#agp-chart path, #agp-daily path').length > 0);
+    assert.deepEqual(fractionalCoordinates(env.document), []);
+    assert.deepEqual(stylingAttributes(env.document), []);
+  });
   it('leaves missing AGP intervals empty and splits the daily trace', function () {
     render([record('2026-10-25T00:00:00+02:00'), record('2026-10-25T12:00:00+01:00')]);
     for (const path of $('#agp-chart path').toArray().filter(path => Array.isArray(path.__data__))) {
@@ -98,7 +103,8 @@ describe('AGP report values and gaps', function () {
     const forward = $('.agp-daily-label').toArray().map(node => node.textContent);
     render(readings, days.slice().reverse());
     assert.deepEqual($('.agp-daily-label').toArray().map(node => node.textContent), forward);
-    assert.equal(forward[0], 'Sun 10/04/2026'); assert.equal(forward[27], 'Sat 10/31/2026');
-    assert.equal(forward[3], 'Wed 10/07/2026');
+    assert.equal(forward[0], 'Sun, Oct 4');
+    assert.equal(forward[27], 'Sat, Oct 31');
+    assert.equal(forward[3], 'Wed, Oct 7');
   });
 });

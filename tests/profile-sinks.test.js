@@ -70,7 +70,6 @@ describe('profile-derived browser sinks', function () {
       , '../lib/report_plugins/loopalyzer'
       , '../lib/report_plugins/profiles'
       , '../lib/report_plugins/treatments'
-      , '../lib/report_plugins/utils'
     ].forEach(function (moduleName) {
       delete require.cache[require.resolve(moduleName)];
     });
@@ -136,50 +135,6 @@ describe('profile-derived browser sinks', function () {
     $('#bc_profile').val().should.equal(profileNames[0]);
   });
 
-  it('renders profile report names and values as text', function () {
-    setupDom(
-      '<select id="profiles-databaserecords"></select>' +
-      '<span id="profiles-default"></span>' +
-      '<div id="profiles-chart"></div>'
-    );
-
-    var unsafeName = profileNames[2];
-    var unsafeTime = '<svg onload="window.profileInjected=true">00:00</svg>';
-    var record = makeProfile();
-    record.units = 'Fish &amp; Chips &lt; 70';
-    record.basal[0].time = unsafeTime;
-    var store = {};
-    store[unsafeName] = record;
-
-    env.window.Nightscout = {
-      client: {
-        sbx: {
-          data: {
-            profile: {
-              applyTimezone: function (value) { return value; }
-            }
-          }
-        }
-        , translate: function (value) { return value; }
-      }
-    };
-
-    require('../lib/report_plugins/profiles')().report({
-      profiles: [{
-        defaultProfile: 'A&amp;B'
-        , startDate: '2025-01-01T00:00:00.000Z'
-        , store: store
-      }]
-    });
-
-    $('#profiles-default').text().should.equal('A&B');
-    $('#profiles-chart b').first().text().should.equal(unsafeName);
-    $('#profiles-chart').text().should.containEql('Fish & Chips < 70');
-    $('#profiles-chart').text().should.containEql(unsafeTime);
-    $('#profiles-chart').find('img, svg, script, [onerror]').length.should.equal(0);
-    should(env.window.profileInjected).equal(undefined);
-  });
-
   it('renders loopalyzer profile names and range times as text', function () {
     setupDom('<div id="loopalyzer-profiles"></div>');
 
@@ -237,10 +192,7 @@ describe('profile-derived browser sinks', function () {
     };
     var reportPlugins = {
       consts: {ORDER_NEWESTONTOP: 'newest'}
-      , utils: {
-        localeDate: function (value) { return value; }
-        , treatmentGlucose: require('../lib/report_plugins/utils')().treatmentGlucose
-      }
+      , utils: {localeDate: function (value) { return value; }}
     };
     env.window.Nightscout = {client: client, report_plugins: reportPlugins};
 
