@@ -14,7 +14,7 @@ class NoResources extends ResourceLoader {
 
 describe('editor navigation authorization', function () {
   ['profile', 'food', 'admin', 'report'].forEach(type => {
-    ['modern', 'colors'].forEach(theme => {
+    ['immersive', '2014'].forEach(theme => {
       it('retains only the URL token across ' + type + ' tool links in ' + theme, async function () {
         const token = 'viewer_name-a+b/c= &%';
         const output = await ejs.renderFile(path.join(__dirname, '../views/' + type + 'index.html'), {
@@ -67,7 +67,7 @@ describe('editor navigation authorization', function () {
 // opens on a tap on touch screens. Real-layout placement is covered by
 // tests/browser/help-tooltips*.test.js.
 describe('toolbar tooltips after theme selection', function () {
-  ['modern', 'colors'].forEach(serverTheme => {
+  ['immersive', '2014'].forEach(serverTheme => {
     [false, true].forEach(touch => {
       it('initializes the replacement ' + serverTheme + ' toolbar with touch=' + touch, async function () {
         const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
@@ -84,10 +84,10 @@ describe('toolbar tooltips after theme selection', function () {
             return {};
           };
           const utils = require('../lib/client/browser-utils')($);
-          const theme = serverTheme === 'modern' ? 'colors' : 'modern';
+          const theme = serverTheme === 'immersive' ? '2014' : 'immersive';
           require('../lib/client/dashboard-theme')(doc, theme);
           installed = utils.initTooltips();
-          if (theme === 'modern') {
+          if (theme === 'immersive') {
             require('../lib/client/modern-layout')({translate: value => value, browserUtils: utils}, $, () => {});
           }
           assert.strictEqual(utils.initTooltips(), installed, 'a second initTooltips() installs nothing new');

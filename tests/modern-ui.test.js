@@ -83,7 +83,7 @@ describe('modern dashboard', function () {
   });
 
   ['profile', 'food', 'admin', 'report'].forEach(type => {
-    ['modern', 'colors'].forEach(serverTheme => {
+    ['immersive', '2014'].forEach(serverTheme => {
       it('renders one working ' + type + ' editor shell and honours a browser override from ' + serverTheme, async function () {
         const output = await ejs.renderFile(path.join(__dirname, '../views/' + type + 'index.html'), {
           settings: settingsFor(serverTheme), locals: {bundle: '/bundle', cachebuster: 'test'}, type, title: type
@@ -95,7 +95,7 @@ describe('modern dashboard', function () {
           const formId = {profile: 'pe_form', food: 'fe_form', admin: 'admin_placeholder', report: 'report-filters'}[type];
           assert.strictEqual(document.querySelectorAll('#' + formId).length, 1);
           assert.ok(root.contains(document.getElementById(formId)));
-          assert.strictEqual(document.documentElement.classList.contains('modern-ui'), serverTheme === 'modern');
+          assert.strictEqual(document.documentElement.classList.contains('modern-ui'), serverTheme === 'immersive');
           assert.ok(document.querySelector('script[src="/bundle/js/bundle.app.js?v=test"]'));
           assert.ok(document.querySelector('link[href="/css/modern-editors.css?v=test"]'));
           if (type === 'profile' || type === 'food') {
@@ -109,16 +109,16 @@ describe('modern dashboard', function () {
           assert.strictEqual(document.querySelector('.editor-navigation [aria-current="page"]').getAttribute('href'), '/' + type);
           const ids = [...document.querySelectorAll('[id]')].map(node => node.id);
           assert.strictEqual(new Set(ids).size, ids.length);
-          const effective = serverTheme === 'modern' ? 'colors' : 'modern';
+          const effective = serverTheme === 'immersive' ? '2014' : 'immersive';
           require('../lib/client/dashboard-theme')(document, effective);
-          assert.strictEqual(document.documentElement.classList.contains('modern-ui'), effective === 'modern');
+          assert.strictEqual(document.documentElement.classList.contains('modern-ui'), effective === 'immersive');
           assert.strictEqual(document.getElementById(formId), root.querySelector('#' + formId));
         } finally { env.cleanup(); }
       });
     });
   });
 
-  ['modern', 'colors'].forEach(theme => {
+  ['immersive', '2014'].forEach(theme => {
     it('preserves authentication submission, retry focus and remember-device opt-in with ' + theme, function () {
       const env = createSecureDOM('<div id="authentication_placeholder"></div>');
       const state = domGlobals.installDomGlobals(env);
@@ -143,9 +143,9 @@ describe('modern dashboard', function () {
           afterAuth: value => { authenticated = value; }
         }, $);
         auth.requestAuthentication();
-        assert.strictEqual(options.height, theme === 'modern' ? 'auto' : 270);
-        assert.strictEqual(options.dialogClass, theme === 'modern' ? 'modern-auth-dialog' : '');
-        assert.strictEqual(options.closeText, theme === 'modern' ? 'Close' : '');
+        assert.strictEqual(options.height, theme === 'immersive' ? 'auto' : 270);
+        assert.strictEqual(options.dialogClass, theme === 'immersive' ? 'modern-auth-dialog' : '');
+        assert.strictEqual(options.closeText, theme === 'immersive' ? 'Close' : '');
         assert.strictEqual($('#apisecret').attr('type'), 'password');
         assert.strictEqual($('#storeapisecret').is(':checked'), false);
         assert.strictEqual(env.document.activeElement.id, 'apisecret');
@@ -220,27 +220,53 @@ describe('modern dashboard', function () {
   function settingsFor (value) {
     const settings = makeSettings();
     settings.eachSettingAsEnv(name => name === 'THEME' ? value : undefined);
-    return settings;
+    return require('../lib/display-settings').applyServer(settings, () => undefined);
   }
 
-  it('defaults to modern consistently in the application and deployment templates', function () {
-    assert.strictEqual(settingsFor(undefined).theme, 'modern');
-    assert.strictEqual(require('../app.json').env.THEME.value, 'modern');
-    const theme = require('../azuredeploy.json').parameters.theme;
-    assert.strictEqual(theme.defaultValue, 'modern');
-    assert.ok(theme.allowedValues.includes('modern'));
+  it('offers every palette in the drawer, with high contrast labelled for low vision', async function () {
+    const settings = makeSettings();
+    settings.eachSettingAsEnv(() => undefined);
+    const display = require('../lib/display-settings');
+    display.applyServer(settings, name => name === 'PALETTE' ? 'high-contrast' : undefined);
+    const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
+      settings, locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
+    });
+    const env = createSecureDOM(output, {resources: new NoResources()});
+    const radios = Array.from(env.document.querySelectorAll('input[name="palette-browser"]'));
+    assert.deepStrictEqual(radios.map(radio => radio.value), display.CHOICES.palette);
+    assert.strictEqual(env.document.querySelector('input[name="palette-browser"]:checked').value, 'high-contrast');
+    assert.strictEqual(env.document.querySelector('label[for="palette-high-contrast-browser"]').textContent, 'High contrast (for low vision)');
+    assert.ok(env.document.documentElement.classList.contains('palette-high-contrast'));
+    env.cleanup();
   });
 
-  it('accepts THEME=modern without changing thresholds or alarm settings', function () {
-    const settings = settingsFor('modern');
-    assert.strictEqual(settings.theme, 'modern');
+  it('defaults to immersive consistently in the application and deployment templates', function () {
+    assert.strictEqual(settingsFor(undefined).theme, 'immersive');
+    assert.strictEqual(require('../app.json').env.THEME.value, 'immersive');
+    const theme = require('../azuredeploy.json').parameters.theme;
+    assert.strictEqual(theme.defaultValue, 'immersive');
+    // The three choices first; values from earlier releases stay accepted so redeploying an existing site does not fail.
+    assert.deepStrictEqual(theme.allowedValues.slice(0, 3), ['immersive', 'reserved', '2014']);
+    ['classic', 'default', 'colors', 'colorblindfriendly'].forEach(function (v) { assert.ok(theme.allowedValues.includes(v), v); });
+  });
+
+  it('accepts THEME=reserved without changing thresholds or alarm settings', function () {
+    const settings = settingsFor('reserved');
+    assert.strictEqual(settings.theme, 'reserved');
     assert.strictEqual(settings.thresholds.bgTargetTop, 180);
     assert.strictEqual(settings.alarmUrgentLow, true);
     assert.ok(!Object.hasOwn(settings, 'uiStyle'));
   });
 
-  ['default', 'colors', 'colorblindfriendly', 'modern'].forEach(style => {
-    it('renders the ' + style + ' main screen with one copy of every existing control', async function () {
+  // THEME values, with the page and drawer choice each one gives.
+  const PAGES = {
+    immersive: ['immersive', 'standard'], reserved: ['reserved', 'standard'], 2014: ['2014', 'standard'],
+    default: ['immersive', 'standard'], colors: ['immersive', 'standard'], modern: ['immersive', 'standard'],
+    colorblindfriendly: ['immersive', 'blue-orange'], classic: ['2014', 'standard']
+  };
+  Object.keys(PAGES).forEach(style => {
+    const [theme, palette] = PAGES[style];
+    it('renders the THEME=' + style + ' main screen with one copy of every existing control', async function () {
       const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
         settings: settingsFor(style), locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
       });
@@ -252,33 +278,56 @@ describe('modern dashboard', function () {
       ['.statusPills', '.majorPills', '.minorPills', '.currentBG', '.focus-range'].forEach(selector => {
         assert.strictEqual(document.querySelectorAll(selector).length, 1, selector);
       });
-      assert.strictEqual(document.documentElement.classList.contains('modern-ui'), style === 'modern');
-      assert.strictEqual(document.querySelector('input[name="theme-browser"]:checked').value, style);
-      if (style === 'modern') {
+      assert.strictEqual(document.documentElement.classList.contains('modern-ui'), theme !== '2014');
+      const expected = {theme, palette, readings: 'dots'};
+      Object.keys(expected).forEach(key => {
+        assert.strictEqual(document.querySelector('input[name="' + key + '-browser"]:checked').value, expected[key], key);
+      });
+      if (theme !== '2014') {
         assert.ok(!document.querySelector('meta[name="viewport"]').content.includes('user-scalable=0'));
       }
       env.cleanup();
     });
   });
 
-  it('honours the existing saved browser theme preference', function () {
+  it('offers every palette in the drawer and checks the server palette', async function () {
+    const display = require('../lib/display-settings');
+    for (const palette of display.CHOICES.palette) {
+      const settings = settingsFor('immersive');
+      settings.palette = palette;
+      const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
+        settings, locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
+      });
+      const env = createSecureDOM(output, {resources: new NoResources()});
+      const inputs = Array.from(env.document.querySelectorAll('input[name="palette-browser"]'));
+      assert.deepStrictEqual(inputs.map(input => input.value), display.CHOICES.palette);
+      assert.strictEqual(env.document.querySelector('input[name="palette-browser"]:checked').value, palette);
+      env.cleanup();
+    }
+    const html = require('fs').readFileSync(path.join(__dirname, '../views/index.html'), 'utf8');
+    assert.ok(html.includes('Teal and violet (easier to tell apart with blue-yellow colour blindness)'));
+  });
+
+  it('honours the saved browser theme preference, including values from earlier releases', function () {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = domGlobals.installDomGlobals(env);
     domGlobals.defineConfigurable(global, 'location', env.window.location);
+    const display = require('../lib/display-settings');
     try {
       const storage = require('../lib/client/storage').localStorage;
       const browserSettings = require('../lib/client/browser-settings');
       const client = { browserUtils: {}, translate: value => value };
-      [undefined, 'default', 'colors', 'colorblindfriendly', 'modern'].forEach(style => {
-        storage.remove('theme');
-        const settings = browserSettings(client, {settings: settingsFor(style), extendedSettings: {}}, env.window.$);
-        assert.strictEqual(settings.theme, style || 'modern');
-      });
-      ['default', 'colors', 'colorblindfriendly', 'modern'].forEach(style => {
+      storage.remove('theme');
+      const unsaved = browserSettings(client, {settings: settingsFor(undefined), extendedSettings: {}}, env.window.$);
+      assert.strictEqual(unsaved.theme, 'immersive');
+      Object.keys(PAGES).forEach(style => {
         storage.set('theme', style);
-        const settings = browserSettings(client, {settings: {theme: style === 'modern' ? 'colors' : 'modern', enable: 'ar2'}, extendedSettings: {}}, env.window.$);
-        assert.strictEqual(settings.theme, style);
+        const server = settingsFor(PAGES[style][0] === '2014' ? 'reserved' : '2014');
+        const settings = display.applySaved(browserSettings(client, {settings: server, extendedSettings: {}}, env.window.$), server, storage);
+        assert.strictEqual(settings.theme, PAGES[style][0], style);
+        assert.strictEqual(display.isResponsive(settings), PAGES[style][0] !== '2014', style);
       });
+      storage.remove('theme');
     } finally {
       delete global.location;
       domGlobals.restoreDomGlobals(state);
@@ -305,18 +354,18 @@ describe('modern dashboard', function () {
     }
   });
 
-  ['modern', 'colors'].forEach(serverTheme => {
+  ['immersive', '2014'].forEach(serverTheme => {
     it('selects the matching layout before binding client events when ' + serverTheme + ' is overridden', async function () {
       const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
         settings: settingsFor(serverTheme), locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
       });
       const env = createSecureDOM(output, {resources: new NoResources()});
-      const effective = serverTheme === 'modern' ? 'colors' : 'modern';
+      const effective = serverTheme === 'immersive' ? '2014' : 'immersive';
       const apply = require('../lib/client/dashboard-theme');
       apply(env.document, effective);
       apply(env.document, effective);
-      assert.strictEqual(env.document.documentElement.classList.contains('modern-ui'), effective === 'modern');
-      assert.strictEqual(!!env.document.querySelector('.modern-dashboard'), effective === 'modern');
+      assert.strictEqual(env.document.documentElement.classList.contains('modern-ui'), effective === 'immersive');
+      assert.strictEqual(!!env.document.querySelector('.modern-dashboard'), effective === 'immersive');
       ['container', 'currentTime', 'chartContainer', 'silenceBtn', 'viewMenu', 'drawerToggle'].forEach(id => {
         assert.strictEqual(env.document.querySelectorAll('#' + id).length, 1, id);
       });

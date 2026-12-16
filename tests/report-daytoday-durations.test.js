@@ -61,7 +61,7 @@ describe('day-to-day report: events with a duration', function () {
         plugins: () => ({ isDeviceStatusAvailable: () => false })
         , profilefunctions: profile
         , sbx: { data: { profile: profile } }
-        , settings: { timeFormat: 24, units: mmol ? 'mmol' : 'mg/dl', theme: options && options.theme }
+        , settings: { timeFormat: 24, units: mmol ? 'mmol' : 'mg/dl', theme: (options && options.theme) || '2014' }
         , ticks: () => []
         , tooltip: global.d3.select(env.document.body).append('div')
         , translate: value => value
@@ -137,7 +137,7 @@ describe('day-to-day report: events with a duration', function () {
     });
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     for (const openAps of [false, true]) {
       it('keeps connected reading targets invisible before and after hover in ' + theme + ' with OpenAPS ' + openAps, function () {
         const openaps = {suggested: {reason: 'Synthetic OpenAPS reason', mealAssist: 'Synthetic meal assist'}};
@@ -213,7 +213,7 @@ describe('day-to-day report: events with a duration', function () {
     const readings = [sensor(0, 100), sensor(5, 121), sensor(10, 140)];
     const original = JSON.stringify(readings);
     render([DAY1], [event('Meal Bolus', DAY1, 5 / 60, 0, {insulin: 2, carbs: 25})],
-      {theme: 'modern', basal: true, insulin: true, carbs: true, insulindistribution: true}, readings);
+      {theme: 'immersive', basal: true, insulin: true, carbs: true, insulindistribution: true}, readings);
     const svg = env.document.querySelector('#daytodaychart-' + DAY1 + ' svg');
     assert.ok(svg.querySelector('.daily-basal-axis'));
     assert.ok(svg.querySelector('.daily-glucose-wash'));
@@ -245,7 +245,7 @@ describe('day-to-day report: events with a duration', function () {
   });
 
   it('labels unavailable insulin averages when profile history does not cover the selected days', function () {
-    for (const theme of ['default', 'modern']) {
+    for (const theme of ['2014', 'immersive']) {
       for (const reportProfiles of [[], [{startDate: DAY2 + 'T00:00:00Z'}]]) {
         render([DAY1, DAY2], [], {theme, reportProfiles, insulindistribution: true});
         const report = env.document.querySelector('#daytodaycharts');
@@ -265,7 +265,7 @@ describe('day-to-day report: events with a duration', function () {
         event('Meal Bolus', DAY1, 4 / 60, 0, {insulin: 2, carbs: 25, notes: '<img src=x onerror=alert(1)>'}),
         event('Temp Basal', DAY1, 8 / 60, 30, {absolute: 0}),
         event('Meal Bolus', DAY1, 20 / 60, 0, {insulin: 99})
-      ], {units, theme: 'modern', basal: true, insulin: true, carbs: true}, [sensor(0, value), sensor(5, value), sensor(10, value)]);
+      ], {units, theme: 'immersive', basal: true, insulin: true, carbs: true}, [sensor(0, value), sensor(5, value), sensor(10, value)]);
       const svg = env.document.querySelector('#daytodaychart-' + DAY1 + ' svg');
       const x = Number(svg.querySelectorAll('.daytoday-glucose-sample')[1].getAttribute('cx'));
       svg.dispatchEvent(new env.window.MouseEvent('mousemove', {bubbles: true, clientX: x, clientY: 60}));
@@ -298,7 +298,7 @@ describe('day-to-day report: events with a duration', function () {
 
   it('shows treatments and basal when the day has no sensor readings', function () {
     render([DAY1], [event('Meal Bolus', DAY1, 5 / 60, 0, {insulin: 2})],
-      {theme: 'modern', basal: true, insulin: true},
+      {theme: 'immersive', basal: true, insulin: true},
       [sensor(0, 40, {type: 'rawbg', color: 'transparent'}), sensor(1440, 40, {type: 'rawbg', color: 'transparent'})]);
     const svg = env.document.querySelector('#daytodaychart-' + DAY1 + ' svg');
     const x = Number(svg.querySelector('.daily-treatment-bolus circle').getAttribute('cx'));
@@ -310,7 +310,7 @@ describe('day-to-day report: events with a duration', function () {
   });
 
   it('keeps tooltip height fixed while following horizontal pointer movement', function () {
-    render([DAY1], [], {theme: 'modern', basal: true}, [sensor(0), sensor(5), sensor(10)]);
+    render([DAY1], [], {theme: 'immersive', basal: true}, [sensor(0), sensor(5), sensor(10)]);
     const svg = env.document.querySelector('#daytodaychart-' + DAY1 + ' svg');
     svg.getBoundingClientRect = () => ({left: 0, top: 100});
     Object.defineProperty(env.document.documentElement, 'clientWidth', {configurable: true, value: 1200});

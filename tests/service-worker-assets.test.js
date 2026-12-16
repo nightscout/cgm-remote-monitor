@@ -11,7 +11,7 @@ describe('versioned dashboard assets', function () {
     const origin = 'https://nightscout.test';
     const version = 'new-release';
     const html = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
-      settings: {theme: 'modern'}, locals: {bundle: '/bundle', cachebuster: version}, type: 'index', title: ''
+      settings: {theme: 'immersive'}, locals: {bundle: '/bundle', cachebuster: version}, type: 'index', title: ''
     });
     assert.ok(html.includes('/bundle/js/bundle.app.js?v=' + version));
     const worker = ejs.render(fs.readFileSync(path.join(__dirname, '../views/service-worker.js'), 'utf8'), {locals: {cachebuster: version}});

@@ -19,7 +19,7 @@ describe('modern side panels', function () {
         $.ajax = () => ({done () { return this; }, fail () { return this; }});
         let closed = 0;
         const client = {
-          settings: {theme: modern ? 'modern' : 'colors'}, headers: () => ({}),
+          settings: {theme: modern ? 'immersive' : '2014'}, headers: () => ({}),
           translate: (text, ...values) => text.replace(/%([1-9])/g, (_, index) => values[Number(index) - 1]),
           browserUtils: {closeLastOpenedDrawer: () => { closed++; }}
         };

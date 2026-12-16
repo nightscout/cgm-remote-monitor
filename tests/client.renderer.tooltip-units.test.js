@@ -48,7 +48,7 @@ describe('renderer treatment tooltip BG units', function () {
       , focusRangeMS: 1
       , formatTime: function () { return '12:00'; }
       , sbx: { scaleEntry: function () { return 100; } }
-      , settings: { units: displayUnits }
+      , settings: { units: displayUnits, thresholds: { bgHigh: 260, bgTargetTop: 180, bgTargetBottom: 80, bgLow: 55 } }
       , tooltip: tooltip
       , translate: function (value) { return value; }
       , utils: {
