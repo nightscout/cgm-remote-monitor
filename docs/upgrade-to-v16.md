@@ -59,6 +59,14 @@ API v3 distinguishes insulin-only, carb-only and combined Meal Bolus records at 
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
+### Test a disconnect and an alarm acknowledgement
+
+Use an isolated test site with synthetic data and notification delivery disabled for real recipients.
+
+1. Check the source shown for insulin on board (IOB) and carbs on board (COB). Simulate a gap in device status while glucose updates continue. A Care Portal estimate can differ from a device reading. Check that an unavailable value is distinguishable from zero, then resume uploads and confirm the new device values appear.
+2. Trigger a test alarm, acknowledge it and check the whole snooze period, expiry and reconnect on each receiving device. Verify that an escalation still reaches the intended recipients.
+3. If the site uses multiple server processes, repeat the check with clients on different processes. In the standard single-server setup, snoozes are held in process memory. A shared MongoDB database alone does not synchronise them. A restart or reconnect to a different process can bring the alarm back early. Verify the deployment's behaviour before switching users over.
+
 ## If you need to roll back
 
 Pause writes and capture the current database state first. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
