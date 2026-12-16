@@ -7,7 +7,8 @@ Choose your application version and database version separately. **The v16 Compo
 1. Record the running app version, image digest or Git commit, Node version, configuration, MongoDB version, feature compatibility version (FCV), topology and data directory. Keep credentials in your secret store. Keep the old application image available.
 2. Make a consistent backup using your database provider's procedure. Restore it to a separate test database. Compare readings, treatments, profiles, counts and indexes. For a standalone server, stop writers for a consistent dump. See the [MongoDB backup and restore guide](https://www.mongodb.com/docs/manual/tutorial/backup-and-restore-tools/).
 3. Rehearse on that copy with outbound notifications and live importers isolated. Verify both upgrade and rollback before scheduling the cutover. Avoid two importers writing to the same site.
-4. Check each uploader below. A dashboard that loads can still be showing old readings.
+4. Check each uploader and [external web viewer](#check-live-browser-connections) before cutover. A dashboard that loads can still be showing old readings.
+5. Review [alarm snooze limits](#check-alarm-snoozes) and plan to reload each dashboard after upgrading.
 
 ### Check the runtime
 
@@ -56,6 +57,31 @@ Use the client's pairing workflow where appropriate. Grant settings admin only t
 If a client needs temporary compatibility, review the [settings and follower guide](runtime-upgrade.md#api-v3-settings-and-followers) first. Setting `API3_SETTINGS_STRICT_READ_ENABLED=false` and restarting restores reads by ID for **every** client with settings read permission. Remove the override and restart after updating affected clients.
 
 **Test renewal and reconnect.** An expired JWT still returns HTTP 401. Confirm that the client obtains a new token, retries the request and resumes syncing without duplicate uploads. Expiry alone should cause neither a failed-login notice nor an extra delay. Investigate repeated 401 responses after renewal. Check that live updates resume when the socket reconnects.
+
+### Check live browser connections
+
+Leave `SOCKET_ALLOWED_ORIGINS` unset if all web viewers use the same scheme,
+host and port as Nightscout. If a viewer uses Socket.IO from a different
+origin, add the **viewer's** origin before upgrading. For a dashboard at
+`https://viewer.example.org:8443/dashboard` and a clock at `https://clock.example.org`,
+use this setting.
+
+```text
+SOCKET_ALLOWED_ORIGINS=https://viewer.example.org:8443,https://clock.example.org
+```
+
+List only trusted HTTP or HTTPS origins, including any non-default port.
+Paths, trailing slashes, wildcards and `null` prevent startup. Restart after
+changes. This setting covers Socket.IO polling and WebSocket connections
+for live data, alarms and storage. `CORS_ALLOW_ORIGIN` controls HTTP API
+CORS responses separately. Native clients that omit `Origin` need no entry.
+Clients still need the usual permissions.
+
+Behind a reverse proxy, preserve `Origin` and the public host and port.
+If the proxy terminates TLS or rewrites the host, check the
+[forwarded headers and proxy trust settings](runtime-upgrade.md#live-browser-connections).
+On each viewer, verify a new reading arrives without refreshing, then
+disconnect, reconnect and verify another update.
 
 ### Check custom reports and queries
 
@@ -127,13 +153,45 @@ API v3 distinguishes insulin-only, carb-only and combined Meal Bolus records at 
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
+### Check alarm snoozes
+
+**Reload every dashboard after upgrading.** A high snooze leaves low alarms
+enabled and vice versa. Within the same alarm group, an urgent snooze also
+covers warnings in that direction. A warning snooze allows escalation to
+urgent. Automatic treatment snoozes still apply to the whole group.
+
+Compare each device's snooze choices with the server's [alarm settings](../README.md#alarms).
+The server accepts up to the longest entry in the active alarm's
+`ALARM_*_MINS` list. For example, the default `ALARM_URGENT_LOW_MINS` is
+`15 30 45`, so the server declines a 60-minute urgent low snooze. A page
+can still silence its own alarm while other devices continue to sound.
+Check for a warning and confirm the result on a second device.
+
+**For integrations**, acknowledgement requires `notifications:*:ack` and
+the active alarm's level and group. Send the duration (`time` over HTTP)
+as a positive whole number of milliseconds. Omitting it selects 30 minutes or the configured
+maximum, whichever is shorter. With MongoDB sharing enabled, the server
+also rejects shared snoozes longer than 24 hours.
+
+For glucose alarms, echo the received `eventName` (`high` or `low`) in the
+query to `GET /api/v1/notifications/ack` or as the fourth argument of the
+[Socket.IO ack event](../lib/api3/doc/alarmsockets.md#acking-alarms-and-announcements).
+The server rejects a direction mismatch. Older clients that omit it still
+acknowledge the current alarm at that level in that group. A delayed high
+acknowledgement can therefore silence a new low at the same level.
+
+If the server rejects the duration or direction, HTTP returns 400.
+Socket.IO reports `success: false` to the callback or sends `ack_error` to
+the sender. Check the current alarm before trying again.
+
 ### Test a disconnect and an alarm acknowledgement
 
 Use an isolated test site with synthetic data and notification delivery disabled for real recipients.
 
 1. Check the source shown for insulin on board (IOB) and carbs on board (COB). Simulate a gap in device status while glucose updates continue. A Care Portal estimate can differ from a device reading. Check that an unavailable value is distinguishable from zero, then resume uploads and confirm the new device values appear.
-2. Trigger a test alarm, acknowledge it and check the whole snooze period, expiry and reconnect on each receiving device. Verify that an escalation still reaches the intended recipients.
-3. If the site uses multiple server processes, repeat the check with clients on different processes. In the standard single-server setup, snoozes are held in process memory. A shared MongoDB database alone does not synchronise them. A restart or reconnect to a different process can bring the alarm back early. Verify the deployment's behaviour before switching users over.
+2. In Classic and Modern, snooze a test high and confirm a low still sounds. Repeat in reverse. Snooze a warning and verify that an urgent alarm in the same direction still sounds.
+3. Check the full snooze period, reconnect and expiry on each receiving device. If the condition persists, the alarm should sound again after expiry.
+4. If the site uses multiple server processes, test clients on different processes. By default, restarting or switching processes can bring the alarm back early, even when they use the same database.
 
 ### Share snoozes across server processes
 
