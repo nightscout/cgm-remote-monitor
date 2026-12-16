@@ -158,7 +158,12 @@ The received object contains similiar json:
 
 ##### clear_alarm
 
-The received object contains similiar json:
+Stop the alarm for the specified group. When `eventName` is `high` or `low`, stop only that direction.
+A clear with `superseded: true` retires the previous alarm immediately before its replacement.
+Handle it even if the replacement is disabled or snoozed on this page. It does not signal recovery
+or start a snooze.
+
+Example of a group acknowledgement
 
 ```javascript
       {

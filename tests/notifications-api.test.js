@@ -150,7 +150,7 @@ describe('Notifications API', function ( ) {
     var ctx = {
       bus: new Stream
       , levels: levels
-      , notifications: { ack: function () { acks.push(Array.from(arguments)); } }
+      , notifications: { currentAlarmId () { return 1; }, ackFromClient (...args) { acks.push(args); return true; } }
       , pushover: {
         send: function (notify, callback) {
           callback(null, JSON.stringify({ receipt: 'known' }));
@@ -173,7 +173,7 @@ describe('Notifications API', function ( ) {
         .send({ receipt: 'known', acknowledged: '1' }).expect(200);
       await request(app).post('/notifications/pushovercallback').type('form')
         .send({ receipt: 'known', acknowledged: '1' }).expect(200);
-      should.deepEqual(acks, [[levels.WARN, 'default', 15 * 60 * 1000, true]]);
+      should.deepEqual(acks, [[levels.WARN, 'default', 15 * 60 * 1000, undefined]]);
     } finally {
       ctx.bus.emit('teardown');
     }

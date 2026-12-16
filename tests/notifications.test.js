@@ -275,8 +275,37 @@ describe('shared alarm snoozes from clients', function () {
     assert.equal(events[3].eventName, 'low');
     ctx.ddata.lastUpdated += 71 * 60000;
     raise(2, 'high');
-    assert.equal(events[4].eventName, 'high');
+    assert.equal(events[4].clear, true);
+    assert.equal(events[4].eventName, 'low');
+    assert.equal(events[5].eventName, 'high');
   });
+
+  for (const highMinutes of [20, 30]) {
+    for (const highFirst of [true, false]) {
+      it('keeps both automatic snooze scopes for ' + highMinutes + ' min high, high first ' + highFirst, function overlap () {
+        const high = { level: 2, eventName: 'high', title: 'preview', message: 'test', lengthMills: highMinutes * 60000 };
+        const treatment = { level: 2, title: 'treatment', message: 'test', lengthMills: 20 * 60000 };
+        service.requestNotify({ ...high, plugin: { name: 'test' } });
+        for (const request of highFirst ? [high, treatment] : [treatment, high]) service.requestSnooze(request);
+        service.process();
+        assert.equal(events.length, 1);
+        assert.ok(events[0].clear);
+        // Treatment requests stop after ten minutes. The group timer must survive.
+        ctx.ddata.lastUpdated += 12 * 60000;
+        raise(2, 'low');
+        assert.equal(events.length, 1);
+        ctx.ddata.lastUpdated += 9 * 60000;
+        raise(1, 'high');
+        assert.equal(events.length, highMinutes === 20 ? 2 : 1);
+        raise(2, 'low');
+        assert.equal(events.at(-1).eventName, 'low');
+        ctx.ddata.lastUpdated += 10 * 60000;
+        raise(2, 'high');
+        assert.equal(events.at(-1).eventName, 'high');
+        assert.ok(!events.at(-1).clear);
+      });
+    }
+  }
 
   it('keeps treatment snoozes group-wide', function treatment () {
     service.initRequests();
@@ -296,9 +325,12 @@ describe('shared alarm snoozes from clients', function () {
       assert.equal(service.ackFromClient(2, 'default', 60000, name), false);
     }
     assert.equal(service.ackFromClient(2, 'default', 60000), true);
-    assert.equal(events[2].eventName, 'low');
+    assert.equal(events[1].clear, true);
+    assert.equal(events[1].eventName, 'high');
+    assert.equal(events[3].clear, true);
+    assert.equal(events[3].eventName, 'low');
     raise(2, 'high');
-    assert.equal(events[3].eventName, 'high');
+    assert.equal(events[4].eventName, 'high');
   });
 
   it('covers the entire urgent snooze after escalation from a shorter warning', function escalation () {

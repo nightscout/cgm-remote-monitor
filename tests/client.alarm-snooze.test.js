@@ -171,6 +171,48 @@ describe('client alarm snooze and recovery', function ( ) {
   }
 
   for (const [from, to] of [['high', 'low'], ['low', 'high']]) {
+    for (const mode of ['enabled', 'disabled', 'snoozed']) {
+      it('retires ' + from + ' when ' + to + ' is ' + mode + ' on the page', function replaceAlarm () {
+        const bus = new (require('node:events').EventEmitter)();
+        const ctx = { bus, levels: require('../lib/levels'), ddata: { lastUpdated: Date.now() } };
+        const service = require('../lib/notifications')({ settings: client.settings }, ctx);
+        const setting = to === 'low' ? 'alarmUrgentLow' : 'alarmUrgentHigh';
+        const previous = client.settings[setting];
+        bus.on('notification', function forward (event) {
+          stopping(function receive () { deliver(event.clear ? 'clear_alarm' : 'urgent_alarm', event); });
+        });
+        function tick (eventName) {
+          ctx.ddata.lastUpdated += 60000;
+          const mgdl = eventName === 'high' ? 300 : eventName === 'low' ? 45 : 100;
+          client.dataUpdate({
+            sgvs: [{ mgdl, mills: ctx.ddata.lastUpdated, direction: 'Flat', type: 'sgv' }]
+            , treatments: []
+            , devicestatus: []
+          }, true);
+          service.initRequests();
+          if (eventName) service.requestNotify({ ...urgentLow(), eventName, title: eventName, plugin: { name: 'test' } });
+          service.process();
+        }
+        try {
+          client.settings[setting] = mode !== 'disabled';
+          if (mode === 'snoozed') {
+            tick(to);
+            silenceFor(30);
+          }
+          tick(from);
+          alarming().should.equal(true);
+          tick(to);
+          alarming().should.equal(mode === 'enabled');
+          tick();
+          alarming().should.equal(false);
+          acks.length.should.equal(mode === 'snoozed' ? 1 : 0);
+        } finally {
+          client.settings[setting] = previous;
+          bus.emit('teardown');
+        }
+      });
+    }
+
     it('presents ' + to + ' during a local ' + from + ' snooze', function opposite () {
       function reading (direction) {
         const mgdl = direction === 'high' ? 300 : 45;
