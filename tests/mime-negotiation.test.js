@@ -19,6 +19,21 @@ describe('API extension negotiation contracts', function () {
       assert.deepEqual(result.body,{url:'/status?find%5Bname%5D=a%2Bb',accept:type,original:{url,accept:'text/plain'}});
     }
   });
+  it('strips only the format suffix and leaves the request target intact', function () {
+    for (const [middleware, suffix] of [[extensions(['json']), '.json'], [renderer.extension2accept, '.nested.json']]) {
+      for (const prefix of ['', 'http://site.test:1337']) {
+        const path = '/entries//a%2Fb';
+        const query = '?find%5Bdevice%5D=a+b&tag=.json&tag=%2B%26&empty=&next=/x?y';
+        const url = prefix + path + suffix + query;
+        const req = { path: path + suffix, url, headers: { accept: 'text/plain' } };
+        middleware(req, {}, () => {});
+        assert.equal(req.url, prefix + path + query);
+        assert.equal(req.headers.accept, 'application/json');
+        assert.deepEqual(req.extToAccept, { url, accept: 'text/plain' });
+      }
+    }
+  });
+
   it('preserves v1 validation and unmatched extension behavior', async function () {
     for (const formats of [null,'json',['bad-format'],['not_a_known_type'],['bin']]) assert.throws(()=>extensions(formats));
     const app=express();app.use(extensions(['json']));

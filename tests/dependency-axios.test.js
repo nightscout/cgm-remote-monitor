@@ -316,6 +316,17 @@ describe('Axios consumer compatibility', function () {
     assert.strictEqual(requests[0].headers.accept, 'application/json');
     assert.deepStrictEqual(ctx.bootErrors, []);
   });
+  it('reports malformed import URLs without exposing their contents', async function () {
+    const ctx = { bootErrors: [] };
+    const env = { IMPORT_CONFIG: 'http://[invalid/?token=private-test', settings: { units: 'mmol' } };
+    await importSettings(env, ctx);
+    assert.deepStrictEqual(env.settings, { units: 'mmol' });
+    assert.strictEqual(requests.length, 0);
+    assert.deepStrictEqual(ctx.bootErrors, [
+      { desc: 'Attempt to fetch IMPORT_CONFIG failed.', err: { message: 'Configuration request failed' } }
+    ]);
+  });
+
   it('imports flat settings through the actual boot stage', async function () {
     const env = {IMPORT_CONFIG: baseURL + '/flat-config', settings: {theme: 'colors'}, extendedSettings: {}};
     await importSettings(env, {bootErrors: []});
