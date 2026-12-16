@@ -6,10 +6,18 @@ const d3 = require('../fixtures/d3');
 const {createSecureDOM} = require('../fixtures/secure-jsdom');
 const {installDomGlobals, restoreDomGlobals} = require('../fixtures/dom-globals');
 const makeChart = require('../fixtures/d3-chart');
+const readingDots = require('../../lib/client/reading-dots');
 
 const minute = 60000;
 function point (time, mgdl, extra) {
   return Object.assign({mills: 1700000000000 + time * minute, mgdl: mgdl || 100, color: 'yellow', type: 'sgv'}, extra);
+}
+
+// The latest reading's radius for a chart, from lib/client/reading-dots.js:
+// responsive dots are sized by the spacing between readings.
+function latestRadius (client, readings) {
+  return readingDots.latestRadius({width: client.chart.prevChartWidth, focusRangeMS: client.focusRangeMS,
+    intervalMS: readingDots.samplingInterval(client.entries), readings});
 }
 
 describe('glucose trace semantics', function () {
@@ -75,7 +83,8 @@ describe('modern chart integration', function () {
     assert.ok(env.window.document.querySelector('.chart-focus .modern-plot').getAttribute('clip-path'));
     const dots = env.window.document.querySelectorAll('.entry-dot');
     assert.strictEqual(dots.length, 6);
-    assert.strictEqual(+dots[5].getAttribute('r'), 4.5);
+    assert.strictEqual(+dots[5].getAttribute('r'), latestRadius(client, 'line'));
+    assert.ok(+dots[5].getAttribute('r') >= 4.5, 'the latest reading is never smaller than before');
     assert.strictEqual(+dots[0].getAttribute('r'), 1.3);
     assert.strictEqual(+dots[0].getAttribute('stroke-width'), 12, 'small dots retain their touch targets');
     const forecast = env.window.document.querySelector('.forecast-dot');
@@ -187,14 +196,17 @@ describe('modern chart integration', function () {
   });
   it('keeps latest-reading emphasis aligned through redraw and clears it when the source disappears', function () {
     client.renderer.addFocusCircles();
-    const dot = Array.from(env.document.querySelectorAll('.entry-dot')).find(dot => +dot.getAttribute('r') === 4.5);
+    const latest = latestRadius(client, 'line');
+    const dot = Array.from(env.document.querySelectorAll('.entry-dot')).find(dot => +dot.getAttribute('r') === latest);
     dot.dispatchEvent(new env.window.MouseEvent('mouseover', {bubbles: true, clientX: 50, clientY: 80}));
-    assert.strictEqual(+env.document.querySelector('.modern-hover-dot').getAttribute('r'), 6.5);
+    assert.strictEqual(+env.document.querySelector('.modern-hover-dot').getAttribute('r'), latest + 2);
     client.layout.width = 1200;
     client.chart.update(false);
     client.renderer.addFocusCircles();
     assert.strictEqual(env.document.querySelector('.modern-hover-dot').getAttribute('cx'), dot.getAttribute('cx'));
-    assert.strictEqual(+dot.getAttribute('r'), 4.5);
+    // A wider chart spaces the readings further apart, so the latest dot grows.
+    assert.strictEqual(+dot.getAttribute('r'), latestRadius(client, 'line'));
+    assert.ok(latestRadius(client, 'line') > latest);
     client.entries = [];
     client.renderer.addFocusCircles();
     assert.strictEqual(env.document.querySelector('.modern-hover-dot'), null);
@@ -397,7 +409,9 @@ describe('READINGS on the responsive layout', function () {
     setup({readings: 'both'});
     assert.strictEqual(count('.chart-focus .modern-trace'), 2);
     assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
-    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 2);
+    const full = readingDots.diameter(readingDots.pitch({width: client.chart.prevChartWidth, focusRangeMS: client.focusRangeMS,
+      intervalMS: readingDots.samplingInterval(client.entries)})) / 2;
+    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 0.6 * full);
   });
   it('draws the line under reserved as under immersive', function () {
     setup({theme: 'reserved', readings: 'line'});
