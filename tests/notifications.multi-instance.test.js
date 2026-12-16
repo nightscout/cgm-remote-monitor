@@ -1,267 +1,188 @@
 'use strict';
-require('should');
 
-describe('notifications multi-instance', function () {
-  var instanceA, instanceB, sharedStorage;
+const assert = require('node:assert/strict');
+const {EventEmitter} = require('node:events');
+const levels = require('../lib/levels');
+const create = require('../lib/notifications');
 
-  function makeSharedStorage () {
-    var stored = {};
-    return {
-      _stored: stored,
-      getSnooze: async function (level, group) {
-        var key = level + '-' + (group || 'default');
-        var doc = stored[key];
-        if (doc && doc.expiresAt > new Date()) return doc;
-        return null;
-      },
-      setSnooze: async function (level, group, lastAckTime, silenceTime) {
-        var ng = group || 'default';
-        var key = level + '-' + ng;
-        var newExpiresAt = new Date(lastAckTime + silenceTime);
-        var existing = stored[key];
-        // Conditional upsert mirroring production aggregation pipeline behavior
-        if (!existing || newExpiresAt > existing.expiresAt) {
-          stored[key] = {
-            _id: key, level: level, group: ng,
-            lastAckTime: lastAckTime, silenceTime: silenceTime,
-            expiresAt: newExpiresAt
-          };
-        }
-        return null;
+describe('Shared client snoozes', function () {
+  function service(storage) {
+    const bus = new EventEmitter();
+    const events = [];
+    const ctx = {bus, levels, alarmStorage: storage, ddata: {}};
+    const settings = {snoozeMinsForAlarmEvent: e => e.level === 2 ? [5, 15] : [5]};
+    const n = create({settings, alarm_refresh_timeout_ms: 30}, ctx);
+    bus.on('notification', e => events.push(e.clear ? 'clear' : e.eventName || 'other'));
+    function run(...alarms) {
+      ctx.ddata.lastUpdated = Date.now();
+      n.initRequests();
+      for (const alarm of alarms) n.requestNotify({
+        level: 2, group: 'default', title: 'Fixture', message: 'test', plugin: {name: 'test'}, ...alarm
+      });
+      return n.process();
+    }
+    return {bus, events, n, run};
+  }
+  const high = {eventName: 'high'};
+  const low = {eventName: 'low'};
+  let storage, a, b, docs, reads;
+  beforeEach(function () {
+    docs = [];
+    reads = 0;
+    storage = {
+      async getSnoozes() { reads++; return docs; },
+      async setSnooze(level, group, lastAckTime, silenceTime, direction) {
+        docs.push({_id: JSON.stringify([level, group, direction]), snoozeVersion: 1, level, group, lastAckTime, silenceTime, direction, expiresAt: new Date(lastAckTime + silenceTime)});
       }
     };
+    a = service(storage);
+    b = service(storage);
+  });
+
+  it('rechecks a warm process after another process acknowledges and clears the active alarm once', async function () {
+    await a.run(high);
+    await b.run(high);
+    assert.equal(await a.n.ackFromClient(2, 'default', 60000, 'high'), true);
+    await b.run(high);
+    await b.run(high);
+    assert.deepEqual(b.events, ['high', 'clear']);
+    assert.equal(await b.n.ackFromClient(2, 'default', 60000, 'high'), false);
+    assert.equal(reads, 3);
+    const fresh = service(storage);
+    await fresh.run(high);
+    assert.deepEqual(fresh.events, []);
+  });
+
+  for (const [from, to] of [[high, low], [low, high]]) {
+    it('keeps a snoozed ' + from.eventName + ' from hiding ' + to.eventName + ' on a different process', async function () {
+      await a.run(from);
+      assert.equal(await a.n.ackFromClient(2, 'default', 60000, to.eventName), false);
+      assert.equal(await a.n.ackFromClient(2, 'default', 900001), false);
+      assert.equal(docs.length, 0);
+      assert.equal(await a.n.ackFromClient(2, 'default', 600000), true);
+      await b.run(from, {...to, level: 1});
+      assert.deepEqual(b.events, [to.eventName]);
+      assert.equal(reads, 2);
+    });
   }
 
-  function makeInstance (storage) {
-    delete require.cache[require.resolve('../lib/notifications')];
-    var emits = [];
-    var teardownHandlers = [];
-    var ctx = {
-      ddata: { lastUpdated: Date.now() },
-      bus: {
-        emit: function (evt, data) { emits.push({ evt: evt, data: data }); },
-        once: function (evt, fn) { if (evt === 'teardown') teardownHandlers.push(fn); }
-      },
-      levels: { URGENT: 2, WARN: 1, INFO: 0, toDisplay: function (l) { return 'L' + l; } },
-      alarmStorage: storage
-    };
-    var n = require('../lib/notifications')({ testMode: true }, ctx);
-    n.resetStateForTests();
-    n.__ctx = ctx;
-    n.__emits = emits;
-    n.__teardown = function () { teardownHandlers.forEach(function (fn) { fn(); }); };
-    return n;
-  }
-
-  beforeEach(function () {
-    sharedStorage = makeSharedStorage();
-    instanceA = makeInstance(sharedStorage);
-    instanceB = makeInstance(sharedStorage);
+  it('covers lower severity only in the same direction and group, and never hides escalation', async function () {
+    await a.run(high);
+    await a.n.ackFromClient(2, 'default', 600000);
+    await b.run({...high, level: 1}, {...high, group: 'other'});
+    assert.deepEqual(b.events, ['high']);
+    assert.equal(b.n.currentAlarmId({...high, group: 'default'}), undefined);
+    await b.run({...low, level: 1});
+    await b.n.ackFromClient(1, 'default', 60000);
+    await a.run(low);
+    assert.deepEqual(a.events, ['high', 'clear', 'low']);
   });
 
-  it('ack on instance A is honored by instance B for the snooze duration', function (done) {
-    instanceA.ack(2, 'default', 60 * 60 * 1000);
-
-    setImmediate(function () {
-      setImmediate(function () {
-        // Instance B receives an alarm condition
-        instanceB.initRequests();
-        instanceB.requestNotify({
-          level: 2, group: 'default',
-          title: 'High', message: 'High BG',
-          plugin: { name: 'test' }
-        });
-        instanceB.process();
-
-        // First call: refreshPending defers emission
-        var firstNotify = instanceB.__emits.some(function (e) {
-          return e.evt === 'notification' && !e.data.clear;
-        });
-        firstNotify.should.equal(false, 'first emit must be deferred while refresh pending');
-
-        setImmediate(function () {
-          setImmediate(function () {
-            // Re-process: snooze loaded from shared storage, alarm honored
-            instanceB.initRequests();
-            instanceB.requestNotify({
-              level: 2, group: 'default',
-              title: 'High', message: 'High BG',
-              plugin: { name: 'test' }
-            });
-            instanceB.process();
-
-            var emittedNotify = instanceB.__emits.some(function (e) {
-              return e.evt === 'notification' && !e.data.clear;
-            });
-            emittedNotify.should.equal(false,
-              'Instance B emitted alarm despite instance A ack - regression on #8194');
-            done();
-          });
-        });
-      });
-    });
+  it('ignores unknown, inconsistent, expired and over-limit rows', async function () {
+    const now = Date.now();
+    const row = {_id: '[2,"default","low"]', snoozeVersion: 1, level: 2, group: 'default', lastAckTime: now, silenceTime: 60000,
+      expiresAt: new Date(now + 60000), direction: 'low'};
+    docs.push(null, {...row, group: 'other'}, {...row, direction: 'high'},
+      {...row, direction: null}, {...row, lastAckTime: now + 10},
+      {...row, lastAckTime: now - 70000, expiresAt: new Date(now - 10000)},
+      {...row, silenceTime: 900001, expiresAt: new Date(now + 900001)},
+      {...row, lastAckTime: now + 70000, expiresAt: new Date(now + 130000)});
+    await a.run(low);
+    assert.deepEqual(a.events, ['low']);
   });
 
-  it('URGENT ack on instance A persists both URGENT and WARN rows for instance B', function (done) {
-    instanceA.ack(2, 'default', 30 * 60 * 1000);
-    setImmediate(function () {
-      setImmediate(function () {
-        var urgent = sharedStorage._stored['2-default'];
-        var warn = sharedStorage._stored['1-default'];
-        urgent.should.be.an.Object();
-        warn.should.be.an.Object();
-        urgent.silenceTime.should.equal(30 * 60 * 1000);
-        warn.silenceTime.should.equal(30 * 60 * 1000);
-        done();
-      });
-    });
+  it('does no I/O for idle cycles, announcements, recovery clears or automatic snoozes', async function () {
+    await a.run();
+    await a.run({level: 0, isAnnouncement: true, group: 'Announcement'});
+    await a.run();
+    assert.equal(reads, 0);
+    await a.run(high);
+    await a.run();
+    assert.equal(reads, 1);
+    a.n.initRequests();
+    a.n.requestNotify({...low, level: 2, title: 'test', message: 'test', plugin: {}});
+    a.n.requestSnooze({level: 2, title: 'test', message: 'test', lengthMills: 60000});
+    await a.n.process();
+    assert.equal(reads, 1);
+    assert.equal(docs.length, 0);
   });
 
-  it('warm instance refreshes stale snooze state before re-emitting', function (done) {
-    instanceB.initRequests();
-    instanceB.requestNotify({
-      level: 2, group: 'default',
-      title: 'High', message: 'High BG',
-      plugin: { name: 'test' }
-    });
-    instanceB.process();
-
-    setImmediate(function () {
-      setImmediate(function () {
-        var firstNotify = instanceB.__emits.some(function (e) {
-          return e.evt === 'notification' && !e.data.clear;
-        });
-        firstNotify.should.equal(true, 'warm-up alarm should emit when storage has no snooze');
-
-        instanceA.ack(2, 'default', 60 * 60 * 1000);
-
-        setImmediate(function () {
-          setImmediate(function () {
-            instanceB.__emits.length = 0;
-            var warmAlarm = instanceB.getAlarmForTests(2, 'default');
-            warmAlarm.lastRefreshTime = Date.now() - 30001;
-
-            instanceB.__ctx.ddata.lastUpdated = Date.now();
-            instanceB.initRequests();
-            instanceB.requestNotify({
-              level: 2, group: 'default',
-              title: 'High', message: 'High BG',
-              plugin: { name: 'test' }
-            });
-            instanceB.process();
-
-            var synchronousNotify = instanceB.__emits.some(function (e) {
-              return e.evt === 'notification' && !e.data.clear;
-            });
-            synchronousNotify.should.equal(false,
-              'stale warm instance must defer while reloading shared snooze state');
-
-            setImmediate(function () {
-              setImmediate(function () {
-                var emittedNotify = instanceB.__emits.some(function (e) {
-                  return e.evt === 'notification' && !e.data.clear;
-                });
-                emittedNotify.should.equal(false,
-                  'warm instance emitted despite a newer ack in shared storage');
-                done();
-              });
-            });
-          });
-        });
-      });
-    });
+  it('discards a stale read after a direction change, recovery or teardown', async function () {
+    const pending = [];
+    storage.getSnoozes = () => new Promise(resolve => pending.push(resolve));
+    const old = a.run(high);
+    const latest = a.run(low);
+    pending[1]([]);
+    await latest;
+    pending[0]([]);
+    await old;
+    assert.deepEqual(a.events, ['low']);
+    const next = a.run(low);
+    await a.run();
+    pending[2]([]);
+    await next;
+    const last = a.run(high);
+    a.bus.emit('teardown');
+    pending[3]([]);
+    await last;
+    assert.deepEqual(a.events, ['low', 'clear']);
   });
 
-  it('a refresh read resolving after a local auto-ack does not resurrect the pre-clear snooze', function (done) {
-    // Deferred storage: getSnooze() for a given key doesn't resolve until we
-    // call its resolver explicitly, so we can interleave a local auto-ack
-    // while the read from an earlier refresh generation is still in flight.
-    var resolvers = {};
-    var deferredStorage = {
-      getSnooze: function (level, group) {
-        var key = level + '-' + (group || 'default');
-        return new Promise(function (resolve) { resolvers[key] = resolve; });
-      },
-      setSnooze: async function () { return null; }
-    };
-    var inst = makeInstance(deferredStorage);
-
-    // Cold path: creates the alarm, kicks off a refresh (generation 1), read
-    // pending. First emit defers while that read is outstanding.
-    inst.initRequests();
-    inst.requestNotify({
-      level: 2, group: 'default',
-      title: 'High', message: 'High BG',
-      plugin: { name: 'test' }
-    });
-    inst.process();
-
-    var alarm = inst.getAlarmForTests(2, 'default');
-    alarm.lastEmitTime = Date.now(); // actively alerting, unacked
-
-    // Condition clears before the generation-1 read resolves. autoAckAlarms
-    // invalidates the in-flight refresh (generation -> 2+) and auto-acks to
-    // a ~0 silence window so the alarm can re-fire immediately if the
-    // condition returns.
-    inst.initRequests();
-    inst.process();
-
-    var expiryAfterAutoAck = alarm.lastAckTime + alarm.silenceTime;
-
-    // The generation-1 read now resolves, carrying another instance's still-
-    // valid 60-minute snooze from 5 minutes ago -- data that predates the
-    // local auto-ack but arrives after it.
-    resolvers['2-default']({
-      lastAckTime: Date.now() - 5 * 60 * 1000,
-      silenceTime: 60 * 60 * 1000
-    });
-
-    setImmediate(function () {
-      setImmediate(function () {
-        (alarm.lastAckTime + alarm.silenceTime).should.equal(expiryAfterAutoAck,
-          'stale refresh resurrected a pre-auto-ack snooze -- regression on the generation gate');
-        done();
-      });
-    });
+  it('checks again when the previous evaluation began before a peer committed', async function () {
+    await a.run(high);
+    let finish;
+    const read = storage.getSnoozes;
+    storage.getSnoozes = () => new Promise(resolve => { finish = resolve; });
+    const old = b.run(high);
+    await a.n.ackFromClient(2, 'default', 60000);
+    storage.getSnoozes = read;
+    const next = b.run(high);
+    finish([]);
+    await Promise.all([old, next]);
+    assert.deepEqual(b.events, []);
   });
 
-  it('teardown cancels a pending snooze refresh so nothing is emitted afterwards', function (done) {
-    var resolvers = {};
-    var deferredStorage = {
-      getSnooze: function (level, group) {
-        var key = level + '-' + (group || 'default');
-        return new Promise(function (resolve) { resolvers[key] = resolve; });
-      },
-      setSnooze: async function () { return null; }
-    };
-    var inst = makeInstance(deferredStorage);
+  it('does not emit after a local acknowledgement during a read', async function () {
+    await a.run(high);
+    let finish;
+    storage.getSnoozes = () => new Promise(resolve => { finish = resolve; });
+    const pending = a.run(high);
+    await a.n.ackFromClient(2, 'default', 60000);
+    finish([]);
+    await pending;
+    assert.deepEqual(a.events, ['high', 'clear']);
+  });
 
-    // Cold path: the first emit is deferred while the storage read is pending.
-    inst.initRequests();
-    inst.requestNotify({
-      level: 2, group: 'default',
-      title: 'High', message: 'High BG',
-      plugin: { name: 'test' }
-    });
-    inst.process();
+  it('keeps untagged plugin snoozes separate from directional glucose alarms', async function () {
+    await a.run({eventName: 'battery'});
+    await a.n.ackFromClient(2, 'default', 60000);
+    await b.run({eventName: 'battery'});
+    await b.run(low);
+    assert.deepEqual(b.events, ['low']);
+  });
 
-    var alarm = inst.getAlarmForTests(2, 'default');
-    alarm.refreshPending.should.equal(true, 'refresh must be pending before teardown');
+  it('delivers on failure or timeout and ignores late completion', async function () {
+    let finish;
+    storage.getSnoozes = () => new Promise(resolve => { finish = resolve; });
+    await a.run(high);
+    assert.deepEqual(a.events, ['high']);
+    finish([]);
+    await Promise.resolve();
+    assert.deepEqual(a.events, ['high']);
+    storage.getSnoozes = async () => { throw new Error('offline'); };
+    await b.run(low);
+    assert.deepEqual(b.events, ['low']);
+  });
 
-    inst.__teardown();
-    (alarm.refreshTimer === null).should.equal(true, 'teardown must clear the refresh timer');
-
-    // The in-flight read resolves after teardown.
-    resolvers['2-default'](null);
-
-    setImmediate(function () {
-      setImmediate(function () {
-        var emitted = inst.__emits.some(function (e) {
-          return e.evt === 'notification' && !e.data.clear;
-        });
-        emitted.should.equal(false, 'notification emitted after teardown');
-        done();
-      });
-    });
+  it('waits for the write before reporting success and retains a local snooze on failure', async function () {
+    await a.run(high);
+    let rejectWrite;
+    storage.setSnooze = () => new Promise((resolve, reject) => { rejectWrite = reject; });
+    const ack = a.n.ackFromClient(2, 'default', 60000);
+    assert.equal(typeof ack.then, 'function');
+    rejectWrite(new Error('offline'));
+    assert.equal(await ack, null);
+    await a.run(high);
+    assert.deepEqual(a.events, ['high', 'clear']);
   });
 });

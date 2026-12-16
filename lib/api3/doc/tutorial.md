@@ -86,7 +86,11 @@ Sample result:
   }
 }
 ```
-`"crud"` represents create + read + update + delete permissions for the collection.
+`"crud"` represents create + read by identifier + update + delete permissions for the collection.
+Check whether `apiPermissions.settings` contains `r` before reading a settings document.
+An empty string or missing key indicates no advertised permissions. Search and history
+always require `api:settings:admin`, even when the site allows individual reads with
+`api:settings:read`.
 
 
 ---

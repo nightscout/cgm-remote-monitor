@@ -17,6 +17,10 @@
           {
             "label": "Device",
             "value": "loop://test-device"
+          },
+          {
+            "label": "Time",
+            "value": "2m ago"
           }
         ],
         "label": "IOB",
@@ -33,6 +37,10 @@
           {
             "label": "Device",
             "value": "loop://test-device"
+          },
+          {
+            "label": "Time",
+            "value": "2m ago"
           }
         ],
         "label": "COB",

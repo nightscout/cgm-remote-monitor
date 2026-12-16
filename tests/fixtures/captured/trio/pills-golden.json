@@ -29,6 +29,10 @@
           {
             "label": "Careportal IOB",
             "value": "2.93"
+          },
+          {
+            "label": "Time",
+            "value": "1m ago"
           }
         ],
         "label": "IOB",
@@ -45,6 +49,10 @@
           {
             "label": "Device",
             "value": "Trio"
+          },
+          {
+            "label": "Time",
+            "value": "1m ago"
           }
         ],
         "label": "COB",

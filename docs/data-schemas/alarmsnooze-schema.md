@@ -1,97 +1,36 @@
-# Alarm Snooze Schema Documentation
+# Alarm snoozes
 
-**Document Version:** 1.0
-**Last Updated:** November 2026
-**Status:** Active
-**Source:** Code analysis (`lib/storage/alarmStorage.js`, `lib/notifications.js`)
+When `ALARM_SNOOZE_SHARING=on`, processes serving one Nightscout site share
+acknowledgements in `MONGO_ALARMSNOOZE_COLLECTION` (default `alarmsnooze`).
+See [deployment checks](../upgrade-to-v16.md#share-snoozes-across-server-processes).
+Keep this collection separate from all data and authentication collections.
 
----
+| Field | Meaning |
+| --- | --- |
+| `_id` | JSON string encoding the array of level, group and direction |
+| `snoozeVersion` | Schema version 1 |
+| `level` | 1 for warning or 2 for urgent |
+| `group` | Alarm group, up to 64 characters |
+| `direction` | `high`, `low` or `null` for other alarms |
+| `lastAckTime` | Server time of acknowledgement in Unix milliseconds |
+| `silenceTime` | Positive duration in milliseconds within the server's alarm limit and at most 24 hours |
+| `expiresAt` | BSON date equal to the acknowledgement time plus the duration |
 
-## Overview
+Only validated acknowledgements of active alarms are shared. Announcements,
+automatic snoozes and recovery clears stay local. The record contains no
+reading, message, user identity or delivery receipt. For simultaneous writes
+to the same key, an atomic update keeps the later expiry. An urgent snooze
+also covers the corresponding warning, so one acknowledgement needs one write.
 
-The `alarmsnooze` collection stores per-(level, group) alarm snooze state so that an ack on one cgm-remote-monitor instance is honored by other instances. Without this, multi-instance deploys (Cloud Run, k8s, Heroku scale-out) re-emit alarms that the user has already acked, because the legacy `var alarms = {}` map at `lib/notifications.js` is process-local.
+Each evaluation that could sound a shareable alarm batches the relevant keys
+in one primary read. There is no background poll. A process remembers a
+confirmed snooze until expiry, then checks again. Empty results are never
+cached. An expiry index with `expireAfterSeconds: 0` applies only to version 1
+documents. Nightscout ignores expired records even before MongoDB removes them.
+Deleting a document by hand will not reset a timer already held in memory.
 
-**Collection Name:** `alarmsnooze` by default, set with `MONGO_ALARMSNOOZE_COLLECTION`. Sites that share one database must use different names, or an ack on one site silences the other.
-**Primary Key:** `_id = level + '-' + group` (string composite)
-**TTL:** Mongo TTL monitor cleans expired docs based on `expiresAt`
-
----
-
-## Fields
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `_id` | String | Yes | Composite key `level-group` (e.g. `2-default`, `1-treatments`) |
-| `level` | Number | Yes | Alarm level (1=WARN, 2=URGENT) |
-| `group` | String | Yes | Alarm group (defaults to `'default'`) |
-| `lastAckTime` | Number | Yes | Epoch ms when the most recent winning ack was applied |
-| `silenceTime` | Number | Yes | Snooze duration in ms (default 30 min if not specified by client) |
-| `expiresAt` | Date | Yes | `lastAckTime + silenceTime` as a Date; TTL field |
-
----
-
-## Indexes
-
-| Index | Type | Purpose |
-|-------|------|---------|
-| `_id_` | Auto-unique | MongoDB default; supports lookup by composite key |
-| `expiresAt_1` | TTL (`expireAfterSeconds: 0`) | Auto-cleanup of expired snoozes |
-
----
-
-## Write Semantics
-
-`alarmStorage.setSnooze(level, group, lastAckTime, silenceTime)` performs a conditional upsert via aggregation pipeline. The pipeline only overwrites `lastAckTime`, `silenceTime`, and `expiresAt` when the new `expiresAt` is strictly later than the existing one. This prevents a shorter snooze on instance A from clobbering a longer snooze that instance B is honoring.
-
-```javascript
-db.alarmsnooze.updateOne(
-  { _id: '2-default' },
-  [{ $set: {
-    level: 2,
-    group: 'default',
-    lastAckTime: { $cond: [winner, newAck, '$lastAckTime'] },
-    silenceTime: { $cond: [winner, newSilence, '$silenceTime'] },
-    expiresAt:   { $cond: [winner, newExpiresAt, '$expiresAt'] }
-  }}],
-  { upsert: true }
-)
-```
-
-Where `winner = { $gt: [newExpiresAt, { $ifNull: ['$expiresAt', new Date(0)] }] }`.
-
----
-
-## Read Semantics
-
-`alarmStorage.getSnooze(level, group)` reads only unexpired docs by filtering `expiresAt: { $gt: new Date() }`. This guards against the lag between expiry and the TTL sweep, which runs about once a minute and can fall behind.
-
----
-
-## Fallback Behavior
-
-If `ctx.store` is unavailable, `alarmStorage` methods are no-ops that resolve to `null`. If a Mongo read fails or stalls, `notifications.js` fails open after `ALARM_REFRESH_TIMEOUT_MS`, preserving alarm delivery from in-memory state.
-
-A warm instance re-checks storage every `ALARM_REFRESH_STALE_MS` (default 30s) while an alarm condition stays active, so a degraded Mongo can add up to `ALARM_REFRESH_TIMEOUT_MS` of delay to alarm delivery on a recurring basis.
-
----
-
-## Clearing a stuck snooze
-
-Snoozes survive a restart. To clear one by hand, delete its document, or all of them:
-
-```javascript
-db.alarmsnooze.deleteOne({ _id: '2-default' })
-db.alarmsnooze.deleteMany({})
-```
-
-Use the collection name set by `MONGO_ALARMSNOOZE_COLLECTION` if you changed it. Running instances reload the stored state at the next refresh, so an instance that already loaded a snooze keeps it until it is restarted.
-
-## Compatibility
-
-Aggregation-pipeline updates (`updateOne` with a `[{$set: ...}]` array) need MongoDB 4.2 or later. Nightscout requires 5.0 or later, so this adds no constraint.
-
-## Related
-
-- [`lib/notifications.js`](../../lib/notifications.js) -- consumes `alarmStorage` for ack write-through plus cold-start and staleness-bounded warm-instance refresh
-- [`lib/server/bootevent.js`](../../lib/server/bootevent.js) -- wires `ctx.alarmStorage` and creates the TTL index
-- nightscout/cgm-remote-monitor#8194 -- original issue
+The default is off, with no collection, index or query required. When enabled,
+a read failure or timeout leaves local alarm behaviour in place. A timed-out
+write may still complete. HTTP and socket callers receive a failure indication
+and the local timer continues. Check MongoDB connectivity, permissions, clocks
+and the collection name on each process if an alarm repeats unexpectedly.

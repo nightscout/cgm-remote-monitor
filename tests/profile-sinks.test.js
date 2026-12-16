@@ -70,6 +70,7 @@ describe('profile-derived browser sinks', function () {
       , '../lib/report_plugins/loopalyzer'
       , '../lib/report_plugins/profiles'
       , '../lib/report_plugins/treatments'
+      , '../lib/report_plugins/utils'
     ].forEach(function (moduleName) {
       delete require.cache[require.resolve(moduleName)];
     });
@@ -236,7 +237,10 @@ describe('profile-derived browser sinks', function () {
     };
     var reportPlugins = {
       consts: {ORDER_NEWESTONTOP: 'newest'}
-      , utils: {localeDate: function (value) { return value; }}
+      , utils: {
+        localeDate: function (value) { return value; }
+        , treatmentGlucose: require('../lib/report_plugins/utils')().treatmentGlucose
+      }
     };
     env.window.Nightscout = {client: client, report_plugins: reportPlugins};
 

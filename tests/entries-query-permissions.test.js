@@ -54,6 +54,24 @@ describe('Entries predicate permission boundary', function () {
     }
   });
 
+  it('keeps historical regex searches subject to read permission and validates before storage', async function () {
+    const history = {date: {$gte: 1700000000000, $lt: 1700003600000}, type: {$regex: '^sgv$'}};
+    const get = find => request(server).get(url(find)).set('Accept', 'application/json');
+    authorization.storage.roles[0].permissions = [];
+    const before = reads;
+    await get(history).expect(401);
+    assert.equal(reads, before);
+
+    authorization.storage.roles[0].permissions = ['api:entries:read'];
+    const shapes = require('./lib/regex-shapes');
+    await get({...history, type: {$regex: shapes.repeatedGroup('x')}}).expect(400);
+    assert.equal(reads, before);
+    const recent = await get({type: history.type}).expect(200);
+    assert.deepEqual(recent.body, []);
+    const result = await get(history).expect(200);
+    assert.deepEqual(result.body.map(row => row.sgv), [103, 102, 101]);
+  });
+
   it('allows intentional broad predicates but rejects executable code before MongoDB twice', async function () {
     authorization.storage.roles[0].permissions = ['api:entries:read'];
     for (let cycle = 0; cycle < 2; cycle++) {

@@ -24,6 +24,59 @@ Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.24.
 
 Do not deploy this release to a host that cannot provide a supported runtime in **both build and execution** environments.
 
+### Live browser connections
+
+The dashboard can connect to its own origin by default. For an external web
+viewer that uses live updates, set `SOCKET_ALLOWED_ORIGINS` to the viewer's
+origin before upgrading. For example, a viewer at
+`https://viewer.example.org:8443/dashboard` needs `https://viewer.example.org:8443`.
+Separate multiple entries with commas. Include the scheme and any non-default
+port. Paths, trailing slashes, wildcards and `null` cause startup to fail.
+Restart after changing the list. Trust only sites that should be able to
+connect with the permissions your instance grants, including anonymous read.
+
+The rule applies to polling and WebSocket connections on the dashboard,
+alarm and storage channels. HTTP API CORS settings are separate. Native clients
+that omit Origin still use the usual permissions. A browser page opened
+directly from a file can send a null origin. Serve that page from a trusted
+HTTP or HTTPS site instead.
+
+Behind a reverse proxy, preserve Origin and the public Host including the
+port. When rewriting the host or terminating TLS, overwrite X-Forwarded-Host
+and X-Forwarded-Proto with the public host and scheme at the trusted edge.
+Restrict direct backend access. Nightscout uses the existing `TRUST_PROXY`
+policy to decide whether to use forwarded values. With `TRUST_PROXY=false`,
+it uses the direct connection. Check a live dashboard update and reconnect
+each external viewer before deploying widely.
+
+### API v3 settings and followers
+
+On new and upgraded sites, `GET /api/v3/settings/{identifier}` now requires
+`api:settings:admin` by default. Existing tokens and records stay in place.
+Glucose and treatment permissions are unchanged.
+
+Before upgrading, check each follower that loads app settings. The standard
+AAPSClient 4.0.0 paired role includes this permission. Read-only and manually
+configured clients with settings read access alone receive HTTP 404 for
+individual settings. AAPSClient 4.0.0 treats this as no document available
+and can continue syncing device status. These clients will no longer
+receive updated settings. Tokens with neither permission receive HTTP 403.
+Verify settings refresh, glucose and treatments after reconnecting. Use the
+client's pairing workflow where appropriate. Only grant `api:settings:admin`
+to a client trusted with **all** saved settings, including the list, history
+and live updates. Site-wide admin rights are unnecessary.
+
+With the client's token, check `GET /api/v3/status`. The `r` in
+`apiPermissions.settings` means the client can read a document by identifier.
+An empty or missing value means no settings operations are advertised.
+A client with `cu` can create and update settings but cannot read them.
+
+For temporary compatibility, set `API3_SETTINGS_STRICT_READ_ENABLED=false`
+(or `off`) and restart. This affects every client on the site. Anyone with
+settings read permission can then read a document if they know its identifier.
+Search, history and socket permissions stay unchanged. Remove the override and
+restart once dependent clients are ready.
+
 ### Meal uploads through API v3
 
 Save the `identifier` returned by `POST /api/v3/treatments` and use it for
@@ -161,10 +214,53 @@ any profiles are stored. Split larger profile imports into smaller requests.
 
 This release rejects `$where`, `$function` and `$accumulator` when used to
 submit JavaScript through Nightscout database queries. Replace such filters
-with ordinary MongoDB comparison, logical or aggregation operators. Explicit
+with supported comparison or logical operators. Explicit
 literal values containing these names remain data. Profile filter requests
 rejected by this validation return HTTP 400 with an explanatory message;
 other profile storage failures return a generic HTTP 500.
+
+### Regular expression filters
+
+Nightscout 16 checks API v1 `$regex`, v1 `/pattern/flags` and API v3 `$re` filters
+by default. No database migration is needed. Before upgrading, check custom reports
+and uploader queries against the following rules.
+
+- Send one string per pattern, up to 512 characters. Prefer a simple character
+  class such as `[A-Za-z]+`. The check uses JavaScript regex syntax and can refuse
+  MongoDB-specific syntax. It rejects nested quantifiers, backreferences, more
+  than 25 quantifiers and repeated alternatives unless they are demonstrably
+  disjoint single characters. With the case-insensitive `i` flag, use a
+  character class such as `[SM]+` in place of a repeated choice like `(S|M)+`.
+  The server-generated patterns for `/times` and `/slice` keep their separate
+  expansion checks.
+- API v3 accepts regex filters on the fields below, both directly and inside
+  `filter_parameters`. Other comparison operators keep their existing field rules.
+- For `created_at$re`, Nightscout converts date literals to UTC. A date such as
+  `2026-01-10` matches midnight UTC. To match the whole UTC day, use an anchored
+  prefix such as `^2026-01-10`.
+
+| Collection | Fields supporting `$re` |
+| --- | --- |
+| All | `identifier`, `app`, `device`, `created_at`, `dateString`, `subject`, `modifiedBy`, `notes` |
+| entries | `type`, `direction`, `units`, `sensor`, `transmitterId` |
+| treatments | `eventType`, `enteredBy`, `profile`, `reason`, `glucoseType`, `units`, `foodType`, `insulinType`, `pumpType`, `pumpSerial`, `carbType`, `glucoseUnits` |
+| food | `name`, `category`, `subcategory`, `unit`, `type`, `brand` |
+| profile | `defaultProfile`, `startDate`, `units`, `timezone` |
+| devicestatus | `uploader.name`, `pump.status.status`, `loop.name`, `loop.version`, `openaps.suggested.reason`, `openaps.enacted.reason` |
+| settings | `name` |
+
+For custom text fields, set a comma-separated list of exact paths such as
+`API3_REGEX_EXTRA_FIELDS=entries.vendor.model,devicestatus.vendor.label` and restart.
+Each path applies only to its named collection. Wildcards are ignored. This setting
+grants no read permissions.
+
+HTTP 400 means the filter was refused. Check the field and simplify the pattern
+before retrying. HTTP 503 with `Query took too long` means MongoDB stopped the
+query. Narrow the date range or use an equality filter. The default MongoDB time
+limit for user regex queries is 5,000 ms (`MONGO_USER_REGEX_MAX_TIME_MS`).
+Screening cannot predict every query's cost. If an existing report needs a
+temporary exception, `QUERY_REGEX_REFUSE_UNSAFE=false` (or `off`) disables
+complexity screening site-wide. The length, field and time limits still apply.
 
 ### Count and slice storage permissions
 

@@ -76,6 +76,68 @@ describe('pluginbase in a real browser', function () {
     });
   });
 
+  it('dates device IOB relative to the view time, without dating a treatment estimate', async function () {
+    await withPills(async page => {
+      const result = await page.evaluate(() => {
+        const f = window.pillFixture;
+        const ctx = {moment: window.moment, language: {translate: (key, opts) =>
+          opts ? key.replace('%1', opts.params[0]) : key}};
+        const iob = window.NightscoutTestModules.iob(ctx);
+        const time = Date.now();
+        const render = (prop, inRetroMode) => {
+          iob.updateVisualisation({pluginBase: f.base, time, data: {inRetroMode},
+            properties: {iob: prop}, roundInsulinForDisplayFormat: Number});
+          const pill = f.major.find('.pill.iob');
+          f.mouse(pill, 'mouseover');
+          return [pill.find('em').text(), f.tooltipNode.text()];
+        };
+        const timestamp = time - 180000;
+        const status = {mills: time, loop: {iob: {iob: 0, timestamp}}};
+        const prop = iob.calcTotal([], [status], null, time);
+        return [render(prop, false), render(prop, true), window.moment(timestamp).format('LT'),
+          render({display: '1.5', source: 'Care Portal'}, false)];
+      });
+      assert.deepEqual(result[0], ['0U', 'Source LoopTime 3m ago']);
+      assert.deepEqual(result[1], ['0U', 'Source LoopTime ' + result[2]]);
+      assert.deepEqual(result[3], ['1.5U', 'Source Care Portal']);
+    });
+  });
+
+  it('clears stale COB, restores zero and refreshes the open source tooltip', async function () {
+    await withPills(async page => {
+      const result = await page.evaluate(() => {
+        const f = window.pillFixture;
+        const ctx = {moment: window.moment, language: {translate: (key, opts) =>
+          opts ? key.replace('%1', opts.params[0]) : key}};
+        const cob = window.NightscoutTestModules.cob(ctx);
+        const time = Date.now();
+        const status = {mills: time, device: 'Test', loop: {cob: {cob: 12, timestamp: time - 120000}}};
+        const render = now => cob.updateVisualisation({pluginBase: f.base, time: now, data: {},
+          properties: {cob: cob.cobTotal([], [status], null, now)}});
+        render(time);
+        const pill = f.minor.find('.pill.cob');
+        f.mouse(pill, 'mouseover');
+        const initial = [pill.find('em').text(), f.tooltipNode.text()];
+        render(time + 9 * 60000);
+        const expired = [pill.hasClass('hidden'), pill.find('em').text(), f.tooltipNode.css('display')];
+        status.mills = status.loop.cob.timestamp = time + 10 * 60000;
+        status.loop.cob.cob = 0;
+        render(status.mills);
+        f.mouse(pill, 'mouseover');
+        const restored = [pill.hasClass('hidden'), pill.find('em').text()];
+        status.openaps = {suggested: {COB: 3}};
+        render(status.mills);
+        return {initial, expired, restored, updated: f.tooltipNode.text()};
+      });
+      assert.equal(result.initial[0], '12g');
+      assert.match(result.initial[1], /Loop.*2m ago/);
+      assert.deepEqual(result.expired, [true, '', 'none']);
+      assert.deepEqual(result.restored, [false, '0g']);
+      assert.match(result.updated, /OpenAPS/);
+      assert.doesNotMatch(result.updated, /Loop/);
+    });
+  });
+
   it('renders tooltip labels and values as text inside owned markup', async function () {
     await withPills(async page => {
       const result = await page.evaluate(() => {

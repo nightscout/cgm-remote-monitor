@@ -186,6 +186,23 @@ describe('settings', function ( ) {
     fresh.snoozeFirstMinsForAlarmEvent({eventName: 'low', level: levels.URGENT}).should.equal(5);
   });
 
+  it('selects dashboard and Pushover durations by emitted type, independently of enable flags', function snoozeOptions () {
+    const fresh = require('../lib/settings')();
+    for (const direction of ['Low', 'High']) {
+      fresh['alarm' + direction] = false;
+      fresh['alarmUrgent' + direction] = false;
+      fresh['alarm' + direction + 'Mins'] = [3, 9];
+      fresh['alarmUrgent' + direction + 'Mins'] = [2, 7];
+      const eventName = direction.toLowerCase();
+      for (const [level, expected] of [[levels.WARN, [3, 9]], [levels.URGENT, [2, 7]]]) {
+        const event = { level, eventName };
+        fresh.isAlarmEventEnabled(event).should.equal(false);
+        fresh.snoozeMinsForAlarmEvent(event).should.eql(expected);
+        fresh.snoozeFirstMinsForAlarmEvent(event).should.equal(expected[0]);
+      }
+    }
+  });
+
   it('set thresholds', function () {
     var userThresholds = {
       BG_HIGH: '200'

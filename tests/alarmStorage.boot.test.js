@@ -19,6 +19,7 @@ var uri = process.env.STORAGE_URI || process.env.MONGO_CONNECTION || process.env
       env.extendedSettings.connect = {};
       env.extendedSettings.bridge = {};
       env.extendedSettings.mmconnect = {};
+      env.alarm_snooze_sharing = true;
       change(env);
       var boot = require('../lib/server/bootevent');
       var ctx = await new Promise(function (resolve) {
@@ -45,7 +46,7 @@ var uri = process.env.STORAGE_URI || process.env.MONGO_CONNECTION || process.env
   it('binds alarm storage and creates its TTL index in the configured collection', async function () {
     var ctx = await bootWith(function (env) { env.alarmsnooze_collection = 'boot_test_alarmsnooze'; });
     try {
-      (typeof ctx.alarmStorage.getSnooze).should.equal('function');
+      (typeof ctx.alarmStorage.getSnoozes).should.equal('function');
       (await hasTtlIndex(ctx, 'boot_test_alarmsnooze')).should.equal(true);
     } finally {
       await ctx.store.db.collection('boot_test_alarmsnooze').drop().catch(function () {});
