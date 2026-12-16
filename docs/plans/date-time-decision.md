@@ -73,9 +73,8 @@ node tools/audits/date-candidate-memory.cjs /absolute/disposable/date-candidates
 node tools/audits/browser-date-candidate-probe.cjs /absolute/disposable/date-candidates chromium
 ```
 
-Repeat with both exact Node floors and Firefox/WebKit. Existing browser CI jobs
-install the locked candidates separately and publish `date-candidates-*`
-artifacts; no new environment/job is added. The browser probe uses Moment from
+Repeat with both exact Node floors and Firefox/WebKit. These probes run by
+hand; CI no longer runs them now that the decision is made. The browser probe uses Moment from
 the actual built Nightscout page and compares only its available locales. It
 records the checkout/tree identity, application bundle hash and all comparison
 rows. Missing candidate APIs/load failures fail the research command; output
