@@ -375,11 +375,19 @@ describe('storage filter AST', function ( ) {
       , 'find[_id]=5f1e3a2b4c5d6e7f80910a1b', 'find[_id]=not-hex', 'find[created_at][$gte]=2026-01-01'
     ];
 
+    // query.js refuses these itself, before a query document exists: a
+    // $regex that is not a string is a 400 (lib/server/safe-regex.js).
+    const REFUSED_BY_QUERY = ['find[device][$regex][]=x'];
+
     it('reproduces every query document query.js builds from a real query string', function ( ) {
       const walker = { sgv: parseInt, date: parseInt, mbg: parseInt, eventType: queryCreate.parseRegEx
         , notes: queryCreate.parseRegEx };
       for (const q of QUERIES) {
         for (const opts of [{ walker, useEpoch: true }, { walker, dateField: 'created_at' }]) {
+          if (REFUSED_BY_QUERY.includes(q)) {
+            (( ) => queryCreate(qs.parse(q), opts)).should.throw({ name: 'UnsafeRegexError' });
+            continue;
+          }
           identity(softDeleted.visible(queryCreate(qs.parse(q), opts), qs.parse(q)));
         }
       }

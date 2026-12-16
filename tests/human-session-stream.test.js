@@ -56,7 +56,7 @@ describe('human current authority on consumed socket factories (no listeners)', 
     token = (await single.login()).token;
     headers = { host: 'nightscout.synthetic.invalid', origin: 'https://nightscout.synthetic.invalid', cookie: COOKIE + '=' + token };
     actor = (await single.engine.authenticate({ tenant: 'single', token, purpose: 'data' })).actor;
-    env = { trustProxy: false, settings: { enable: [], isEnabled: () => false }, enclave: { isApiKeySet: () => true },
+    env = { trustProxy: false, settings: { enable: [], isEnabled: () => false, filteredSettings: value => value }, enclave: { isApiKeySet: () => true },
       name: 'synthetic', version: '16.0.0', entries_collection: 'entries', treatments_collection: 'treatments' };
     ctx = { bus: new EventEmitter(), store: { collection: () => { throw new Error('unexpected data write'); } },
       ddata: { sgvs: [], cals: [], devicestatus: [{ synthetic: true }], clone () {

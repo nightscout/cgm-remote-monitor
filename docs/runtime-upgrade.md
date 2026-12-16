@@ -1,16 +1,16 @@
 # Runtime and database support (next release)
 
-Nightscout requires **Node 22.23.4+ within Node 22, 24.22.1+ within Node 24, or 26.12.1 and later** (`^22.23.4 || ^24.22.1 || >=26.12.1`). Prereleases are excluded. The package manifest is authoritative; the startup guard checks that same range before loading application configuration or starting services.
+Nightscout requires **Node 22.24.0+ within Node 22, 24.24.0+ within Node 24, or 26.15.0 and later** (`^22.24.0 || ^24.24.0 || >=26.15.0`). Prereleases are excluded. The package manifest is authoritative; the startup guard checks that same range before loading application configuration or starting services.
 
-## Security floor: CVE-2026-111497
+## December 2026 Node.js security updates
 
-The October 21, 2026 [Node security release](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases) fixes a Brotli decoder out-of-bounds write that can cause a crash, disclosure of process memory, or remote code execution when an application decompresses attacker-controlled input. The fixed releases are [22.23.4](https://nodejs.org/en/blog/release/v22.23.4), [24.22.1](https://nodejs.org/en/blog/release/v24.22.1) and [26.12.1](https://nodejs.org/en/blog/release/v26.12.1).
+The [December security releases](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases) fix a crash in Node.js HTTP/2 file responses and several TLS certificate validation issues. Exposure depends on which features your deployment uses and where it handles TLS. Nightscout v16 enforces the same minimum versions on every site, including sites behind a reverse proxy.
 
-This supersedes the earlier compatibility-only floor of `^22.12 || >=24`. Those versions can run the application, but the old range also permits vulnerable runtimes. Node 20, 23 and 25 are excluded; unpatched Node 22, 24 and 26 releases are refused at startup. The `>=26.12.1` arm preserves the existing policy of accepting later stable major releases; it does not establish compatibility with a future runtime before testing it.
+Upgrade both the build and application runtimes to at least [22.24.0](https://nodejs.org/en/blog/release/v22.24.0), [24.24.0](https://nodejs.org/en/blog/release/v24.24.0) or [26.15.0](https://nodejs.org/en/blog/release/v26.15.0) on the corresponding Node.js release line before deploying v16. Sites that installed only the October security patches must update again.
 
-The current Express 4/body-parser 1 request parser rejects Brotli request bodies, but Nightscout Connect's Axios client automatically decompresses Brotli responses. Blocking inbound `Content-Encoding: br` alone therefore does not remove the risk. Upgrade the runtime used by both the build and the running application.
+Nightscout excludes Node 20, 23 and 25. The `>=26.15.0` range continues to allow later stable majors. Confirm compatibility before adopting a new major.
 
-Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.22.1, and the NodeSource setup helper selects the 24 line; verify the installed patch. Both Docker stages use `node:24.22.1-alpine`; source deployments can still use patched Node 22 under the package's runtime policy. Update those pins as newer security releases arrive, rebuild images, and redeploy existing containers: changing this repository does not patch a running process. npm 10 or newer remains required; CI separately validates npm 12 on Node 24.
+Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.24.0, and the NodeSource setup helper selects the 24 line; verify the installed patch. Both Docker stages use `node:24.24.0-alpine`; source deployments can still use patched Node 22 under the package's runtime policy. Update those pins as newer security releases arrive, rebuild images, and redeploy existing containers: changing this repository does not patch a running process. npm 10 or newer remains required; CI separately validates npm 12 on Node 24.
 
 ## Upgrade and rollback
 
@@ -24,6 +24,56 @@ Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.22.
 
 Do not deploy this release to a host that cannot provide a supported runtime in **both build and execution** environments.
 
+### Meal uploads through API v3
+
+Save the `identifier` returned by `POST /api/v3/treatments` and use it for
+edits. Without an identifier, v16 distinguishes insulin-only, carbs-only and
+combined `Meal Bolus` records from the same device at the same millisecond.
+A numeric zero counts as an omitted amount. Changing an amount from one
+nonzero value to another keeps the same ID.
+
+Adding insulin to a carbs-only upload or setting the insulin in a combined
+upload to zero changes which record an ID-less POST targets. It can create a
+second record and count the carbs twice. To edit the original, send its ID.
+After that edit, keep using the same ID. If a v16 meal kept its original
+generated ID and the components have changed, an ID-less replay of the old
+body is refused. A unique replay matching the edited amounts and compatible
+uploader details returns the original ID without writing a duplicate.
+After a soft delete, a retry with that ID leaves the record deleted by
+default. A retry matched by a server-generated ID can revive a treatment.
+
+There is no migration. Nightscout checks the v15 generated ID before looking
+for live API v1 meals without identifiers. If several v1 meals match the time
+and components, an ID-less retry can still match one by amount and uploader
+identity. For example, with 20 g and 30 g stored, retrying 20 g can return
+the 20 g record's ID with HTTP 200. Neither record changes, even if the
+retry includes new notes. Send an explicit ID for corrections.
+
+**An ambiguous meal is not saved.** A 25 g upload in that example, two
+indistinguishable matches or a shared legacy ID result in HTTP 400 with no
+record ID. Nightscout preserves the original rows. Search the server logs
+for `Ambiguous meal upload` and use the treatment time in UTC to find
+the entry. This time may be much earlier than the failed upload.
+When admin notifications are enabled, the “Meal upload needs review” notice
+stays visible until the server restarts. Repeated notices are grouped.
+Compare the uploader's history with the stored meals. If a correction is
+needed, verify which record it belongs to before editing it.
+
+AAPS 4.0.0 [logs the failed upload](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/NSClientV3Plugin.kt#L1077-L1092)
+and [continues its bolus or carb queue](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/DataSyncSelectorV3.kt#L159-L265)
+after this 400. The next sync does not automatically retry the skipped item.
+An uploader also needs `api:treatments:update` to deduplicate an upload.
+With create permission alone, a matching upload returns HTTP 403 before
+the ambiguity check reports an error. AAPS can stop the affected queue
+until the permissions are corrected.
+Other clients may handle errors differently.
+
+**Rolling back to 15.0.9** leaves v16 IDs in the database. A retry without
+an ID can insert a duplicate because v15 only uses the time fallback for
+records without an identifier. A second component can then overwrite that
+new duplicate. Before replaying queued uploads, compare them with stored
+records and use the existing IDs wherever possible.
+
 ## Deployment validation and release gate
 
 Maintainer direction on 2026-09-08 assigns actual production hosting, vendor
@@ -31,11 +81,11 @@ accounts and device testing to the maintainer after automated branch completion.
 The [completion evidence](test-specs/modernization-completion.md) records automated
 results separately; no live host or physical-device pass is implied.
 
-Ordinary CI tests the Node edges (22.23.4 and latest 26) and the MongoDB edges (5.0 and 8.0) on the diagonal, 22.23.4 against 8.0 and 26 against 5.0, plus the newest pair (26 against 8.0.29), with the two transitional required lanes (24/6 and 22/6). Tests that need no database run on both Node edges. A weekly extended run tests every pair. Every browser engine runs once on Node 26. MongoDB 4.4 remains unsupported and has no CI lane. Manual extended validation adds the other patched Node floors/latest aliases against both MongoDB edges and all browsers. See [CI coverage and manual release checks](../CONTRIBUTING.md#ci-coverage-and-manual-release-checks). Boundary tests reject the preceding vulnerable patch on each Node line through both server entry points and the public boot API. MongoDB 5/6 remain supported during the migration but are upstream end-of-life; use MongoDB 7.0 or 8.0 for new deployments. Docker PR checks build and smoke-start the pruned image on native amd64 and arm64 runners.
+Ordinary CI tests the Node edges (22.24.0 and latest 26) and the MongoDB edges (5.0 and 8.0) on the diagonal, 22.24.0 against 8.0 and 26 against 5.0, plus the newest pair (26 against 8.0.29), with the two transitional required lanes (24/6 and 22/6). Tests that need no database run on both Node edges. A weekly extended run tests every pair. Every browser engine runs once on Node 26. MongoDB 4.4 remains unsupported and has no CI lane. Manual extended validation adds the other patched Node floors/latest aliases against both MongoDB edges and all browsers. See [CI coverage and manual release checks](../CONTRIBUTING.md#ci-coverage-and-manual-release-checks). Boundary tests reject the previous release on each Node line through both server entry points and the public boot API. MongoDB 5/6 remain supported during the migration but are upstream end-of-life; use MongoDB 7.0 or 8.0 for new deployments. Docker PR checks build and smoke-start the pruned image on native amd64 and arm64 runners.
 
 The following remain release checks until a maintainer records actual host evidence. Updating selectors alone does **not** establish hosted compatibility:
 
-- **Azure / Windows:** `azuredeploy.json` now selects `~24`. In the target App Service/Kudu environment, confirm this runtime is available and resolves to Node 24.22.1 or later within Node 24 in both build and execution environments, then verify deployment, build, and application startup. Set `SCM_COMMAND_IDLE_TIMEOUT=300`. The Azure script now installs locked build dependencies with `npm ci --include=dev`, builds in postinstall, and prunes with `npm prune --omit=dev --ignore-scripts`; validate that complete path on the target host before release. Do not assume legacy Windows versions in external tutorials are supported.
+- **Azure / Windows:** `azuredeploy.json` now selects `~24`. In the target App Service/Kudu environment, confirm this runtime is available and resolves to Node 24.24.0 or later within Node 24 in both build and execution environments, then verify deployment, build, and application startup. Set `SCM_COMMAND_IDLE_TIMEOUT=300`. The Azure script now installs locked build dependencies with `npm ci --include=dev`, builds in postinstall, and prunes with `npm prune --omit=dev --ignore-scripts`; validate that complete path on the target host before release. Do not assume legacy Windows versions in external tutorials are supported.
 - **Heroku:** verify the buildpack resolves the engine range, builds with development dependencies, prunes correctly, and starts with persistent configuration. Record buildpack/stack versions and an upgrade/rollback exercise.
 - **Source and development:** verify a clean locked install and production startup, development/HMR startup, and upgrade/rollback with the same saved configuration and browser storage. The Linux setup helper selects NodeSource 24; validate it on the deployment's supported distribution.
 
@@ -45,7 +95,7 @@ No deployment platform is retired by this change. An unavailable or unverified p
 
 **MongoDB 4.4 and earlier are retired from Nightscout support.** Nightscout supports MongoDB 5.0 through 8.0: 5.0.32+ within the 5.0 series, 6.0.27+ within the 6.0 series, and MongoDB 7.0 and 8.0. CI tests the edges of that range, 5.0 and 8.0. This is a transitional compatibility policy, not a claim of upstream security support: MongoDB 4.4 reached end of life on February 29, 2024; 5.0 on October 31, 2024; and 6.0 on July 31, 2025. See the [official lifecycle schedule](https://www.mongodb.com/legal/support-policy/lifecycles).
 
-This change removes CI jobs and updates the support policy. It does not change the MongoDB driver, schema, connection protocol, or startup behavior, and does not migrate or delete data. An existing 4.4 connection may still work; that does not make it supported. There is no new startup version query or database permission requirement.
+Existing single-site 4.4 installations retain best-effort compatibility outside the supported CI matrix. The [identifier index](architecture/write-intent.md#the-unique-index-on-identifier) uses a different key direction from the API v3 lookup index so both can coexist on 4.4. This requires no startup version query, extra database permissions for version detection or automatic database upgrade.
 
 ### Docker Compose default in Nightscout 16.0.0
 

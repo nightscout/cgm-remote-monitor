@@ -110,6 +110,12 @@ paths:
         When the document to post is marked as a duplicate (using rules described at `API3_DEDUP_FALLBACK_ENABLED` switch), the update operation takes place instead of inserting. In this case the original document in the collection is found and it gets updated by the actual operation POST body. Finally the operation ends with 200 HTTP status code along with `Last-Modified` and correct `Location` headers. The response body then includes `isDeduplication`=`true` and `deduplicatedIdentifier` fields. For `devicestatus`, a document whose `identifier` is already stored is not updated; the stored document is left as it is and the operation ends with 200 HTTP status code, `isDeduplication`=`true` and the stored `identifier`; a device status is a snapshot, so it is acknowledged and not stored again.
 
 
+        For Meal Bolus treatments, keep the returned `identifier` for edits. A retry without an ID that uniquely matches the amounts and uploader details of a meal under its earlier component key or one of several same-time v1 meals can return 200 with `isDeduplication` and the stored `identifier` without changing the record.
+
+
+        An ambiguous meal or an ID-less replay that would undo a component edit returns 400 with a `message`, no identifier and no write. Check the original records before correcting by ID. Without update permission a deduplicating POST returns 403 instead.
+
+
         This operation provides autopruning of the collection (if autopruning is enabled).
 
 
@@ -776,7 +782,7 @@ components:
                 $ref: '#/components/schemas/lastModifiedField'
 
     200Deduplication:
-      description: Successfully updated a duplicate document in the collection
+      description: Successfully updated a duplicate document or acknowledged it without a write
       headers:
         'Last-Modified':
           $ref: '#/components/headers/LastModified'
@@ -842,7 +848,7 @@ components:
           $ref: '#/components/headers/LastModified'
 
     400BadRequest:
-      description: The request is malformed. There may be some required parameters missing or there are unrecognized parameters present.
+      description: The request is malformed or cannot be resolved safely. This includes an ambiguous meal on a treatment POST, which leaves stored records unchanged and returns no identifier.
       content:
         application/json:
           schema:
@@ -850,6 +856,8 @@ components:
               status:
                 type: integer
                 example: 400
+              message:
+                type: string
 
     401Unauthorized:
       description: The request was not successfully authenticated using JWT, so that the request cannot continue due to the security policy.
@@ -1100,7 +1108,7 @@ components:
     isDeduplicationField:
       type: boolean
       description:
-        Flag whether the operation found a duplicate document (to update)
+        Whether the operation found a duplicate document to update or acknowledge
       example: true
 
 
@@ -1123,10 +1131,10 @@ components:
             The identifier is the record's sync identity, assigned by the client (its own id for the record), the same on every retry and on every device that uploads the same record. It is compared exactly as sent (case-sensitive, no trimming) and does not have to be a UUID. One identifier names one document in the collection.
 
 
-            When the client sends none, the server calculates one from the `device`, `date` and `eventType` fields, so the same record uploaded twice gets the same identifier.
+            When the client sends none, the server calculates one from the `device`, `date` and `eventType` fields. For Meal Bolus treatments, the presence of insulin and carbs also contributes to the ID. Zero counts as absent. An edit by ID preserves that ID even if these components change.
 
 
-            A create whose identifier matches a stored document updates that document instead of storing a second one; the reply then carries `isDeduplication`.
+            A successful create matching a stored document updates or acknowledges it without storing a second one. The reply carries `isDeduplication`.
 
 
             `_id` is the storage key Nightscout assigns. API v3 does not return it, and it refuses a request body that carries `_id` with 400; send the record's own id in `identifier` instead.

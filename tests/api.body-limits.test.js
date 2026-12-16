@@ -1,10 +1,11 @@
 'use strict';
 
-// Request-body size policy. Entries, treatments and device status share one
-// JSON limit, UPLOAD_BODY_LIMIT (default 50mb). Synthetic data only.
+// Request-body size policy. Entries, treatments, device status, profile and
+// food share one JSON limit, UPLOAD_BODY_LIMIT (default 50mb). Synthetic data only.
 
 const request = require('supertest');
-const should = require('should');
+require('should');
+const device = 'synthetic://body-limit-' + process.pid;
 const language = require('../lib/language')();
 // Loaded lazily so the behavioural cases also run against a tree without it.
 const bodyLimits = (env) => require('../lib/middleware/body-limits')(env);
@@ -20,7 +21,7 @@ function payload (bytes, base) {
   const count = Math.max(1, Math.round(bytes / each));
   for (let i = 0; i < count; i++) {
     docs.push(Object.assign({
-      device: 'synthetic://body-limit'
+      device
       , created_at: new Date(Date.UTC(2019, 0, 1, 0, 0, i)).toISOString()
       , padding: 'x'.repeat(each - 200)
     }, base));
@@ -30,8 +31,10 @@ function payload (bytes, base) {
 
 const DATA_ROUTES = [
   ['/api/v1/devicestatus/', {}]
-  , ['/api/v1/entries/', { type: 'sgv', sgv: 100 }]
+  , ['/api/v1/entries/', { type: 'sgv', sgv: 100, date: Date.UTC(2019, 0, 1, 1) }]
   , ['/api/v1/treatments/', { eventType: 'Note' }]
+  , ['/api/v1/profile/', { defaultProfile: 'Default', startDate: '2019-01-01T01:00:00.000Z' }]
+  , ['/api/v1/food/', { type: 'food', name: 'test' }]
 ];
 
 function post (app, path, body) {
@@ -43,18 +46,14 @@ describe('Request body limits', function () {
   const self = {};
   const api = require('../lib/api/');
 
-  function buildApp (limit) {
-    const env = Object.assign(Object.create(Object.getPrototypeOf(self.env)), self.env, { uploadBodyLimit: limit });
-    const app = require('express')();
-    require('../lib/middleware/configure-request')(app);
+  function buildApp (limit, secureCsp = false) {
+    const env = Object.assign(Object.create(Object.getPrototypeOf(self.env)), self.env, { uploadBodyLimit: limit, secureCsp, insecureUseHttp: true });
+    const app = require('../lib/server/app').front(env);
     app.enable('api');
-    const saved = self.ctx.wares;
-    self.ctx.wares = require('../lib/middleware/')(env);
-    try {
-      app.use('/api/v1', api(env, self.ctx));
-    } finally {
-      self.ctx.wares = saved;
-    }
+    const ctx = Object.create(self.ctx);
+    ctx.wares = require('../lib/middleware/')(env);
+    app.use('/api/v1', api(env, ctx));
+    app.use(require('../lib/server/error-handler')());
     return app;
   }
 
@@ -77,10 +76,11 @@ describe('Request body limits', function () {
     it('reads env.uploadBodyLimit in the body-parser byte format', function () {
       bodyLimits({ uploadBodyLimit: '256kb' }).upload.should.equal(256 * KB);
       bodyLimits({ uploadBodyLimit: '2MB' }).upload.should.equal(2 * 1024 * 1024);
+      bodyLimits({ uploadBodyLimit: ' 1.5 mb ' }).upload.should.equal(1536 * KB);
       bodyLimits({ uploadBodyLimit: '1048576' }).upload.should.equal(1048576);
     });
     it('falls back to the default for a value it cannot read, never to no limit', function () {
-      for (const bad of ['', 'lots', '-1mb', '0', 'Infinity', '10tb']) {
+      for (const bad of ['', 'lots', '-1mb', '0', 'Infinity', '10tb', '1.1gb', '1.3.0mb']) {
         bodyLimits({ uploadBodyLimit: bad }).upload.should.equal(50 * 1024 * 1024, bad);
       }
     });
@@ -96,36 +96,56 @@ describe('Request body limits', function () {
     });
   });
 
-  describe('with the default limit', function () {
-    before(function () { self.app = buildApp(undefined); });
-
-    DATA_ROUTES.forEach(function ([path, base]) {
-      it('admits a 2 MB body on ' + path, async function () {
-        const res = await post(self.app, path, payload(2048 * KB, base));
-        res.status.should.not.equal(413, path + ' refused a 2 MB body for size');
-      });
-    });
-
-    it('stores a 2 MB device-status batch', async function () {
-      const res = await post(self.app, '/api/v1/devicestatus/', payload(2048 * KB, {}));
-      res.status.should.equal(200);
-    });
+  it('stores a device-status batch above 1 MB at the default limit', async function largeStatus () {
+    const docs = payload(2048 * KB, {});
+    const result = await post(buildApp(), '/api/v1/devicestatus/', docs).expect(200);
+    result.body.length.should.equal(docs.length);
+    const statuses = self.ctx.store.collection(self.env.devicestatus_collection);
+    (await statuses.countDocuments({device})).should.equal(docs.length);
   });
 
-  describe('with UPLOAD_BODY_LIMIT=256kb', function () {
-    before(function () { self.app = buildApp('256kb'); });
-
-    DATA_ROUTES.forEach(function ([path, base]) {
-      it('admits 160 KB and refuses 512 KB with 413 on ' + path, async function () {
-        const small = await post(self.app, path, payload(160 * KB, base));
-        small.status.should.not.equal(413, path + ' refused 160 KB under a 256 KB limit');
-        const large = await post(self.app, path, payload(512 * KB, base));
-        large.status.should.equal(413, path + ' admitted 512 KB over a 256 KB limit');
-      });
-    });
+  it('stores a profile batch above 1 MB at the default limit (BF-245)', async function largeProfile () {
+    const docs = payload(2048 * KB, { defaultProfile: 'Default', startDate: '2019-01-01T01:00:00.000Z' });
+    await post(buildApp(), '/api/v1/profile/', docs).expect(200);
+    const profiles = self.ctx.store.collection(self.env.profile_collection);
+    (await profiles.countDocuments({device})).should.equal(docs.length);
   });
 
-  after(function () {
-    should.exist(self.ctx);
+  function padded (size, extra) {
+    const record = Object.assign({device, created_at: '2019-01-01T01:00:00.000Z', padding: ''}, extra);
+    record.padding = 'x'.repeat(size - Buffer.byteLength(JSON.stringify(record)));
+    return record;
+  }
+
+  for (const csp of [false, true]) {
+    describe('with SECURE_CSP=' + csp, function withCsp () {
+      let app;
+      before(function setup () { app = buildApp('256kb', csp); });
+
+      for (const [path, extra] of DATA_ROUTES) {
+        it('enforces the exact JSON byte limit on ' + path, async function boundary () {
+          for (const offset of [-1, 0, 1]) {
+            const body = padded(256 * KB + offset, extra);
+            await post(app, path, body).expect(offset > 0 ? 413 : 200);
+          }
+        });
+      }
+
+      it('keeps the activity limit independent of earlier parsers', async function otherRoutes () {
+        await post(app, '/api/v1/activity/', padded(300 * KB, {activity: 'Walk'})).expect(200);
+      });
+
+      it('keeps the small callback limit and accepts valid form callbacks', async function callback () {
+        const url = '/api/v1/notifications/pushovercallback';
+        await post(app, url, padded(101 * KB)).expect(413);
+        await request(app).post(url).type('form').send({receipt: 'unknown'}).expect(200);
+      });
+    });
+  }
+
+  after(async function clean () {
+    for (const name of ['entries', 'treatments', 'devicestatus', 'food', 'profile', 'activity']) {
+      await self.ctx.store.collection(self.env[name + '_collection']).deleteMany({device});
+    }
   });
 });

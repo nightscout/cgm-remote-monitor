@@ -28,7 +28,7 @@ describe('Babel compiler compatibility', function () {
     const preset = require('@babel/preset-env/package.json');
     const loader = require('babel-loader/package.json');
     // The lowest version of each arm of package.json engines, read rather than
-    // copied, so the check follows the floor (22.23.4, 24.22.1, 26.12.1 today).
+    // copied, so the check follows changes to the supported versions.
     const floors = require('../package.json').engines.node.split('||')
       .map(range => semver.minVersion(range.trim()).version);
     assert.ok(floors.length >= 1, 'no Node floor read from package.json engines');

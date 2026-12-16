@@ -12,6 +12,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Changed
 
+- **Node.js runtime:** Upgrade to Node 22.24.0+, 24.24.0+ or 26.15.0+
+  on the respective supported lines before installing v16. Docker and nvm
+  now use Node 24.24.0. See the [runtime upgrade guide](docs/runtime-upgrade.md).
 - **Default theme:** Use Modern for new browser views when no theme is configured,
   including new deployments from the application templates. Preserve explicit
   server settings and saved browser preferences. Keep the previous `default`
@@ -19,6 +22,10 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
+- **Dependency security updates:** Update the MongoDB driver, Engine.IO,
+  Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
+  the build tools and the DOMPurify test dependency. The MongoDB server
+  version is unchanged.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.
