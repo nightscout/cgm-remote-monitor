@@ -96,9 +96,10 @@ CREATE TABLE nightscout.tenant_alarm_suppression (
     tenant_id uuid NOT NULL,
     alarm_group text NOT NULL,
     alarm_level integer NOT NULL,
+    alarm_direction text DEFAULT ''::text NOT NULL,
     acked_at bigint NOT NULL,
     expires_at bigint NOT NULL,
-    CONSTRAINT tenant_alarm_suppression_pkey PRIMARY KEY (tenant_id, alarm_group, alarm_level)
+    CONSTRAINT tenant_alarm_suppression_pkey PRIMARY KEY (tenant_id, alarm_group, alarm_level, alarm_direction)
 );
 ALTER TABLE ONLY nightscout.tenant_alarm_suppression FORCE ROW LEVEL SECURITY;
 
