@@ -95,7 +95,8 @@ optInSuite(process.env.NS_EVALUATOR_CONSUMERS_TEST === '1' && !!process.env.NS_T
 
     it('does not repeat an acknowledged alarm during its silence', async function () {
       const worker = await boot();
-      await lab.ack(lab.A, 2, 60 * 60000);
+      // Within the urgent snooze choices (C2(8): an over-long duration is refused, as a single site refuses it).
+      await lab.ack(lab.A, 2, 30 * 60000);
       await lab.wait(async () => lab.sinkEffects.some(row => row.tenant === lab.A && row.notification?.clear));
       const startA = alarms(lab.A).length, startB = alarms(lab.B).length;
       await sleep(Math.max(3 * HEARTBEAT_S * 1000, 3000));

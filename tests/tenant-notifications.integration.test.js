@@ -1,5 +1,8 @@
 'use strict';
 
+// The tenant settings an ACK admission decides with (snooze choices), as the realtime role reads them.
+const ackEnv = require('../lib/server/tenant-app/environment')({ settings: {} });
+
 const assert = require('node:assert/strict');
 const { fork } = require('node:child_process');
 const path = require('node:path');
@@ -132,7 +135,7 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
     const consumer = 'h3-preread', identity = 'h3-config';
     const admit = admission({ consumer, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
     const writer = createWriter({ connection: ackDb, authorizeInTransaction: async () => true,
-      admitAckInTransaction: args => admit({ ...args, configIdentity: identity }) });
+      admitAckInTransaction: args => admit({ ...args, configIdentity: identity, env: ackEnv }) });
     const reader = createReader({ connection: readDb, maxRows: 10, maxBytes: 65536 });
     const state = async () => (await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
 
@@ -202,7 +205,7 @@ it('one select per pass: an ACK admitted after the pass selection stops the atte
     const consumer = 'inc-c-one-select', identity = 'inc-c-config';
     const admit = admission({ consumer, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
     const writer = createWriter({ connection: ackDb, authorizeInTransaction: async () => true,
-      admitAckInTransaction: args => admit({ ...args, configIdentity: identity }) });
+      admitAckInTransaction: args => admit({ ...args, configIdentity: identity, env: ackEnv }) });
     const reader = createReader({ connection: readDb, maxRows: 10, maxBytes: 65536 });
     const state = async () => (await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows[0]?.producer;
 
@@ -271,7 +274,7 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     const admit = admission({consumer, maxRows: 20, maxBytes: 100000, maxPayloadBytes: 10000});
     const operation = {tenant: lab.A, args: [1, 'default', 60000]};
     const writer = bypass => writerFactory({connection: db, authorizeInTransaction: async () => true,
-      ...(bypass ? {} : {admitAckInTransaction: args => admit({...args, configIdentity: 'native-stream-current'})})});
+      ...(bypass ? {} : {admitAckInTransaction: args => admit({...args, configIdentity: 'native-stream-current', env: ackEnv})})});
     const saved = () => lab.admin.query('SELECT tenant_id,alarm_group,alarm_level FROM nightscout.tenant_alarm_suppression ORDER BY tenant_id,alarm_group,alarm_level');
     const normal = await writer(false).ack(operation); assert.equal(normal.accepted, false); assert.deepEqual((await saved()).rows, []);
     async function criterion (bypass) { const result = await writer(bypass).ack(operation); assert.equal(result.accepted, false, 'NATIVE_ACK_ACTIVE_PRODUCER_MUST_REFUSE'); }
@@ -280,8 +283,9 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     await lab.admin.query('DELETE FROM nightscout.tenant_alarm_suppression');
     await criterion(false); assert.deepEqual((await saved()).rows, []);
     assert.deepEqual((await lab.admin.query('SELECT producer FROM nightscout.tenant_notification_state WHERE tenant_id=$1 AND consumer=$2', [lab.A, consumer])).rows, originalState);
-    const foreign = await writer(false).ack({...operation, tenant: lab.B}); assert.equal(foreign.accepted, true);
-    assert((await saved()).rows.every(row => row.tenant_id === lab.B), 'A producer state never controls B');
+    // B has no producer state, so no active alarm: refused as a single site refuses it (C2(8)).
+    const foreign = await writer(false).ack({...operation, tenant: lab.B}); assert.equal(foreign.accepted, false);
+    assert.deepEqual((await saved()).rows, [], 'A producer state never admits an ACK for B');
   } finally {
     if (db) await db.end();
   }
@@ -456,7 +460,7 @@ it('retention keeps a finished request that a current producer effect names at a
     try {
       clinical(50); await pass();
       assert.deepEqual(delivered.map(row => row.clear), [false], 'urgent alarm delivered');
-      at += 1000; acks = [{ tenant: lab.A, group: 'default', level: 2, ackedAt: at, expiresAt: start + 3 * RETAIN_DAY }];
+      at += 1000; acks = [{ tenant: lab.A, group: 'default', level: 2, direction: '', ackedAt: at, expiresAt: start + 3 * RETAIN_DAY }];
       at += 1000; await pass();
       assert.deepEqual(delivered.map(row => row.clear), [false, true], 'ACK clear delivered');
       const clear = delivered[1].id;

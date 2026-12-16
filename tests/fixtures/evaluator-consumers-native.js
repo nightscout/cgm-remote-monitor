@@ -32,7 +32,7 @@ module.exports = function consumersLab () {
         const current = await linked.readCurrent(operation.operation.tenant, undefined, lab.registryAdmission);
         if (!current) throw new Error('Selected consumer tenant unavailable');
         return require('../../lib/tenant-notifications/ack-admission')({consumer:linked.consumers.realtime.route.id,
-          maxRows:100,maxBytes:1048576,maxPayloadBytes:65536})({...operation,configIdentity:current.identity});
+          maxRows:100,maxBytes:1048576,maxPayloadBytes:65536})({...operation,configIdentity:current.identity,env:current.env});
       },
       authenticateTransport: async request => request.syntheticTransport === true,
       resolveTenant: async request => request.tenant,
