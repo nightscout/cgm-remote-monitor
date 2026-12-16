@@ -48,6 +48,12 @@ describe('Persisted UUID v5 identifier compatibility', function () {
     assert.strictEqual(opTools.calculateIdentifier({...doc, insulin: 2, notes: 'edited', app: 'another app'}), expected);
   });
 
+  it('defaults to the pre-v16 key when the collection is unknown', function unknownCollection () {
+    const doc = { date: 1770651232123, eventType: 'Meal Bolus', insulin: 2 };
+    opTools.resolveIdentifier(doc);
+    assert.strictEqual(doc.identifier, 'cf206255-2bb6-55b8-8e9a-05278102cfd0');
+  });
+
   it('resolves the same identifier on repeated processing', function () {
     const [original, expected] = vectors[1];
     const doc = {...original};
