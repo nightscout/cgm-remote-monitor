@@ -543,7 +543,8 @@
         "tests/tenant-api-authority-ownership.test.js",
         "tests/legacy-move-comparator.test.js",
         "tests/authorization.resolve-no-address.test.js",
-        "tests/pushover-log-redaction.test.js"
+        "tests/pushover-log-redaction.test.js",
+        "tests/request-shapes.test.js"
       ],
       "env": true,
       "require": [
