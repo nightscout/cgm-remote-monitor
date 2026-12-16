@@ -24,6 +24,31 @@ Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.24.
 
 Do not deploy this release to a host that cannot provide a supported runtime in **both build and execution** environments.
 
+### Live browser connections
+
+The dashboard can connect to its own origin by default. For an external web
+viewer that uses live updates, set `SOCKET_ALLOWED_ORIGINS` to the viewer's
+origin before upgrading. For example, a viewer at
+`https://viewer.example.org:8443/dashboard` needs `https://viewer.example.org:8443`.
+Separate multiple entries with commas. Include the scheme and any non-default
+port. Paths, trailing slashes, wildcards and `null` cause startup to fail.
+Restart after changing the list. Trust only sites that should be able to
+connect with the permissions your instance grants, including anonymous read.
+
+The rule applies to polling and WebSocket connections on the dashboard,
+alarm and storage channels. HTTP API CORS settings are separate. Native clients
+that omit Origin still use the usual permissions. A browser page opened
+directly from a file can send a null origin. Serve that page from a trusted
+HTTP or HTTPS site instead.
+
+Behind a reverse proxy, preserve Origin and the public Host including the
+port. When rewriting the host or terminating TLS, overwrite X-Forwarded-Host
+and X-Forwarded-Proto with the public host and scheme at the trusted edge.
+Restrict direct backend access. Nightscout uses the existing `TRUST_PROXY`
+policy to decide whether to use forwarded values. With `TRUST_PROXY=false`,
+it uses the direct connection. Check a live dashboard update and reconnect
+each external viewer before deploying widely.
+
 ### API v3 settings and followers
 
 On new and upgraded sites, `GET /api/v3/settings/{identifier}` now requires
