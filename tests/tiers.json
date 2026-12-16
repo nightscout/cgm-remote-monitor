@@ -140,7 +140,8 @@
         "tests/nightscout-cli.test.js",
         "tests/serve-listeners.test.js",
         "tests/authorization.resolve-no-address.test.js",
-        "tests/pushover-log-redaction.test.js"
+        "tests/pushover-log-redaction.test.js",
+        "tests/request-shapes.test.js"
       ],
       "env": true,
       "require": [
