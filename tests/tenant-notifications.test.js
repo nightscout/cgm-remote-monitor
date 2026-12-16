@@ -137,7 +137,8 @@ describe('notification consumer source compatibility', function () {
     const box = { module: { exports: {} }, console: { info () {}, warn () {}, error () {} }, require: local };
     vm.runInNewContext(fs.readFileSync(filename, 'utf8'), box, { filename });
     const sends = [], maker = [], cancelled = [], bus = new EventEmitter();
-    const ctx = { bus, levels: { isAlarm: value => [1, 2].includes(value), toKey: value => String(value) },
+    // No episode id from a notification service: the key is plugin, level and direction (lib/server/pushnotify.js).
+    const ctx = { bus, levels: { isAlarm: value => [1, 2].includes(value), toKey: value => String(value) }, notifications: { currentAlarmId () {} },
       pushover: { send (notify, callback) { sends.push({ key: notify.key, title: notify.title, group: notify.group }); callback(null, JSON.stringify({ receipt: 'synthetic-' + sends.length })); },
         cancelWithReceipt (id, callback) { cancelled.push(id); callback(null); } },
       maker: { sendEvent (event, callback) { maker.push(event); callback(null); }, sendAllClear (notify, callback) { maker.push({ clear: notify.clear }); callback(null, { sent: true }); } } };
@@ -223,7 +224,7 @@ describe('actual notification current payload compatibility', function () {
     const plugin = require('../lib/plugins/simplealarms')({ levels });
     const f = fixture(), bus = new EventEmitter(), legacy = [], durable = [];
     const originalNow = Date.now, mode = scope.getTenancyMode(); scope.setTenancyMode('multi'); Date.now = f.now;
-    const real = box.module.exports({ settings: { isAlarmEventEnabled: () => true } }, { bus, levels,
+    const real = box.module.exports({ settings: { isAlarmEventEnabled: () => true } }, { bus, levels, notifications: { currentAlarmId () {} },
       pushover: { send (row, callback) { legacy.push(row.message); callback(legacy.length === 1 ? new Error('synthetic uncertain') : null, JSON.stringify({})); } } });
     const component = f.component({ adapter: { id: 'synthetic', send (row, callback) {
       durable.push(row.notification.message); callback(durable.length === 1 ? new Error('synthetic uncertain') : null, { accepted: true });
