@@ -157,6 +157,18 @@ is 500 ms. A read failure leaves local alarm decisions in force. If a write is
 unconfirmed, the acknowledging process still snoozes locally and other processes
 may sound. See the [storage and failure behaviour](data-schemas/alarmsnooze-schema.md).
 
+**Pushover callbacks.** Only the process that sent an emergency notification
+can match its receipt. A callback routed to another process, or received after
+the sender restarts, returns HTTP 200 without snoozing the alarm. Sharing
+propagates a snooze only after the sender accepts the acknowledgement. Test
+callback routing with a test recipient before relying on this behaviour.
+
+**HTTP integrations.** A 503 from `GET /api/v1/notifications/ack` means the
+local timer started but MongoDB did not confirm the shared write in time.
+Other devices may still sound. Show a warning and check the current alarm
+before retrying. The local alarm may already be clear, so an immediate retry
+can return 400.
+
 To disable sharing, turn it off on all processes and restart them. This clears
 local timers. v15 ignores the extra collection. Re-enabling sharing before
 expiry can restore an earlier snooze.

@@ -80,7 +80,7 @@ describe('Notifications API', function ( ) {
     notifications.getAlarmForTests(1).silenceTime.should.equal(30 * 60000);
   });
 
-  it('reports a local-only acknowledgement when the shared write fails', async function () {
+  it('reports a local-only acknowledgement when the shared write fails', async function localOnly () {
     const ctx = {
       bus: new Stream(), levels, ddata: {lastUpdated: Date.now()},
       authorization: {isPermitted: () => (req, res, next) => next()},

@@ -1690,7 +1690,7 @@
     "/notifications/ack": {
       "get": {
         "summary": "Acknowledge an alarm",
-        "description": "Silences the active alarm of `level` in `group` for up to the longest snooze configured on the server for that alarm. If `time` is omitted, the shorter of 30 minutes and that limit applies. An urgent snooze also silences warnings in the same direction. High and low glucose snoozes are independent. Include `eventName` for glucose alarms to reject a delayed acknowledgement after a change in direction. Omitting it acknowledges the current alarm matching the level and group, even if the direction has changed. The answer is the text `OK`.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
+        "description": "Silences the active alarm of `level` in `group` for up to the longest snooze configured on the server for that alarm. If `time` is omitted, the shorter of 30 minutes and that limit applies. An urgent snooze also silences warnings in the same direction. High and low glucose snoozes are independent. Include `eventName` for glucose alarms to reject a delayed acknowledgement after a change in direction. Omitting it acknowledges the current alarm matching the level and group, even if the direction has changed. With ALARM_SNOOZE_SHARING enabled a shared acknowledgement waits for confirmation from MongoDB. The receiving process must have the alarm active.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
         "operationId": "ackNotification",
         "tags": [
           "Notifications"
@@ -1756,6 +1756,9 @@
           },
           "500": {
             "description": "Refused for lack of permission (see above)."
+          },
+          "503": {
+            "description": "The local snooze was applied, but the shared write was unconfirmed. Other processes may still sound. Retrying can return 400 because the local alarm has cleared."
           }
         }
       }
@@ -1763,7 +1766,7 @@
     "/notifications/pushovercallback": {
       "post": {
         "summary": "Pushover acknowledgement callback",
-        "description": "The callback Pushover calls when a user acknowledges an emergency-priority notification. It needs no credentials; the notification is identified by its `receipt`. The answer is `OK`, or HTTP 500 when no sent notification has that receipt.\n",
+        "description": "The callback Pushover calls when a user acknowledges an emergency-priority notification. It needs no credentials; the notification is identified by its `receipt`. Receipt matching is local to the sending process. A callback routed elsewhere, repeated or received after a restart returns OK without applying a snooze.\n",
         "operationId": "pushoverCallback",
         "security": [],
         "tags": [
@@ -1797,13 +1800,10 @@
         },
         "responses": {
           "200": {
-            "description": "The notification was acknowledged."
+            "description": "The callback was received. This does not confirm that a snooze was applied."
           },
           "400": {
             "description": "The body could not be parsed."
-          },
-          "500": {
-            "description": "No sent notification has this receipt."
           }
         }
       }

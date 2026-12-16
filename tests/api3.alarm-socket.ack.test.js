@@ -88,7 +88,7 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     self.acked[0].group.should.equal('default');
   });
 
-  it('waits for shared persistence and reports an unconfirmed write to the sender', async function () {
+  it('waits for shared persistence and reports an unconfirmed write to the sender', async function unconfirmed () {
     const { notifications } = self.instance.ctx;
     const original = notifications.ackFromClient;
     try {

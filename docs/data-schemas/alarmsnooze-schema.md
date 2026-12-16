@@ -19,7 +19,9 @@ Keep this collection separate from all data and authentication collections.
 Only validated acknowledgements of active alarms are shared. Announcements,
 automatic snoozes and recovery clears stay local. The record contains no
 reading, message, user identity or delivery receipt. For simultaneous writes
-to the same key, an atomic update keeps the later expiry. An urgent snooze
+to the same key, an atomic update keeps the later valid expiry. A new
+acknowledgement replaces a malformed record or one that now exceeds the
+configured duration for this alarm. An urgent snooze
 also covers the corresponding warning, so one acknowledgement needs one write.
 
 Each evaluation that could sound a shareable alarm batches the relevant keys
