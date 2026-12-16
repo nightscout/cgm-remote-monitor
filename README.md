@@ -219,13 +219,18 @@ The Nightscout API enables direct access to your data without the need for Mongo
 You can find CGM data in `/api/v1/entries`, Care Portal Treatments in `/api/v1/treatments`, and Treatment Profiles in `/api/v1/profile`.
 The server status and settings are available from `/api/v1/status.json`.
 
-By default the `/entries` and `/treatments` APIs limit results to the the most recent 10 values from the last 2 days.
-You can get many more results, by using the `count`, `date`, `dateString`, and `created_at` parameters, depending on the type of data you're looking for.
+API v1 applies a four-day window to database reads of entries and treatments when you omit a date filter.
+Use `count` to change the number of results and an explicit date range to read older records.
+Anyone with read access can request that history. The default `AUTH_DEFAULT_ROLES=readable` allows anonymous reads.
+For a private site, set `AUTH_DEFAULT_ROLES=denied` and configure credentials on your uploaders and followers.
 
 Once you've installed Nightscout, you can access API documentation by loading `/api-docs/` URL in your instance.
 
 The `/api/v1/count/:storage/where` endpoint accepts `find` filters for counting records.
 Custom aggregation `pipeline` parameters are rejected with HTTP 400; they are not part of the public count API.
+
+Nightscout 16 screens regular expression filters by default. API v3 also limits `$re` to supported fields in each collection.
+See [regular expression filters](docs/runtime-upgrade.md#regular-expression-filters) for supported fields, custom uploader fields and query limits.
 
 #### Example Queries
 
