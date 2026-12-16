@@ -2698,10 +2698,11 @@
             "type": "string",
             "enum": [
               "standard",
-              "blue-orange"
+              "blue-orange",
+              "high-contrast"
             ],
             "default": "standard",
-            "description": "PALETTE: `standard` (green, yellow, red) or `blue-orange` (Okabe-Ito sky blue, orange, vermilion); applies under every theme and in reports."
+            "description": "PALETTE: `standard` (green, yellow, red), `blue-orange` (Okabe-Ito sky blue, orange, vermilion) or `high-contrast` (for low vision; at least 7:1 against the dark background); applies under every theme and in reports."
           },
           "readings": {
             "type": "string",

@@ -217,6 +217,7 @@ html.modern-ui {
 }
 .modern-ui .modern-dashboard .pill em { color: #e7ecf3; font-weight: 600; }
 .modern-ui .modern-dashboard .pill.warn:not(.direction):not(.rawbg) { border-color: #5b4c20; background: #211f18; }
+html.palette-high-contrast.modern-ui .modern-dashboard .pill.warn:not(.direction):not(.rawbg) { border-color: var(--ns-warning); }
 .modern-ui .modern-dashboard .pill.warn em { color: var(--ns-warning-text); }
 .modern-ui .modern-dashboard .pill.urgent:not(.direction):not(.rawbg) { border-color: var(--ns-urgent-border); background: #371d24; }
 .modern-ui .modern-dashboard .pill.urgent em { color: var(--ns-urgent-text); }

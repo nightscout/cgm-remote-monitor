@@ -38,6 +38,22 @@ function other (key, value) {
   return display.CHOICES[key].find(choice => choice !== value);
 }
 
+// WCAG 2.2 contrast ratio from relative luminance, for the high-contrast gate.
+function luminance (colour) {
+  const named = {grey: '#808080', gray: '#808080'};
+  const hex = (named[colour] || colour).replace('#', '');
+  const channel = i => {
+    const v = parseInt(hex.substr(i * 2, 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
+}
+
+function ratio (a, b) {
+  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+}
+
 describe('display settings', function () {
   describe('server settings', function () {
     it('defaults to immersive, standard and dots', function () {
@@ -87,6 +103,14 @@ describe('display settings', function () {
         ALIASES.colorblindfriendly);
       assert.deepStrictEqual(pick(display.applyImported(serverSettings({PALETTE: 'blue-orange'}), {readings: 'line'})),
         Object.assign({}, DEFAULTS, {palette: 'blue-orange', readings: 'line'}));
+    });
+
+    it('takes PALETTE=high-contrast under every theme, over THEME=colorblindfriendly too', function () {
+      display.CHOICES.theme.concat(Object.keys(ALIASES)).forEach(theme => {
+        assert.strictEqual(serverSettings({THEME: theme, PALETTE: 'High-Contrast'}).palette, 'high-contrast', theme);
+      });
+      assert.deepStrictEqual(pick(display.applyImported(serverSettings({}), {palette: 'high-contrast'})),
+        Object.assign({}, DEFAULTS, {palette: 'high-contrast'}));
     });
 
     it('takes values in any case and ignores unknown ones', function () {
@@ -152,6 +176,12 @@ describe('display settings', function () {
       });
     });
 
+    it('takes a saved high-contrast palette over the server', function () {
+      storage.set('palette', 'high-contrast');
+      assert.deepStrictEqual(browser({theme: 'reserved', palette: 'blue-orange'}),
+        Object.assign({}, DEFAULTS, {theme: 'reserved', palette: 'high-contrast'}));
+    });
+
     it('lets a saved palette win over a saved colorblindfriendly', function () {
       storage.set('theme', 'colorblindfriendly');
       storage.set('palette', 'standard');
@@ -164,10 +194,13 @@ describe('display settings', function () {
     const values = {urgent: [40, 300], warning: [70, 200], inrange: [80, 120, 180]};
     const expected = {
       standard: {inrange: '#4cff00', warning: 'yellow', urgent: 'red'},
-      'blue-orange': {inrange: '#56B4E9', warning: '#E69F00', urgent: '#D55E00'}
+      'blue-orange': {inrange: '#56B4E9', warning: '#E69F00', urgent: '#D55E00'},
+      'high-contrast': {inrange: '#77DD99', warning: '#FFFF55', urgent: '#FF7766'}
     };
+    // Reserved and 2014 draw readings grey; high contrast uses a lighter grey.
+    const reservedGrey = {standard: 'grey', 'blue-orange': 'grey', 'high-contrast': '#B0B0B0'};
 
-    ['standard', 'blue-orange'].forEach(palette => {
+    ['standard', 'blue-orange', 'high-contrast'].forEach(palette => {
       Object.keys(values).forEach(range => {
         it('colours ' + range + ' readings under immersive with the ' + palette + ' palette', function () {
           values[range].forEach(sgv => {
@@ -182,7 +215,7 @@ describe('display settings', function () {
           it('keeps ' + range + ' readings grey under ' + theme + ' with the ' + palette + ' palette', function () {
             values[range].forEach(sgv => {
               const settings = {theme, palette};
-              assert.strictEqual(display.sgvToColor(sgv, thresholds, settings), 'grey', String(sgv));
+              assert.strictEqual(display.sgvToColor(sgv, thresholds, settings), reservedGrey[palette], String(sgv));
               assert.strictEqual(display.sgvToColoredRange(sgv, thresholds, settings), '', String(sgv));
             });
           });
@@ -202,6 +235,28 @@ describe('display settings', function () {
       const report = palette => sgv => display.sgvToColor(sgv, target, {theme: 'immersive', palette}, 'light');
       assert.deepStrictEqual([60, 120, 200].map(report('standard')), ['red', 'darkgreen', 'red']);
       assert.deepStrictEqual([60, 120, 200].map(report('blue-orange')), ['#D55E00', '#0072B2', '#D55E00']);
+      assert.deepStrictEqual([60, 75, 120, 200].map(report('high-contrast')), ['#700000', '#005C33', '#005C33', '#700000']);
+      const warning = sgv => display.sgvToColor(sgv, {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260}, {palette: 'high-contrast'}, 'light');
+      assert.deepStrictEqual([70, 200].map(warning), ['#906600', '#906600']);
+    });
+
+    it('keeps high-contrast reading colours at 7:1 on the dark backgrounds and 5:1 on the report', function () {
+      const {dark, light} = display.PALETTES['high-contrast'];
+      ['inrange', 'warning', 'urgent', 'reserved'].forEach(role => {
+        ['#101419', '#000000'].forEach(bg => assert.ok(ratio(dark[role], bg) >= 7, role + ' on ' + bg + ': ' + ratio(dark[role], bg)));
+      });
+      ['inrange', 'warning', 'urgent'].forEach(role => {
+        assert.ok(ratio(light[role], '#ffffff') >= 5, role + ' on the report: ' + ratio(light[role], '#ffffff'));
+      });
+    });
+
+    it('keeps high-contrast in range, warning and urgent apart in brightness, not hue alone', function () {
+      ['dark', 'light'].forEach(surface => {
+        const c = display.PALETTES['high-contrast'][surface];
+        [['inrange', 'warning'], ['inrange', 'urgent'], ['warning', 'urgent']].forEach(([a, b]) => {
+          assert.ok(ratio(c[a], c[b]) >= 1.5, surface + ' ' + a + '/' + b + ': ' + ratio(c[a], c[b]));
+        });
+      });
     });
   });
 
@@ -235,13 +290,22 @@ describe('display settings', function () {
       return Object.fromEntries(Array.from(body.matchAll(/--ns-([a-z-]+):\s*([^;]+);/g)).map(m => [m[1], m[2].trim()]));
     }
 
-    it('sets the standard and blue-orange alarm colours once, matching the chart', function () {
+    it('sets the alarm colours of every palette once, matching the chart', function () {
       const css = fs.readFileSync(path.join(__dirname, '../static/css/main.css'), 'utf8');
-      [[':root', 'standard'], ['html.palette-blue-orange', 'blue-orange']].forEach(([selector, palette]) => {
+      [[':root', 'standard'], ['html.palette-blue-orange', 'blue-orange'], ['html.palette-high-contrast', 'high-contrast']].forEach(([selector, palette]) => {
         const vars = block(css, selector);
         ['inrange', 'warning', 'urgent'].forEach(range => {
           assert.strictEqual(vars[range], display.PALETTES[palette].dark[range], selector + ' --ns-' + range);
         });
+      });
+    });
+
+    it('keeps high-contrast pill values at 7:1 on their pills', function () {
+      const css = fs.readFileSync(path.join(__dirname, '../static/css/main.css'), 'utf8');
+      const vars = block(css, 'html.palette-high-contrast');
+      // Pill backgrounds from static/css/modern.css (.pill.warn, .pill.urgent) and the Classic pill (#000).
+      [['warning-text', '#211f18'], ['urgent-text', '#371d24'], ['warning-text', '#000000'], ['urgent', '#000000'], ['urgent-border', '#101419']].forEach(([name, bg]) => {
+        assert.ok(ratio(vars[name], bg) >= 7, '--ns-' + name + ' on ' + bg + ': ' + ratio(vars[name], bg));
       });
     });
 

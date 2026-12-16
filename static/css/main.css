@@ -107,6 +107,17 @@ html.palette-blue-orange {
   --ns-urgent-border: #D55E00;
 }
 
+/* High contrast, for low vision: every colour at least 7:1 on #000 and
+   #101419, and urgent text 7:1 on the urgent pill. */
+html.palette-high-contrast {
+  --ns-inrange: #77DD99;
+  --ns-warning: #FFFF55;
+  --ns-urgent: #FF7766;
+  --ns-warning-text: #FFFF55;
+  --ns-urgent-text: #FFA090;
+  --ns-urgent-border: #FF7766;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -881,4 +892,8 @@ a, a:visited, a:link {
   fill: none;
   stroke-width: 1.5;
   pointer-events: none;
+}
+
+html.palette-high-contrast .urgent-cue {
+  stroke-width: 2.5;
 }

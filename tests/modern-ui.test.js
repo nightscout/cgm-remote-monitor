@@ -223,6 +223,23 @@ describe('modern dashboard', function () {
     return require('../lib/display-settings').applyServer(settings, () => undefined);
   }
 
+  it('offers every palette in the drawer, with high contrast labelled for low vision', async function () {
+    const settings = makeSettings();
+    settings.eachSettingAsEnv(() => undefined);
+    const display = require('../lib/display-settings');
+    display.applyServer(settings, name => name === 'PALETTE' ? 'high-contrast' : undefined);
+    const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
+      settings, locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
+    });
+    const env = createSecureDOM(output, {resources: new NoResources()});
+    const radios = Array.from(env.document.querySelectorAll('input[name="palette-browser"]'));
+    assert.deepStrictEqual(radios.map(radio => radio.value), display.CHOICES.palette);
+    assert.strictEqual(env.document.querySelector('input[name="palette-browser"]:checked').value, 'high-contrast');
+    assert.strictEqual(env.document.querySelector('label[for="palette-high-contrast-browser"]').textContent, 'High contrast (for low vision)');
+    assert.ok(env.document.documentElement.classList.contains('palette-high-contrast'));
+    env.cleanup();
+  });
+
   it('defaults to immersive consistently in the application and deployment templates', function () {
     assert.strictEqual(settingsFor(undefined).theme, 'immersive');
     assert.strictEqual(require('../app.json').env.THEME.value, 'immersive');
