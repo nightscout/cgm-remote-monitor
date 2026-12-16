@@ -241,6 +241,27 @@ describe('Entries REST api', function ( ) {
       });
   });
 
+  it('keeps other fields and same-field operators when composing a time pattern', async function () {
+    const res = await request(self.app)
+      .get('/times/echo/2014-07.json?find[dateString][$gte]=2014-07-17&find[sgv][$gte]=160')
+      .expect(200);
+    const find = res.body.req.query.find;
+    find.dateString.$gte.should.equal('2014-07-17');
+    find.dateString.$in.should.be.an.Array();
+    find.sgv.$gte.should.equal('160');
+  });
+
+  it('refuses conflicting scalar filters instead of dropping the supplied constraint', async function () {
+    await request(self.app)
+      .get('/slice/entries/dateString/sgv/2014-07.json?find[dateString]=2014-07-17')
+      .expect(400);
+  });
+
+  it('requires ordinary field components in slice paths', async function () {
+    await request(self.app).get('/slice/entries/nested.name/sgv/2014-07.json').expect(200, []);
+    await request(self.app).get('/slice/entries/nested..name/sgv/2014-07.json').expect(400);
+  });
+
   it('/slice/ can slice with multiple prefix', function (done) {
     var app = self.app;
     request(app)
