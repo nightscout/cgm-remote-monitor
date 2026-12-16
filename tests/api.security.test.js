@@ -324,7 +324,7 @@ describe('Security of REST API V1', function() {
           roles: ['readable'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await subjectsCollection().find({ name: 'api-security-subject-missing-id' }).toArray();
       docs.length.should.equal(0);
@@ -342,7 +342,7 @@ describe('Security of REST API V1', function() {
           roles: ['readable'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await subjectsCollection().find({ name: 'api-security-subject-invalid-id' }).toArray();
       docs.length.should.equal(0);
@@ -359,7 +359,7 @@ describe('Security of REST API V1', function() {
           permissions: ['api:entries:read'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await rolesCollection().find({ name: 'api-security-role-missing-id' }).toArray();
       docs.length.should.equal(0);
@@ -377,7 +377,7 @@ describe('Security of REST API V1', function() {
           permissions: ['api:entries:read'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await rolesCollection().find({ name: 'api-security-role-invalid-id' }).toArray();
       docs.length.should.equal(0);

@@ -4,6 +4,7 @@ var request = require('supertest');
 var should = require('should');
 var language = require('../lib/language')();
 var _moment = require('moment');
+var shapes = require('./lib/regex-shapes');
 
 describe('Treatment API', function ( ) {
   this.timeout(10000);
@@ -29,6 +30,32 @@ describe('Treatment API', function ( ) {
       self.app.use('/api', api(self.env, ctx));
       done();
     });
+  });
+
+  it('allows safe regular-expression treatment filters', function (done) {
+    request(self.app)
+      .get('/api/treatments.json')
+      .set('api-secret', api_secret_hash)
+      .query({ 'find[notes][$regex]': '^Correction' })
+      .expect(200, done);
+  });
+
+  it('rejects unsafe regular-expression treatment filters without crashing', function (done) {
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    var finish = function (err) { delete process.env.QUERY_REGEX_REFUSE_UNSAFE; done(err); };
+    request(self.app)
+      .get('/api/treatments.json')
+      .set('api-secret', api_secret_hash)
+      .query({ 'find[notes][$regex]': shapes.repeatedGroup('a') })
+      .expect(400)
+      .end(function (err) {
+        if (err) return finish(err);
+
+        request(self.app)
+          .get('/api/status.json')
+          .set('api-secret', api_secret_hash)
+          .expect(200, finish);
+      });
   });
 
   after(function () {

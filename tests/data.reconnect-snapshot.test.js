@@ -93,6 +93,7 @@ describe('Completed data snapshots on reconnect', function () {
       ddata: makeData(), bus: new EventEmitter(), settings: settings, language: language,
       authorization: {
         resolve: function (_credentials, callback) { callback(null, { shiros: ['read'] }); },
+        recheck: function () { return { shiros: ['read'], expiresAt: null }; },
         checkMultiple: function (permission) { return permission === 'api:*:read'; }
       },
       cache: {

@@ -454,6 +454,8 @@ function socketStorage (stored) {
     calls,
     deletedReads,
     findFiltered: async function (ast, opts) {
+      // BF-250: the read-only read; no record here is read-only.
+      if (isReadOnlyRead(ast)) return [ ];
       if (isOnDeletedRead(ast)) {
         deletedReads.push(ast);
         return stored.filter(function (doc) { return doc.isValid === false; }).map(snap);
@@ -467,6 +469,7 @@ function socketStorage (stored) {
 }
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
+const { isReadOnlyRead } = require('./lib/read-only-read');
 const A_ID = new ObjectId('5f00000000000000000000d1');
 const B_ID = new ObjectId('5f00000000000000000000d2');
 const A = { _id: A_ID, identifier: ID, created_at: '2019-05-11T07:40:00.000Z', notes: 'a' };
@@ -535,8 +538,12 @@ describe('write(intent): the socket\'s edit and remove addressed by identifier (
     const storage = socketStorage([B, A]);
     const written = await writeIntent.forCollection(storage, 'treatments', 'socket', { env: { } })
       .write({ op: 'delete', target: { identifier: ID } });
+    // CHANGED EXPECTATION (BF-250): the same read also carries the read-only
+    // flags, so a read-only record among those named is refused before the
+    // delete (tests/websocket.read-only.test.js).
     assert.deepStrictEqual(storage.calls, [
-      ['findFiltered', reads.toFilter({ identifier: { $eq: ID } }), { projection: { _id: 1 }, v1: true, options: { normalize: false } }]
+      ['findFiltered', reads.toFilter({ identifier: { $eq: ID } })
+        , { projection: { _id: 1, isReadOnly: 1, readOnly: 1, readonly: 1 }, v1: true, options: { normalize: false } }]
       , ['deleteMany', reads.toFilter({ $and: [{ identifier: { $eq: ID } }, { _id: { $in: [B_ID, A_ID] } }] }), { v1: true }]]);
     assert.deepStrictEqual(written.items, [{ index: 0, outcome: 'deleted', _id: undefined, identifier: ID }]);
     assert.deepStrictEqual(written.removed, [B_ID, A_ID]);

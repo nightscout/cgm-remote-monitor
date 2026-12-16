@@ -161,6 +161,9 @@ describe('WebSocket database input validation', function () {
         },
         resolve: function (credentials, callback) {
           callback(null, {shiros: credentials.token === 'write-no-read' ? ['write-no-read'] : []});
+        },
+        recheck: function (credentials) {
+          return {shiros: credentials.token === 'write-no-read' ? ['write-no-read'] : [], expiresAt: null};
         }
       },
       bus: new EventEmitter(),
