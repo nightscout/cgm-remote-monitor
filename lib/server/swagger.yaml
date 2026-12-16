@@ -1928,10 +1928,22 @@ components:
           description: Should Night mode be enabled by default?
         theme:
           type: string
-          default: modern
+          enum: [immersive, reserved, '2014']
+          default: immersive
           description: >-
-            Default theme to be displayed system wide: `modern` (the default responsive dashboard),
-            `default` (Classic), `colors`, or `colorblindfriendly`. Saved browser preferences take precedence.
+            THEME: `immersive` (the responsive page; readings coloured by range), `reserved` (the same page; grey readings, colour only when attention is needed) or `2014` (the original Classic page, grey readings, dots). Earlier values are accepted as aliases: `default`, `colors` and `modern` select `immersive`; `colorblindfriendly` selects `immersive` with palette `blue-orange`; `classic` selects `2014`. Alarms are the same under every theme. Saved browser preferences take precedence.
+        palette:
+          type: string
+          enum: [standard, blue-orange]
+          default: standard
+          description: >-
+            PALETTE: `standard` (green, yellow, red) or `blue-orange` (Okabe-Ito sky blue, orange, vermilion); applies under every theme and in reports.
+        readings:
+          type: string
+          enum: [dots, line, both]
+          default: dots
+          description: >-
+            READINGS: how readings are drawn under `immersive` and `reserved`: `dots`, `line` or `both`. `2014` always draws dots.
         language:
           type: string
           description: Default language code to be used system wide
