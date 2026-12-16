@@ -147,10 +147,12 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
         ctx[logical] = logical === 'profile' ? require('../lib/server/profile')(env.profile_collection, ctx, env)
           : require('../lib/server/' + logical)(env, ctx);
       }
+      const granted = () => { const trie = shiro.new(); trie.add(oracleGrants); return trie; };
       ctx.authorization = { isPermitted: permission => (req, res, next) => {
-        const trie = shiro.new(); trie.add(oracleGrants);
-        return trie.check(permission) ? next() : res.status(401).json({ error: 'denied' });
-      } };
+        return granted().check(permission) ? next() : res.status(401).json({ error: 'denied' });
+      // /api/v2/ddata/at withholds the collections the caller cannot read.
+      }, resolveWithRequest: (req, callback) => callback(null, { shiros: [granted()] }),
+      checkMultiple: (permission, shiros) => shiros.some(trie => trie.check(permission)) };
       ctx.dataloader = require('../lib/data/dataloader')(env, ctx);
       const plugins = require('../lib/plugins')({ ...ctx, webhook: {} }).registerServerDefaults();
       reference = express();
@@ -226,6 +228,9 @@ optInSuite(process.env.NS_REST_DERIVED_HTTP_TEST === '1' &&
       await http('/api/v2/properties').expect(401); await http('/api/v2/ddata/at').expect(401);
       await grants(['api:entries:read', 'api:treatments:read']);
       await http('/api/v2/properties').expect(200); await http('/api/v2/summary').expect(401);
+      // ddata/at withholds the collections this caller cannot read, as single site does.
+      const narrow = await same('/api/v2/ddata/at');
+      assert.deepEqual([narrow.body.devicestatus, narrow.body.profiles, narrow.body.food], [[], [], []]);
       await grants([]); await http('/api/v2/properties').expect(401);
       await http('/api/v2/properties', { credential: credentials[1] }).expect(401);
     });
