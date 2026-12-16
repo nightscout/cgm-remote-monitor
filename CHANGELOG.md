@@ -26,32 +26,39 @@ All notable changes to cgm-remote-monitor are documented in this file.
   including new deployments from the application templates. Preserve explicit
   server settings and saved browser preferences. Keep the previous `default`
   theme available as Classic in Settings.
-- **API limits** — API v1 accepts up to 50 MiB by default per JSON
-  upload of entries, treatments, device status, profiles or food. Review
+- **API v1 upload limits** default to 50 MiB per JSON request for entries,
+  treatments, device status, profiles or food. Review
   `UPLOAD_BODY_LIMIT` and any smaller proxy limit. Status requests now share
   a per-address budget on each server process. See the
   [request limit checklist](docs/upgrade-to-v16.md#check-request-limits).
-- **Live access** — Connected clients must renew expired tokens. Nightscout
+- **Live connections** require clients to renew expired tokens. Nightscout
   rechecks permissions on socket actions and disconnects clients whose
   credentials expire or are revoked. Verify that followers reconnect.
 
 ### Fixed
 
-- **Treatment editing** — Classic and Modern preserve the original glucose
+- **API v3 permissions** in `GET /api/v3/status` now include grants for
+  individual collections in `result.apiPermissions`. This corrects what
+  clients see without changing which records they can read or write.
+- **API v3 token renewal** still starts with HTTP 401 for clients that
+  wait for a token to expire. When a JWT signed by this server has simply
+  expired, Nightscout no longer reports a failed login or adds a delay
+  to the next request.
+- **Treatment edits** in Classic and Modern preserve the original glucose
   reading, units and full timestamp when only notes change. Check historical
   records with missing unit labels against the original source.
-- **Dashboard** — Keep current readings visible before a profile exists.
-  Show a reported zero for insulin or carbs on board and stop displaying
-  expired device values as current. Modern shows the glucose unit once
-  while waiting for a second reading.
-- **Distribution** — Show Below, In Range and Above totals calculated
+- The **dashboard** shows current readings before a profile exists, displays
+  a reported zero for insulin or carbs on board and clears expired device
+  values. Modern shows the glucose unit once while waiting for a second
+  reading.
+- The **Distribution report** calculates Below, In Range and Above totals
   from counts before rounding. See the
   [range boundary examples](docs/upgrade-to-v16.md#verify-the-dashboard-and-reports).
-- **Writes and notifications** — Failed treatment writes no longer appear
-  as saved on connected pages. Distinct treatments with a date but no
-  separate timestamp can now send distinct notifications.
-- **API v3 history** — Keep records with the same modification time together
-  across pages where possible. Check the [large batch limitation](docs/upgrade-to-v16.md#check-incremental-history)
+- **Failed treatment writes** no longer appear as saved on connected
+  pages. Distinct treatments with a date but no separate timestamp can
+  now send distinct notifications.
+- **API v3 history** keeps records with the same modification time on one
+  page where possible. Check the [large batch limitation](docs/upgrade-to-v16.md#check-incremental-history)
   when restoring history or resuming a sync.
 - **Meal Bolus uploads:** Keep insulin-only, carb-only and combined records
   distinct at the same time. Preserve existing IDs on matching retries.
