@@ -143,7 +143,7 @@
     "qs": "6.17.2",
     "safe-regex": "^2.1.1",
     "sanitize-html": "2.18.1",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "shiro-trie": "^0.4.9",
     "socket.io": "~4.8.3",
     "socks": "2.8.10",
