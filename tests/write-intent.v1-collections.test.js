@@ -330,6 +330,19 @@ describe('write(intent): treatments from API v1 and in-process callers (equal to
         assert(now.calls.slice(0, first).every(call => call[0] !== 'bulkWrite' && call[0] !== 'replaceOne'), name);
         now.calls = now.calls.filter((call, index) => index !== first);
       }
+      // BF-256 changes only the announcements on failure and the single
+      // create's phantom reply row. Keep comparing the actual driver calls,
+      // logs and error payload with the frozen implementation.
+      if (['a batch whose bulk write fails', 'one document whose write fails', 'save whose write fails'].includes(name)) {
+        const notification = ([kind]) => kind === 'data-update' || kind === 'data-received';
+        assert.deepEqual(now.timeline.filter(notification), []);
+        assert.ok(was.timeline.some(notification));
+        was.timeline = was.timeline.filter(entry => !notification(entry));
+        if (name === 'one document whose write fails') {
+          assert.equal(was.out.callback[1].length, 1);
+          was.out.callback[1] = [];
+        }
+      }
       assert.equal(unmerge(now.calls, was.calls).merged, 0, name + ': nothing merged');
       assert.deepEqual(now, was, name);
     });
