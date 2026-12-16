@@ -88,6 +88,18 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     self.acked[0].group.should.equal('default');
   });
 
+  it('waits for shared persistence and reports an unconfirmed write to the sender', async function unconfirmed () {
+    const { notifications } = self.instance.ctx;
+    const original = notifications.ackFromClient;
+    try {
+      notifications.ackFromClient = async () => null;
+      const reply = await self.admin.timeout(3000).emitWithAck('ack', 2, 'default', 60000);
+      reply.should.eql({success: false});
+    } finally {
+      notifications.ackFromClient = original;
+    }
+  });
+
   it('enforces the active alarm limit and returns feedback to the sender', async function activeLimit () {
     const { ctx, env } = self.instance;
     ctx.ddata.lastUpdated = Date.now();

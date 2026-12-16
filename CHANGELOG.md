@@ -6,6 +6,10 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Added
 
+- **Multi-instance alarm snoozes** can now be shared through MongoDB. Set
+  `ALARM_SNOOZE_SHARING=on` on each process serving the same site. The default
+  stays local. See [setup and checks](docs/upgrade-to-v16.md#share-snoozes-across-server-processes).
+
 - **AAPSClient treatment history** now has an admin warning and a read-only
   check for groups larger than 500 records. Operators can
   [reissue affected treatments offline](docs/upgrade-to-v16.md#recover-missed-treatments-without-changing-aapsclient)

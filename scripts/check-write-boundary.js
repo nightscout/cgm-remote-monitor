@@ -5,7 +5,7 @@ const path = require('node:path');
 const babel = require('@babel/core');
 const ADAPTERS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'websocket']
   .map(name => 'lib/server/' + name + '.js')
-  .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js');
+  .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js', 'lib/storage/alarmStorage.js');
 const WRITES = new Set(['insertOne', 'insertMany', 'replaceOne', 'updateOne',
   'updateMany', 'deleteOne', 'deleteMany', 'bulkWrite']);
 
