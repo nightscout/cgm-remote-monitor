@@ -36,14 +36,14 @@ describe('glucosedistribution report', function distributionReportTests () {
     applyTimezone: function applyTimezone (value) { return moment(value).utc(); }
   };
 
-  function renderReport (records, selectedHours, profile) {
+  function renderReport (records, selectedHours, profile, units, targetHigh = 180) {
     var client = {
       sbx: {
         data: {
           profile: profile || utcProfile
         }
       }
-      , settings: {units: 'mg/dl'}
+      , settings: {units: units || 'mg/dl'}
       , translate: function translate (value) { return value; }
     };
     env.window.Nightscout = {
@@ -66,7 +66,7 @@ describe('glucosedistribution report', function distributionReportTests () {
     $.plot = function plot () {};
     plugin.report({allstatsrecords: records, alldays: 1}, ['2025-01-01'], {
       targetLow: 80
-      , targetHigh: 180
+      , targetHigh
     });
   }
 
@@ -95,6 +95,55 @@ describe('glucosedistribution report', function distributionReportTests () {
       , displayTime: new Date(Date.parse('2025-01-01T00:00:00.000Z') + minute * 60 * 1000)
     };
   }
+
+  function selectedTotals () {
+    return $('#glucosedistribution-totals td').toArray().map(cell => cell.textContent);
+  }
+
+  it('does not show overlapping totals for reversed custom targets', function () {
+    renderReport([reading(0, 75)], null, null, 'mg/dl', 70);
+    selectedTotals().should.eql([]);
+    $('#glucosedistribution-totals').text().should.containEql('lower target');
+    $('#glucosedistribution-rangemode-tir').trigger('click');
+    selectedTotals().should.eql(['0.0%', '100.0%', '0.0%']);
+  });
+
+  it('uses counts before rounding and retains separate extreme bands', function () {
+    renderReport([38, 39, 54, 70, 180, 250, 251].map((v, i) => reading(i * 5, v)));
+    $('#glucosedistribution-rangemode-tir').trigger('click');
+    overallReadings().should.equal(6);
+    selectedTotals().should.eql(['33.3%', '33.3%', '33.3%']);
+    rangeCells('Very Low').eq(2).text().should.equal('1');
+    rangeCells('Very High').eq(2).text().should.equal('1');
+    $('#glucosedistribution-totals th').text().should.equal('Below (<70)In Range (70–180)Above (>180)');
+  });
+
+  it('matches each preset and keeps the fixed summary and PGS range stable', function () {
+    renderReport([62, 63, 69, 70, 80, 140, 141, 180, 181, 251].map((v, i) => reading(i * 5, v)));
+    selectedTotals().should.eql(['40.0%', '30.0%', '30.0%']);
+    $('#glucosedistribution-totals th').last().text().should.equal('Above (≥180)');
+    var summary = $('#glucosedistribution-summary').text();
+    ['tir', 'tight', 'tinr'].forEach(function (mode, index) {
+      $('#glucosedistribution-rangemode-' + mode).trigger('click');
+      selectedTotals().should.eql([
+        ['30.0%', '50.0%', '20.0%'], ['30.0%', '30.0%', '40.0%'], ['10.0%', '50.0%', '40.0%']
+      ][index]);
+      $('#glucosedistribution-summary').text().should.equal(summary);
+      $('#glucosedistribution-stability').text().should.containEql('PGS (70–180)');
+    });
+  });
+
+  it('labels mmol/L thresholds while using mg/dL for preset counts, even across gaps', function () {
+    var records = [69, 70, 180, 181].map(function (v, i) {
+      return Object.assign(reading(i * 30, v), {sgv: v / 18});
+    });
+    renderReport(records, null, null, 'mmol');
+    $('#glucosedistribution-rangemode-tir').trigger('click');
+    $('#glucosedistribution-totals th').text().should.equal('Below (<3.9)In Range (3.9–10.0)Above (>10.0)');
+    selectedTotals().should.eql(['25.0%', '50.0%', '25.0%']);
+    $('#glucosedistribution-totals caption').text().should.containEql('mmol/L');
+    overallReadings().should.equal(4);
+  });
 
   it('updates the pentagon when hours and distribution ranges change', function () {
     var records = Array.from({length: 288}, function (_, index) { return reading(index * 5, index < 144 ? 60 : 200); });
@@ -136,7 +185,7 @@ describe('glucosedistribution report', function distributionReportTests () {
 
     $('#glucosedistribution-report table td:first-child strong').toArray().map(function (node) {
       return node.textContent.trim();
-    }).should.eql(['High (>=180):', 'In Range:', 'Low (<80):', 'Overall:']);
+    }).should.eql(['High (≥180):', 'In Range (80–<180):', 'Low (<80):', 'Overall:']);
   });
 
   it('still includes an interpolated sample for a missing five-minute reading', function () {

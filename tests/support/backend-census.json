@@ -67,6 +67,7 @@
     "tests/api3.history-restart.test.js",
     "tests/api3.identifier-log.test.js",
     "tests/api3.limit.test.js",
+    "tests/api3.meal-treatment-identity.test.js",
     "tests/api3.non-hex-id.test.js",
     "tests/api3.paging.test.js",
     "tests/api3.patch.test.js",
@@ -125,7 +126,10 @@
     "tests/websocket.xss-purification.test.js"
   ],
   "mongodb": {
+    "tests/alarmStorage.boot.test.js": "by nature: MongoDB snooze collection names and TTL index at boot",
+    "tests/alarmStorage.mongo.test.js": "by nature: conditional MongoDB updates and TTL expiry",
     "tests/api3.diagnose-data-collections.test.js": "by nature: the diagnose data CLI resolves MongoDB collection settings (MONGO_*_COLLECTION and the Azure connection-string forms)",
+    "tests/api3.treatment-history-repair.test.js": "by nature: offline MongoDB treatment history repair and journal recovery",
     "tests/authorization-reload-boundary.test.js": "by mechanism: proves the authorization reload reads by counting MongoDB find commands (monitorCommands); needs a per-backend command observer",
     "tests/boot-index-ready.test.js": "by nature: MongoDB index builds at boot (createIndexes on an empty database)",
     "tests/count-pipeline-boundary.test.js": "by mechanism: proves the count endpoint's query by reading the MongoDB aggregate pipeline it sends (monitorCommands)",

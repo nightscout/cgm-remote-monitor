@@ -37,13 +37,13 @@ describe('push notification deduplication cache', function () {
     env = {settings: {isAlarmEventEnabled: () => true, snoozeFirstMinsForAlarmEvent: notify => {
       assert.strictEqual(notify.eventName, 'fixture-event'); return 7;
     }}};
-    ctx = {levels, notifications: {ack(...args) { acknowledgements.push(args); }}, pushover: {
+    ctx = {levels, notifications: {currentAlarmId () { return 1; }, ackFromClient (...args) { acknowledgements.push(args); return true; }}, pushover: {
       send(notify, callback) { sent.push(notify); callback(null, JSON.stringify({receipt: 'fixture-receipt'})); }
     }};
   });
   afterEach(function () { Date.now = originalNow; caches.forEach(cache => cache.close()); });
 
-  it('retains a presence marker but preserves receipt fields and acknowledgement semantics', function () {
+  it('retains a presence marker but preserves receipt fields and acknowledgement semantics', async function () {
     const push = initialize(env, ctx, caches);
     const payload = notification();
     payload.large = Array.from({length: 1000}, (_,i) => ({index: i, details: 'unused cache payload'}));
@@ -53,19 +53,19 @@ describe('push notification deduplication cache', function () {
     assert.strictEqual(receipt.level, payload.level);
     assert.strictEqual(receipt.group, payload.group);
     assert.strictEqual(receipt.eventName, payload.eventName);
-    assert.deepStrictEqual(Object.keys(receipt).sort(), ['eventName', 'group', 'level']);
+    assert.deepStrictEqual(Object.keys(receipt).sort(), ['alarmId', 'eventName', 'group', 'level']);
     payload.level = levels.URGENT;
     payload.group = 'changed-after-send';
     payload.eventName = 'changed-after-send';
     push.emitNotification(notification());
     assert.strictEqual(sent.length, 1);
-    assert.strictEqual(push.pushoverAck({receipt: 'fixture-receipt'}), true);
-    assert.deepStrictEqual(acknowledgements, [[levels.WARN, 'fixture-group', 420000, true]]);
-    assert.strictEqual(push.pushoverAck({receipt: 'fixture-receipt'}), false);
-    assert.strictEqual(push.pushoverAck({}), false);
+    assert.strictEqual(await push.pushoverAck({receipt: 'fixture-receipt'}), true);
+    assert.deepStrictEqual(acknowledgements, [[levels.WARN, 'fixture-group', 420000, undefined]]);
+    assert.strictEqual(await push.pushoverAck({receipt: 'fixture-receipt'}), false);
+    assert.strictEqual(await push.pushoverAck({}), false);
   });
 
-  it('snapshots receipt fields before asynchronous multi-recipient responses', function () {
+  it('snapshots receipt fields before asynchronous multi-recipient responses', async function () {
     let complete;
     ctx.pushover.send = (notify, callback) => { complete = callback; };
     const push = initialize(env, ctx, caches);
@@ -77,9 +77,9 @@ describe('push notification deduplication cache', function () {
     complete(null, JSON.stringify({receipt: 'first-recipient'}));
     complete(null, JSON.stringify({receipt: 'second-recipient'}));
     for (const receipt of ['first-recipient', 'second-recipient']) {
-      assert.strictEqual(push.pushoverAck({receipt}), true);
-      assert.deepStrictEqual(acknowledgements.pop(), [levels.WARN, 'fixture-group', 420000, true]);
-      assert.strictEqual(push.pushoverAck({receipt}), false);
+      assert.strictEqual(await push.pushoverAck({receipt}), true);
+      assert.deepStrictEqual(acknowledgements.pop(), [levels.WARN, 'fixture-group', 420000, undefined]);
+      assert.strictEqual(await push.pushoverAck({receipt}), false);
     }
   });
 
@@ -173,8 +173,129 @@ describe('push notification deduplication cache', function () {
     }
   });
 
-  it('preserves actual snooze selection for high, low and plugin alarms', function () {
-    const settings = require('../lib/server/env')().settings;
+  function alarmFixture (deferFirst) {
+    const cancelled = [];
+    const callbacks = [];
+    env.settings = require('../lib/settings')();
+    ctx.bus = new (require('node:events').EventEmitter)();
+    ctx.ddata = {lastUpdated: now};
+    ctx.notifications = require('../lib/notifications')(env, ctx);
+    ctx.pushover.send = function send (event, callback) {
+      const id = String(sent.push(event.eventName));
+      callbacks.push(function complete () { callback(null, JSON.stringify({receipt: id})); });
+      if (!deferFirst || id !== '1') callbacks.at(-1)();
+    };
+    // Keep the cancellation outstanding while a provider callback races it.
+    ctx.pushover.cancelWithReceipt = function cancel (id) { cancelled.push(id); };
+    const push = initialize(env, ctx, caches);
+    ctx.bus.on('notification', push.emitNotification);
+    function tick (eventName, level = levels.URGENT, elapsed = 60000) {
+      ctx.ddata.lastUpdated = now += elapsed;
+      ctx.notifications.initRequests();
+      if (eventName) ctx.notifications.requestNotify({eventName, level, title: 'test', message: 'test', plugin: {name: eventName === 'bwp' ? 'bwp' : 'simplealarms'}});
+      ctx.notifications.process();
+    }
+    return {tick, cancelled, callbacks, push};
+  }
+
+  it('keeps a delayed emergency push live across a temporary severity change', async function lateUrgent () {
+    const {tick, cancelled, callbacks, push} = alarmFixture(true);
+    tick('low');
+    // Respond inside the 30-second provisional delivery window.
+    tick('low', levels.WARN, 5000);
+    callbacks[0]();
+    tick('low');
+    assert.deepEqual(cancelled, []);
+    assert.deepEqual(sent, ['low', 'low']);
+    assert.equal(await push.pushoverAck({receipt: '1'}), true);
+    ctx.bus.emit('teardown');
+  });
+
+  it('checks the current severity while preserving per-level delivery suppression', async function escalate () {
+    const {tick, push} = alarmFixture();
+    tick('high', levels.WARN);
+    tick('high');
+    assert.equal(await push.pushoverAck({receipt: '1'}), false);
+    tick('high', levels.WARN);
+    tick('high');
+    assert.deepEqual(sent, ['high', 'high']);
+    assert.equal(await push.pushoverAck({receipt: '2'}), true);
+    ctx.bus.emit('teardown');
+  });
+
+  it('rejects an obsolete preview receipt while a low is active and accepts the current receipt once', async function preview () {
+    const {tick, push} = alarmFixture();
+    tick('bwp');
+    tick('low');
+    assert.deepEqual(sent, ['bwp', 'low']);
+    assert.equal(await push.pushoverAck({receipt: '1'}), false);
+    assert.equal(await push.pushoverAck({receipt: '2'}), true);
+    assert.equal(await push.pushoverAck({receipt: '2'}), false);
+    ctx.bus.emit('teardown');
+  });
+
+  for (const [from, to] of [['high', 'low'], ['low', 'high']]) {
+    it('cancels ' + from + ' on replacement, then ' + to + ' on recovery', function recovery () {
+      const {tick, cancelled} = alarmFixture();
+      tick(from);
+      tick(to);
+      assert.deepEqual(cancelled, ['1']);
+      tick();
+      assert.deepEqual(cancelled, ['1', '2']);
+      tick(from);
+      assert.deepEqual(sent, [from, to, from]);
+      ctx.bus.emit('teardown');
+    });
+
+    it('cancels a delayed ' + from + ' send even after the same direction returns', async function lateSend () {
+      const {tick, cancelled, callbacks, push} = alarmFixture(true);
+      tick(from);
+      tick(to);
+      tick(from);
+      callbacks[0]();
+      assert.deepEqual(cancelled, ['2', '1']);
+      assert.equal(await push.pushoverAck({receipt: '1'}), false);
+      assert.equal(await push.pushoverAck({receipt: '3'}), true);
+      ctx.bus.emit('teardown');
+    });
+  }
+
+  it('separates push and Maker deliveries and ignores a late high receipt after a low', async function opposite () {
+    const {EventEmitter} = require('node:events');
+    const maker = [];
+    env.settings = require('../lib/settings')();
+    ctx.bus = new EventEmitter();
+    ctx.ddata = {lastUpdated: now};
+    ctx.notifications = require('../lib/notifications')(env, ctx);
+    ctx.pushover.send = function send (event, callback) {
+      sent.push(event.eventName);
+      callback(null, JSON.stringify({receipt: event.eventName}));
+    };
+    ctx.pushover.cancelWithReceipt = function cancel (id, callback) { callback(null, {}); };
+    ctx.maker = {
+      sendEvent (event, callback) { maker.push(event.name); callback(); }
+      , sendAllClear (event, callback) { maker.push('clear'); callback(); }
+    };
+    const push = initialize(env, ctx, caches);
+    ctx.bus.on('notification', push.emitNotification);
+    for (const eventName of ['high', 'high', 'low', 'low']) {
+      ctx.ddata.lastUpdated = now += 60000;
+      ctx.notifications.initRequests();
+      ctx.notifications.requestNotify({eventName, level: levels.URGENT, title: 'test', message: 'test', plugin: {name: 'simplealarms'}});
+      ctx.notifications.process();
+    }
+    assert.deepEqual(sent, ['high', 'low']);
+    assert.deepEqual(maker, sent);
+    await push.pushoverAck({receipt: 'high'});
+    assert.deepEqual(maker, sent);
+    await push.pushoverAck({receipt: 'low'});
+    assert.deepEqual(maker, ['high', 'low', 'clear']);
+    ctx.bus.emit('teardown');
+  });
+
+  it('preserves actual snooze selection for high, low and plugin alarms', async function () {
+    // Keep these custom durations out of the shared server environment.
+    const settings = require('../lib/settings')();
     Object.assign(settings, {alarmHigh: true, alarmLow: true, alarmUrgentHigh: true, alarmUrgentLow: true,
       alarmHighMins: [11], alarmLowMins: [13], alarmUrgentHighMins: [17], alarmUrgentLowMins: [19],
       alarmWarnMins: [23], alarmUrgentMins: [29]});
@@ -185,23 +306,23 @@ describe('push notification deduplication cache', function () {
       const payload = Object.assign(notification(), {eventName, level, notifyhash: eventName + level});
       push.emitNotification(payload);
       payload.eventName = 'mutated';
-      assert.strictEqual(push.pushoverAck({receipt: 'fixture-receipt'}), true);
-      assert.deepStrictEqual(acknowledgements.pop(), [level, 'fixture-group', minutes * 60000, true]);
+      assert.strictEqual(await push.pushoverAck({receipt: 'fixture-receipt'}), true);
+      assert.deepStrictEqual(acknowledgements.pop(), [level, 'fixture-group', minutes * 60000, eventName === 'fixture' ? undefined : eventName]);
     }
   });
 
-  it('expires receipt acknowledgements after an hour over two cycles', function () {
+  it('expires receipt acknowledgements after an hour over two cycles', async function () {
     const push = initialize(env, ctx, caches);
     for (let cycle = 0; cycle < 2; cycle++) {
       push.emitNotification(notification());
       now += 3600001;
-      assert.strictEqual(push.pushoverAck({receipt: 'fixture-receipt'}), false);
+      assert.strictEqual(await push.pushoverAck({receipt: 'fixture-receipt'}), false);
     }
     assert.strictEqual(sent.length, 2);
     assert.deepStrictEqual(acknowledgements, []);
   });
 
-  it('releases cached values, timers and notification listeners on teardown over two cycles', function () {
+  it('releases cached values, timers and notification listeners on teardown over two cycles', async function () {
     const {EventEmitter} = require('node:events');
     ctx.bus = new EventEmitter();
     const originalSet = global.setTimeout, originalClear = global.clearTimeout;
@@ -225,7 +346,7 @@ describe('push notification deduplication cache', function () {
         for (const cache of caches) assert.equal(cache.keys().length, 0);
         push.emitNotification(notification());
         assert.equal(sent.length, cycle + 1, 'Closed instance cannot send again');
-        assert.equal(push.pushoverAck({receipt: 'fixture-receipt'}), false);
+        assert.equal(await push.pushoverAck({receipt: 'fixture-receipt'}), false);
       }
     } finally {
       global.setTimeout = originalSet; global.clearTimeout = originalClear;
@@ -233,7 +354,7 @@ describe('push notification deduplication cache', function () {
     }
   });
 
-  it('ignores provider completions arriving after teardown without retaining receipts', function () {
+  it('ignores provider completions arriving after teardown without retaining receipts', async function () {
     const {EventEmitter} = require('node:events');
     ctx.bus = new EventEmitter();
     const pending = [];
@@ -245,7 +366,7 @@ describe('push notification deduplication cache', function () {
       // Closed services must neither parse nor retain late provider responses.
       assert.doesNotThrow(() => pending[cycle](null, 'late-invalid-json'));
       pending[cycle](null, JSON.stringify({receipt: 'late-fixture-receipt'}));
-      assert.equal(push.pushoverAck({receipt: 'late-fixture-receipt'}), false);
+      assert.equal(await push.pushoverAck({receipt: 'late-fixture-receipt'}), false);
       assert.deepStrictEqual(acknowledgements, []);
       for (const cache of caches) assert.equal(cache.keys().length, 0);
     }

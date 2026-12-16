@@ -19,6 +19,7 @@ const srvDates = require('../lib/server/srv-dates');
 // happened to it.
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
+const { isReadOnlyRead } = require('./lib/read-only-read');
 const { unmerge } = require('./lib/merge-on-match');
 
 // A driver collection that records every call and answers from `stored`.
@@ -54,8 +55,9 @@ function driver (calls, stored, upserted) {
     'replaceOne', 'updateOne', 'updateMany']) col[name] = record(name);
   col.find = function (filter, options) {
     // ID-FIRST-MATCH slice 3: the on-deleted read finds no deleted record
-    // here and is left out of the calls (tests/lib/on-deleted-read.js).
-    if (isOnDeletedRead(filter)) {
+    // here and is left out of the calls (tests/lib/on-deleted-read.js);
+    // so does BF-250's read-only read (tests/lib/read-only-read.js).
+    if (isOnDeletedRead(filter) || isReadOnlyRead(filter)) {
       const none = { sort: () => none, skip: () => none, limit: () => none, project: () => none,
         toArray: () => Promise.resolve([ ]) };
       return none;

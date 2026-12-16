@@ -311,15 +311,29 @@ describe('Axios consumer compatibility', function () {
     const env = {IMPORT_CONFIG: baseURL + '/config', settings: {nested: {retained: true}}, extendedSettings: {}};
     const ctx = {bootErrors: []};
     await importSettings(env, ctx);
-    assert.deepStrictEqual(env.settings, {units: 'mmol', nested: {retained: true, added: true}});
+    // The display settings are resolved over the imported settings (lib/display-settings.js).
+    assert.deepStrictEqual(env.settings, {units: 'mmol', nested: {retained: true, added: true},
+      theme: 'immersive', palette: 'standard', readings: 'dots'});
     assert.deepStrictEqual(env.extendedSettings, {custom: {enabled: true}});
     assert.strictEqual(requests[0].headers.accept, 'application/json');
     assert.deepStrictEqual(ctx.bootErrors, []);
   });
+  it('reports malformed import URLs without exposing their contents', async function () {
+    const ctx = { bootErrors: [] };
+    const env = { IMPORT_CONFIG: 'http://[invalid/?token=private-test', settings: { units: 'mmol' } };
+    await importSettings(env, ctx);
+    assert.deepStrictEqual(env.settings, { units: 'mmol' });
+    assert.strictEqual(requests.length, 0);
+    assert.deepStrictEqual(ctx.bootErrors, [
+      { desc: 'Attempt to fetch IMPORT_CONFIG failed.', err: { message: 'Configuration request failed' } }
+    ]);
+  });
+
   it('imports flat settings through the actual boot stage', async function () {
     const env = {IMPORT_CONFIG: baseURL + '/flat-config', settings: {theme: 'colors'}, extendedSettings: {}};
     await importSettings(env, {bootErrors: []});
-    assert.deepStrictEqual(env.settings, {theme: 'colors', units: 'mg/dl'});
+    // THEME=colors from an earlier release resolves to immersive.
+    assert.deepStrictEqual(env.settings, {theme: 'immersive', palette: 'standard', readings: 'dots', units: 'mg/dl'});
   });
   it('records a failed settings import and continues without overwriting settings', async function () {
     const env = {IMPORT_CONFIG: baseURL + '/error', settings: {units: 'mmol'}, extendedSettings: {}};

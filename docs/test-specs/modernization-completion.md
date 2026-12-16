@@ -16,8 +16,11 @@ adapter; replaces the used Pushover SDK subset; and upgrades Loopalyzer to
 Flot 4. The notification callbacks snapshot dispatch/acknowledgement state.
 There is no new database schema or multitenancy implementation in this scope.
 
-The current runtime floor remains `^22.23.4 || ^24.22.1 || >=26.12.1`; Docker
-uses Node 24.22.1. Moment and the selected jQuery/UI modules remain deliberate
+In October 2026, cut 5 required Node `^22.23.4 || ^24.22.1 || >=26.12.1`
+and used Node 24.22.1 in Docker. See the [runtime upgrade guide](../runtime-upgrade.md)
+for the current requirements.
+
+Moment and the selected jQuery/UI modules remain deliberate
 retain decisions. jsdom is again present for dev's active DOM regressions, and
 25 top-level dependency overrides remain: the historical retirement and
 zero-override statements are not current graph claims.

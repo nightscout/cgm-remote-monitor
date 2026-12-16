@@ -153,8 +153,8 @@
       "required": false 
     },
     "THEME": {
-      "description": "Default theme for new browser views. Defaults to 'modern', the responsive dark dashboard; 'default', 'colors', and 'colorblindfriendly' use the classic layout. Saved browser preferences take precedence.",
-      "value": "modern",
+      "description": "Display theme: 'immersive' (the default; readings coloured by range), 'reserved' (grey readings, colour only when attention is needed) or '2014' (the original Classic page). Earlier values still work: default, colors and modern select immersive; colorblindfriendly selects immersive with PALETTE=blue-orange; classic selects 2014. PALETTE (standard|blue-orange|high-contrast|teal-violet) and READINGS (dots|line|both) are separate settings. Saved browser preferences take precedence.",
+      "value": "immersive",
       "required": false 
     },
     "TIME_FORMAT": {

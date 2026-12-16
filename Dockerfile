@@ -1,4 +1,4 @@
-FROM node:24.22.1-alpine AS builder
+FROM node:24.24.0-alpine AS builder
 
 LABEL maintainer="Nightscout Contributors"
 
@@ -21,7 +21,7 @@ RUN npm ci --include=dev --cache /tmp/empty-cache --omit=optional --force && \
   npm prune --omit=dev --omit=optional --ignore-scripts && \
   rm -rf /tmp/*
 
-FROM node:24.22.1-alpine AS runtime
+FROM node:24.24.0-alpine AS runtime
 
 LABEL maintainer="Nightscout Contributors"
 
@@ -40,7 +40,7 @@ COPY --chown=node:node views/ ./views/
 COPY --chown=node:node translations/ ./translations/
 COPY --chown=node:node server.js ./
 COPY --chown=node:node bin/nightscout.js ./bin/
-COPY --chown=node:node scripts/diagnose-data.js ./scripts/
+COPY --chown=node:node scripts/diagnose-data.js scripts/treatment-history.js ./scripts/
 COPY --chown=node:node --from=builder /opt/app/node_modules ./node_modules
 
 # `nightscout <command>` from `docker exec`, e.g. `nightscout version`.

@@ -131,6 +131,8 @@ function configure () {
     useHttps = true,
     authDefaultRoles = '',
     enable = ['careportal', 'api'],
+    entriesCollection,
+    treatmentsCollection,
     storageSocket = null,
     authFailDelay = 0
     }) {
@@ -143,6 +145,8 @@ function configure () {
           ;
 
         instance.env = self.prepareEnv({ apiSecret, useHttps, authDefaultRoles, enable, authFailDelay });
+        if (entriesCollection) instance.env.entries_collection = entriesCollection;
+        if (treatmentsCollection) instance.env.treatments_collection = treatmentsCollection;
 
         self.wares = require('../../../lib/middleware/')(instance.env);
         instance.app = require('express')();

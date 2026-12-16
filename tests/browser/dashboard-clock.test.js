@@ -8,7 +8,7 @@ describe('Dashboard seconds clock', function () {
   const now = Date.parse('2026-01-01T14:05:06.250Z');
   let fixture;
   before(async function () {
-    fixture = await createPageFixture({theme: require('../../lib/settings')().theme, payload: {
+    fixture = await createPageFixture({enable: 'bgnow', theme: require('../../lib/settings')().theme, payload: {
       sgvs: [{mgdl: 123, mills: now, direction: 'Flat', type: 'sgv'}],
       treatments: [], profiles: [], devicestatus: []
     }});
@@ -22,23 +22,58 @@ describe('Dashboard seconds clock', function () {
       async function ready(theme) {
         await page.waitForFunction(theme => window.Nightscout?.client?.settings?.theme === theme &&
           document.querySelector('.currentBG')?.textContent.trim() === '123', theme);
-        assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'modern');
+        assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'immersive');
+        if (theme === '2014') {
+          await page.locator('.majorPills .pill.delta').waitFor();
+          assert.equal(await page.locator('.majorPills .pill.delta label').textContent(), 'mg/dl');
+        }
         await page.locator('#drawerToggle').click();
         assert.equal(await page.locator('#theme-' + theme + '-browser').isChecked(), true);
       }
       await page.goto(fixture.origin);
-      await ready('modern');
-      await page.locator('#theme-default-browser').check();
+      await ready('immersive');
+      await page.locator('#theme-2014-browser').check();
       await Promise.all([page.waitForEvent('load'), page.locator('#save').click()]);
-      await ready('default');
+      await ready('2014');
       await page.reload();
-      await ready('default');
+      await ready('2014');
       await Promise.all([page.waitForEvent('load'), page.locator('#useDefaults').click()]);
-      await ready('modern');
+      await ready('immersive');
     });
   });
 
-  for (const theme of ['default', 'modern']) {
+  for (const units of ['mg/dl', 'mmol']) {
+    it('shows units once before the first delta and keeps a zero delta in ' + units, async function () {
+      await withPage(fixture.origin, async ({page}) => {
+        await page.setViewportSize({width: 390, height: 844});
+        // A five-minute jump after connection can expire Socket.IO's heartbeat.
+        // Hold the clock at the second reading throughout this live update.
+        const next = now + 300000;
+        await page.clock.setFixedTime(new Date(next));
+        await page.addInitScript(({hash, units}) => {
+          localStorage.setItem('apisecrethash', hash);
+          localStorage.setItem('units', units);
+        }, {hash, units});
+        await page.goto(fixture.origin);
+        await page.waitForFunction(first => window.Nightscout?.client?.latestSGV?.mills === first, now);
+        const unit = units === 'mmol' ? 'mmol/L' : 'mg/dL';
+        await page.locator('.modern-glucose-unit').waitFor();
+        assert.equal(await page.locator('.modern-glucose-unit').textContent(), unit);
+        const delta = page.locator('.majorPills .pill.delta');
+        await delta.waitFor({state: 'attached'});
+        await delta.waitFor({state: 'hidden', timeout: 5000});
+        fixture.io.emit('dataUpdate', {
+          sgvs: [now, next].map(mills => ({mgdl: 123, mills, direction: 'Flat', type: 'sgv'})),
+          treatments: [], profiles: [], devicestatus: []
+        });
+        await delta.waitFor({timeout: 5000});
+        assert.match(await delta.locator('em').textContent(), /^\+0(\.0)?$/);
+        assert.equal((await delta.locator('label').textContent()).toLowerCase(), unit.toLowerCase());
+      });
+    });
+  }
+
+  for (const theme of ['2014', 'immersive']) {
     for (const timeFormat of [12, 24]) {
       it('ticks only the clock and persists the setting in ' + theme + ' at ' + timeFormat + ' hours', async function () {
         await withPage(fixture.origin, async ({page}) => {
@@ -61,7 +96,7 @@ describe('Dashboard seconds clock', function () {
           }
           await page.goto(fixture.origin);
           await ready();
-          assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'modern');
+          assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'immersive');
           assert.equal(await page.locator('#currentTime').textContent(), timeFormat === 24 ? '14:05:06' : '2:05:06 pm');
           await page.evaluate(() => {
             const client = window.Nightscout.client;
