@@ -6,6 +6,11 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Added
 
+- **AAPSClient treatment history** now has an admin warning and a read-only
+  check for groups larger than 500 records. Operators can
+  [reissue affected treatments offline](docs/upgrade-to-v16.md#recover-missed-treatments-without-changing-aapsclient)
+  without changing treatment dates or upgrading AAPSClient.
+
 - **Report chart styles:** Choose Bar or Pie on Distribution and Daily Stats.
   Each report remembers its own choice in the browser and switches immediately
   using the loaded report data. Printed reports use the selected chart style.

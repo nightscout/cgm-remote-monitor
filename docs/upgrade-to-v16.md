@@ -84,6 +84,36 @@ For integrations using the API v3 millisecond history URL, check each response b
 1. If `Nightscout-History-Incomplete: true` is present, **keep the previous cursor**, even on HTTP 200. Retry from that cursor with a larger page, up to `API3_MAX_LIMIT` (1,000 by default). If the group still exceeds the limit, reconcile the collection separately before resuming.
 2. Stop on an empty page. Otherwise, use the modification timestamp from the page's `ETag` for the next request. A short page can mean the server held back a group for the following page.
 
+#### Recover missed treatments without changing AAPSClient
+
+Nightscout raises an admin notice when the first group in a requested treatment history page exceeds a limit of 500 or more. The notice requires admin notifications to be enabled and clears on restart. A client that already advanced past the group may never trigger it. After an import, check the database even if no notice appeared.
+
+Run the following command from the v16 application directory with the site's database and collection settings. The runtime container includes the script. It scans the numeric `srvModified` index, including invalidated records, and prints only aggregate counts and recovery status. Confirm the expected database and collection first. A scan during writes can be inconsistent.
+
+```sh
+node scripts/treatment-history.js
+```
+
+- If `pending` is true, follow the interruption procedure below, even when `affected` is zero.
+- If `affected` is zero and no recovery is pending, no repair is needed for this issue. The scan cannot detect missing timestamps, hard deletions or other causes of missing data.
+- If `groupsOver500` is positive, `affected` counts **all** records in those groups. Clients can have different subsets. Reissuing the whole group gives each client another chance to receive every ID.
+
+**Plan a maintenance window.** Stop all Nightscout instances, importers and other writers. Keep clients disconnected until verification finishes. Take a verified backup and rehearse on an isolated restore. Run the scan again. Use only one recovery process. The flags confirm precautions you have taken yourself. They cannot stop writers or create a backup.
+
+```sh
+node scripts/treatment-history.js --apply --offline --backup-confirmed
+```
+
+The command changes only `srvModified` on affected treatments. It preserves event times, identifiers, amounts, creation times and deletion flags. It requires write access to treatments and a reserved collection named `nightscout_history_repairs` in the same database. A temporary recovery plan stores record IDs and sync times there until verification succeeds. Protect it like the treatment collection. The command refuses more than 50,000 affected records or a clock advance beyond the server's future timestamp tolerance. Seek maintainer help if it refuses the dataset.
+
+**If interrupted**, keep writers stopped, check the error and rerun the read-only scan. If a plan is pending and the data has remained offline and unchanged, resume with the same configuration. If another writer ran, records changed or verification fails, retain the plan and backup for review.
+
+```sh
+node scripts/treatment-history.js --resume --offline --backup-confirmed
+```
+
+Before restarting, confirm a final scan shows `pending: false` and `affected: 0`. After restart, compare treatment IDs and counts with the source on each client, including previously synced records. Check a subsequent sync for duplicates. Other clients will also see these records as updates. Rolling back the application alone leaves the new sync times in place.
+
 ### Meal retries and corrections
 
 API v3 distinguishes insulin-only, carb-only and combined Meal Bolus records at the same instant. Save the returned identifier for edits, particularly when adding or removing a component. A retry can retain an existing v15 identifier. The upgrade leaves existing duplicates for review and cannot reconstruct overwritten data.
