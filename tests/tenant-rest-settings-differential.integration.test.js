@@ -94,7 +94,8 @@ optInSuite(process.env.NS_SETTINGS_DIFFERENTIAL_TEST === '1' &&
       await f.same('get', '/api/v3/settings');
       await f.grants(['api:settings:read']);
       await f.http('get', '/api/v3/settings').expect(403);
-      await f.same('get', '/api/v3/settings/synthetic-client');
+      // Read by identifier needs api:settings:admin by default (dev bc9cb6849); a reader gets 404 in both modes.
+      await f.same('get', '/api/v3/settings/synthetic-client', undefined, 404);
       const before = await f.rows('settings');
       await f.http('patch', '/api/v3/settings/synthetic-client').send({ rank: 10 }).expect(403);
       assert.deepEqual(await f.rows('settings'), before);

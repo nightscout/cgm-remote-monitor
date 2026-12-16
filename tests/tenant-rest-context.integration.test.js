@@ -222,7 +222,8 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
         const accessOptions = { secrets: verifier, authority, verifierContext: identity, collections: ['settings'],
           safeRoutes: { 1: ['/status','/verifyauth'], 2: ['/status','/verifyauth','/authorization/permissions','/authorization/permissions/trie'],
             3: ['/status','/version','/lastModified','/versions'] } };
-        const dataAccess = createDataAccess(accessOptions);
+        // routeApp sets API3_SETTINGS_STRICT_READ_ENABLED false; its access matches it.
+        const dataAccess = createDataAccess({ ...accessOptions, strictSettingsRead: false });
         const strictAccess = createDataAccess({ ...accessOptions, strictSettingsRead: true });
         const flags = settingsFlags[backend][tenant] = { strict: false, app: routeApp };
         const routers = sharedContext({
@@ -321,7 +322,8 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
       assert.equal(probe.body.message.canRead, true);
       assert.equal(probe.body.message.canWrite, true);
       const info = await http(backend, A, '/api/v3/status', tokens[0]).expect(200);
-      assert.deepEqual(info.body.result.apiPermissions, { settings: 'crud' });
+      // Status reports 'r' only with api:settings:admin under dev's default strict read (bc9cb6849).
+      assert.deepEqual(info.body.result.apiPermissions, { settings: 'cud' });
       const versions = await http(backend, A, '/api/versions', tokens[0]).expect(200);
       assert.deepEqual(versions.body.map(row => row.collections), [[], [], ['settings']]);
       await http(backend, A, '/api/v3/version', undefined).expect(200);
@@ -424,7 +426,8 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
       flags.strict = true;
       flags.app.set('API3_SETTINGS_STRICT_READ_ENABLED', true);
       try {
-        await http(backend, A, '/api/v3/settings/same-settings', tokens[0]).expect(403);
+        // An ordinary reader gets the single site's 404 under strict read (dev bc9cb6849).
+        await http(backend, A, '/api/v3/settings/same-settings', tokens[0]).expect(404);
         await http(backend, A, '/api/v3/settings/same-settings', root).expect(200);
       } finally {
         flags.strict = false;
