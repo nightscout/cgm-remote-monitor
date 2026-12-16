@@ -166,6 +166,7 @@
         "tests/client.alarm-snooze.test.js",
         "tests/client.renderer.tooltip-units.test.js",
         "tests/clock-token-link.test.js",
+        "tests/display-settings.test.js",
         "tests/editor-navigation.test.js",
         "tests/food-editor-touch-scroll.test.js",
         "tests/glucosedistribution.test.js",

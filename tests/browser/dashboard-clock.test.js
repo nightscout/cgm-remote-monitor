@@ -22,8 +22,8 @@ describe('Dashboard seconds clock', function () {
       async function ready(theme) {
         await page.waitForFunction(theme => window.Nightscout?.client?.settings?.theme === theme &&
           document.querySelector('.currentBG')?.textContent.trim() === '123', theme);
-        assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'modern');
-        if (theme === 'default') {
+        assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'immersive');
+        if (theme === '2014') {
           await page.locator('.majorPills .pill.delta').waitFor();
           assert.equal(await page.locator('.majorPills .pill.delta label').textContent(), 'mg/dl');
         }
@@ -31,14 +31,14 @@ describe('Dashboard seconds clock', function () {
         assert.equal(await page.locator('#theme-' + theme + '-browser').isChecked(), true);
       }
       await page.goto(fixture.origin);
-      await ready('modern');
-      await page.locator('#theme-default-browser').check();
+      await ready('immersive');
+      await page.locator('#theme-2014-browser').check();
       await Promise.all([page.waitForEvent('load'), page.locator('#save').click()]);
-      await ready('default');
+      await ready('2014');
       await page.reload();
-      await ready('default');
+      await ready('2014');
       await Promise.all([page.waitForEvent('load'), page.locator('#useDefaults').click()]);
-      await ready('modern');
+      await ready('immersive');
     });
   });
 
@@ -73,7 +73,7 @@ describe('Dashboard seconds clock', function () {
     });
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     for (const timeFormat of [12, 24]) {
       it('ticks only the clock and persists the setting in ' + theme + ' at ' + timeFormat + ' hours', async function () {
         await withPage(fixture.origin, async ({page}) => {
@@ -96,7 +96,7 @@ describe('Dashboard seconds clock', function () {
           }
           await page.goto(fixture.origin);
           await ready();
-          assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'modern');
+          assert.equal(await page.locator('html').evaluate(html => html.classList.contains('modern-ui')), theme === 'immersive');
           assert.equal(await page.locator('#currentTime').textContent(), timeFormat === 24 ? '14:05:06' : '2:05:06 pm');
           await page.evaluate(() => {
             const client = window.Nightscout.client;

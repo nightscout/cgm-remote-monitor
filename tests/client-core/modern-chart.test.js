@@ -56,7 +56,7 @@ describe('modern chart integration', function () {
   beforeEach(function () {
     env = createSecureDOM('<!doctype html><html><body></body></html>');
     state = installDomGlobals(env);
-    client = makeChart(d3, env.window, 'mmol', {width: 390, theme: 'modern'});
+    client = makeChart(d3, env.window, 'mmol', {width: 390, theme: 'immersive', readings: 'line'});
     const start = client.now - 30 * minute;
     client.entries = [0, 5, 10, 20, 25, 30].map(time => ({mills: start + time * minute, mgdl: 180 + time, type: 'sgv', color: 'yellow'}));
     client.latestSGV = client.entries[5];
@@ -83,7 +83,7 @@ describe('modern chart integration', function () {
   });
   ['linear', 'log'].forEach(scaleY => ['mmol', 'mg/dl'].forEach(units => {
     it('draws the trace through every reading without overshooting on ' + scaleY + ' scales in ' + units, function () {
-      client = makeChart(d3, env.window, units, {width: 900, theme: 'modern', scaleY});
+      client = makeChart(d3, env.window, units, {width: 900, theme: 'immersive', readings: 'line', scaleY});
       client.entries = [140, 300, 80, 80, 260, 40].map((mgdl, index) => ({
         mills: client.now - (5 - index) * 5 * minute, mgdl, type: 'sgv', color: 'yellow'
       }));
@@ -129,6 +129,7 @@ describe('modern chart integration', function () {
   }));
   it('keeps urgent, isolated and latest readings visible while hiding connected sample bumps', function () {
     client.entries[1].color = 'red';
+    client.entries[1].range = 'urgent';
     const isolated = {mills: client.now - 90 * minute, mgdl: 150, color: 'yellow', type: 'sgv'};
     client.entries.unshift(isolated);
     client.renderer.addFocusCircles();
@@ -200,7 +201,7 @@ describe('modern chart integration', function () {
     assert.strictEqual(client.tooltip.style('display'), 'none');
   });
   it('leaves classic point hover styling unchanged', function () {
-    client.settings.theme = 'default';
+    client.settings.theme = '2014';
     client.renderer.addFocusCircles();
     const dot = env.document.querySelector('.entry-dot');
     const radius = dot.getAttribute('r');
@@ -349,11 +350,93 @@ describe('modern chart integration', function () {
     assert.strictEqual(client.chart.brush.extent()()[1][0], 1176);
   });
   it('leaves classic rendering dot-only', function () {
-    client.settings.theme = 'default';
+    client.settings.theme = '2014';
     // An actual classic page starts without any modern layers.
     env.window.document.querySelectorAll('.modern-lines').forEach(el => el.remove());
     client.renderer.addFocusCircles();
     assert.strictEqual(env.window.document.querySelectorAll('.modern-trace').length, 0);
     assert.strictEqual(+env.window.document.querySelector('.entry-dot').getAttribute('r'), 2);
+  });
+});
+
+describe('READINGS on the responsive layout', function () {
+  let env, state, client;
+  function setup (settings) {
+    client = makeChart(d3, env.window, 'mg/dl', Object.assign({width: 900, theme: 'immersive'}, settings));
+    const start = client.now - 30 * minute;
+    client.entries = [0, 5, 10, 20, 25, 30].map(time => ({mills: start + time * minute, mgdl: 180 + time, type: 'sgv', color: 'yellow', range: 'warning'}));
+    client.latestSGV = client.entries[5];
+    client.renderer.addFocusCircles();
+    client.renderer.addContextCircles();
+  }
+  function count (selector) { return env.document.querySelectorAll(selector).length; }
+  beforeEach(function () {
+    env = createSecureDOM('<!doctype html><html><body></body></html>');
+    state = installDomGlobals(env);
+  });
+  afterEach(function () { restoreDomGlobals(state); });
+
+  [undefined, 'dots'].forEach(readings => {
+    it('draws every reading as a dot and no line with ' + (readings || 'the default'), function () {
+      setup({readings});
+      assert.strictEqual(count('.modern-trace'), 0);
+      assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+      const dots = Array.from(env.document.querySelectorAll('.entry-dot'));
+      assert.strictEqual(dots.length, client.entries.length);
+      dots.slice(0, 5).forEach(dot => assert.ok(+dot.getAttribute('r') >= 2, 'a full dot, not a line sample'));
+    });
+  });
+  it('draws the line through the readings and hides the connected ones at rest with line', function () {
+    setup({readings: 'line'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+    assert.strictEqual(count('.chart-context .modern-trace'), 2);
+    assert.ok(count('.entry-dot.modern-connected-sample') > 0);
+    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 1.3);
+  });
+  it('draws the line and every dot with both', function () {
+    setup({readings: 'both'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+    assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 2);
+  });
+  it('draws the line under reserved as under immersive', function () {
+    setup({theme: 'reserved', readings: 'line'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+  });
+  ['line', 'both'].forEach(readings => {
+    it('draws dots and no line under 2014 with ' + readings, function () {
+      setup({theme: '2014', readings});
+      assert.strictEqual(count('.modern-trace'), 0);
+      assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+      const dots = Array.from(env.document.querySelectorAll('.entry-dot'));
+      assert.strictEqual(dots.length, client.entries.length);
+      dots.forEach(dot => assert.ok(+dot.getAttribute('r') >= 2, 'a full dot'));
+    });
+  });
+});
+
+describe('urgent reading cue', function () {
+  let env, state, client;
+  beforeEach(function () {
+    env = createSecureDOM('<!doctype html><html><body></body></html>');
+    state = installDomGlobals(env);
+  });
+  afterEach(function () { restoreDomGlobals(state); });
+  // The ring is the non-colour cue for urgent: under every theme and palette.
+  ['immersive', 'reserved', '2014'].forEach(theme => {
+    ['standard', 'blue-orange'].forEach(palette => {
+      it('rings both urgent readings with the ' + palette + ' palette under ' + theme, function () {
+        client = makeChart(d3, env.window, 'mg/dl', {width: 900, theme, palette});
+        const start = client.now - 20 * minute;
+        const urgent = theme === 'immersive' ? (palette === 'standard' ? 'red' : '#D55E00') : 'grey';
+        client.entries = [[0, 40, 'urgent'], [5, 120, 'inrange'], [10, 300, 'urgent'], [15, 200, 'warning']].map(([time, mgdl, range]) =>
+          ({mills: start + time * minute, mgdl, type: 'sgv', range, color: range === 'urgent' ? urgent : 'grey'}));
+        client.latestSGV = client.entries[3];
+        client.renderer.addFocusCircles();
+        const cues = Array.from(env.document.querySelectorAll('circle.urgent-cue'));
+        assert.strictEqual(cues.length, 2);
+        cues.forEach(cue => assert.strictEqual(cue.getAttribute('stroke'), urgent, 'the ring adds no colour the reading does not have'));
+      });
+    });
   });
 });

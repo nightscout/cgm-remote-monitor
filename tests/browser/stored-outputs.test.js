@@ -110,7 +110,7 @@ describe('stored-data browser output encoding in a real browser', function () {
     await withSink('', async page => {
       await page.evaluate(() => {
         const $ = window.$, client = window.sinkFixture.reportClient(), plugin = window.sinkFixture.plugins('treatments');
-        client.settings.theme = 'modern';
+        client.settings.theme = 'immersive';
         client.sbx.data.profile.parseInTimezone = value => window.moment(value);
         client.utils.toRoundedStr = value => String(value);
         window.Nightscout.client = client;
