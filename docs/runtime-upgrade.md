@@ -24,6 +24,34 @@ Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.24.
 
 Do not deploy this release to a host that cannot provide a supported runtime in **both build and execution** environments.
 
+### API v3 settings and followers
+
+On new and upgraded sites, `GET /api/v3/settings/{identifier}` now requires
+`api:settings:admin` by default. Existing tokens and records stay in place.
+Glucose and treatment permissions are unchanged.
+
+Before upgrading, check each follower that loads app settings. The standard
+AAPSClient 4.0.0 paired role includes this permission. Read-only and manually
+configured clients with settings read access alone receive HTTP 404 for
+individual settings. AAPSClient 4.0.0 treats this as no document available
+and can continue syncing device status. These clients will no longer
+receive updated settings. Tokens with neither permission receive HTTP 403.
+Verify settings refresh, glucose and treatments after reconnecting. Use the
+client's pairing workflow where appropriate. Only grant `api:settings:admin`
+to a client trusted with **all** saved settings, including the list, history
+and live updates. Site-wide admin rights are unnecessary.
+
+With the client's token, check `GET /api/v3/status`. The `r` in
+`apiPermissions.settings` means the client can read a document by identifier.
+An empty or missing value means no settings operations are advertised.
+A client with `cu` can create and update settings but cannot read them.
+
+For temporary compatibility, set `API3_SETTINGS_STRICT_READ_ENABLED=false`
+(or `off`) and restart. This affects every client on the site. Anyone with
+settings read permission can then read a document if they know its identifier.
+Search, history and socket permissions stay unchanged. Remove the override and
+restart once dependent clients are ready.
+
 ### Meal uploads through API v3
 
 Save the `identifier` returned by `POST /api/v3/treatments` and use it for

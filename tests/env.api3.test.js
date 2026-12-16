@@ -59,7 +59,7 @@ describe('API v3 settings are read by env.js', function () {
       , API3_DEDUP_FALLBACK_ENABLED: true
       , API3_CREATED_AT_FALLBACK_ENABLED: true
       , API3_MAX_LIMIT: 1000
-      , API3_SETTINGS_STRICT_READ_ENABLED: false
+      , API3_SETTINGS_STRICT_READ_ENABLED: true
       , CI: false
       , API3_AUTOPRUNE_DEVICESTATUS: undefined
       , API3_AUTOPRUNE_ENTRIES: undefined

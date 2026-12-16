@@ -9,12 +9,13 @@ const express = require('express')
   ;
 
 describe('API3 status collection permissions', function () {
-  async function permissionsFor (grants) {
+  async function permissionsFor (grants, strict) {
     const app = express();
     const shiro = shiroTrie.new();
     grants.forEach(function addGrant (grant) { shiro.add(grant); });
 
     app.set('API3_SECURITY_ENABLE', true);
+    if (strict !== undefined) app.set('API3_SETTINGS_STRICT_READ_ENABLED', strict);
     app.set('collections', {
       entries: { colName: 'entries' }
       , treatments: { colName: 'treatments' }
@@ -48,10 +49,28 @@ describe('API3 status collection permissions', function () {
     permissions.should.eql({ entries: 'r', treatments: 'cr' });
   });
 
-  it('reports wildcard read access without write permissions', async () => {
+  it('keeps an empty settings string for read-only AAPSClient users by default', async () => {
     const permissions = await permissionsFor(['api:*:read']);
 
-    permissions.should.eql({ entries: 'r', treatments: 'r', settings: 'r' });
+    permissions.should.eql({ entries: 'r', treatments: 'r', settings: '' });
+  });
+
+  it('reports single-document settings access in compatibility mode', async () => {
+    (await permissionsFor(['api:*:read'], false)).should.eql({ entries: 'r', treatments: 'r', settings: 'r' });
+    (await permissionsFor(['api:settings:admin'], false)).should.eql({});
+  });
+
+  it('requires an explicit opt-out for legacy reads', async () => {
+    (await permissionsFor(['api:settings:read'], '')).should.eql({ settings: '' });
+    (await permissionsFor(['api:settings:admin'])).should.eql({ settings: 'r' });
+  });
+
+  it('distinguishes manual and paired AAPSClient grants without changing settings writes', async () => {
+    const manual = ['*:*:read', 'api:settings:create', 'api:settings:update'];
+    const paired = manual.concat('api:settings:admin', 'notifications:*:ack');
+    (await permissionsFor(manual, true)).should.eql({ entries: 'r', treatments: 'r', settings: 'cu' });
+    (await permissionsFor(paired, true)).should.eql({ entries: 'r', treatments: 'r', settings: 'cru' });
+    (await permissionsFor(manual, false)).settings.should.equal('cru');
   });
 
   it('reports all operations for an administrator', async () => {
