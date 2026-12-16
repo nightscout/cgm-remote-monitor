@@ -62,9 +62,10 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
-- **Dashboard live updates** can reconnect through trusted HTTPS proxies
-  that replace the public hostname. Same-origin browser polling no longer
-  needs an extra viewer entry on these sites.
+- **Dashboard live updates** keep working behind proxies that replace the
+  public hostname, including proxies that send no X-Forwarded-Host. On
+  HTTPS, Nightscout accepts what the browser reports as a request to its
+  own site. No setting is needed.
 - **Glucose alarms** keep separate high and low snoozes. An urgent snooze
   also covers warnings in the same direction. A warning still allows
   escalation to urgent. Reload dashboards after upgrading so they send
