@@ -148,6 +148,7 @@
   --border-agp-card: var(--color-neutral-08);
   --border-agp-stat: var(--color-neutral-08);
   --border-agp-daily-cell: var(--color-neutral-08);
+  --border-agp-daily-cell-hover: var(--color-blue-19);
   --border-agp-daily-label: var(--color-neutral-08);
   --border-daily-distribution-section: var(--color-neutral-08);
   --border-daily-display-controls: var(--color-neutral-08);

@@ -83,6 +83,8 @@
 .modern-ui .report-page .report-note { color: var(--text-agp-cgmactive); }
 .modern-ui .report-page #agp-chart svg { width: auto; max-width: none; height: auto; }
 .modern-ui .report-page .agp-daily-cell { padding: 0 4px 4px; border-color: var(--border-agp-header); }
+.modern-ui .report-page .agp-daily-cell:hover,
+.modern-ui .report-page .agp-daily-cell:focus-visible { border-color: var(--border-agp-daily-cell-hover); }
 .modern-ui .report-page .agp-daily-label { margin: 0 -4px 4px; padding: 7px 4px; border-bottom: 1px solid var(--border-agp-daily-label); border-radius: 7px 7px 0 0; background: var(--bg-agp-daily-label); color: var(--text-subhead); }
 @media (max-width: 600px) {
   .modern-ui .report-page .report-stat .report-stat-value { font-size: 26px; }

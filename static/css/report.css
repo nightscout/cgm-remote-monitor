@@ -689,7 +689,7 @@ label {
 }
 
 .agp-daily-cell { cursor: pointer; }
-.agp-daily-cell:hover, .agp-daily-cell:focus-visible { border-color: var(--border-menutab, #1f6fc4); outline: none; }
+.agp-daily-cell:hover, .agp-daily-cell:focus-visible { border-color: var(--border-agp-daily-cell-hover, #1f6fc4); outline: none; }
 @media print { .agp-daily-cell { cursor: auto; } }
 
 /* Appearance: labels and dropdowns aligned in two columns. */
@@ -852,6 +852,7 @@ label {
   --border-agp-card: var(--color-neutral-17);
   --border-bar: var(--color-neutral-13);
   --border-agp-daily-cell: var(--color-neutral-20);
+  --border-agp-daily-cell-hover: var(--color-blue-13);
   --border-daily-tooltip-header: var(--color-neutral-20);
   --border-table-classic: var(--color-neutral-15);
   --border-hourlystats-tooltip: var(--color-neutral-15);
