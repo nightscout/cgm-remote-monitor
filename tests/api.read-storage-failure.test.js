@@ -39,6 +39,19 @@ describe('API v1 requests when storage fails', function () {
     return runWithCallback(function () { throw new Error('storage unavailable at db.internal:27017'); }, fn);
   }
 
+  // The reply stays generic, so the server log is where operators find the cause.
+  async function expectLogged (action) {
+    const original = console.error;
+    const logged = [];
+    console.error = function capture () { logged.push(Array.from(arguments)); };
+    try {
+      await action();
+    } finally {
+      console.error = original;
+    }
+    logged.some(args => args.some(arg => /storage unavailable/.test(arg && arg.message))).should.equal(true);
+  }
+
   function expectAnsweredAndAlive (path, done) {
     request(self.app)
       .get(path)
@@ -84,8 +97,8 @@ describe('API v1 requests when storage fails', function () {
       let original;
       before(function replaceList () { original = self.ctx[resource][method]; self.ctx[resource][method] = failingRead; });
       after(function restoreList () { self.ctx[resource][method] = original; });
-      it('returns 500 instead of a successful empty list', function checkList (done) {
-        expectAnsweredAndAlive('/api/' + path, done);
+      it('returns 500 instead of a successful empty list and logs the cause', function checkList () {
+        return expectLogged(() => require('node:util').promisify(expectAnsweredAndAlive)('/api/' + path));
       });
     });
   }
@@ -97,8 +110,7 @@ describe('API v1 requests when storage fails', function () {
       function reload () { reloads++; }
       self.ctx.bus.on('data-received', reload);
       self.ctx[resource].remove = failingRead;
-      try {
-        await request(self.app).delete('/api/' + resource + '/5f3300000000000000000d01')
+      const remove = () => request(self.app).delete('/api/' + resource + '/5f3300000000000000000d01')
           .set('api-secret', known).accept('json').timeout(5000).expect(500)
           .expect('Content-Type', /json/).expect(res => {
             if (resource === 'devicestatus' || resource === 'treatments') {
@@ -108,6 +120,9 @@ describe('API v1 requests when storage fails', function () {
             }
             JSON.stringify(res.body).should.not.match(/db\.internal|27017|storage unavailable/);
           });
+      try {
+        // Treatment and device status deletes log through the error handler.
+        await (['activity', 'food', 'profile'].includes(resource) ? expectLogged(remove) : remove());
         reloads.should.equal(0);
       } finally {
         self.ctx[resource].remove = original;
@@ -129,8 +144,11 @@ describe('API v1 requests when storage fails', function () {
       const status = {device: 'test', created_at: '2021-08-09T10:12:00.000Z'};
       const observed = await new Promise(resolve => self.ctx.devicestatus.create([{...status}], resolve));
       observed.should.equal(error);
-      const response = await request(self.app).post('/api/devicestatus/')
-        .set('api-secret', known).send(status).timeout(5000).expect(500);
+      let response;
+      await expectLogged(async () => {
+        response = await request(self.app).post('/api/devicestatus/')
+          .set('api-secret', known).send(status).timeout(5000).expect(500);
+      });
       response.body.message.should.equal('Storage Error');
       JSON.stringify(response.body).should.not.match(/db\.internal|27017|storage unavailable|12345/);
     } finally {
