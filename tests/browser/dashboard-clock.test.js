@@ -46,20 +46,22 @@ describe('Dashboard seconds clock', function () {
     it('shows units once before the first delta and keeps a zero delta in ' + units, async function () {
       await withPage(fixture.origin, async ({page}) => {
         await page.setViewportSize({width: 390, height: 844});
-        await page.clock.setFixedTime(new Date(now));
+        // A five-minute jump after connection can expire Socket.IO's heartbeat.
+        // Hold the clock at the second reading throughout this live update.
+        const next = now + 300000;
+        await page.clock.setFixedTime(new Date(next));
         await page.addInitScript(({hash, units}) => {
           localStorage.setItem('apisecrethash', hash);
           localStorage.setItem('units', units);
         }, {hash, units});
         await page.goto(fixture.origin);
+        await page.waitForFunction(first => window.Nightscout?.client?.latestSGV?.mills === first, now);
         const unit = units === 'mmol' ? 'mmol/L' : 'mg/dL';
         await page.locator('.modern-glucose-unit').waitFor();
         assert.equal(await page.locator('.modern-glucose-unit').textContent(), unit);
         const delta = page.locator('.majorPills .pill.delta');
         await delta.waitFor({state: 'attached'});
         await delta.waitFor({state: 'hidden', timeout: 5000});
-        const next = now + 300000;
-        await page.clock.setFixedTime(new Date(next));
         fixture.io.emit('dataUpdate', {
           sgvs: [now, next].map(mills => ({mgdl: 123, mills, direction: 'Flat', type: 'sgv'})),
           treatments: [], profiles: [], devicestatus: []
