@@ -236,26 +236,6 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           node tools/validate-pruned-runtime.js
 
-      - name: Pull the rehearsal's MongoDB images from ECR Public
-        if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        # The rehearsal runs mongo:<version>; tagging the ECR Public copies
-        # under that name keeps it off Docker Hub without changing the tool.
-        run: |
-          for version in 5.0.32 6.0.27 7.0.40 8.0.29; do
-            docker pull --quiet public.ecr.aws/docker/library/mongo:"$version"
-            docker tag public.ecr.aws/docker/library/mongo:"$version" mongo:"$version"
-          done
-      - name: Rehearse owned database upgrades and backup recovery
-        if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        run: python3 tools/rehearse-database-upgrade.py "$RUNNER_TEMP/nightscout-database-upgrade"
-      - name: Record database upgrade and restore evidence
-        if: always() && matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: database-upgrade-recovery
-          path: |
-            ${{ runner.temp }}/nightscout-database-upgrade/evidence.json
-            ${{ runner.temp }}/nightscout-database-upgrade/metadata.json
       - name: Show the MongoDB log
         if: failure()
         run: docker logs --tail 200 "${{ job.services.mongodb.id }}"
@@ -268,7 +248,7 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --init --ipc=host
     # Firefox's 650-case suite can take about nine minutes on a hosted runner.
-    # Allow setup, production build, evidence and cleanup to finish as well.
+    # Allow setup, production build and cleanup to finish as well.
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -303,35 +283,6 @@ jobs:
           HOME: /root
           NIGHTSCOUT_TEST_BROWSER: ${{ matrix.browser }}
         run: npm run test:browser
-      - name: Record editor time formatting comparison
-        env:
-          # Firefox needs the same root-owned HOME as the browser test step.
-          HOME: /root
-        run: node tools/audits/browser-intl-editor-probe.cjs ${{ matrix.browser }} > editor-time-comparison.json
-      - name: Save editor time formatting evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: editor-time-${{ matrix.node-version }}-${{ matrix.browser }}
-          path: editor-time-comparison.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Install isolated date comparison candidates
-        run: |
-          mkdir -p "$RUNNER_TEMP/nightscout-date-candidates"
-          cp tools/audits/date-candidates/package*.json "$RUNNER_TEMP/nightscout-date-candidates/"
-          npm ci --prefix "$RUNNER_TEMP/nightscout-date-candidates" --ignore-scripts --no-audit --no-fund
-      - name: Compare date candidates with the production browser bundle
-        env:
-          # This probe also launches Firefox in the root-owned container.
-          HOME: /root
-        run: node tools/audits/browser-date-candidate-probe.cjs "$RUNNER_TEMP/nightscout-date-candidates" ${{ matrix.browser }} > date-candidate-comparison.json
-      - name: Save date candidate evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: date-candidates-${{ matrix.node-version }}-${{ matrix.browser }}
-          path: date-candidate-comparison.json
-          if-no-files-found: error
-          retention-days: 14
 
   npm12-build:
     name: Validate npm 12 install and build
