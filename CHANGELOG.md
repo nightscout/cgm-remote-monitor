@@ -51,9 +51,21 @@ All notable changes to cgm-remote-monitor are documented in this file.
 - **Live connections** require clients to renew expired tokens. Nightscout
   rechecks permissions on socket actions and disconnects clients whose
   credentials expire or are revoked. Verify that followers reconnect.
+- **External browser viewers** using Socket.IO need their exact origin in
+  `SOCKET_ALLOWED_ORIGINS`. The dashboard on the Nightscout origin works by
+  default. HTTP API CORS settings are separate.
+  [Check viewers and reverse proxies](docs/upgrade-to-v16.md#check-live-browser-connections).
+- **Alarm acknowledgements** now use the active alarm's longest configured
+  snooze as the server limit. A page can stay quiet while other devices
+  sound if the server declines the request.
+  [Check snooze limits and older clients](docs/upgrade-to-v16.md#check-alarm-snoozes).
 
 ### Fixed
 
+- **Glucose alarms** keep separate high and low snoozes. An urgent snooze
+  also covers warnings in the same direction. A warning still allows
+  escalation to urgent. Reload dashboards after upgrading so they send
+  the alarm direction with each glucose acknowledgement.
 - **API v3 permissions** in `GET /api/v3/status` now show collection-specific
   grants in `result.apiPermissions`. The settings read flag reflects whether
   the client can read a document by ID.
