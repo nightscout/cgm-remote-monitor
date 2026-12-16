@@ -638,6 +638,18 @@ describe('write(intent): devicestatus from API v1 and in-process callers (equal 
 
   for (const [name, envExtra, cfg, act] of cases) {
     it(name, async function ( ) {
+      // BF-257: preserve the error in both callback and promise, including
+      // the driver's code or the failed read rule. The route owns the reply.
+      if (name === 'any other insert error fails the batch' || name === 'a failed read fails the batch') {
+        const [was, now] = await beforeAndRelease2(before, after, envExtra, cfg, act);
+        const error = cfg.insertManyError ? shape(cfg.insertManyError)
+          : { name: 'WriteRuleError', error: 'Write rule status-match failed: find down' };
+        assert.equal(was.out.callback[0], cfg.insertManyError ? cfg.insertManyError.message : 'find down');
+        was.out.callback[0] = was.out.rejected = error;
+        was.timeline = was.timeline.filter(entry => entry[0] !== 'console.log');
+        assert.deepEqual(now, was, name);
+        return;
+      }
       if (!MERGED.has(name)) {
         await same(name, before, after, envExtra, cfg, act);
         return;
@@ -781,6 +793,15 @@ describe('write(intent): profile from API v1 and in-process callers (equal to db
 
   for (const [name, envExtra, cfg, act] of cases) {
     it(name, async function ( ) {
+      // A refused or failed profile write no longer signals a reload.
+      if (['a changing re-send without update permission: nothing written, refused',
+        'an insert failure is logged and answered', 'a failed read fails the create', 'save whose write fails'].includes(name)) {
+        const [was, now] = await beforeAndRelease2(makeBefore, makeAfter, envExtra, cfg, act);
+        assert.ok(was.timeline.some(entry => entry[0] === 'data-received'));
+        was.timeline = was.timeline.filter(entry => entry[0] !== 'data-received');
+        assert.deepEqual(now, was, name);
+        return;
+      }
       if (name !== 'a re-send of a stored _id is merged (nulls remove, objects merge)') {
         await same(name, makeBefore, makeAfter, envExtra, cfg, act);
         return;
