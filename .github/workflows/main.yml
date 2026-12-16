@@ -236,14 +236,33 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           node tools/validate-pruned-runtime.js
 
-      - name: Pull the rehearsal's MongoDB images from ECR Public
+      - name: Pull the rehearsal's MongoDB images from registry mirrors
         if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        # The rehearsal runs mongo:<version>; tagging the ECR Public copies
-        # under that name keeps it off Docker Hub without changing the tool.
+        # The rehearsal runs mongo:<version>; tagging a mirror's copy under
+        # that name keeps it off Docker Hub without changing the tool. Both
+        # mirrors serve the same digests as Docker Hub. Anonymous pulls are
+        # rate limited per runner IP, so each image tries both mirrors, up to
+        # three rounds with a growing pause.
         run: |
           for version in 5.0.32 6.0.27 7.0.40 8.0.29; do
-            docker pull --quiet public.ecr.aws/docker/library/mongo:"$version"
-            docker tag public.ecr.aws/docker/library/mongo:"$version" mongo:"$version"
+            pulled=
+            for attempt in 1 2 3; do
+              for registry in mirror.gcr.io/library public.ecr.aws/docker/library; do
+                if docker pull --quiet "$registry/mongo:$version"; then
+                  docker tag "$registry/mongo:$version" "mongo:$version"
+                  pulled=1
+                  break 2
+                fi
+              done
+              if [ "$attempt" -lt 3 ]; then
+                echo "mongo:$version not pulled on attempt $attempt; waiting $((attempt * 10))s"
+                sleep $((attempt * 10))
+              fi
+            done
+            if [ -z "$pulled" ]; then
+              echo "::error::mongo:$version could not be pulled from either mirror"
+              exit 1
+            fi
           done
       - name: Rehearse owned database upgrades and backup recovery
         if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
