@@ -29,9 +29,17 @@ describe('regular-expression query limits', function () {
   const LENGTH_MESSAGE = 'Regular expression exceeds ' + safeRegex.MAX_PATTERN_LENGTH + ' characters';
   const HEURISTIC_MESSAGE = 'Regular expression may cause excessive backtracking';
 
-  function refuseUnsafe () {
-    before(function () { process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'true'; });
-    after(function () { delete process.env[safeRegex.REFUSE_UNSAFE_ENV]; });
+  function screenPatterns (enabled) {
+    const name = safeRegex.REFUSE_UNSAFE_ENV;
+    let saved;
+    before(function () {
+      saved = process.env[name];
+      process.env[name] = String(enabled);
+    });
+    after(function () {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    });
   }
 
   function noDriverText (body) {
@@ -40,7 +48,14 @@ describe('regular-expression query limits', function () {
   }
 
   before(async function () {
-    self.instance = await instance.create({});
+    const saved = process.env.API3_REGEX_EXTRA_FIELDS;
+    try {
+      process.env.API3_REGEX_EXTRA_FIELDS = 'entries.vendor.model';
+      self.instance = await instance.create({});
+    } finally {
+      if (saved === undefined) delete process.env.API3_REGEX_EXTRA_FIELDS;
+      else process.env.API3_REGEX_EXTRA_FIELDS = saved;
+    }
     self.env = self.instance.env;
     self.ctx = self.instance.ctx;
     self.instance.app.use('/api/v1', require('../lib/api/')(self.env, self.ctx));
@@ -52,7 +67,8 @@ describe('regular-expression query limits', function () {
     const docs = [];
     for (let i = 0; i < DOCS; i++) {
       docs.push({ type: 'sgv', sgv: 100 + i, date: now - i * 60000
-        , dateString: new Date(now - i * 60000).toISOString(), notes: slowText });
+        , dateString: new Date(now - i * 60000).toISOString(), notes: slowText
+        , device: i === 0 ? 'Sensor-A' : 'Meter-C', vendor: { model: 'Extra' } });
     }
     await self.ctx.store.collection(self.env.entries_collection).insertMany(docs);
   });
@@ -102,9 +118,46 @@ describe('regular-expression query limits', function () {
     });
   });
 
-  describe('the backtracking check, off by default', function () {
+  describe('caller patterns with the default configuration', function () {
+    it('refuses complex patterns on v1, shorthand, count and both v3 search forms', async function () {
+      await v1('/entries.json').query({ 'find[notes][$regex]': refused }).expect(400);
+      await v1('/treatments.json').query({ 'find[notes]': '/' + refused + '/i' }).expect(400);
+      await v1('/count/entries/where.json').query({ 'find[notes][$regex]': refused }).expect(400);
+      for (const q of [{ 'notes$re': refused }, { filter_parameters: 'notes$re=' + refused }]) {
+        const res = await self.instance.get('/api/v3/entries', self.jwt.read).query(q).expect(400);
+        res.body.message.should.equal(HEURISTIC_MESSAGE);
+      }
+    });
+
+    it('keeps equivalent letter filters working on v1 and v3', async function () {
+      for (const pattern of ['^([A-Z]|[a-z])+[/-][AB]$', '^[A-Za-z]+[/-][AB]$']) {
+        const v1res = await v1('/entries.json').query({ 'find[device][$regex]': pattern }).expect(200);
+        const v3res = await self.instance.get('/api/v3/entries', self.jwt.read)
+          .query({ 'device$re': pattern }).expect(200);
+        v1res.body.map(doc => doc.device).should.eql(['Sensor-A']);
+        v3res.body.result.map(doc => doc.device).should.eql(['Sensor-A']);
+      }
+    });
+
+    it('checks the v3 collection, field and operand without changing equality searches', async function () {
+      const entries = () => self.instance.get('/api/v3/entries', self.jwt.read);
+      for (const query of [{ 'eventType$re': 'Temp.*' }, { 'sgv$re': '1' }, { 'device$re': ['a', 'b'] },
+        { 'device$re': '[' }, { filter_parameters: 'vendor.other$re=Extra' }, { filter_parameters: 'device$re' }]) {
+        await entries().query(query).expect(400);
+      }
+      await entries().query({ 'vendor.other$eq': 'Extra' }).expect(200);
+      for (const q of [{ 'vendor.model$re': 'Extra' }, { filter_parameters: 'vendor.model$re=Extra' }]) {
+        const res = await entries().query({ ...q, 'sort$desc': 'date' }).expect(200);
+        res.body.result[0].device.should.equal('Sensor-A');
+        await self.instance.get('/api/v3/treatments', self.jwt.read).query(q).expect(400);
+      }
+      await self.instance.get('/api/v3/treatments', self.jwt.read).query({ 'eventType$re': 'Temp.*' }).expect(200);
+    });
+  });
+
+  describe('with screening explicitly disabled', function () {
+    screenPatterns(false);
     it('lets a caller-written pattern through to the time limit', async function () {
-      (process.env[safeRegex.REFUSE_UNSAFE_ENV] === undefined).should.equal(true);
       await v1('/entries.json').query({ 'find[notes][$regex]': refused }).expect(200);
       await self.instance.get('/api/v3/entries', self.jwt.read)
         .query({ 'notes$re': refused }).expect(200);
@@ -112,7 +165,7 @@ describe('regular-expression query limits', function () {
   });
 
   describe('with QUERY_REGEX_REFUSE_UNSAFE=true, a caller-written pattern the check refuses', function () {
-    refuseUnsafe();
+    screenPatterns(true);
 
     it('answers 400 on API v1 entries', async function () {
       const res = await v1('/entries.json').query({ 'find[notes][$regex]': refused }).expect(400);
@@ -153,7 +206,7 @@ describe('regular-expression query limits', function () {
   // and `*`, keep working with the backtracking check off and on.
   [false, true].forEach(function (on) {
     describe('intended uses, with the backtracking check ' + (on ? 'on' : 'off'), function () {
-      if (on) refuseUnsafe();
+      screenPatterns(on);
 
       function echoes (path, pattern) {
         it('/times/echo' + path + ' builds ' + pattern.length + ' pattern(s)', async function () {
