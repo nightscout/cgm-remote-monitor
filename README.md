@@ -377,6 +377,7 @@ For contributors: `npm run headless-test-server` (`scripts/headless-test-server.
 
 ### Predefined values for your server settings (optional)
   * `STATUS_REQUEST_LIMIT` (`600`) sets the maximum number of API v1 status requests per minute per client address (IPv6 /56) on each Nightscout process. All status formats and failed requests count. The server returns HTTP 429 with `Retry-After` in seconds when the limit is reached. If several clients share an address, allow for simultaneous dashboard reloads and monitoring checks. Verify `TRUST_PROXY` first. Use a positive whole number and restart after changing it. This limit does not apply to uploads or live updates.
+  * `SOCKET_ALLOWED_ORIGINS` (empty) - Additional websites allowed to open live Socket.IO connections. The Nightscout dashboard works on its own origin by default. To trust another browser app, list its exact HTTP or HTTPS origin, including any non-default port, for example `https://viewer.example.org,https://reports.example.org:8443`. Omit paths and trailing slashes. Wildcards are invalid. See the [upgrade guide](docs/runtime-upgrade.md#live-browser-connections).
   * `TRUST_PROXY` (empty) - Empty preserves reverse-proxy compatibility without listing proxy addresses. Set `false` to ignore all forwarded metadata, a whole number of proxy hops (for example `1`) to trust that many proxies, `true` to trust every hop, or comma-separated trusted proxy IP addresses/CIDRs for restricted trust. While it is empty, the client address comes from headers any caller can set, so the failed-login delay (`AUTH_FAIL_DELAY`) does not protect against guessing, and Nightscout logs a `SECURITY:` warning at startup. Behind a TLS-terminating proxy, `false` causes an https redirect loop; remove the setting to undo any value. See the [proxy configuration guide](docs/proposals/trusted-proxy-migration.md) for which value fits which deployment, the security boundary and client-header rules.
   * `INSECURE_USE_HTTP` (`false`) - Redirect unsafe http traffic to https. Possible values `false`, or `true`. Your site redirects to `https` by default. If you don't want that from Nightscout, but want to implement that with a Nginx or Apache proxy, set `INSECURE_USE_HTTP` to `true`. Note: This will allow (unsafe) http traffic to your Nightscout instance and is not recommended.
   * `SECURE_HSTS_HEADER` (`true`) - Add HTTP Strict Transport Security (HSTS) header. Possible values `false`, or `true`.
@@ -792,7 +793,7 @@ When APNs provides no failure details, the message says so. Unexpected failures 
 
 ##### `cors` (CORS)
   Enabled [CORS](https://en.wikipedia.org/wiki/Cross-origin_resource_sharing) so other websites can make request to your Nightscout site, uses these extended settings:
-  * `CORS_ALLOW_ORIGIN` (`*`) - The list of sites that are allow to make requests
+  * `CORS_ALLOW_ORIGIN` (`*`) - Controls HTTP API CORS responses. Live Socket.IO connections use `SOCKET_ALLOWED_ORIGINS` separately.
 
 ##### `dbsize` (Database Size)
   Show size of Nightscout Database, as a percentage of declared available space or in MiB.
