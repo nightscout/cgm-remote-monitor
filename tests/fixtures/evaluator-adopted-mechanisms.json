@@ -1,45 +1,45 @@
 {
- "about": "sha256 of each cycle result text (JSON.stringify) of tests/lib/evaluator-adopted/scenarios.js, recorded at core c0c460d82 with NS_EVALUATOR_WINDOW_LEVERS, NS_EVAL_RESIDENT_WORKING_SET and NS_EVAL_ENCODE_DELTA off (the full rebuild); the same with all on. Synthetic data. Re-recorded at the round-5 delta lane EV (B1): the due instants of the cadence-only reasons (treatment-window, devicestatus-window, the upbat and loop/openaps recent filters, clinical-window-expiry) now carry the tenant's constant phase (lib/data/evaluator-due.js cadencePhase); with the phase forced to 0 every cycle equals the earlier recording, so the plugin output is unchanged. Re-recorded again at the R5-EV review fix (S1): the pump, loop/openaps 6 h and xdripjs 24 h leaves are exact again, since a row leaving them can raise.",
+ "about": "sha256 of each cycle result text (JSON.stringify) of tests/lib/evaluator-adopted/scenarios.js, recorded at core c0c460d82 with NS_EVALUATOR_WINDOW_LEVERS, NS_EVAL_RESIDENT_WORKING_SET and NS_EVAL_ENCODE_DELTA off (the full rebuild); the same with all on. Synthetic data. Re-recorded at the round-5 delta lane EV (B1): the due instants of the cadence-only reasons (treatment-window, devicestatus-window, the upbat and loop/openaps recent filters, clinical-window-expiry) now carry the tenant's constant phase (lib/data/evaluator-due.js cadencePhase); with the phase forced to 0 every cycle equals the earlier recording, so the plugin output is unchanged. Re-recorded again at the R5-EV review fix (S1): the pump, loop/openaps 6 h and xdripjs 24 h leaves are exact again, since a row leaving them can raise. Re-recorded at the checkpoint-2 merge of official/dev 04b9e2cf4: dev's loader (#8945) runs the targeted treatment rows through processRawDataForRuntime; the shared-children path gives the same texts as deep copies of every row.",
  "cycles": {
   "loopingDay loop warm": [
-   "52130450cb09f65404674c7593f77204a76efec1a9924666f60e7225bd88d500",
-   "86868b9008828ed8b693901413ba6ad696973a5f7a929137f1a1f0b1fa990e8f",
-   "07d5db7f6ddc3b7d239c00678ac5740474a5b311b8ae0eb58ea23010fd61cdb3",
-   "ce0bac7c0830a6c7d55a9caeb9b6dbfd1f8beacb8da3c08876a824581c7d2fbf",
-   "c4441d6a28e34f839d1ea97667633819987444cce3a8774c66f16f029974f14e",
-   "b070b8fa32e19c8ea8e42a68fb50bfc10261b724bc5e65da9c4aac6e539e6fdb",
-   "d6667be0c966bd91552f011a45fbd958b46cd0812075006b876cf97cbb5b7452",
-   "bddef68f2bf47e3b8cf2c716daf4863e6155a8fdf75528f86e0e19be0dc36b78"
+   "9f8e11554e2df65ee1d1741343b0bdb096aa0a0c9aeaf8a91a805b1f75f1d4d2",
+   "57214dc561f762a7db8baee5318b7a9f176260a44e1b6ae8ac8afda75e69230f",
+   "3fee3223c5ad1b04ba19d0339937089c959d01948685544ed4d287662dc6b488",
+   "63270c2fbcd6745dd2cc642fd7f8f7075bb16a88476aad5345d52d8d872a8335",
+   "fffc1d354ec7b6c704b6e4b04edf2047ba818ad02fecd68b30ee6bf6cc49cac9",
+   "69cead9a22e28b6bcc9c84a0684623615d25e5b66836f38363536a981a4aca32",
+   "174611e0f76573271dd8924c8d783b6d4b06f5105381c36cb0da1cc1dd615518",
+   "fd3248539dcd6dc78ece7251ec47dfa7f2d4c90be2a0a74d537a1d4e43116349"
   ],
   "loopingDay loop cold": [
-   "52130450cb09f65404674c7593f77204a76efec1a9924666f60e7225bd88d500",
-   "86868b9008828ed8b693901413ba6ad696973a5f7a929137f1a1f0b1fa990e8f",
-   "07d5db7f6ddc3b7d239c00678ac5740474a5b311b8ae0eb58ea23010fd61cdb3",
-   "ce0bac7c0830a6c7d55a9caeb9b6dbfd1f8beacb8da3c08876a824581c7d2fbf",
-   "c4441d6a28e34f839d1ea97667633819987444cce3a8774c66f16f029974f14e",
-   "b070b8fa32e19c8ea8e42a68fb50bfc10261b724bc5e65da9c4aac6e539e6fdb",
-   "d6667be0c966bd91552f011a45fbd958b46cd0812075006b876cf97cbb5b7452",
-   "bddef68f2bf47e3b8cf2c716daf4863e6155a8fdf75528f86e0e19be0dc36b78"
+   "9f8e11554e2df65ee1d1741343b0bdb096aa0a0c9aeaf8a91a805b1f75f1d4d2",
+   "57214dc561f762a7db8baee5318b7a9f176260a44e1b6ae8ac8afda75e69230f",
+   "3fee3223c5ad1b04ba19d0339937089c959d01948685544ed4d287662dc6b488",
+   "63270c2fbcd6745dd2cc642fd7f8f7075bb16a88476aad5345d52d8d872a8335",
+   "fffc1d354ec7b6c704b6e4b04edf2047ba818ad02fecd68b30ee6bf6cc49cac9",
+   "69cead9a22e28b6bcc9c84a0684623615d25e5b66836f38363536a981a4aca32",
+   "174611e0f76573271dd8924c8d783b6d4b06f5105381c36cb0da1cc1dd615518",
+   "fd3248539dcd6dc78ece7251ec47dfa7f2d4c90be2a0a74d537a1d4e43116349"
   ],
   "loopingDay defaults warm": [
-   "f23f3f9fb41b973b7dc34ff8d3c168d8ebe03ce61c6b10d4d8d6494216a8fb94",
-   "395f2c43f24c83eb2cf7aaf0801a2331b99d007169c8cfd43cf8f2f8110bcf7a",
-   "971bcfb4a4147181fb9c912191491bc09239dc69c4eaa9bcc3b62a1d8bafa276",
-   "85eee1d9ea7df3c0607dbd38269a317f8a81244e6cb3920a56aa01852a7a2d80",
-   "fda7597293213458882933032cbbe8dc349af808521b6934df344cc31a935d41",
-   "b725b530e9ebe19f7d81ee100b7670e2c842d824642c87d23f29454999668743",
-   "409b250e0df23ecf5eb5eb7d42be2c9153a67e26faaca3486b06d5c0140a7641",
-   "2ce2e4ce2b7659384ddd97f8d602223c28e779ebd3bac634c62dd025e3a5c7cb"
+   "1d575c2aee10827f6756caf5e0f009b2b1718b769ec7495aabd742d2207ac42b",
+   "425963c98df0b68296c22ec6b08979b90b483d0a9926d6ce4d380d34d593cd24",
+   "d67ef909782ea4040d79b63758356688ac171f6a98ec65a85caf73f186803031",
+   "b38067f510739def4494e45571dd899da6ee83613b4b4bb152ace361de11bd5c",
+   "cbe4412837ea50155aeede8bf46000d33c81629882f872a28681599a797f87b6",
+   "e9a58f79b39b9c8fa065319131fa29e76c84c864b3bbcb6c27e8fc116b545db5",
+   "60f6e08131204e0f4bc09b084d458858246add2d40c703e0fd668be2aa62db82",
+   "12ba61b4095956d48bdf6e7c27ee45dd65a60b041fc3988537e63bc9bab57ba9"
   ],
   "loopingDay defaults cold": [
-   "f23f3f9fb41b973b7dc34ff8d3c168d8ebe03ce61c6b10d4d8d6494216a8fb94",
-   "395f2c43f24c83eb2cf7aaf0801a2331b99d007169c8cfd43cf8f2f8110bcf7a",
-   "971bcfb4a4147181fb9c912191491bc09239dc69c4eaa9bcc3b62a1d8bafa276",
-   "85eee1d9ea7df3c0607dbd38269a317f8a81244e6cb3920a56aa01852a7a2d80",
-   "fda7597293213458882933032cbbe8dc349af808521b6934df344cc31a935d41",
-   "b725b530e9ebe19f7d81ee100b7670e2c842d824642c87d23f29454999668743",
-   "409b250e0df23ecf5eb5eb7d42be2c9153a67e26faaca3486b06d5c0140a7641",
-   "2ce2e4ce2b7659384ddd97f8d602223c28e779ebd3bac634c62dd025e3a5c7cb"
+   "1d575c2aee10827f6756caf5e0f009b2b1718b769ec7495aabd742d2207ac42b",
+   "425963c98df0b68296c22ec6b08979b90b483d0a9926d6ce4d380d34d593cd24",
+   "d67ef909782ea4040d79b63758356688ac171f6a98ec65a85caf73f186803031",
+   "b38067f510739def4494e45571dd899da6ee83613b4b4bb152ace361de11bd5c",
+   "cbe4412837ea50155aeede8bf46000d33c81629882f872a28681599a797f87b6",
+   "e9a58f79b39b9c8fa065319131fa29e76c84c864b3bbcb6c27e8fc116b545db5",
+   "60f6e08131204e0f4bc09b084d458858246add2d40c703e0fd668be2aa62db82",
+   "12ba61b4095956d48bdf6e7c27ee45dd65a60b041fc3988537e63bc9bab57ba9"
   ],
   "residentDay": [
    "60a40fbdf80c9a2229c093e2e0f05f1f2112758c6777c8789ff6657f52d299bb",
