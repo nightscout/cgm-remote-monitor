@@ -70,6 +70,7 @@
     "test:affected": "node scripts/test-select.js affected --depth 4 --run",
     "test:smoke": "node scripts/test-select.js sample --run",
     "test:tiers": "node scripts/test-tiers.js check",
+    "history:treatments": "node scripts/treatment-history.js",
     "diagnose:data": "node scripts/diagnose-data.js",
     "test:write-boundary": "node scripts/check-write-boundary.js",
     "test:harness": "node scripts/test-tiers.js run harness",
