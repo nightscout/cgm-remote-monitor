@@ -10,6 +10,7 @@ const display = require('../lib/display-settings');
 const makeSettings = require('../lib/settings');
 const {createSecureDOM} = require('./fixtures/secure-jsdom');
 const domGlobals = require('./fixtures/dom-globals');
+const vision = require('./fixtures/colour-vision');
 
 const KEYS = ['theme', 'palette', 'readings'];
 const DEFAULTS = {theme: 'immersive', palette: 'standard', readings: 'dots'};
@@ -246,7 +247,9 @@ describe('display settings', function () {
       const target = {bgLow: 70, bgTargetBottom: 70, bgTargetTop: 180, bgHigh: 180};
       const report = palette => sgv => display.sgvToColor(sgv, target, {theme: 'immersive', palette}, 'light');
       assert.deepStrictEqual([60, 120, 200].map(report('standard')), ['red', 'darkgreen', 'red']);
-      assert.deepStrictEqual([60, 120, 200].map(report('blue-orange')), ['#D55E00', '#0072B2', '#D55E00']);
+      assert.deepStrictEqual([60, 120, 200].map(report('blue-orange')), ['#9C2E00', '#0072B2', '#9C2E00']);
+      const outside = {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260};
+      assert.strictEqual(display.sgvToColor(200, outside, {theme: 'immersive', palette: 'blue-orange'}, 'light'), '#C08000');
       assert.deepStrictEqual([60, 75, 120, 200].map(report('high-contrast')), ['#700000', '#005C33', '#005C33', '#700000']);
       const warning = sgv => display.sgvToColor(sgv, {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260}, {palette: 'high-contrast'}, 'light');
       assert.deepStrictEqual([70, 200].map(warning), ['#906600', '#906600']);
@@ -271,6 +274,43 @@ describe('display settings', function () {
         [['inrange', 'warning'], ['inrange', 'urgent'], ['warning', 'urgent']].forEach(([a, b]) => {
           assert.ok(contrast(c[a], c[b]) >= 1.5, surface + ' ' + a + '/' + b + ': ' + contrast(c[a], c[b]));
         });
+      });
+    });
+
+    // Report shades told apart: minimum CIEDE2000 difference between in range,
+    // outside target and urgent on the white report canvas, under normal
+    // vision and simulated protanopia, deuteranopia and tritanopia (Machado
+    // 2009, severity 1.0). Measured minimums: blue-orange 21.6 (deutan,
+    // outside target/urgent), teal-violet 16.8, high-contrast 11.0; the earlier
+    // blue-orange shades (#A86A00, #D55E00) were 0.8 apart under protanopia.
+    // Standard is the 15.0.9 green and red and is checked under normal vision
+    // only; the other palettes exist for colour vision that differs.
+    const REPORT_MIN_DIFFERENCE = 10;
+    it('keeps every palette\'s report shades apart, under colour blindness too for the colour-blind palettes', function () {
+      const roles = ['inrange', 'warning', 'urgent'];
+      display.CHOICES.palette.forEach(palette => {
+        const light = display.PALETTES[palette].light;
+        const visions = palette === 'standard' ? ['normal'] : vision.VISION;
+        visions.forEach(kind => {
+          roles.forEach((a, i) => roles.slice(i + 1).forEach(b => {
+            const d = vision.difference(light[a], light[b], kind);
+            assert.ok(d >= REPORT_MIN_DIFFERENCE, palette + ' ' + a + '/' + b + ' under ' + kind + ': ' + d.toFixed(1));
+          }));
+        });
+      });
+    });
+
+    it('keeps blue-orange outside target and urgent apart in lightness on the report', function () {
+      const {warning, urgent} = display.PALETTES['blue-orange'].light;
+      assert.ok(vision.lightness(warning) - vision.lightness(urgent) >= 20, warning + ' / ' + urgent);
+    });
+
+    it('measures CIEDE2000 as published (Sharma, Wu and Dalal 2005 test pairs)', function () {
+      [[[50, 2.6772, -79.7751], [50, 0, -82.7485], 2.0425],
+        [[50, 0, 0], [50, -1, 2], 2.3669],
+        [[50, 2.5, 0], [73, 25, -18], 27.1492],
+        [[60.2574, -34.0099, 36.2677], [60.4626, -34.1751, 39.4387], 1.2644]].forEach(([a, b, expected]) => {
+        assert.ok(Math.abs(vision.deltaE2000(a, b) - expected) < 1e-4, JSON.stringify([a, b]) + ': ' + vision.deltaE2000(a, b));
       });
     });
 
