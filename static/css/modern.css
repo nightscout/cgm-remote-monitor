@@ -220,6 +220,9 @@ html.modern-ui {
 .modern-ui .modern-dashboard .pill.warn em { color: #ffff00; }
 .modern-ui .modern-dashboard .pill.urgent:not(.direction):not(.rawbg) { border-color: #ff5353; background: #371d24; }
 .modern-ui .modern-dashboard .pill.urgent em { color: #ff6565; }
+/* The glucose heading already shows the unit. Wait for a delta value,
+   including +0, before showing a second label beside it. */
+.modern-ui .modern-dashboard .pill.delta:has(> em:empty) { display: none; }
 .modern-ui .modern-dashboard .pill.hidden { display: none !important; }
 .modern-ui .modern-dashboard .pill.rawbg { vertical-align: middle; font-size: 14px; }
 /* Retain alarm emphasis and stale-reading strike-through from the classic UI. */

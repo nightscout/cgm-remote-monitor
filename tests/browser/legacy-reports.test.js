@@ -292,10 +292,10 @@ describe('legacy reports in a real browser', function () {
         assert.equal(saved.at(-1).url, '/api/v1/treatments/');
         const body = saved.at(-1).body;
         assert.deepEqual({id: body._id, eventType: body.eventType, carbs: body.carbs, insulin: body.insulin,
-          notes: body.notes, units: body.units, eventTime: body.eventTime},
-        {id: '55ce59bb925aa80e7071e5ba', eventType: 'Meal Bolus', carbs: '54', insulin: '3.15',
+          notes: body.notes, units: body.units, eventTime: new Date(body.created_at).toISOString()},
+        {id: '55ce59bb925aa80e7071e5ba', eventType: 'Meal Bolus', carbs: 54, insulin: 3.15,
           notes: 'Report edit cycle ' + cycle, units: 'mg/dl', eventTime: '2015-08-14T21:00:00.000Z'});
-        assert.equal(Object.hasOwn(body, 'created_at'), false);
+        assert.equal(Object.hasOwn(body, 'eventTime'), false);
         assert.equal(Object.hasOwn(body, 'mills'), false);
       }
       await page.locator('#dailystats').click();
@@ -351,6 +351,13 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#glucosedistribution-chartstyle-bar').isChecked(), true);
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution').click();
+        const totals = page.locator('#glucosedistribution-totals');
+        const expected = ['25.0%', '50.0%', '25.0%'];
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
+        await page.emulateMedia({media: 'print'});
+        assert.ok(await totals.locator('table').isVisible());
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
+        await page.emulateMedia({media: 'screen'});
         await page.locator('#glucosedistribution-chartstyle-bar').focus();
         await page.keyboard.press('ArrowRight');
         assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
@@ -363,8 +370,11 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
         await page.locator('#glucosedistribution-rangemode-tight').check();
         assert.ok((await overview.locator('svg').getAttribute('aria-label')).includes('In Tight Range'));
+        assert.equal(await totals.locator('th').last().textContent(), 'Above (>140)');
+        assert.deepEqual(await totals.locator('td').allTextContents(), expected);
         await page.locator('#glucosedistribution-0').uncheck();
         assert.equal(await overview.locator('svg path').count(), 2);
+        assert.deepEqual(await totals.locator('td').allTextContents(), ['0.0%', '50.0%', '50.0%']);
         const filteredStats = await page.locator('#glucosedistribution-report').textContent();
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         assert.equal(await overview.locator('.gd-vbar').count(), 1);
@@ -372,6 +382,7 @@ describe('legacy reports in a real browser', function () {
         await page.locator('#glucosedistribution-chartstyle-pie').check();
         await page.locator('#glucosedistribution-1').uncheck();
         assert.equal(await overview.locator('svg, .gd-vbar').count(), 0, 'empty hour selections clear the chart');
+        assert.equal(await totals.textContent(), '');
         assert.equal(await page.locator('#glucosedistribution-days').textContent(), 'Result is empty');
         await page.locator('#glucosedistribution-chartstyle-bar').check();
         await page.locator('#glucosedistribution-chartstyle-pie').check();
@@ -565,6 +576,75 @@ describe('legacy reports in a real browser', function () {
   }
 
   for (const theme of ['default', 'modern']) {
+    for (const [units, label, stored, glucose, displayed] of [
+      ['mmol', 'mmol/L', 'mg/dL', 107, '5.9'], ['mg/dl', 'mg/dL', 'mmol/L', 5.67, '102']
+    ]) {
+      it('edits treatment glucose in ' + label + ' without rounding unrelated data in ' + theme, async function editGlucose () {
+        const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
+        const previous = responses.get(key);
+        const created_at = '2015-08-08T06:00:37.456Z';
+        const treatment = {_id: 'exact-reading', eventType: 'BG Check', created_at, date: Date.parse(created_at),
+          utcOffset: 60, timestamp: created_at, units: stored, glucose, glucoseType: 'Finger', isValid: true};
+        responses.set(key, [treatment, {_id: 'no-label', eventType: 'Bolus Wizard', created_at, glucose: 107}]);
+        try {
+          await withReports(async page => {
+            await page.evaluate(({theme, units}) => {
+              Object.assign(window.Nightscout.client.settings, {theme, units});
+            }, {theme, units});
+            await page.locator('#rp_to').fill('2015-08-08');
+            await page.locator('#treatments').click(); await show(page);
+            const row = id => page.locator('tr.border_bottom').filter({has: page.locator('.editTreatment[data*="' + id + '"]')});
+            const reading = row('exact-reading');
+            const column = theme === 'modern' ? 2 : 3;
+            const confirm = page.waitForEvent('dialog').then(async dialog => {
+              const message = dialog.message(); await dialog.dismiss(); return message;
+            });
+            if (theme === 'modern') await reading.locator('summary').click();
+            await reading.locator('.deleteTreatment').click();
+            assert.ok((await confirm).includes(displayed + ' ' + label));
+            assert.equal((await reading.locator('td').nth(column).textContent()).split(' ')[0], displayed);
+            assert.equal(await row('no-label').locator('td').nth(column).textContent(), units === 'mmol' ? '5.9' : '107');
+            const save = async () => {
+              await page.getByRole('button', {name: 'Save', exact: true}).click(); await idle(page);
+              return requests.filter(request => request.method === 'PUT').at(-1).body;
+            };
+            await reading.locator('.editTreatment').click();
+            const input = page.locator('#rped_glucoseValue');
+            assert.equal(await input.inputValue(), displayed);
+            assert.equal(await page.locator('#rped_glucoseUnits').textContent(), '(' + label + ')');
+            await input.fill(displayed + (displayed.includes('.') ? '0' : '.0'));
+            await page.locator('#rped_adnotes').fill('Note only');
+            const saved = await save();
+            assert.equal(saved.glucose, glucose);
+            assert.equal(saved.units, stored);
+            assert.equal(saved.date, treatment.date);
+            assert.equal(saved.timestamp, created_at);
+            assert.equal(Date.parse(saved.created_at), treatment.date);
+            assert.ok(saved.created_at.endsWith('+01:00'));
+            assert.equal(saved.isValid, true);
+            assert.equal(saved.notes, 'Note only');
+            assert.ok(!('mills' in saved));
+            await reading.locator('.editTreatment').click();
+            const changed = units === 'mmol' ? 6.2 : 112;
+            await input.fill(String(changed));
+            await page.locator('#rped_eventTimeValue').fill('06:15');
+            const edited = await save();
+            assert.equal(edited.glucose, changed);
+            assert.equal(edited.units, units);
+            assert.equal(edited.date, treatment.date + 900000);
+            assert.equal(Date.parse(edited.created_at), edited.date);
+            assert.equal(Date.parse(edited.timestamp), edited.date);
+            await row('no-label').locator('.editTreatment').click();
+            await page.locator('#rped_adnotes').fill('Still no label');
+            const unlabelled = await save();
+            assert.equal(unlabelled.glucose, 107);
+            assert.ok(!('units' in unlabelled));
+            assert.ok(!('date' in unlabelled));
+          });
+        } finally {responses.set(key, previous);}
+      });
+    }
+
     it('preserves profile switches through report tabs and a note-only edit in ' + theme, async function () {
       const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
       const previous = responses.get(key);
@@ -601,7 +681,7 @@ describe('legacy reports in a real browser', function () {
           assert.equal(saved.profile, 'Exercise');
           assert.equal(saved.profileJson, treatment.profileJson);
           assert.equal(saved.notes, 'Changed note only');
-          assert.equal(saved.eventTime, treatment.created_at);
+          assert.equal(new Date(saved.created_at).toISOString(), treatment.created_at);
         });
       } finally {responses.set(key, previous);}
     });

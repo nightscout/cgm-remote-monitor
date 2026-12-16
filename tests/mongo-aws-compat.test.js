@@ -24,6 +24,11 @@ describe('MongoDB AWS credential compatibility', function () {
   async function authenticate(uri, expected) {
     const config = configure(uri, {maxPoolSize:5});
     const client = new MongoClient(config.uri, config.options);
+    assert.equal(client.options.maxPoolSize, 5);
+    await authenticateClient(client, expected);
+  }
+
+  async function authenticateClient(client, expected) {
     const credentials = client.options.credentials;
     const provider = new MongoDBAWS(credentials.mechanismProperties.AWS_CREDENTIAL_PROVIDER);
     const commands = [];
@@ -46,9 +51,15 @@ describe('MongoDB AWS credential compatibility', function () {
       await provider.auth({connection, credentials});
       assert.equal(commands.length, 2);
       assert.equal(commands[1].conversationId, 17);
-      assert.equal(client.options.maxPoolSize, 5);
     } finally {await client.close();}
   }
+
+  it('uses the server credential adapter for the identifier cleanup client', async function () {
+    const tool = require('../tools/identifier-duplicates');
+    const uri = awsUri.replace('127.0.0.1', 'fixture%2Fkey:fixture%2Fsecret@127.0.0.1')
+      + '&authMechanismProperties=AWS_SESSION_TOKEN:fixture%2Ftoken';
+    await authenticateClient(tool.createClient(uri), {accessKeyId:'fixture/key', sessionToken:'fixture/token'});
+  });
 
   it('preserves encoded URI credentials and session token through two authentications', async function () {
     const accessKeyId = 'fixture/access+key';

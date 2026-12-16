@@ -192,6 +192,22 @@ a, a:visited, a:link {
   line-height: 34px;
 }
 
+#profile-setup {
+  color: #fff;
+  background: #303944;
+  padding-inline: .4em;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+#profile-setup a {
+  margin-inline-start: .5em;
+  color: inherit;
+  text-decoration: underline;
+}
+
 .minorPills {
   font-size: 22px;
   line-height: 25px;

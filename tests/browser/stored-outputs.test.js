@@ -65,7 +65,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         window.sinkFixture = {plugins, scripts: Array.from(document.scripts)};
         window.sinkFixture.reportClient = () => ({
           careportal: {resolveEventName: value => value}, profilefunctions: {listBasalProfiles: () => []},
-          sbx: {data: {profile: {applyTimezone: value => window.moment(value)}}},
+          sbx: {data: {profile: {getUnits: () => 'mg/dl', applyTimezone: value => window.moment(value)}}},
           settings: {timeFormat: 24, units: 'mg/dl'}, translate, utils: {}
         });
         if (chart) window.sinkFixture.client = window.NightscoutTestModules.makeChart(window.d3, window);

@@ -2,7 +2,7 @@
 
 This page recorded the September 2026 modernization-branch matrix (floating
 Node 22/24 against MongoDB 5, 6, 7 and 8). That matrix is superseded: from
-16.0.0, CI tests the edges of the supported range (Node 22.23.4 and the newest
+16.0.0, CI tests the edges of the supported range (Node 22.24.0 and the newest
 Node 26 against MongoDB 5.0 and 8.0, plus the two lanes that keep the required
 check names), every browser engine on Node 26, and a manual extended run
 before a release. See

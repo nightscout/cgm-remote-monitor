@@ -738,6 +738,13 @@ paths:
           description: Redirect to a status badge image (`.png`, `.svg`).
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '429':
+          description: Too many status requests from this client. All formats share one budget.
+          headers:
+            Retry-After:
+              description: Seconds until the client can try again.
+              schema:
+                type: integer
   /devicestatus:
     get:
       summary: Devicestatus records matching a query

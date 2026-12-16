@@ -100,6 +100,28 @@ named vocabularies in the same file:
 | `resend` (a rule's `resend: true`) | the re-send switch (ID-RESEND-SWITCH, below): marks the create rules whose matched outcome `WRITE_RESEND` and `WRITE_DELETED_RESEND` may change. Edits, the preBolus record and deletes never carry it | `true` |
 | `ON_DELETED` (a rule's `deleted`) | on-deleted (ID-Q4, ID-Q3): what a write does when the record its match reaches is soft-deleted, by the kind of key that reached it (`identifier`, `identity`, API v3's `computed` identifier, `time`). A re-send on an identity is acknowledged and writes nothing; a time key does not see the deleted record, so a new one is stored; an edit is not applied (`WRITE_DELETED_EDIT=ignore\|refuse`, `DeletedRecordError` 410). API v3's computed identifier by collection (`V3_COMPUTED_IDENTIFIER`: acknowledged, except treatments, which revive in 16.0.0) | `stays-deleted`, `stays-deleted-edit`, `revive`, `hidden`, `matched` (the socket's profile, Q-R) |
 
+For API v3 treatment creates, `mealMatch: 'components'` distinguishes
+`Meal Bolus` uploads by the presence of insulin and carbs. An explicit identifier
+match takes priority, including a v1 record addressed by its displayed ID.
+An ID-less POST cannot use a computed ID to revert an edit that changed
+the stored components. On a miss, check the other v16 keys for that device
+and time as well as the v15 generated ID. An edited v16 meal under its old
+key can only be acknowledged without writing when the current amounts and
+uploader identity match a unique live row. A stale or conflicting replay
+is refused. There is no change to the stored ID. Only then can
+the optional time fallback select a live v1 record with the same components.
+For multiple v1 candidates, an ID-less POST can be acknowledged without a
+write (200) if exactly one live row matches all amounts and compatible
+client metadata and its displayed ID addresses only that row. Search all
+matching rows, since the retry can refer to an older one. A shared legacy
+ID or an unresolved tie is refused after the update permission check
+(`ambiguous-meal`, HTTP 400, no ID or write). This avoids assigning a
+guessed ID to later client edits. The admin notice contains no meal data
+and stays in memory until restart. The warning uses the UTC treatment
+time as its reference. Debug logging adds component names only.
+This is separate from the configurable 409 for `WRITE_RESEND=refuse`.
+The usual P4 rule still applies to exact identifier matches.
+
 ### The re-send switch: `WRITE_RESEND` and `WRITE_DELETED_RESEND`
 
 The table's `onMatch`, `onIdentifier`, `onIdentifierMatch` and `onExact` values are the outcomes under
@@ -129,8 +151,9 @@ in-process entries matched that way merge as on 15.0.9.
 which brings it back, as one record, on every path. Under `acknowledge` or `refuse` nothing is revived. A
 time key stores a new record beside the deleted one under either value.
 
-An answer without a write (acknowledged or refused) is still a `write(intent)`: its item names the stored
-record and `isNotWritten()` is true for it, so no module announces it, and `WriteResult.updated` is absent
+An answer without a write (acknowledged or refused) is still a `write(intent)`. Its item names the stored
+record unless the meal is ambiguous, in which case both IDs are null.
+`isNotWritten()` is true for it, so no module announces it, and `WriteResult.updated` is absent
 or empty. API v3 answers such a POST in the route; the route calls the step's `settle()`, which returns
 exactly `{ items, event: null, adapter: null }` (one item, `unchanged` or `refused`, `removed` and `updated`
 absent) and, through `forCollectionIntent`, emits one D-EVENT with one record, also for the on-deleted
@@ -187,15 +210,25 @@ decided 2026-10-31) puts one
 partial unique index, `identifier_unique`, on each collection: entries, treatments, devicestatus,
 profile, food, activity and settings. It covers every record whose `identifier` is a non-empty string,
 soft-deleted records included, and leaves out records whose `identifier` is absent, `null`, empty or not
-a string (`partialFilterExpression: { identifier: { $type: 'string', $gt: '' } }`). The build and the
-duplicate count run at boot, in `lib/storage/identifier-index.js`:
+a string (`partialFilterExpression: { identifier: { $type: 'string', $gt: '' } }`). A legacy array
+containing a non-empty string contributes each of its elements as an index key.
+
+New indexes use `{ identifier: -1 }` so they coexist with API v3's ascending `identifier_1` even on
+MongoDB 4.4. The direction has no effect on uniqueness. An existing ascending `identifier_unique`
+with the same options is reused. A different definition, such as a filter that excludes deleted
+records, is reported as `failed` and left in place in every mode, including `drop`. Inspect the
+definition before deciding how to resolve a conflict.
+
+The build and duplicate count run at boot in `lib/storage/identifier-index.js`.
 
 - `try`: the index is built online on each collection where no stored records share an identifier.
   Where some do, the server logs, per collection, how many identifiers are shared and by how many
   records (never the values), shows the same counts under `identifierIndex` in `/api/v1/status.json`,
   raises an admin notification, and runs without the index there. Records whose stored `identifier` is
   not a string (null, a number, an array: written before identifier-format treated such a value as absent)
-  are counted on their own line and under `nonStringIdentifiers`.
+  are counted on their own line and under `nonStringIdentifiers`. After 20 seconds startup can
+  continue with collections marked `building`. As each finishes, the status page updates readiness
+  and any duplicate counts, and the server logs and notifies administrators of late duplicates.
 - `require`: as `try`, but a collection without the index stops the boot.
 - `off`: nothing is built and nothing is dropped. An index already there is left as it is and is still
   enforced; the server logs, per collection, `identifier index on <name>: present and enforced: ...`, and
@@ -219,23 +252,22 @@ the error cannot arise, so the entry does nothing.
 
 - Report the records that block the index:
   `node tools/identifier-duplicates.js report [--collections treatments,entries] [--show-identifiers]`.
-  It connects as the server does (`MONGODB_URI` and the `MONGO_*_COLLECTION` settings).
+  It uses the server's MongoDB connection settings, including the `MONGODB-AWS` credential
+  provider and the `MONGO_*_COLLECTION` names. The report counts current index conflicts,
+  including shared array elements.
 - Resolve them: `node tools/identifier-duplicates.js resolve` prints what it would do;
-  `resolve --apply` does it. Stop the server and take a backup first. It first unsets each stored
-  identifier that is not a string (its value kept in `identifierReleased`). In each group the record P4
+  `resolve --apply` does it. Stop the server and take a backup first. The preview groups only
+  the strings that will remain after the first step. That step unsets each non-string identifier
+  and keeps its value in `identifierReleased`. In each group the record P4
   picks (`p4Pick`; with no write to compare, the newest by `_id`) among the live holders (`isValid` not
   false), or among all of them when none is live, keeps the identifier. A twin of it
   (the same `_id` stored as an ObjectId and as its string) is removed. Every other record is kept, with
   its identifier moved to `identifierReleased` and a new `srvModified`. Then start the server: under
   `try` it builds the index.
-- Remove the index, for example before reverting this change or to go back to running without it:
-  start once with `WRITE_IDENTIFIER_INDEX=drop` and check the log lines, then keep `drop` or set `off`.
-  Where that is not possible (a version without the setting is already running), drop it in the MongoDB
-  shell, once per collection:
-  `db.treatments.dropIndex('identifier_unique')` (and `entries`, `devicestatus`, `profile`, `food`,
-  `activity`, `settings`, under their configured names). A version without the index does not need it
-  dropped to run, but it then refuses a second record with a stored identifier on every path,
-  including the ones that do not match on identifier yet.
+- Rolling back the application leaves the index in place. MongoDB still rejects duplicates
+  even when the older application has no index setting. If you deliberately want to remove
+  the verified indexes, start once with `WRITE_IDENTIFIER_INDEX=drop`, check the log lines,
+  then set `off`. Keep cleanup and index removal separate from an application upgrade or rollback.
 
 ## What the step does not do
 
