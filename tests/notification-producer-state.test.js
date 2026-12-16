@@ -82,6 +82,15 @@ describe('durable producer reuses actual shipping notification semantics', funct
     } finally { console.warn = warn; }
     assert.ok(logged.length <= 1, 'logged once');
   });
+  it('re-applies a running suppression row when the earlier alarm shape is reset', function () {
+    const row = {group: 'default', level: 1, direction: '', ackedAt: now - 300000, expiresAt: now + 3300000};
+    const key = JSON.stringify([row.group, row.level, row.ackedAt, row.expiresAt]);
+    const old = {alarms: [{level: 1, group: 'default', lastAckTime: row.ackedAt, silenceTime: 3600000}], effects: [], acks: [key], output: null};
+    const warn = console.warn; console.warn = () => {};
+    try { state = old; consume([notice], [row]); } finally { console.warn = warn; }
+    assert.ok(state.effects.every(effect => effect.payload.clear), 'PRODUCER_OLD_SHAPE_REAPPLIES_ACK');
+    assert.equal(state.alarms.alarms.find(timer => timer.level === 1).lastAckTime, row.ackedAt);
+  });
   // C2(8) as amended 2026-12-16: a group whose selected alarm changes event
   // sends the single-site "alarm replaced" clear before the new alarm.
   const urgent = eventName => ({kind: 'notify', level: 2, title: 'Urgent ' + eventName, message: 'Synthetic', plugin: {name: 'synthetic'}, group: 'default', eventName});
