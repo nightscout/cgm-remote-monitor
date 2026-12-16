@@ -161,10 +161,53 @@ any profiles are stored. Split larger profile imports into smaller requests.
 
 This release rejects `$where`, `$function` and `$accumulator` when used to
 submit JavaScript through Nightscout database queries. Replace such filters
-with ordinary MongoDB comparison, logical or aggregation operators. Explicit
+with supported comparison or logical operators. Explicit
 literal values containing these names remain data. Profile filter requests
 rejected by this validation return HTTP 400 with an explanatory message;
 other profile storage failures return a generic HTTP 500.
+
+### Regular expression filters
+
+Nightscout 16 checks API v1 `$regex`, v1 `/pattern/flags` and API v3 `$re` filters
+by default. No database migration is needed. Before upgrading, check custom reports
+and uploader queries against the following rules.
+
+- Send one string per pattern, up to 512 characters. Prefer a simple character
+  class such as `[A-Za-z]+`. The check uses JavaScript regex syntax and can refuse
+  MongoDB-specific syntax. It rejects nested quantifiers, backreferences, more
+  than 25 quantifiers and repeated alternatives unless they are demonstrably
+  disjoint single characters. With the case-insensitive `i` flag, use a
+  character class such as `[SM]+` in place of a repeated choice like `(S|M)+`.
+  The server-generated patterns for `/times` and `/slice` keep their separate
+  expansion checks.
+- API v3 accepts regex filters on the fields below, both directly and inside
+  `filter_parameters`. Other comparison operators keep their existing field rules.
+- For `created_at$re`, Nightscout converts date literals to UTC. A date such as
+  `2026-01-10` matches midnight UTC. To match the whole UTC day, use an anchored
+  prefix such as `^2026-01-10`.
+
+| Collection | Fields supporting `$re` |
+| --- | --- |
+| All | `identifier`, `app`, `device`, `created_at`, `dateString`, `subject`, `modifiedBy`, `notes` |
+| entries | `type`, `direction`, `units`, `sensor`, `transmitterId` |
+| treatments | `eventType`, `enteredBy`, `profile`, `reason`, `glucoseType`, `units`, `foodType`, `insulinType`, `pumpType`, `pumpSerial`, `carbType`, `glucoseUnits` |
+| food | `name`, `category`, `subcategory`, `unit`, `type`, `brand` |
+| profile | `defaultProfile`, `startDate`, `units`, `timezone` |
+| devicestatus | `uploader.name`, `pump.status.status`, `loop.name`, `loop.version`, `openaps.suggested.reason`, `openaps.enacted.reason` |
+| settings | `name` |
+
+For custom text fields, set a comma-separated list of exact paths such as
+`API3_REGEX_EXTRA_FIELDS=entries.vendor.model,devicestatus.vendor.label` and restart.
+Each path applies only to its named collection. Wildcards are ignored. This setting
+grants no read permissions.
+
+HTTP 400 means the filter was refused. Check the field and simplify the pattern
+before retrying. HTTP 503 with `Query took too long` means MongoDB stopped the
+query. Narrow the date range or use an equality filter. The default MongoDB time
+limit for user regex queries is 5,000 ms (`MONGO_USER_REGEX_MAX_TIME_MS`).
+Screening cannot predict every query's cost. If an existing report needs a
+temporary exception, `QUERY_REGEX_REFUSE_UNSAFE=false` (or `off`) disables
+complexity screening site-wide. The length, field and time limits still apply.
 
 ### Count and slice storage permissions
 

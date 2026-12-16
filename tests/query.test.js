@@ -377,16 +377,44 @@ describe('query', function ( ) {
     });
   });
 
-  it('leaves the backtracking check off unless QUERY_REGEX_REFUSE_UNSAFE=true', function () {
-    (process.env[safeRegex.REFUSE_UNSAFE_ENV] === undefined).should.equal(true);
-    var pattern = nestedQuantifier('x');
-    safeRegex.validate(pattern).should.equal(pattern);
-    process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'false';
+  it('screens caller patterns by default and supports an explicit compatibility setting', function () {
+    const name = safeRegex.REFUSE_UNSAFE_ENV;
+    const previous = process.env[name];
+    const pattern = nestedQuantifier('x');
     try {
-      safeRegex.validate(pattern).should.equal(pattern);
+      delete process.env[name];
+      (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+      for (const value of ['true', 'on', '', 'unexpected']) {
+        process.env[name] = value;
+        (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+      }
+      for (const value of ['false', 'OFF']) {
+        process.env[name] = value;
+        safeRegex.validate(pattern).should.equal(pattern);
+        (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
+          .should.throw({ code: 'UNSAFE_REGEX' });
+      }
     } finally {
-      delete process.env[safeRegex.REFUSE_UNSAFE_ENV];
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
     }
+  });
+
+  it('distinguishes single-character alternatives from overlapping or nested choices', function () {
+    for (const pattern of ['^([A-Z]|[a-z])+[/-][AB]$', '^(?:A|B)+$', '^[+|()]+$', '^Sensor\\+']) {
+      safeRegex.validate(pattern).should.equal(pattern);
+    }
+    for (const pattern of [shapes.repeatedChoice('[A-Z]', '[A-F]'), shapes.repeatedChoice('a', 'aa'),
+      shapes.group(shapes.group('a|aa')) + '+', shapes.repeatedGroup('x')]) {
+      (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+    }
+  });
+
+  it('returns query validation errors for malformed caller patterns and shorthand flags', function () {
+    (() => safeRegex.validate('^(A|a)+$', 'i')).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validate('Sensor', ['i'])).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validate('[')).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => query.parseRegEx('/Sensor/ii')).should.throw({ code: 'UNSAFE_REGEX' });
   });
 
   it('refuses a pattern over the length limit whether or not the check is on', function () {

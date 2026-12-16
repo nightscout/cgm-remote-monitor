@@ -88,6 +88,8 @@ paths:
           $ref: '#/components/responses/404NotFound'
         406:
           $ref: '#/components/responses/406NotAcceptable'
+        503:
+          description: Query took too long. Narrow the search and retry.
 
 
     ######################################################################################
@@ -669,7 +671,7 @@ components:
         `nin`=not in specified set, `eventType$nin=Temp%20Basal|Temporary%20Target`
 
 
-        `re`=regex pattern, `eventType$re=Temp.%2A`
+        `re`=regex pattern, `eventType$re=Temp.%2A`. Supply a single string of up to 512 characters on a supported text field. The same rules apply inside `filter_parameters`. See the runtime upgrade guide for fields by collection and `API3_REGEX_EXTRA_FIELDS`. Refused fields or patterns return HTTP 400. A MongoDB query timeout returns HTTP 503 (default limit 5 seconds).
 
 
         When filtering by field `date`, `created_at`, `srvModified` or `srvCreated`, you can choose from three input formats
