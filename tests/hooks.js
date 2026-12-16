@@ -1,5 +1,9 @@
 'use strict;'
 
+// Svelte 5 report views are compiled by svelte-loader in the webpack build;
+// register a require hook so the Node/jsdom suites can load and mount them too.
+require('./svelte-require-hook').install();
+
 // NS_TEST_BACKEND: validated here, so an unknown name stops the run before any
 // test file loads (tests/support/backends.js).
 require('./support/backends').install();

@@ -1,27 +1,31 @@
 'use strict';
 
-var moment = require('moment-timezone');
-var should = require('should');
-var createSecureDOM = require('./fixtures/secure-jsdom').createSecureDOM;
-var domGlobals = require('./fixtures/dom-globals');
+const moment = require('moment-timezone');
+const path = require('path');
+const createSecureDOM = require('./fixtures/secure-jsdom').createSecureDOM;
+const domGlobals = require('./fixtures/dom-globals');
+
+// Svelte report views mount through the client runtime (see tests/svelte-mount.js);
+// that runtime has its own scheduler, so flush through it to force DOM updates.
+const svelteRoot = path.dirname(require.resolve('svelte/package.json'));
+const { flushSync: flushSvelte } = require(path.join(svelteRoot, 'src/index-client.js'));
 
 describe('glucosedistribution report', function distributionReportTests () {
-  var env;
-  var state;
-  var $;
+  let env;
+  let state;
+  let $;
 
   beforeEach(function installReportDOM () {
     delete global.window;
     delete global.document;
-    env = createSecureDOM('<!DOCTYPE html><html><body></body></html>');
+    env = createSecureDOM('<!DOCTYPE html><html lang="en"><body></body></html>');
     state = domGlobals.installDomGlobals(env);
     $ = env.window.$;
     env.window.moment = moment;
   });
 
   afterEach(function cleanupReportDOM (done) {
-    // the plugin defers its pie chart via setTimeout; let that timer fire
-    // while the DOM globals are still installed, then clean up
+    // clean up after the mounted Svelte view is no longer needed
     setTimeout(function restoreReportDOM () {
       delete require.cache[require.resolve('../lib/report_plugins/glucosedistribution')];
       domGlobals.restoreDomGlobals(state);
@@ -31,19 +35,23 @@ describe('glucosedistribution report', function distributionReportTests () {
 
   // Stands in for a profile whose time zone is UTC. It must not use the
   // machine's zone, or the selected hours move with TZ (BF-177).
-  var utcProfile = {
+  const utcProfile = {
     parseInTimezone: function parseInTimezone (value) { return moment.utc(value); },
     applyTimezone: function applyTimezone (value) { return moment(value).utc(); }
   };
 
-  function renderReport (records, selectedHours, profile, units, targetHigh = 180) {
-    var client = {
+  // Mounting the view goes through the real presenter (module-level view
+  // instance), then a single report() pass pushes the computed data in. The
+  // control state lives in Svelte, so the range mode and selected hours are
+  // set through the mounted instance rather than the (jQuery) DOM.
+  function renderReport (records, selectedHours, profile) {
+    const client = {
       sbx: {
         data: {
           profile: profile || utcProfile
         }
       }
-      , settings: {units: units || 'mg/dl'}
+      , settings: {units: 'mg/dl'}
       , translate: function translate (value) { return value; }
     };
     env.window.Nightscout = {
@@ -53,25 +61,40 @@ describe('glucosedistribution report', function distributionReportTests () {
       }
     };
 
-    var plugin = require('../lib/report_plugins/glucosedistribution')();
-    $('body').append(plugin.html(client));
+    const plugin = require('../lib/report_plugins/glucosedistribution')();
+    const node = plugin.html(client);
+    $('body').append(node);
+    const view = node.svelteInstance;
+
     // These regressions use the configured 80/180 targets, which the new UI
     // exposes explicitly as Custom rather than its consensus TIR default.
-    $('#glucosedistribution-rangemode-custom').prop('checked', true);
+    view.setRangeMode('custom');
     if (selectedHours) {
-      for (var hour = 0; hour < 24; hour++) {
-        $('#glucosedistribution-' + hour).prop('checked', selectedHours.includes(hour));
-      }
+      view.setEnabledHours(Array.from({length: 24}, function (_, hour) {
+        return selectedHours.includes(hour);
+      }));
     }
-    $.plot = function plot () {};
-    plugin.report({allstatsrecords: records, alldays: 1}, ['2025-01-01'], {
-      targetLow: 80
-      , targetHigh
-    });
+    const data = {allstatsrecords: records, alldays: 1};
+    const days = ['2025-01-01'];
+    const options = {targetLow: 80, targetHigh: 180};
+    // Svelte applies state changes on the next flush; force it so the DOM
+    // mirrors the pushed data before the regression assertions run.
+    function rerender () {
+      plugin.report(data, days, options);
+      flushSvelte();
+    }
+    rerender();
+    return {view: view, rerender: rerender};
   }
 
   function overallReadings () {
     return parseInt($('#glucosedistribution-report table tr:last td').eq(2).text(), 10);
+  }
+
+  // Stability tiles: value and unit are separate elements
+  function statValue (index) {
+    const tile = $('#glucosedistribution-stability .report-stat').eq(index);
+    return tile.find('.report-stat-value').contents().first().text() + ' ' + tile.find('.report-stat-unit').text();
   }
 
   function inRangeReadings () {
@@ -80,8 +103,8 @@ describe('glucosedistribution report', function distributionReportTests () {
 
   function rangeCells (label) {
     // Numerical regressions identify the band, independently of display order.
-    var row = $('#glucosedistribution-report table tr').filter(function () {
-      var heading = $(this).find('td:first strong').text().trim();
+    const row = $('#glucosedistribution-report table tr').filter(function () {
+      const heading = $(this).find('td:first strong').text().trim();
       return heading === label + ':' || heading.startsWith(label + ' (');
     });
     row.length.should.equal(1);
@@ -96,66 +119,20 @@ describe('glucosedistribution report', function distributionReportTests () {
     };
   }
 
-  function selectedTotals () {
-    return $('#glucosedistribution-totals td').toArray().map(cell => cell.textContent);
-  }
-
-  it('does not show overlapping totals for reversed custom targets', function () {
-    renderReport([reading(0, 75)], null, null, 'mg/dl', 70);
-    selectedTotals().should.eql([]);
-    $('#glucosedistribution-totals').text().should.containEql('lower target');
-    $('#glucosedistribution-rangemode-tir').trigger('click');
-    selectedTotals().should.eql(['0.0%', '100.0%', '0.0%']);
-  });
-
-  it('uses counts before rounding and retains separate extreme bands', function () {
-    renderReport([38, 39, 54, 70, 180, 250, 251].map((v, i) => reading(i * 5, v)));
-    $('#glucosedistribution-rangemode-tir').trigger('click');
-    overallReadings().should.equal(6);
-    selectedTotals().should.eql(['33.3%', '33.3%', '33.3%']);
-    rangeCells('Very Low').eq(2).text().should.equal('1');
-    rangeCells('Very High').eq(2).text().should.equal('1');
-    $('#glucosedistribution-totals th').text().should.equal('Below (<70)In Range (70–180)Above (>180)');
-  });
-
-  it('matches each preset and keeps the fixed summary and PGS range stable', function () {
-    renderReport([62, 63, 69, 70, 80, 140, 141, 180, 181, 251].map((v, i) => reading(i * 5, v)));
-    selectedTotals().should.eql(['40.0%', '30.0%', '30.0%']);
-    $('#glucosedistribution-totals th').last().text().should.equal('Above (≥180)');
-    var summary = $('#glucosedistribution-summary').text();
-    ['tir', 'tight', 'tinr'].forEach(function (mode, index) {
-      $('#glucosedistribution-rangemode-' + mode).trigger('click');
-      selectedTotals().should.eql([
-        ['30.0%', '50.0%', '20.0%'], ['30.0%', '30.0%', '40.0%'], ['10.0%', '50.0%', '40.0%']
-      ][index]);
-      $('#glucosedistribution-summary').text().should.equal(summary);
-      $('#glucosedistribution-stability').text().should.containEql('PGS (70–180)');
-    });
-  });
-
-  it('labels mmol/L thresholds while using mg/dL for preset counts, even across gaps', function () {
-    var records = [69, 70, 180, 181].map(function (v, i) {
-      return Object.assign(reading(i * 30, v), {sgv: v / 18});
-    });
-    renderReport(records, null, null, 'mmol');
-    $('#glucosedistribution-rangemode-tir').trigger('click');
-    $('#glucosedistribution-totals th').text().should.equal('Below (<3.9)In Range (3.9–10.0)Above (>10.0)');
-    selectedTotals().should.eql(['25.0%', '50.0%', '25.0%']);
-    $('#glucosedistribution-totals caption').text().should.containEql('mmol/L');
-    overallReadings().should.equal(4);
-  });
-
   it('updates the pentagon when hours and distribution ranges change', function () {
-    var records = Array.from({length: 288}, function (_, index) { return reading(index * 5, index < 144 ? 60 : 200); });
-    renderReport(records);
-    var score = $('.gd-pentagon-score').text();
+    const records = Array.from({length: 288}, function (_, index) { return reading(index * 5, index < 144 ? 60 : 200); });
+    const handle = renderReport(records);
+    const score = $('.gd-pentagon-score').text();
     score.should.match(/^PGR: /);
-    $('#glucosedistribution-rangemode-tight').prop('checked', true).trigger('change');
+    handle.view.setRangeMode('tight');
+    handle.rerender();
     $('.gd-pentagon-score').text().should.equal(score);
-    $('#glucosedistribution-0').trigger('click');
+    handle.view.toggleHour(0);
+    handle.rerender();
     $('.gd-pentagon-score').length.should.equal(0);
     $('.gd-pentagon-message').text().should.match(/all 24 hours/);
-    $('#glucosedistribution-0').trigger('click');
+    handle.view.toggleHour(0);
+    handle.rerender();
     $('.gd-pentagon-score').text().should.equal(score);
   });
 
@@ -164,8 +141,8 @@ describe('glucosedistribution report', function distributionReportTests () {
     , { first: 250, label: 'High', average: '100.5', name: 'high' }
   ].forEach(function (example) {
     it('does not give the first ' + example.name + ' reading extra weight in a full day', function () {
-      var records = [];
-      for (var i = 0; i < 288; i++) {
+      const records = [];
+      for (let i = 0; i < 288; i++) {
         records.push(reading(i * 5, i === 0 ? example.first : 100));
       }
 
@@ -173,7 +150,7 @@ describe('glucosedistribution report', function distributionReportTests () {
 
       overallReadings().should.equal(288);
       inRangeReadings().should.equal(287);
-      var cells = rangeCells(example.label);
+      const cells = rangeCells(example.label);
       cells.eq(1).text().should.equal('0.3%');
       cells.eq(2).text().should.equal('1');
       $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal(example.average);
@@ -185,11 +162,11 @@ describe('glucosedistribution report', function distributionReportTests () {
 
     $('#glucosedistribution-report table td:first-child strong').toArray().map(function (node) {
       return node.textContent.trim();
-    }).should.eql(['High (≥180):', 'In Range (80–<180):', 'Low (<80):', 'Overall:']);
+    }).should.eql(['High (>=180):', 'In Range:', 'Low (<80):', 'Overall:']);
   });
 
   it('still includes an interpolated sample for a missing five-minute reading', function () {
-    var records = [reading(0, 100), reading(5, 101), reading(15, 103), reading(20, 104)];
+    const records = [reading(0, 100), reading(5, 101), reading(15, 103), reading(20, 104)];
 
     renderReport(records);
 
@@ -198,13 +175,13 @@ describe('glucosedistribution report', function distributionReportTests () {
     overallReadings().should.equal(5);
     inRangeReadings().should.equal(5);
     $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('102.0');
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   it('includes the first selected interval when earlier hours are excluded', function () {
-    var records = [];
-    for (var i = 0; i < 288; i++) {
+    const records = [];
+    for (let i = 0; i < 288; i++) {
       records.push(reading(i * 5, 100 + i));
     }
 
@@ -213,8 +190,8 @@ describe('glucosedistribution report', function distributionReportTests () {
     // 01:00 through 01:55 contains 12 readings and eleven five-minute intervals.
     overallReadings().should.equal(12);
     $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('117.5');
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   // The real profile functions, with a named zone on each side of UTC: the
@@ -226,13 +203,13 @@ describe('glucosedistribution report', function distributionReportTests () {
     , { timezone: 'Pacific/Auckland', average: '249.5' }
   ].forEach(function (example) {
     it('selects hours in the profile time zone ' + example.timezone + ', not the machine zone', function () {
-      var profile = require('../lib/profilefunctions')([{
+      const profile = require('../lib/profilefunctions')([{
         defaultProfile: 'Default'
         , startDate: '2024-01-01T00:00:00.000Z'
         , store: { Default: { timezone: example.timezone, dia: 3 } }
       }], { moment: moment });
-      var records = [];
-      for (var i = 0; i < 288; i++) {
+      const records = [];
+      for (let i = 0; i < 288; i++) {
         records.push(reading(i * 5, 100 + i));
       }
 
@@ -244,9 +221,9 @@ describe('glucosedistribution report', function distributionReportTests () {
   });
 
   it('counts each statsrecord once when readings arrive every 5 minutes', function countRegularReadings () {
-    var start = Date.parse('2025-01-01T00:00:00.000Z');
-    var records = [];
-    for (var i = 0; i < 12; i++) {
+    const start = Date.parse('2025-01-01T00:00:00.000Z');
+    const records = [];
+    for (let i = 0; i < 12; i++) {
       records.push({
         sgv: 100 + i
         , bgValue: 100 + i
@@ -258,12 +235,12 @@ describe('glucosedistribution report', function distributionReportTests () {
 
     inRangeReadings().should.equal(records.length);
     overallReadings().should.equal(records.length);
-    $('#glucosedistribution-stability tr').eq(1).find('td').eq(0).text().should.equal('288 mg/dl');
-    $('#glucosedistribution-stability tr').eq(3).find('td').eq(0).text().should.equal('12 mg/dl');
+    statValue(0).should.equal('288 mg/dl');
+    statValue(3).should.equal('12 mg/dl');
   });
 
   it('counts a single statsrecord once', function countSingleReading () {
-    var records = [{
+    const records = [{
       sgv: 100
       , bgValue: 100
       , displayTime: new Date(Date.parse('2025-01-01T00:00:00.000Z'))

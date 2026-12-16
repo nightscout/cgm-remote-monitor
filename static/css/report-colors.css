@@ -1,0 +1,211 @@
+/* Colour palette for the reports, shared by report.css and report-dark.css.
+   Loaded synchronously before them. This file holds only the raw colour palettes;
+   the semantic tokens that map palette colours to the report UI live in
+   report.css (light theme) and report-dark.css (dark theme).
+
+   Within each colour family the solid entries are sorted from darkest to lightest
+   and numbered so that a higher number means a lighter colour (01 = darkest).
+   Near-duplicate colours (CIEDE2000 ΔE ≤ 4) have been merged. The -alpha entries
+   are translucent variants of their base colour and share its number. The
+   transparent / alpha family holds the generic shadow/overlay tints and is kept
+   as-is. */
+
+:root {
+  /* Transparent / alpha */
+  --color-alpha-01       : rgba(38, 50, 56, 0.92);
+  --color-alpha-02       : rgba(0, 0, 0, 0.6);
+  --color-alpha-03       : rgba(0, 0, 0, 0.55);
+  --color-alpha-04       : rgba(0, 0, 0, 0.53);
+  --color-alpha-05       : rgba(0, 0, 0, 0.35);
+  --color-alpha-06       : rgba(0, 0, 0, 0.3);
+  --color-alpha-07       : rgba(31, 111, 196, 0.5);
+  --color-alpha-08       : rgba(90, 155, 230, 0.55);
+  --color-alpha-09       : rgba(43, 191, 145, 0.35);
+  --color-alpha-10       : rgba(86, 170, 236, 0.45);
+  --color-alpha-11       : rgba(0, 0, 0, 0.15);
+  --color-alpha-12       : rgba(86, 170, 236, 0.4);
+  --color-alpha-13       : rgba(67, 160, 71, 0.22);
+  --color-alpha-14       : rgba(27, 46, 68, 0.15);
+  --color-alpha-15       : rgba(24, 52, 77, 0.14);
+  --color-alpha-16       : rgba(251, 140, 0, 0.22);
+  --color-alpha-17       : rgba(76, 175, 80, 0.2);
+  --color-alpha-18       : rgba(31, 111, 196, 0.18);
+  --color-alpha-19       : rgba(67, 160, 71, 0.18);
+  --color-alpha-20       : rgba(41, 68, 102, 0.13);
+  --color-alpha-21       : rgba(86, 170, 236, 0.25);
+  --color-alpha-22       : rgba(76, 175, 80, 0.18);
+  --color-alpha-23       : rgba(251, 140, 0, 0.18);
+  --color-alpha-24       : rgba(121, 176, 240, 0.28);
+  --color-alpha-25       : rgba(27, 46, 68, 0.1);
+  --color-alpha-26       : rgba(76, 175, 80, 0.16);
+  --color-alpha-27       : rgba(0, 0, 0, 0.08);
+  --color-alpha-28       : rgba(76, 175, 80, 0.15);
+  --color-alpha-29       : rgba(43, 191, 145, 0.14);
+  --color-alpha-30       : rgba(90, 155, 230, 0.2);
+  --color-alpha-31       : rgba(86, 170, 236, 0.2);
+  --color-alpha-32       : rgba(229, 115, 115, 0.22);
+  --color-alpha-33       : rgba(76, 175, 80, 0.12);
+  --color-alpha-34       : rgba(0, 0, 0, 0.06);
+  --color-alpha-35       : rgba(239, 83, 80, 0.16);
+  --color-alpha-36       : rgba(229, 115, 115, 0.18);
+  --color-alpha-37       : rgba(38, 62, 88, 0.06);
+  --color-alpha-38       : rgba(121, 176, 255, 0.14);
+  --color-alpha-39       : rgba(41, 68, 102, 0.04);
+  --color-alpha-40       : rgba(255, 255, 255, 0.045);
+  --color-alpha-41       : rgba(255, 255, 255, 0.6);
+  --color-alpha-42       : #fff3;
+
+  /* Neutrals */
+  --color-neutral-01     : #000000;
+  --color-neutral-02     : #0f141b;
+  --color-neutral-03     : #161d27;
+  --color-neutral-04     : #222222;
+  --color-neutral-05     : #1c2531;
+  --color-neutral-06     : #243041;
+  --color-neutral-07     : #333333;
+  --color-neutral-08     : #2b3747;
+  --color-neutral-09     : #444444;
+  --color-neutral-10     : #3b4a5d;
+  --color-neutral-11     : #555555;
+  --color-neutral-12     : #666666;
+  --color-neutral-13     : #757575;
+  --color-neutral-14     : #808080;
+  --color-neutral-15     : #d3d3d3;
+  --color-neutral-16     : #cbd6e3;
+  --color-neutral-17     : #dce4ed;
+  --color-neutral-18     : #d3eee1;
+  --color-neutral-19     : #fcebed;
+  --color-neutral-20     : #edf2f7;
+  --color-neutral-21     : #ffffff;
+
+  /* Reds */
+  --color-red-01         : #8b0000;
+  --color-red-02         : #a92d3b;
+  --color-red-03         : #b71c1c;
+  --color-red-04         : #8c564b;
+  --color-red-05         : #ad3f46;
+  --color-red-06         : #c62828;
+  --color-red-07         : #ff0000;
+  --color-red-08         : #df5260;
+  --color-red-09         : #ef5350;
+  --color-red-10         : #e65f6b;
+  --color-red-11         : #ff5959;
+  --color-red-12         : #f06b77;
+  --color-red-13         : #f47e88;
+  --color-red-14         : #fa8072;
+  --color-red-15         : #ffb3b3;
+  --color-red-16         : #ffcccc;
+  --color-red-02-alpha   : #a92d3b47;
+
+  /* Oranges */
+  --color-orange-01      : #3a2c16;
+  --color-orange-02      : #3a2c1d;
+  --color-orange-03      : #954f10;
+  --color-orange-04      : #a0522d;
+  --color-orange-05      : #9c755f;
+  --color-orange-06      : #d2691e;
+  --color-orange-07      : #b47c6a;
+  --color-orange-08      : #cc790e;
+  --color-orange-09      : #c08560;
+  --color-orange-10      : #9e908b;
+  --color-orange-11      : #ec6f00;
+  --color-orange-12      : #dc820d;
+  --color-orange-13      : #d39a6a;
+  --color-orange-14      : #ff8a65;
+  --color-orange-15      : #e7a251;
+  --color-orange-16      : #ff9a66;
+  --color-orange-17      : #ffad5c;
+  --color-orange-18      : #f0b866;
+
+  /* Ambers */
+  --color-amber-01       : #966012;
+  --color-amber-02       : #986c00;
+  --color-amber-03       : #b18e11;
+  --color-amber-04       : #e0b030;
+  --color-amber-05       : #ffb74d;
+  --color-amber-06       : #f5c94b;
+  --color-amber-07       : #ffe358;
+  --color-amber-08       : #fff0d5;
+
+  /* Limes */
+  --color-lime-01        : #7d9a1c;
+
+  /* Greens */
+  --color-green-01       : #1e3a24;
+  --color-green-02       : #2a5532;
+  --color-green-03       : #006400;
+  --color-green-04       : #217344;
+  --color-green-05       : #3f7a48;
+  --color-green-06       : #2e7d32;
+  --color-green-07       : #398445;
+  --color-green-08       : #2ca02c;
+  --color-green-09       : #43a047;
+  --color-green-10       : #6cc070;
+  --color-green-11       : #66cc66;
+  --color-green-12       : #7fd39a;
+  --color-green-13       : #b9d7bd;
+  --color-green-14       : #cfe8d2;
+  --color-green-15       : #99ff99;
+  --color-green-16       : #ccffcc;
+  --color-green-08-alpha : #2ca02c47;
+
+  /* Teals */
+  --color-teal-01        : #348165;
+  --color-teal-02        : #009b73;
+  --color-teal-03        : #539f99;
+  --color-teal-04        : #2bbf91;
+  --color-teal-05        : #5cc08a;
+
+  /* Cyans */
+  --color-cyan-01        : #1f77b4;
+  --color-cyan-02        : #0097a7;
+  --color-cyan-03        : #13a1af;
+  --color-cyan-04        : #0099ff;
+
+  /* Blues */
+  --color-blue-01        : #18283c;
+  --color-blue-02        : #243246;
+  --color-blue-03        : #1b3352;
+  --color-blue-04        : #173b63;
+  --color-blue-05        : #314150;
+  --color-blue-06        : #2d4664;
+  --color-blue-07        : #0000ff;
+  --color-blue-08        : #4a596b;
+  --color-blue-09        : #215d9c;
+  --color-blue-10        : #52657b;
+  --color-blue-11        : #0069b4;
+  --color-blue-12        : #5c6c80;
+  --color-blue-13        : #347de1;
+  --color-blue-14        : #748297;
+  --color-blue-15        : #8094aa;
+  --color-blue-16        : #5a9be6;
+  --color-blue-17        : #6f9bff;
+  --color-blue-18        : #95a6ba;
+  --color-blue-19        : #4fb3ff;
+  --color-blue-20        : #79b0f0;
+  --color-blue-21        : #a5b3c3;
+  --color-blue-22        : #a9bdd4;
+
+  /* Indigos */
+  --color-indigo-01      : #7050b5;
+  --color-indigo-02      : #8e5fd0;
+
+  /* Violets */
+  --color-violet-01      : #2c2347;
+  --color-violet-02      : #9c27b0;
+  --color-violet-03      : #8e44ad;
+  --color-violet-04      : #9467bd;
+  --color-violet-05      : #b37fe0;
+  --color-violet-06      : #a98be8;
+  --color-violet-07      : #c792ea;
+  --color-violet-08      : #b7a0f0;
+  --color-violet-09      : #c9a2ee;
+
+  /* Purples */
+  --color-purple-01      : #800080;
+  --color-purple-02      : #b07aa1;
+  --color-purple-03      : #ee82ee;
+
+  /* Pinks */
+  --color-pink-01        : #d37295;
+}

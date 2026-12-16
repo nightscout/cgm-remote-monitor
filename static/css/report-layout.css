@@ -1,0 +1,45 @@
+/*
+ * report-layout.css
+ *
+ * Gemeinsames Layout-Gerüst für alle Reports (REPORTS-concept_DE.md, Abschnitt 4).
+ * Die vier Klassen `.report`, `.report-grid`, `.report-card` und `.report-scroll`
+ * ersetzen ID-basiertes Layout-CSS. Farb- und Spacing-Variablen kommen weiterhin
+ * aus report-colors.css bzw. report-dark.css; hier stehen nur Layout-Regeln.
+ */
+
+/* Wurzel: Scope, Abstände, Farben aus den bestehenden Variablen */
+.report { --gap: 16px; --pad: 14px; --min-card: 320px; color: var(--text-body); }
+.report > header { margin-bottom: var(--gap); }
+.report :is(h2, h3) { margin: 0 0 .5em; }
+
+/* Raster: so viele Spalten wie passen, keine Media Queries nötig.
+   Alle Layout-Klassen sind unter `.report` gescoped, damit sie nur die
+   umgestellten Berichte treffen. Noch nicht umgestellte Berichte nutzen die
+   generischen Fallback-Regeln aus report.css (`.report-card`, `.report-scroll`). */
+.report .report-grid {
+  display: grid;
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(var(--min-card), 100%), 1fr));
+}
+.report .report-grid > [data-span="full"] { grid-column: 1 / -1; }
+
+/* Karte */
+.report .report-card {
+  box-sizing: border-box; min-width: 0; margin: 0; padding: var(--pad);
+  border: 1px solid var(--border-card); border-radius: 12px;
+  background: var(--bg-surface); box-shadow: 0 1px 3px var(--shadow-wtw-card);
+}
+
+/* Breite Inhalte scrollen in der Karte, nicht die Seite */
+.report .report-scroll { max-width: 100%; overflow-x: auto; }
+.report .report-scroll > figure { margin: 0; }
+.report .report-scroll > table, .report .report-scroll > figure { min-width: 720px; }
+
+/* Tabellen */
+.report table { border-collapse: collapse; width: 100%; }
+.report :is(th, td) { border: 1px solid var(--border-report-bordered-table); padding: 4px 8px; }
+.report tr:nth-child(even) > td { background: var(--bg-row-alt); }
+
+/* Das Wenige an kleinen Bildschirmen */
+@media (max-width: 600px) { .report { --pad: 8px; --gap: 8px; } }
+@media print { .report .report-scroll { overflow: visible; } .report .report-scroll > table { min-width: 0; } }
