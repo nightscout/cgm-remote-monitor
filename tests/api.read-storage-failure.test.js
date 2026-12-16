@@ -27,6 +27,7 @@ describe('API v1 requests when storage fails', function () {
       self.ctx = ctx;
       self.ctx.ddata = require('../lib/data/ddata')();
       self.app.use('/api', require('../lib/api/')(self.env, ctx));
+      self.app.use(require('../lib/server/error-handler').productionErrorHandler({log: false}));
       done();
     });
   });
@@ -98,9 +99,13 @@ describe('API v1 requests when storage fails', function () {
       self.ctx[resource].remove = failingRead;
       try {
         await request(self.app).delete('/api/' + resource + '/5f3300000000000000000d01')
-          .set('api-secret', known).timeout(5000).expect(500)
+          .set('api-secret', known).accept('json').timeout(5000).expect(500)
           .expect('Content-Type', /json/).expect(res => {
-            res.body.message.should.equal('Storage Error');
+            if (resource === 'devicestatus' || resource === 'treatments') {
+              res.body.error.should.eql({status: 500, message: 'Internal Server Error'});
+            } else {
+              res.body.message.should.equal('Storage Error');
+            }
             JSON.stringify(res.body).should.not.match(/db\.internal|27017|storage unavailable/);
           });
         reloads.should.equal(0);
