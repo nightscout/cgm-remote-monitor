@@ -82,6 +82,114 @@ describe('dataloader', function () {
 
   });
 
+  function loadWithTreatments (listTreatments, callback) {
+    const ddata = createDData();
+    const empty = function (query, cb) { cb(null, []); };
+    const ctx = {
+      settings: {},
+      bus: new (require('events').EventEmitter)(),
+      language: { translate: function (value) { return value; } },
+      ddata: ddata,
+      entries: { list: empty },
+      treatments: { list: (query, cb) => listTreatments(query, cb, ctx.bus) },
+      profile: { last: function (cb) { cb(null, []); } },
+      food: { list: function (cb) { cb(null, []); } },
+      devicestatus: { list: empty },
+      activity: { list: empty },
+      store: { db: { stats: function () { return Promise.resolve({ dataSize: 1, indexSize: 1 }); } } }
+    };
+    const env = {
+      settings: { isEnabled: function () { return false; }, units: 'mg/dl' },
+      extendedSettings: {}
+    };
+    ctx.cache = require('../lib/server/cache')(env, ctx);
+    dataloaderInit(env, ctx).update(ddata, function (err) {
+      // leave the loader's callback before asserting, so a failed
+      // assertion reaches mocha instead of the loader
+      setImmediate(callback, err, ddata);
+    });
+  }
+
+  describe('overlapping treatment reads', function () {
+    const load = require('node:util').promisify(loadWithTreatments);
+
+    it('merges normalized window IDs even when the targeted lookups return no rows', async function () {
+      const id = new (require('mongodb').ObjectId)();
+      const note = { eventType: 'Note', created_at: new Date().toISOString() };
+      const data = await load((query, cb) => cb(null, query.find.eventType ? [] : [
+        { ...note, _id: id }, { ...note, _id: id.toHexString() }
+      ]));
+      data.treatments.map(t => t._id).should.eql([id.toHexString()]);
+    });
+
+    it('prefers the targeted switch and device change to stale window copies in any completion order', async function overlap () {
+      const at = new Date(Date.now() - 60000).toISOString();
+      const profile = {_id: 'profile', eventType: 'Profile Switch', created_at: at, duration: 0, profile: 'Current'};
+      const sensor = {_id: 'sensor', eventType: 'Sensor Change', created_at: at, notes: 'new'};
+      for (const order of [[0, 1, 2], [1, 2, 0], [2, 0, 1], [2, 1, 0], [0, 2, 1], [1, 0, 2]]) {
+        const pending = [];
+        const data = await load((query, cb) => {
+          const event = query.find.eventType;
+          if (!event) pending[0] = () => cb(null, [{...profile, profile: 'Old'}, {...sensor, notes: 'old'}]);
+          else if (event === 'Profile Switch') pending[1] = () => cb(null, [profile]);
+          else if (event.$eq === 'Sensor Change') pending[2] = () => cb(null, [sensor]);
+          else return cb(null, []);
+          if (pending.filter(Boolean).length === 3) order.forEach(i => pending[i]());
+        });
+        data.treatments.map(t => [t._id, t.profile || t.notes]).should.eql([['profile', 'Current'], ['sensor', 'new']]);
+        data.profileTreatments[0].profile.should.equal('Current');
+        data.lastProfileFromSwitch.should.equal('Current');
+      }
+    });
+
+    it('retries an invalidated switch read even when the window finished before deletion', async function deletedSwitch () {
+      const at = new Date(Date.now() - 60000).toISOString();
+      const profile = {_id: 'removed', eventType: 'Profile Switch', created_at: at, duration: 0, profile: 'Old'};
+      let lookups = 0;
+      const data = await load((query, cb, bus) => {
+        if (query.find.eventType === 'Profile Switch' && ++lookups === 1) {
+          bus.emit('data-update', {type: 'treatments', op: 'remove', changes: [profile._id]});
+          return cb(null, [profile]);
+        }
+        cb(null, []);
+      });
+      lookups.should.equal(2);
+      data.treatments.should.eql([]);
+      data.profileTreatments.should.eql([]);
+      should(data.lastProfileFromSwitch).equal(null);
+    });
+
+    for (const hoursAgo of [1, 72]) {
+      it('keeps the same Profile Switch in both callback orders ' + (hoursAgo < 60 ? 'inside' : 'outside') + ' the recent window', async function () {
+        const at = new Date(Date.now() - hoursAgo * 3600000).toISOString();
+        const profile = { _id: 'switch', eventType: 'Profile Switch', created_at: at, duration: 0, profile: 'Other' };
+
+        async function inOrder (order) {
+          const replies = new Map();
+          let windowHasSwitch;
+          const data = await load((query, cb) => {
+            const type = query.find.eventType;
+            if (type && type !== 'Profile Switch') return cb(null, []);
+            const source = type ? 'switch' : 'window';
+            const included = at >= query.find.created_at.$gte;
+            if (!type) windowHasSwitch = included;
+            replies.set(source, () => cb(null, included ? [{ ...profile }] : []));
+            if (replies.size === 2) order.forEach(name => replies.get(name)());
+          });
+          windowHasSwitch.should.equal(hoursAgo < 60);
+          data.treatments.map(t => t._id).should.eql(['switch']);
+          data.profileTreatments.map(t => t._id).should.eql(['switch']);
+          data.lastProfileFromSwitch.should.equal('Other');
+          return [data.treatments, data.profileTreatments];
+        }
+
+        const windowFirst = await inOrder(['window', 'switch']);
+        const switchFirst = await inOrder(['switch', 'window']);
+        switchFirst.should.eql(windowFirst);
+      });
+    }
+  });
+
   describe('records with the same mills (BF-205)', function () {
     const mills = Date.now() - 10 * 60000;
     const at = new Date(mills).toISOString();
@@ -90,41 +198,13 @@ describe('dataloader', function () {
     const sensor = { _id: '5f0000000000000000000003', eventType: 'Sensor Start', created_at: at };
     const meal = { _id: '5f0000000000000000000004', eventType: 'Meal Bolus', created_at: at, insulin: 1 };
 
-    // The main treatments query answers with the same documents in the
-    // order given; the newest-of-type query answers with the Sensor Start.
     function load (order, callback) {
-      const ddata = createDData();
-      const empty = function (query, cb) { cb(null, []); };
-      const ctx = {
-        settings: {},
-        bus: new (require('events').EventEmitter)(),
-        language: { translate: function (value) { return value; } },
-        ddata: ddata,
-        entries: { list: empty },
-        treatments: {
-          list: function (query, cb) {
-            const type = query.find && query.find.eventType;
-            if (type && type.$eq === 'Sensor Start') return cb(null, [JSON.parse(JSON.stringify(sensor))]);
-            if (type) return cb(null, []);
-            cb(null, JSON.parse(JSON.stringify(order)));
-          }
-        },
-        profile: { last: function (cb) { cb(null, []); } },
-        food: { list: function (cb) { cb(null, []); } },
-        devicestatus: { list: empty },
-        activity: { list: empty },
-        store: { db: { stats: function () { return Promise.resolve({ dataSize: 1, indexSize: 1 }); } } }
-      };
-      const env = {
-        settings: { isEnabled: function () { return false; }, units: 'mg/dl' },
-        extendedSettings: {}
-      };
-      ctx.cache = require('../lib/server/cache')(env, ctx);
-      dataloaderInit(env, ctx).update(ddata, function (err) {
-        // leave the loader's callback before asserting, so a failed
-        // assertion reaches mocha instead of the loader
-        setImmediate(callback, err, ddata);
-      });
+      loadWithTreatments(function (query, cb) {
+        const type = query.find && query.find.eventType;
+        if (type && type.$eq === 'Sensor Start') return cb(null, [JSON.parse(JSON.stringify(sensor))]);
+        if (type) return cb(null, []);
+        cb(null, JSON.parse(JSON.stringify(order)));
+      }, callback);
     }
 
     // Loads twice, in two query orders, and hands both results to check.
