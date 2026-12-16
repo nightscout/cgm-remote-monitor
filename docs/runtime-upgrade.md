@@ -24,6 +24,56 @@ Node 24 LTS is recommended for new source installations. `.nvmrc` selects 24.24.
 
 Do not deploy this release to a host that cannot provide a supported runtime in **both build and execution** environments.
 
+### Meal uploads through API v3
+
+Save the `identifier` returned by `POST /api/v3/treatments` and use it for
+edits. Without an identifier, v16 distinguishes insulin-only, carbs-only and
+combined `Meal Bolus` records from the same device at the same millisecond.
+A numeric zero counts as an omitted amount. Changing an amount from one
+nonzero value to another keeps the same ID.
+
+Adding insulin to a carbs-only upload or setting the insulin in a combined
+upload to zero changes which record an ID-less POST targets. It can create a
+second record and count the carbs twice. To edit the original, send its ID.
+After that edit, keep using the same ID. If a v16 meal kept its original
+generated ID and the components have changed, an ID-less replay of the old
+body is refused. A unique replay matching the edited amounts and compatible
+uploader details returns the original ID without writing a duplicate.
+After a soft delete, a retry with that ID leaves the record deleted by
+default. A retry matched by a server-generated ID can revive a treatment.
+
+There is no migration. Nightscout checks the v15 generated ID before looking
+for live API v1 meals without identifiers. If several v1 meals match the time
+and components, an ID-less retry can still match one by amount and uploader
+identity. For example, with 20 g and 30 g stored, retrying 20 g can return
+the 20 g record's ID with HTTP 200. Neither record changes, even if the
+retry includes new notes. Send an explicit ID for corrections.
+
+**An ambiguous meal is not saved.** A 25 g upload in that example, two
+indistinguishable matches or a shared legacy ID result in HTTP 400 with no
+record ID. Nightscout preserves the original rows. Search the server logs
+for `Ambiguous meal upload` and use the treatment time in UTC to find
+the entry. This time may be much earlier than the failed upload.
+When admin notifications are enabled, the “Meal upload needs review” notice
+stays visible until the server restarts. Repeated notices are grouped.
+Compare the uploader's history with the stored meals. If a correction is
+needed, verify which record it belongs to before editing it.
+
+AAPS 4.0.0 [logs the failed upload](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/NSClientV3Plugin.kt#L1077-L1092)
+and [continues its bolus or carb queue](https://github.com/nightscout/AndroidAPS/blob/4.0.0/plugins/sync/src/commonMain/kotlin/app/aaps/plugins/sync/nsclientV3/DataSyncSelectorV3.kt#L159-L265)
+after this 400. The next sync does not automatically retry the skipped item.
+An uploader also needs `api:treatments:update` to deduplicate an upload.
+With create permission alone, a matching upload returns HTTP 403 before
+the ambiguity check reports an error. AAPS can stop the affected queue
+until the permissions are corrected.
+Other clients may handle errors differently.
+
+**Rolling back to 15.0.9** leaves v16 IDs in the database. A retry without
+an ID can insert a duplicate because v15 only uses the time fallback for
+records without an identifier. A second component can then overwrite that
+new duplicate. Before replaying queued uploads, compare them with stored
+records and use the existing IDs wherever possible.
+
 ## Deployment validation and release gate
 
 Maintainer direction on 2026-09-08 assigns actual production hosting, vendor
