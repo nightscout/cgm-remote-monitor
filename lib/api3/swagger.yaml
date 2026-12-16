@@ -88,6 +88,8 @@ paths:
           $ref: '#/components/responses/404NotFound'
         406:
           $ref: '#/components/responses/406NotAcceptable'
+        503:
+          description: Query took too long. Narrow the search and retry.
 
 
     ######################################################################################
@@ -178,7 +180,7 @@ paths:
         With `If-Modified-Since` header and less or equal timestamp `srvModified` a normal 200 HTTP status with full response is returned.
 
 
-        This operation requires `read` permission for the API and the collection (e.g. `api:treatments:read`)
+        This operation requires `read` permission for the API and collection (e.g. `api:treatments:read`). For `settings`, the default is `api:settings:admin`. Ordinary readers without this permission receive 404 for both existing and missing documents. Callers with neither permission receive 403. Explicitly disabling `API3_SETTINGS_STRICT_READ_ENABLED` changes that requirement to `api:settings:read`.
 
       parameters:
         - $ref: '#/components/parameters/ifModifiedSinceHeader'
@@ -669,7 +671,7 @@ components:
         `nin`=not in specified set, `eventType$nin=Temp%20Basal|Temporary%20Target`
 
 
-        `re`=regex pattern, `eventType$re=Temp.%2A`
+        `re`=regex pattern, `eventType$re=Temp.%2A`. Supply a single string of up to 512 characters on a supported text field. The same rules apply inside `filter_parameters`. See the runtime upgrade guide for fields by collection and `API3_REGEX_EXTRA_FIELDS`. Refused fields or patterns return HTTP 400. A MongoDB query timeout returns HTTP 503 (default limit 5 seconds).
 
 
         When filtering by field `date`, `created_at`, `srvModified` or `srvCreated`, you can choose from three input formats
@@ -1431,7 +1433,7 @@ components:
         `identifier` represents a client application name here, e.g. `xdrip` or `aaps`.
 
 
-        `Settings` collection has a more specific authorization required. For the `SEARCH` and `HISTORY` operations within this collection, you need an `admin` permission, such as `api:settings:admin`. The goal is to isolate individual client application settings. `READ` of one document by its identifier needs `read` permission, or `admin` permission when `API3_SETTINGS_STRICT_READ_ENABLED` is on.
+        `Settings` collection has a more specific authorization required. For the `SEARCH` and `HISTORY` operations within this collection, you need an `admin` permission, such as `api:settings:admin`. By default, `READ` by identifier also requires `api:settings:admin`. When `API3_SETTINGS_STRICT_READ_ENABLED` is off, only this operation switches to `api:settings:read`.
 
       allOf:
         - $ref: '#/components/schemas/DocumentBase'
@@ -1686,6 +1688,11 @@ components:
           properties:
 
             apiPermissions:
+              description: |
+                Each letter indicates create, read by identifier, update or delete access.
+                Check for `r` before reading settings by identifier. A settings value of
+                `""` preserves the response shape for readers with no effective settings access.
+                A missing collection also indicates no advertised permissions.
               type: object
               properties:
                 devicestatus:
