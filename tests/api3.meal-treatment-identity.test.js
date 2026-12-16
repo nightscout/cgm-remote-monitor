@@ -13,10 +13,16 @@ describe('API3 simultaneous AAPS meal treatments', function () {
   let server;
   let jwt;
   const identifiers = new Set();
+  const treatmentsCollection = 'meal_notifications_' + require('node:crypto').randomUUID();
   const url = '/api/v3/treatments';
 
   before(async function () {
-    server = await instance.create({ useHttps: false, enable: ['careportal', 'api', 'treatmentnotify'] });
+    // The plugin processes only the newest treatment. A note from another
+    // shuffled suite can otherwise hide the meal even with a unique identifier.
+    server = await instance.create({
+      useHttps: false, enable: ['careportal', 'api', 'treatmentnotify'],
+      treatmentsCollection
+    });
     const auth = await authSubject(server.ctx.authorization.storage, ['all'], server.app);
     jwt = auth.jwt.all;
     if (server.role === 'single') {
@@ -32,10 +38,11 @@ describe('API3 simultaneous AAPS meal treatments', function () {
     server.cacheMonitor.clear();
   });
 
-  after(function () {
+  after(async function () {
     if (server) {
       server.ctx.bus.teardown();
       server.server.close();
+      await server.ctx.store.collection(treatmentsCollection).drop();
     }
   });
 
