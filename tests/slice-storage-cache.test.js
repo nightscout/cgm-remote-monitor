@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient} = require('mongodb');
@@ -20,7 +22,7 @@ describe('Slice storage cache selection', function () {
       if (event.commandName === 'find' && String(event.command.find).startsWith(prefix)) reads.push(event.command.find);
     });
     const env = {settings:{authDefaultRoles:'owned-reader', authFailDelay:0}, authentication_collections_prefix:prefix + 'auth_'};
-    ctx = Object.assign({}, require('./inithelper')().ctx, {store:db, cache:{entries:[], getData:() => ctx.cache.entries}, ddata:{sgvs:[]}});
+    ctx = withPorts(Object.assign({}, require('./inithelper')().ctx, {store:db, cache:{entries:[], getData:() => ctx.cache.entries}, ddata:{sgvs:[]}}));
     authorization = ctx.authorization = require('../lib/authorization')(env, ctx);
     authorization.storage.roles = [{name:'owned-reader', permissions:names.map(name => 'api:' + name + ':read')}];
     for (const name of names) {

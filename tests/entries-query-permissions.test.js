@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {EventEmitter} = require('node:events');
@@ -23,8 +25,8 @@ describe('Entries predicate permission boundary', function () {
       if (event.commandName === 'delete' && event.command.delete === name) deletes++;
     });
     const env = {settings:{authDefaultRoles:'owned-role', authFailDelay:0}, authentication_collections_prefix:name + '_auth_'};
-    const ctx = Object.assign({}, require('./inithelper')().ctx, {store:db, bus:new EventEmitter(),
-      cache:{entries:[], getData:() => {cacheReads++; return [];}}, ddata:{sgvs:[]}});
+    const ctx = withPorts(Object.assign({}, require('./inithelper')().ctx, {store:db, bus:new EventEmitter(),
+      cache:{entries:[], getData:() => {cacheReads++; return [];}}, ddata:{sgvs:[]}}));
     authorization = ctx.authorization = require('../lib/authorization')(env, ctx);
     authorization.storage.roles = [{name:'owned-role', permissions:[]}];
     ctx.entries = require('../lib/server/entries')({entries_collection:name}, ctx);

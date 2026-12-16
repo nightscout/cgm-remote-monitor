@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const request = require('supertest');
@@ -249,7 +251,7 @@ describe('explicit trusted proxies', function () {
     const init = require('../lib/authorization');
     for (const trusted of [false, true]) {
       const env = { trustProxy: trusted ? '10.1.0.2' : 'false', settings: {} };
-      const ctx = { store: {collection() { return {}; }}, language: {translate: text => text} };
+      const ctx = withPorts({ store: {collection() { return {}; }}, language: {translate: text => text} });
       const authorization = init(env, ctx);
       let observed;
       authorization.resolve = data => { observed = data; };
@@ -376,9 +378,9 @@ describe('proxy compatibility default', function () {
     const req = raw('10.1.0.2', {'x-forwarded-for': '198.51.100.4'});
     req.header = () => undefined;
     req.query = {};
-    const authorization = require('../lib/authorization')({settings: {}}, {
+    const authorization = require('../lib/authorization')({settings: {}}, withPorts({
       store: {collection() {return {};}}, language: {translate: text => text}
-    });
+    }));
     let observed;
     authorization.resolve = data => {observed = data;};
     authorization.resolveWithRequest(req, () => {});
@@ -460,9 +462,9 @@ describe('dev behaviour with TRUST_PROXY unset', function () {
     const req = raw('10.1.0.2', {'x-forwarded-for': '198.51.100.4, 2001:db8::2'});
     req.header = () => undefined;
     req.query = {};
-    const authorization = require('../lib/authorization')({settings: {}}, {
+    const authorization = require('../lib/authorization')({settings: {}}, withPorts({
       store: {collection() { return {}; }}, language: {translate: text => text}
-    });
+    }));
     let observed;
     authorization.resolve = data => { observed = data; };
     authorization.resolveWithRequest(req, () => {});
@@ -575,9 +577,9 @@ describe('TRUST_PROXY hop counts and true', function () {
       const req = raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4, 203.0.113.50' });
       req.header = () => undefined;
       req.query = {};
-      const authorization = require('../lib/authorization')({ trustProxy: setting, settings: {} }, {
+      const authorization = require('../lib/authorization')({ trustProxy: setting, settings: {} }, withPorts({
         store: { collection () { return {}; } }, language: { translate: text => text }
-      });
+      }));
       let observed;
       authorization.resolve = data => { observed = data; };
       authorization.resolveWithRequest(req, () => {});

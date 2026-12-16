@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 // GET /api/v1/count/:storage/where through the storage interface.
 //
 // lib/server/aggregate.js counted with the driver directly:
@@ -57,7 +59,7 @@ describe('API v1 count through the storage interface', function ( ) {
 
     const env = { settings: { }, entries_collection: names.entries, treatments_collection: names.treatments
       , devicestatus_collection: names.devicestatus };
-    const ctx = { store: db, bus: { emit ( ) { } } };
+    const ctx = withPorts({ store: db, bus: { emit ( ) { } } });
     const pass = (req, res, next) => next();
     const app = express();
     require('../lib/middleware/configure-request')(app);

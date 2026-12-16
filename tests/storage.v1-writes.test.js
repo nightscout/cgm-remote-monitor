@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
@@ -126,7 +128,7 @@ describe('storage interface writes for API v1 and the socket', function ( ) {
       const bus = new EventEmitter();
       const events = [ ];
       bus.on('storage-write-committed', event => events.push(event));
-      const ctx = { bus, store: { collection: () => driver([ ], { insertMany: { insertedCount: 1 } }) } };
+      const ctx = withPorts({ bus, store: { collection: () => driver([ ], { insertMany: { insertedCount: 1 } }), ensureIndexes ( ) { } } });
       return { events, storage: reads.collection(ctx, { }, 'physical', 'food', context) };
     }
 
@@ -140,7 +142,7 @@ describe('storage interface writes for API v1 and the socket', function ( ) {
     });
 
     it('keeps API v3 labelled v3 by default and refuses an unknown source', function ( ) {
-      const ctx = { store: { collection: () => driver([ ]) } };
+      const ctx = withPorts({ store: { collection: () => driver([ ]) } });
       assert.throws(() => new MongoCollection(ctx, { }, 'x', 'x', [ ], { source: 'v1' }), /Unknown storage write source/);
       assert.equal(MongoCollection.SOURCES.V3, 'v3');
     });
