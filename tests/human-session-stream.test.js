@@ -43,7 +43,8 @@ function fakeIO () {
       to (room) { const self = this; return { compress () { return this; }, emit (name, value) { self.broadcasts.push({ room, name, value }); } }; } };
   }
   const sockets = namespace();
-  return { sockets, listen () { return this; }, close () {}, emit () {}, to: room => sockets.to(room),
+  // engine.use: dev's origin check (lib/server/websocket.js, #8977).
+  return { sockets, engine: { use () {} }, listen () { return this; }, close () {}, emit () {}, to: room => sockets.to(room),
     of (name) { if (!namespaces.has(name)) namespaces.set(name, namespace()); return namespaces.get(name); } };
 }
 
@@ -61,7 +62,7 @@ describe('human current authority on consumed socket factories (no listeners)', 
     ctx = { bus: new EventEmitter(), store: { collection: () => { throw new Error('unexpected data write'); } },
       ddata: { sgvs: [], cals: [], devicestatus: [{ synthetic: true }], clone () {
         return { sgvs: this.sgvs.slice(), cals: [], devicestatus: this.devicestatus.slice(), dataWithRecentStatuses: () => ({ synthetic: true }) };
-      } }, notifications: { ack (...args) { calls.push(['ack', args]); } }, levels: { WARN: 1, URGENT: 2 },
+      } }, notifications: { async ackFromClient (...args) { calls.push(['ack', args]); return true; } }, levels: { WARN: 1, URGENT: 2 },
       authorization: { resolveAnonymous: callback => callback(null, { shiros: ['legacy-read'] }),
         checkMultiple: (permission, shiros) => shiros.includes('legacy-read') && permission === 'api:*:read',
         resolve: () => { throw new Error('human must not use legacy resolver'); } },

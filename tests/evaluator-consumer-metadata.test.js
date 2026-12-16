@@ -169,6 +169,12 @@ describe('selected API evaluator metadata without worker credentials',function()
       active=true;afterRead=()=>{currentSettings=require('../lib/tenant-settings/component').resolveEffectiveSettings({version:2,values:{SHOW_SECONDS:true}},{generation:1,deployment:{},overrides:{}});};
       await assert.rejects(call(make()),/SOCKET_FORWARD_UNAVAILABLE/);
       assert.deepEqual(a.rows(),[],'settings identity change between ACK admission and recheck rolls back');
+      // An ACK needs a delivered alarm (C2(8)): the producer state holds an active urgent alarm.
+      const bus=new (require('node:events').EventEmitter)(),at=a.now,delivered=require('../lib/notifications').privateState(
+        require('../lib/server/tenant-app/environment')({settings:{}}),{bus,levels:require('../lib/levels'),ddata:{lastUpdated:at}},{clock:()=>at,maxRows:20,maxBytes:100000});
+      delivered.notifications.requestNotify({level:2,title:'Synthetic',message:'Synthetic',plugin:{name:'synthetic'}});delivered.notifications.process();
+      const producer={alarms:delivered.snapshot(),effects:[],acks:[],output:null};bus.emit('teardown');
+      await scope.withTenant(A,()=>n.store.consume({tenant:A,consumer:selected.consumer,at:n.now(),transform:async()=>({configIdentity:'config-current',producer,intents:[]})}));
       currentSettings=state;afterRead=()=>{};const before=reads;
       await call(make());
       assert.equal(reads-before,2,'current metadata is rechecked inside the ACK boundary');

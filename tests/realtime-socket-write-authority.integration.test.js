@@ -77,7 +77,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
       if (text.includes('FROM pg_class')) return { rows: [{ secured: true, owns: false, reads: true, inserts: true, state_updates: true, broad_writes: false, any_writes: true, schema_writes: false }] };
       if (text.includes('tenant_authorization_')) { counts.authority++; return admin.query(text, values); }
       if (text.includes('clock_timestamp')) return { rows: [{ now_ms: '1000' }] };
-      if (text.startsWith('INSERT INTO')) { effects.push('ack'); return { rows: [{ tenant_id: values[0], alarm_group: values[1], alarm_level: values[2], acked_at: String(values[3]), expires_at: String(values[4]) }] }; }
+      if (text.startsWith('INSERT INTO')) { effects.push('ack'); return { rows: [{ tenant_id: values[0], alarm_group: values[1], alarm_level: values[2], alarm_direction: values[3], acked_at: String(values[4]), expires_at: String(values[5]) }] }; }
       throw new Error('unexpected alarm query');
     } };
     const executeWrite = async operation => {

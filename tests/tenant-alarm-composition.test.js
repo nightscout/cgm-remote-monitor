@@ -70,6 +70,15 @@ describe('durable alarm API and successful-cycle composition', function () {
     const b = frame(f.B, f.now, emitted), foreign = f.createCycle(() => b);
     assert.deepEqual((await foreign.select(f.B)).result.emitted, emitted);
   });
+  it('suppresses by direction: a high snooze never filters a low alarm, a group-wide row filters both', async function () {
+    const f = protocol(); await f.writer.ack(f.operation(1, 'default', 1000, f.A, 'high'));
+    const emitted = [{ level: 1, group: 'default', eventName: 'high' }, { level: 1, group: 'default', eventName: 'low' }];
+    const source = frame(f.A, f.now, emitted);
+    const selected = await f.createCycle(() => source).select(f.A);
+    assert.deepEqual(selected.result.emitted, [emitted[1]], 'ALARM_DIRECTION a high snooze leaves the low alarm');
+    await f.writer.ack(f.operation(1, 'default', 1000));
+    assert.deepEqual((await f.createCycle(() => source).select(f.A)).result.emitted, [], 'a group-wide row covers both directions');
+  });
   it('preserves legacy equality boundary: repeat allowed at expiry, emission resumes strictly after', async function () {
     const f = protocol(); const expiry = (await f.writer.ack(f.operation())).rows[0].expiresAt;
     let source = frame(f.A, expiry, [{ level: 1, group: 'default' }]);

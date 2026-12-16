@@ -10,6 +10,8 @@ const view = require('../lib/data/views')(env, {language: require('../lib/langua
 const notice = {kind: 'notify', level: 1, title: 'Synthetic', message: 'Synthetic', plugin: {name: 'synthetic'}, group: 'default'};
 const snooze = {kind: 'snooze', level: 1, title: 'Synthetic', message: 'Synthetic', lengthMills: 1000, group: 'default'};
 const bounds = {maxRows: 100, maxBytes: 100000, maxPayloadBytes: 10000};
+// Payloads as stored: an undefined field (a clear's eventName) is not kept.
+const plain = value => JSON.parse(JSON.stringify(value));
 const digest = value => require('node:crypto').createHash('sha256').update(value).digest('hex');
 
 describe('durable producer reuses actual shipping notification semantics', function () {
@@ -44,22 +46,41 @@ describe('durable producer reuses actual shipping notification semantics', funct
     const origin = effects[0].origin; now++; consume(normal);
     assert.equal(state.effects[0].origin, origin, 'PRODUCER_STABLE_CLEAR_ORIGIN');
   });
-  it('matches retained plugin snooze clear and original expiry and never replays an ignored active human ACK', function () {
+  // C2(8) as amended 2026-12-16: a plugin snooze keeps its own timer, so a
+  // human ACK during it sets the manual timer as on a single site.
+  it('keeps the plugin snooze timer and its original expiry and applies a human ACK as the single site does', function () {
     feed([notice, snooze]); consume([notice, snooze]); const initial = structuredClone(state); now += 100;
     feed([notice, snooze]); consume([notice, snooze]);
     legacy.ack(1, 'default', 1800000, true);
-    consume([], [{group:'default', level:1, ackedAt:now, expiresAt:now+1800000}], false);
-    assert.deepEqual(state.alarms, initial.alarms, 'PRODUCER_PLUGIN_EXPIRY');
-    assert.deepEqual(state.effects.map(row => row.payload), legacyEvents, 'PRODUCER_PLUGIN_ACK_SOURCE_COMPARISON');
-    assert.equal(state.effects[0].origin, initial.effects[0].origin);
+    consume([], [{group:'default', level:1, direction:'', ackedAt:now, expiresAt:now+1800000}], false);
+    const timer = rows => rows.alarms.alarms.find(row => row.level === 1).automaticUntil;
+    assert.equal(timer(state), timer(initial), 'PRODUCER_PLUGIN_EXPIRY');
+    assert.equal(state.alarms.alarms.find(row => row.level === 1).lastAckTime, now);
+    // The single site emits the plugin snooze's clear, then the ACK's; the
+    // producer keeps the newest clear of a group.
+    assert.equal(legacyEvents.length, 2);
+    assert.deepEqual(state.effects.map(row => row.payload), plain([legacyEvents[1]]), 'PRODUCER_PLUGIN_ACK_SOURCE_COMPARISON');
+    assert.notEqual(state.effects[0].origin, initial.effects[0].origin, 'the ACK clear is its own effect');
   });
   it('consumes committed control ACK during failed clinical acquisition without plugin evaluation or normal-state auto-clear', function () {
     feed([notice]); consume([notice]); now++;
     const before = state.effects[0].origin; consume([], [], false); assert.equal(state.effects[0].origin, before);
     legacy.ack(2, 'default', 1000, true);
-    const effects = consume([], [{group:'default', level:2, ackedAt:now, expiresAt:now+1000}, {group:'default', level:1, ackedAt:now, expiresAt:now+1000}], false);
-    assert.deepEqual(effects.map(row => row.payload), legacyEvents.filter(row => row.clear), 'PRODUCER_CONTROL_CLEAR_WITH_FAILED_CLINICAL');
+    const effects = consume([], [{group:'default', level:2, direction:'', ackedAt:now, expiresAt:now+1000}, {group:'default', level:1, direction:'', ackedAt:now, expiresAt:now+1000}], false);
+    assert.deepEqual(effects.map(row => row.payload), plain(legacyEvents.filter(row => row.clear)), 'PRODUCER_CONTROL_CLEAR_WITH_FAILED_CLINICAL');
     assert.ok(effects.every(row => row.payload.clear));
+  });
+  it('resets producer state of the earlier alarm shape, logged once', function () {
+    const old = {alarms: [{level: 1, group: 'default', lastAckTime: now, silenceTime: 1800000}], effects: [], acks: [], output: null};
+    const warn = console.warn, logged = [];
+    console.warn = (...args) => { if (String(args[0]).includes('earlier alarm shape')) logged.push(args); else warn(...args); };
+    try {
+      state = old; consume([notice]);
+      assert.ok(!Array.isArray(state.alarms), 'NOTIFICATION_OLD_SHAPE_RESET');
+      assert.equal(state.effects.length, 1, 'the earlier snooze no longer silences the alarm');
+      state = structuredClone(old); consume([notice]);
+    } finally { console.warn = warn; }
+    assert.ok(logged.length <= 1, 'logged once');
   });
   it('retires old clear provenance when a newer alarm is emitted and never creates late historical ACK clear after expiry', function () {
     consume([notice]); now++; consume([]); const clearOrigin = state.effects[0].origin;

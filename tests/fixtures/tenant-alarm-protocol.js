@@ -13,7 +13,7 @@ module.exports = function protocol () {
   let now = 10000000, allowed = true, transportAllowed = true, requestTenant = A, currentCredential = 'owner-a';
   let queue = Promise.resolve(), staged, failCommit = false, holdCommit, failRead = false, holdRead;
   const clone = value => structuredClone(value);
-  const key = (tenant, group, level) => JSON.stringify([tenant, group, level]);
+  const key = (tenant, group, level, direction) => JSON.stringify([tenant, group, level, direction]);
   const db = {
     async transaction (fn) {
       let unlock; const previous = queue; queue = new Promise(resolve => { unlock = resolve; }); await previous;
@@ -34,12 +34,13 @@ module.exports = function protocol () {
       if (text.includes('clock_timestamp()')) return { rows: [{ now_ms: String(now) }] };
       if (text.startsWith('INSERT')) {
         assert.ok(staged, 'write must be inside transaction');
-        const [tenant, group, level, at, expiry] = values;
+        const [tenant, group, level, direction, at, expiry] = values;
         assert.equal(scope.currentTenant(), tenant, 'real current tenant scope');
-        const k = key(tenant, group, level), old = staged.get(k);
+        const k = key(tenant, group, level, direction), old = staged.get(k);
         const conditional = text.includes('WHERE existing.expires_at <= EXCLUDED.acked_at');
-        if (conditional && old && Number(old.expires_at) > at) return { rows: [], rowCount: 0 };
-        const row = { tenant_id: tenant, alarm_group: group, alarm_level: level, acked_at: String(at), expires_at: String(expiry) };
+        const extend = text.includes('OR existing.expires_at < EXCLUDED.expires_at');
+        if (conditional && old && Number(old.expires_at) > at && !(extend && Number(old.expires_at) < expiry)) return { rows: [], rowCount: 0 };
+        const row = { tenant_id: tenant, alarm_group: group, alarm_level: level, alarm_direction: direction, acked_at: String(at), expires_at: String(expiry) };
         staged.set(k, row); return { rows: [clone(row)], rowCount: 1 };
       }
       if (text.startsWith('SELECT tenant_id') && text.includes('alarm_group=$2')) {
@@ -51,7 +52,7 @@ module.exports = function protocol () {
         const [tenant, at, limit] = values;
         assert.equal(scope.currentTenant(), tenant, 'reader tenant binding');
         return { rows: [...committed.values()].filter(row => row.tenant_id === tenant && Number(row.expires_at) >= at)
-          .sort((a, b) => a.alarm_group.localeCompare(b.alarm_group) || a.alarm_level - b.alarm_level).slice(0, limit).map(clone) };
+          .sort((a, b) => a.alarm_group.localeCompare(b.alarm_group) || a.alarm_level - b.alarm_level || a.alarm_direction.localeCompare(b.alarm_direction)).slice(0, limit).map(clone) };
       }
       throw new Error('Unexpected SQL protocol');
     }
@@ -69,7 +70,7 @@ module.exports = function protocol () {
   return { A, B, db, calls, committed, writer, receiver: actualReceiver, forwarder: actualForwarder,
     reader: createReader({ connection: db, maxRows: 20, maxBytes: 10000 }),
     createCycle: current => createCycle({ connection: db, maxRows: 20, maxBytes: 10000, current, isCurrent: async () => true }),
-    operation: (level = 1, group = 'default', duration = 1000, tenant = A) => ({ tenant, args: [level, group, duration], credential: tenant === A ? 'owner-a' : 'owner-b' }),
+    operation: (level = 1, group = 'default', duration = 1000, tenant = A, direction) => ({ tenant, args: direction === undefined ? [level, group, duration] : [level, group, duration, direction], credential: tenant === A ? 'owner-a' : 'owner-b' }),
     rows: () => clone([...committed.values()]),
     set now (value) { now = value; }, get now () { return now; },
     set allowed (value) { allowed = value; }, set failCommit (value) { failCommit = value; },

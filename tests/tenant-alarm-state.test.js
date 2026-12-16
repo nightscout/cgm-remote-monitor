@@ -66,13 +66,39 @@ describe('durable tenant alarm state source protocol', function () {
     await assert.rejects(scope.withTenant(f.B, () => f.writer.ack(f.operation())), /TENANT_MISMATCH/);
     assert.equal(f.calls.length, calls);
   });
-  it('defaults omitted/null/zero duration and refuses malformed or overflowing arithmetic', async function () {
-    for (const time of [undefined, null, 0]) assert.equal(c.args([1, 'default', time]).duration, 1800000);
-    for (const args of [[0, 'default', 1], [1, '', 1], [1, 'x', -1], [1, 'x', '10'], [1, 'x', Infinity], [1, 'x', false]]) assert.throws(() => c.args(args), /INVALID/);
+  it('leaves an omitted duration to the ACK decision and refuses null, zero, malformed or overflowing values', async function () {
+    // A single site's ackFromClient chooses min(30 min, maximum) for an omitted
+    // duration and refuses null and 0 (C2(8)); without a selected producer the
+    // writer keeps 30 minutes.
+    assert.equal(c.args([1, 'default']).duration, undefined);
+    assert.equal(c.args([1, 'default', undefined]).duration, undefined);
+    for (const args of [[0, 'default', 1], [1, '', 1], [1, 'x', -1], [1, 'x', '10'], [1, 'x', Infinity], [1, 'x', false], [1, 'x', null], [1, 'x', 0]]) assert.throws(() => c.args(args), /INVALID/);
+    assert.equal((await protocol().writer.ack({ ...protocol().operation(), args: [1, 'default'] })).rows[0].expiresAt - 10000000, 1800000);
     const f = protocol(); f.now = c.LIMIT - 10;
     await assert.rejects(f.writer.ack(f.operation()), /TIME_INVALID/);
     assert.deepEqual(f.rows(), []);
     assert.throws(() => c.row({ tenant_id: f.A, alarm_group: 'x', alarm_level: 1, acked_at: null, expires_at: 10 }, f.A), /INVALID/);
+  });
+  it('takes a direction as the 4th ack value and keeps high and low snoozes apart', async function () {
+    assert.equal(c.args([1, 'default', 1000, 'high']).eventName, 'high');
+    for (const value of ['', 'HIGH', 'urgent', 1, null]) assert.throws(() => c.args([1, 'default', 1000, value]), /INVALID/);
+    assert.throws(() => c.args([1, 'default', 1000, 'low', 'extra']), /ARGUMENTS_INVALID/);
+    const f = protocol();
+    const high = await f.writer.ack(f.operation(1, 'default', 1000, f.A, 'high'));
+    const low = await f.writer.ack(f.operation(1, 'default', 1000, f.A, 'low'));
+    assert.deepEqual([high.accepted, low.accepted], [true, true], 'a high snooze leaves the low timer free');
+    assert.deepEqual(f.rows().map(row => row.alarm_direction).sort(), ['high', 'low']);
+    const read = await f.reader.read({ tenant: f.A, at: f.now });
+    assert.deepEqual(read.map(row => row.direction), ['high', 'low']);
+  });
+  it('extends a shorter same-direction warning snooze to an urgent ACK expiry, never shortening one', async function () {
+    const f = protocol();
+    const warn = await f.writer.ack(f.operation(1, 'default', 1000, f.A, 'low')); f.now += 10;
+    const urgent = await f.writer.ack(f.operation(2, 'default', 5000, f.A, 'low'));
+    assert.equal(urgent.rows[1].expiresAt, urgent.rows[0].expiresAt, 'ALARM_URGENT_EXTENDS_WARNING');
+    assert.ok(urgent.rows[1].expiresAt > warn.rows[0].expiresAt);
+    const other = await f.writer.ack(f.operation(1, 'default', 1000, f.A, 'high'));
+    assert.equal(other.accepted, true, 'the opposite direction keeps its own warning timer');
   });
   it('refuses current authority inside the transaction before persistence', async function () {
     const f = protocol(); f.allowed = false;
