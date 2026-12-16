@@ -118,7 +118,9 @@ function context () {
   Object.assign(env, { enclave: { isApiKeySet: () => true }, name: 'synthetic', version: '0.0.0',
     settings: { enable: [], isEnabled: () => false } });
   const ctx = { authorization: { checkMultiple: () => true,
-    resolve: (credentials, callback) => callback(null, { shiros: [] }) },
+    resolve: (credentials, callback) => callback(null, { shiros: [] }),
+    // The socket re-resolves its credential at each command (socket-authority).
+    recheck: () => ({ shiros: [], expiresAt: null }) },
     bus: new EventEmitter(), ddata: { clone: () => ({}), processRawDataForRuntime: docs => docs },
     purifier: require('../../../lib/server/purifier')(),
     store: { collection: name => collections[name] } };
