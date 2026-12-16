@@ -1690,7 +1690,7 @@
     "/notifications/ack": {
       "get": {
         "summary": "Acknowledge an alarm",
-        "description": "Silences the active alarm of `level` in `group` for up to the longest snooze configured on the server for that alarm. If `time` is omitted, the shorter of 30 minutes and that limit applies. Acknowledging level 2 also acknowledges level 1. The answer is the text `OK`.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
+        "description": "Silences the active alarm of `level` in `group` for up to the longest snooze configured on the server for that alarm. If `time` is omitted, the shorter of 30 minutes and that limit applies. An urgent snooze also silences warnings in the same direction. High and low glucose snoozes are independent. Include `eventName` for glucose alarms to reject a delayed acknowledgement after a change in direction. Omitting it acknowledges the current alarm matching the level and group, even if the direction has changed. The answer is the text `OK`.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
         "operationId": "ackNotification",
         "tags": [
           "Notifications"
@@ -1724,6 +1724,19 @@
               "type": "integer",
               "minimum": 1
             }
+          },
+          {
+            "name": "eventName",
+            "in": "query",
+            "description": "Direction of the glucose alarm being acknowledged. Omit for non-glucose alarms.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "high",
+                "low"
+              ]
+            }
           }
         ],
         "responses": {
@@ -1739,7 +1752,7 @@
             }
           },
           "400": {
-            "description": "No matching active alarm or invalid duration. The snooze was not applied."
+            "description": "No matching active alarm, mismatched direction or invalid duration. The snooze was not applied."
           },
           "500": {
             "description": "Refused for lack of permission (see above)."

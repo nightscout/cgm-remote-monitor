@@ -105,12 +105,26 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     const previous = env.testMode;
     try {
       env.testMode = true;
-      ctx.notifications.getAlarmForTests(2).silenceTime.should.equal(30 * 60000);
+      ctx.notifications.getAlarmForTests(2, 'default', 'low').silenceTime.should.equal(30 * 60000);
     } finally {
       env.testMode = previous;
     }
     (await ack(60000)).success.should.equal(false);
     self.refusals.should.eql([{ success: false }], 'other viewers receive no errors from the sender');
+  });
+
+  it('matches the direction on a delayed socket acknowledgement', async function direction () {
+    const { ctx } = self.instance;
+    const group = 'glucose';
+    for (const eventName of ['low', 'high']) {
+      ctx.ddata.lastUpdated = Date.now();
+      ctx.notifications.initRequests();
+      ctx.notifications.requestNotify({ level: 2, group, eventName, title: 'test', message: 'test', plugin: { name: 'test' } });
+      ctx.notifications.process();
+    }
+    const ack = eventName => self.admin.timeout(3000).emitWithAck('ack', 2, group, 60000, eventName);
+    (await ack('low')).success.should.equal(false);
+    (await ack('high')).success.should.equal(true);
   });
 
   it('uses the emitted type for urgent alarms even with mixed enable flags', async function mixedFlags () {

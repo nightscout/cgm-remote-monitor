@@ -173,6 +173,39 @@ describe('push notification deduplication cache', function () {
     }
   });
 
+  it('separates push and Maker deliveries and ignores a late high receipt after a low', function opposite () {
+    const {EventEmitter} = require('node:events');
+    const maker = [];
+    env.settings = require('../lib/settings')();
+    ctx.bus = new EventEmitter();
+    ctx.ddata = {lastUpdated: now};
+    ctx.notifications = require('../lib/notifications')(env, ctx);
+    ctx.pushover.send = function send (event, callback) {
+      sent.push(event.eventName);
+      callback(null, JSON.stringify({receipt: event.eventName}));
+    };
+    ctx.pushover.cancelWithReceipt = function cancel (id, callback) { callback(null, {}); };
+    ctx.maker = {
+      sendEvent (event, callback) { maker.push(event.name); callback(); }
+      , sendAllClear (event, callback) { maker.push('clear'); callback(); }
+    };
+    const push = initialize(env, ctx, caches);
+    ctx.bus.on('notification', push.emitNotification);
+    for (const eventName of ['high', 'high', 'low', 'low']) {
+      ctx.ddata.lastUpdated = now += 60000;
+      ctx.notifications.initRequests();
+      ctx.notifications.requestNotify({eventName, level: levels.URGENT, title: 'test', message: 'test', plugin: {name: 'simplealarms'}});
+      ctx.notifications.process();
+    }
+    assert.deepEqual(sent, ['high', 'low']);
+    assert.deepEqual(maker, sent);
+    push.pushoverAck({receipt: 'high'});
+    assert.deepEqual(maker, sent);
+    push.pushoverAck({receipt: 'low'});
+    assert.deepEqual(maker, ['high', 'low', 'clear']);
+    ctx.bus.emit('teardown');
+  });
+
   it('preserves actual snooze selection for high, low and plugin alarms', function () {
     // Keep these custom durations out of the shared server environment.
     const settings = require('../lib/settings')();
@@ -180,6 +213,10 @@ describe('push notification deduplication cache', function () {
       alarmHighMins: [11], alarmLowMins: [13], alarmUrgentHighMins: [17], alarmUrgentLowMins: [19],
       alarmWarnMins: [23], alarmUrgentMins: [29]});
     env.settings = settings;
+    ctx.notifications.ackFromClient = function ackFromClient (...args) {
+      acknowledgements.push(args);
+      return true;
+    };
     const push = initialize(env, ctx, caches);
     for (const [eventName, level, minutes] of [['high', levels.WARN, 11], ['low', levels.WARN, 13],
       ['high', levels.URGENT, 17], ['low', levels.URGENT, 19], ['fixture', levels.WARN, 23], ['fixture', levels.URGENT, 29]]) {
@@ -187,7 +224,7 @@ describe('push notification deduplication cache', function () {
       push.emitNotification(payload);
       payload.eventName = 'mutated';
       assert.strictEqual(push.pushoverAck({receipt: 'fixture-receipt'}), true);
-      assert.deepStrictEqual(acknowledgements.pop(), [level, 'fixture-group', minutes * 60000, true]);
+      assert.deepStrictEqual(acknowledgements.pop(), [level, 'fixture-group', minutes * 60000, eventName === 'fixture' ? true : eventName]);
     }
   });
 

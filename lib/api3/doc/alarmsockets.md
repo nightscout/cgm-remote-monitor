@@ -92,13 +92,23 @@ function (data) {
 If the client is successfully subscribed it can ack alarms and announcements by emitting `ack` message.
 
 ```javascript
-  socket.emit('ack', level, group, silenceTimeInMilliseconds); 
+  // Echo the direction from the received glucose alarm.
+  socket.emit('ack', level, group, silenceTimeInMilliseconds, eventName);
+  // Other alarms and older clients
+  socket.emit('ack', level, group, silenceTimeInMilliseconds);
 ```
 
 Use the level and group of the current alarm. Acknowledgement requires `notifications:*:ack`.
 The duration must be a positive whole number of milliseconds up to the longest snooze
 configured on the server for that alarm. Omitting it selects 30 minutes or the configured
-maximum, whichever is shorter. Acknowledging an urgent alarm also silences warnings in that group.
+maximum, whichever is shorter. An urgent glucose snooze also silences warnings in that direction within the group.
+A warning snooze allows escalation. A high snooze leaves low alarms enabled and vice versa.
+
+For glucose alarms, send `high` or `low` as the optional fourth argument, before any callback.
+The server checks it against the current alarm and rejects a mismatch without sending a clear.
+The direction does not identify an individual alarm episode. Legacy clients omitting it acknowledge
+the current alarm of the given level and group, so a delayed legacy request can silence an
+opposite alarm of the same level. Directional clear events include the corresponding `eventName`.
 
 An optional final callback receives `{ success: true }` or `{ success: false }` from the acknowledgement handler.
 Without a callback, a rejected duration, inactive alarm or missing acknowledgement permission

@@ -298,6 +298,10 @@ autonomy for your data:
 
   These alarm settings affect all delivery methods (browser, Pushover, IFTTT, etc.). New browser views use these defaults. Users can change their local preferences in the settings UI.
 
+  Snoozing a high glucose alarm leaves low alarms enabled, and snoozing a low leaves high alarms enabled. An urgent snooze also covers warnings in the same direction. A warning snooze allows escalation to urgent. This applies to the dashboard and shared snoozes. The Bolus Wizard Preview automatic high snooze only covers highs. Treatment notifications retain their group-wide snooze.
+
+  The v16 dashboard identifies the glucose direction when acknowledging an alarm. Older clients can still acknowledge the current alarm by level and group. If an older client's request arrives after a switch in direction at the same level, it can silence the new alarm. Reload dashboards after upgrading and update integrations to include `eventName` (`high` or `low`) from the alarm.
+
   For a shared snooze, the server uses the longest option in the active alarm’s `ALARM_*_MINS` list as the maximum. For example, the default urgent low limit is 45 minutes. A predictive alarm uses the level and type it reports, even if the corresponding display option is disabled. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
 
   * `ALARM_TYPES` (`simple` if any `BG_`* ENV's are set, otherwise `predict`) - currently 2 alarm types are supported, and can be used independently or combined.  The `simple` alarm type only compares the current BG to `BG_` thresholds above, the `predict` alarm type uses highly tuned formula that forecasts where the BG is going based on it's trend.  `predict` **DOES NOT** currently use any of the `BG_`* ENV's

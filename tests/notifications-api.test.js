@@ -105,6 +105,28 @@ describe('Notifications API', function ( ) {
     }
   });
 
+  it('rejects a delayed high acknowledgement after the active alarm switches to low', async function delayed () {
+    const ctx = {
+      bus: new Stream()
+      , ddata: { lastUpdated: Date.now() }
+      , levels
+      , authorization: { isPermitted: () => (req, res, next) => next() }
+    };
+    const service = ctx.notifications = require('../lib/notifications')({ settings: require('../lib/settings')() }, ctx);
+    const app = require('express')();
+    app.enable('api');
+    app.use('/', notificationsAPI(app, {}, ctx));
+    for (const eventName of ['high', 'low']) {
+      service.initRequests();
+      service.requestNotify({ title: 'test', message: 'test', plugin: examplePlugin, level: 2, eventName });
+      service.process();
+    }
+    const ack = eventName => request(app).get('/notifications/ack').query({ level: 2, time: 60000, eventName });
+    await ack('high').expect(400);
+    await ack(['low', 'high']).expect(400);
+    await ack('low').expect(200);
+  });
+
   it('answers 200 to a Pushover callback for an unknown receipt', function (done) {
     var acks = [];
     var ctx = { pushnotify: { pushoverAck: function (body) { acks.push(body); return false; } } };

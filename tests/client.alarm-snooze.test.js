@@ -139,7 +139,7 @@ describe('client alarm snooze and recovery', function ( ) {
       notices.length.should.equal(1);
       notices[0].type.should.equal('warn');
       notices[0].text.should.match(/Other devices/);
-      acks.should.eql([[2, 'default', 30 * 60000]]);
+      acks.should.eql([[2, 'default', 30 * 60000, 'low']]);
     } finally {
       client.browserUtils.showNotification = previous;
     }
@@ -170,13 +170,36 @@ describe('client alarm snooze and recovery', function ( ) {
     return container.hasClass('alarming');
   }
 
+  for (const [from, to] of [['high', 'low'], ['low', 'high']]) {
+    it('presents ' + to + ' during a local ' + from + ' snooze', function opposite () {
+      function reading (direction) {
+        const mgdl = direction === 'high' ? 300 : 45;
+        client.dataUpdate({
+          sgvs: [{ mgdl, mills: Date.now() + mgdl, direction: 'Flat', type: 'sgv' }]
+          , treatments: []
+          , devicestatus: []
+        }, true);
+      }
+      reading(from);
+      deliver('urgent_alarm', { ...urgentLow(), eventName: from, title: from });
+      silenceFor(30);
+      reading(to);
+      deliver('alarm', { ...low(), eventName: to, title: to });
+      alarming().should.equal(true);
+      deliver('urgent_alarm', { ...urgentLow(), eventName: to, title: to });
+      deliver('clear_alarm', { clear: true, group: 'default', eventName: from });
+      alarming().should.equal(true);
+      acks.should.eql([[2, 'default', 1800000, from]]);
+    });
+  }
+
   it('keeps an urgent alarm quiet for the snooze chosen on the page', function ( ) {
     deliver('urgent_alarm', urgentLow());
     alarming().should.equal(true);
 
     silenceFor(30);
     alarming().should.equal(false);
-    acks.should.eql([[2, 'default', 30 * 60 * 1000]]);
+    acks.should.eql([[2, 'default', 30 * 60 * 1000, 'low']]);
 
     deliver('urgent_alarm', urgentLow());
     alarming().should.equal(false);

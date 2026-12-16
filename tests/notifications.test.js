@@ -231,15 +231,91 @@ describe('shared alarm snoozes from clients', function () {
       assert.equal(service.ackFromClient(level, 'default', limit * 60000 + 1), false);
       assert.equal(events.length, 1);
       assert.equal(service.ackFromClient(String(level), 'default', String(limit * 60000)), true);
-      assert.equal(service.getAlarmForTests(level).silenceTime, limit * 60000);
+      assert.equal(service.getAlarmForTests(level, 'default', name).silenceTime, limit * 60000);
       assert.equal(events.length, 2);
       assert.equal(events[1].clear, true);
     });
   }
 
+  for (const [from, to] of [['high', 'low'], ['low', 'high']]) {
+    for (const level of [levels.WARN, levels.URGENT]) {
+      it('keeps ' + from + ' and ' + to + ' independent at level ' + level, function changeDirection () {
+        raise(level, from);
+        assert.equal(service.ackFromClient(level, 'default', 30 * 60000, from), true);
+        ctx.ddata.lastUpdated += 5 * 60000;
+        service.initRequests();
+        service.process(); // in range
+        raise(1, from);
+        assert.equal(events.length, 2);
+        raise(level, to);
+        assert.equal(events[2]?.eventName, to);
+        assert.equal(service.ackFromClient(level, 'default', 60000, from), false);
+        assert.equal(events.length, 3);
+        assert.equal(service.ackFromClient(level, 'default', 60000, to), true);
+        ctx.ddata.lastUpdated += 2 * 60000;
+        raise(level, from);
+        assert.equal(events.length, 4, 'the original snooze still applies');
+        raise(level, to);
+        assert.equal(events[4].eventName, to);
+      });
+    }
+  }
+
+  it('delivers a low warning during a snoozed urgent high, even with competing requests', function competing () {
+    raise(2, 'high');
+    assert.equal(service.ackFromClient(2, 'default', 120 * 60000), true);
+    ctx.ddata.lastUpdated += 50 * 60000;
+    service.initRequests();
+    for (const [level, eventName] of [[2, 'high'], [1, 'low']]) {
+      service.requestNotify({ level, eventName, title: 'test', message: 'test', plugin: { name: 'test' } });
+    }
+    service.process();
+    assert.equal(events[2]?.eventName, 'low');
+    raise(2, 'low');
+    assert.equal(events[3].eventName, 'low');
+    ctx.ddata.lastUpdated += 71 * 60000;
+    raise(2, 'high');
+    assert.equal(events[4].eventName, 'high');
+  });
+
+  it('keeps treatment snoozes group-wide', function treatment () {
+    service.initRequests();
+    service.requestNotify({ level: 2, eventName: 'high', title: 'test', message: 'test', plugin: { name: 'test' } });
+    service.requestSnooze({ level: 2, title: 'treatment', message: 'test', lengthMills: 600000 });
+    service.process();
+    ctx.ddata.lastUpdated += 300000;
+    raise(2, 'low');
+    assert.equal(events.length, 1);
+    assert.ok(events[0].clear);
+  });
+
+  it('uses the current direction for legacy clients and never trusts a supplied one', function legacy () {
+    raise(2, 'high');
+    raise(2, 'low');
+    for (const name of ['high', '', null, false, 2, ['low'], {}]) {
+      assert.equal(service.ackFromClient(2, 'default', 60000, name), false);
+    }
+    assert.equal(service.ackFromClient(2, 'default', 60000), true);
+    assert.equal(events[2].eventName, 'low');
+    raise(2, 'high');
+    assert.equal(events[3].eventName, 'high');
+  });
+
+  it('covers the entire urgent snooze after escalation from a shorter warning', function escalation () {
+    raise(1, 'low');
+    assert.ok(service.ackFromClient(1, 'default', 60000));
+    raise(2, 'low');
+    assert.ok(service.ackFromClient(2, 'default', 600000));
+    ctx.ddata.lastUpdated += 120000;
+    raise(1, 'low');
+    assert.equal(events.length, 4);
+    raise(1, 'high');
+    assert.equal(events[4].eventName, 'high');
+  });
+
   it('rejects invalid durations without changing state or clearing the alarm', function () {
     raise(2, 'low');
-    const alarm = service.getAlarmForTests(2);
+    const alarm = service.getAlarmForTests(2, 'default', 'low');
     const before = { ...alarm };
     for (const duration of [0, -1, 0.5, NaN, Infinity, '', ' 1', '1e3', '3.4', '5s', '0', null, true, [1], {}, Number.MAX_SAFE_INTEGER + 1]) {
       assert.equal(service.ackFromClient(2, 'default', duration), false);
@@ -253,8 +329,8 @@ describe('shared alarm snoozes from clients', function () {
     settings.alarmUrgentLowMins = [10, 5, -1, NaN, Infinity];
     raise(2, 'low');
     assert.equal(service.ackFromClient(2, 'default'), true);
-    assert.equal(service.getAlarmForTests(2).silenceTime, 600000);
-    assert.equal(service.getAlarmForTests(1).silenceTime, 600000);
+    assert.equal(service.getAlarmForTests(2, 'default', 'low').silenceTime, 600000);
+    assert.equal(service.getAlarmForTests(1, 'default', 'low').silenceTime, 600000);
   });
 
   it('respects longer custom options and fails closed without a valid choice', function () {
@@ -276,14 +352,14 @@ describe('shared alarm snoozes from clients', function () {
     service.initRequests();
     service.process();
     assert.equal(service.ackFromClient(2, 'default'), false);
-    assert.equal(service.getAlarmForTests(2).silenceTime, 1);
+    assert.equal(service.getAlarmForTests(2, 'default', 'low').silenceTime, 1);
   });
 
   it('prevents extension, allows escalation and emits again after expiry', function () {
     raise(1, 'low');
     assert.equal(service.ackFromClient(1, 'default', 60000), true);
     assert.equal(service.ackFromClient(1, 'default'), false);
-    const warning = service.getAlarmForTests(1);
+    const warning = service.getAlarmForTests(1, 'default', 'low');
     assert.equal(warning.silenceTime, 60000);
     ctx.ddata.lastUpdated = warning.lastAckTime + 1;
     raise(1, 'low');
