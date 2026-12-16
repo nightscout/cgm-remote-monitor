@@ -20,7 +20,8 @@
     "GONE": 410,
     "PRECONDITION_FAILED": 412,
     "UNPROCESSABLE_ENTITY": 422,
-    "INTERNAL_ERROR": 500
+    "INTERNAL_ERROR": 500,
+    "SERVICE_UNAVAILABLE": 503
   },
 
   "MSG": {
@@ -44,6 +45,7 @@
     "HTTP_406_UNSUPPORTED_FORMAT": "Unsupported output format requested",
     "HTTP_422_READONLY_MODIFICATION": "Trying to modify read-only document",
     "HTTP_500_INTERNAL_ERROR": "Internal Server Error",
+    "HTTP_503_QUERY_TIMEOUT": "Query took too long",
     "STORAGE_ERROR": "Database error",
     "SOCKET_MISSING_OR_BAD_ACCESS_TOKEN": "Missing or bad accessToken",
     "SOCKET_UNAUTHORIZED_TO_ANY": "Unauthorized to receive any collection"
