@@ -1,0 +1,238 @@
+# Upgrading Nightscout from 15.0.9 to 16.0.0
+
+Choose your application version and database version separately. **The v16 Compose example changes MongoDB from 5.0.32 to 6.0.27 on the same data directory.** An existing site can update Nightscout while keeping its current database server.
+
+## Before you deploy
+
+1. Record the running app version, image digest or Git commit, Node version, configuration, MongoDB version, feature compatibility version (FCV), topology and data directory. Keep credentials in your secret store. Keep the old application image available.
+2. Make a consistent backup using your database provider's procedure. Restore it to a separate test database. Compare readings, treatments, profiles, counts and indexes. For a standalone server, stop writers for a consistent dump. See the [MongoDB backup and restore guide](https://www.mongodb.com/docs/manual/tutorial/backup-and-restore-tools/).
+3. Rehearse on that copy with outbound notifications and live importers isolated. Verify both upgrade and rollback before scheduling the cutover. Avoid two importers writing to the same site.
+4. Check each uploader and [external web viewer](#check-live-browser-connections) before cutover. A dashboard that loads can still be showing old readings.
+5. Review [alarm snooze limits](#check-alarm-snoozes) and plan to reload each dashboard after upgrading.
+
+### Check the runtime
+
+For source and hosted installs, verify the Node version at build time and in the running app. Nightscout requires at least 22.24.0 within Node 22, 24.24.0 within Node 24, or 26.15.0 on the Node 26 line. Use a supported patched release. Node 20 can no longer start Nightscout. The Docker build and `.nvmrc` select 24.24.0.
+
+For source installs, select the runtime before running `npm ci`. Confirm the production build completes and starts after pruning. On Azure App Service for Windows, check the [Node version setting](https://learn.microsoft.com/en-us/azure/app-service/configure-language-nodejs) and confirm both `node --version` in Kudu and `process.version` in the application meet the minimum. A setting of `~24` alone cannot confirm the patch version. Check the actual runtime after a restart on every hosting platform.
+
+## Choose a database path
+
+| Starting point | Deployment steps |
+| --- | --- |
+| Existing Compose database, app-only upgrade | Keep the current `mongo.image` and volume mapping. Set `nightscout.image` to the desired published version or digest. Check the rendered service images with `docker compose config --images`. With MongoDB already running, run `docker compose pull nightscout` then `docker compose up -d --no-deps nightscout`. Verify the database image and mount stayed the same. |
+| Existing MongoDB 5.0 standalone, upgrading the database too | Check the [MongoDB 5 to 6 prerequisites](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt), including FCV 5.0. Stop application writes, shut down the server cleanly and follow the standalone procedure. Select `mongo:6.0.27` in Compose, retaining the exact data mount. Verify logs, data and FCV before restarting Nightscout. Treat raising FCV as a separate decision after validation. |
+| Existing MongoDB 6, 7 or 8, or externally managed database | Keep the operator's database version and connection settings for the app upgrade. Use your topology's procedure for a separate server upgrade. Never point the example's older binary at a newer data directory. |
+| Existing 4.4 installation | Single-site compatibility is best effort outside the supported test matrix. Follow the vendor's successive major upgrades, first 4.4 to 5.0, then 5.0 to 6.0, then 6.0 to 7.0 and 7.0 to 8.0 as needed. Check the prerequisites and FCV at every step. |
+| New deployment | Use an empty data directory and a supported MongoDB release. The example uses 6.0.27. MongoDB 5 and 6 are past upstream support. Choose a release still supported by its vendor within the Nightscout support matrix. Replace example secrets and hostnames before starting. |
+
+The operator chooses the database image directly in Compose. No new Nightscout setting is required. Preserve the existing Compose project and the resolved host path for `/data/db`, including any `NS_MONGO_DATA_DIR` override. Moving the Compose file can change the meaning of a relative path. If an existing database looks empty, stop writes and check the mount first.
+
+See [database support and version-specific steps](runtime-upgrade.md#mongodb-support-during-modernization) for supported patch levels, Atlas authentication and upgrade references.
+
+### Check persistent identifier indexes
+
+The default `WRITE_IDENTIFIER_INDEX=try` attempts to create unique indexes for identifiers at startup. Check startup logs and admin notices for each collection, including any index still building. A collection with existing duplicates can continue without the new index. Record which indexes exist and compare the duplicate counts with the backup. Investigate conflicts separately. Review the [index and cleanup procedure](architecture/write-intent.md) before making any data changes. Setting the mode to `off` leaves an existing index enforced.
+
+## Check uploaders and access
+
+- **Dexcom Share** moves to the [Connect Share source](runtime-upgrade.md#legacy-dexcom-bridge-retirement). Verify the account, region or custom server. Check the first backfill and subsequent refreshes. Update filters that expect the old `share2` device name to include `nightscout-connect`.
+- **MiniMed CareLink** needs `connect` in `ENABLE`, the `minimedcarelink` source and `CONNECT_COUNTRY_CODE` for the country where the account was created. Verify region, patient and pump status. Missing country or conflicting source credentials can prevent startup. Follow the [MiniMed mapping](runtime-upgrade.md#legacy-minimed-mmconnect-retirement). Connect runs one source per instance.
+- **AAPS, Loop and Trio** need a live upload check after a disconnect and restart. Compare the uploader's history with stored treatments, device status, temporary targets, profile changes and the follower display. Watch for duplicate uploads after token renewal. Check request limits in the app and reverse proxy. Split oversized batches instead of repeatedly sending an unchanged rejected body.
+
+### Check follower access and token renewal
+
+Before upgrading, identify which followers need settings updates. On the test site, use each client's own token with `GET /api/v3/status`. Compare `result.apiPermissions` with the assigned roles. Nightscout now reports collection-specific grants without changing the roles. Verify that read-only users cannot write. Care Portal allows treatment creation. Dashboard reads, edits and deletions need separate grants.
+
+**Settings access has changed on both new and upgraded sites.** By default, `GET /api/v3/settings/{identifier}` requires `api:settings:admin`. Look for `r` in `result.apiPermissions.settings`. For example, `cu` allows creating and updating settings but omits read access.
+
+| Client access | Expected result for an existing settings document | What to verify |
+| --- | --- | --- |
+| Settings admin, including the standard AAPSClient 4.0.0 paired role | HTTP 200 | Confirm that the follower receives a settings update after reconnecting. |
+| Settings read without settings admin | HTTP 404, as for a missing document | AAPSClient 4.0.0 continues syncing without refreshing settings. Check glucose, treatments and device status separately. |
+| Neither permission | HTTP 403 | Check the assigned role if this client needs settings. |
+
+Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
+
+If a client needs temporary compatibility, review the [settings and follower guide](runtime-upgrade.md#api-v3-settings-and-followers) first. Setting `API3_SETTINGS_STRICT_READ_ENABLED=false` and restarting restores reads by ID for **every** client with settings read permission. Remove the override and restart after updating affected clients.
+
+**Test renewal and reconnect.** An expired JWT still returns HTTP 401. Confirm that the client obtains a new token, retries the request and resumes syncing without duplicate uploads. Expiry alone should cause neither a failed-login notice nor an extra delay. Investigate repeated 401 responses after renewal. Check that live updates resume when the socket reconnects.
+
+### Check live browser connections
+
+Leave `SOCKET_ALLOWED_ORIGINS` unset if all web viewers use the same scheme,
+host and port as Nightscout. If a viewer uses Socket.IO from a different
+origin, add the **viewer's** origin before upgrading. For a dashboard at
+`https://viewer.example.org:8443/dashboard` and a clock at `https://clock.example.org`,
+use this setting.
+
+```text
+SOCKET_ALLOWED_ORIGINS=https://viewer.example.org:8443,https://clock.example.org
+```
+
+List only trusted HTTP or HTTPS origins, including any non-default port.
+Paths, trailing slashes, wildcards and `null` prevent startup. Restart after
+changes. This setting covers Socket.IO polling and WebSocket connections
+for live data, alarms and storage. `CORS_ALLOW_ORIGIN` controls HTTP API
+CORS responses separately. Native clients that omit `Origin` need no entry.
+Clients still need the usual permissions.
+
+Behind a reverse proxy, preserve `Origin` and the public host and port.
+If the proxy terminates TLS or rewrites the host, check the
+[forwarded headers and proxy trust settings](runtime-upgrade.md#live-browser-connections).
+On each viewer, verify a new reading arrives without refreshing, then
+disconnect, reconnect and verify another update.
+
+### Check custom reports and queries
+
+Review [count and slice permissions](runtime-upgrade.md#count-and-slice-storage-permissions) and [profile batch validation](runtime-upgrade.md#api-v1-profile-uploads). Replay saved searches and uploader queries against the test site. Compare the returned records with 15.0.9, including the first and last records of each day. Nightscout screens API v1 `$regex` and `/pattern/flags` filters and API v3 `$re` filters by default.
+
+- **Check the field.** API v3 accepts `$re` on specific text fields in each collection, including queries sent through `filter_parameters`. For a custom text field, add its exact path to `API3_REGEX_EXTRA_FIELDS` (for example, `entries.vendor.model`) and restart. This grants no additional read access.
+- **Check the pattern.** Use a single string of up to 512 characters. For an API v1 case-insensitive filter, replace `^(s|m)+` with `^[sm]+` and keep the `i` flag.
+- **Check UTC dates.** In API v3, `created_at$re=2026-01-10` matches midnight UTC. Use `created_at$re=^2026-01-10` to match the whole UTC day.
+
+For HTTP 400 on a regex filter, check the field and simplify the pattern before retrying. For HTTP 503 with `Query took too long`, narrow the date range or use an equality filter. See the [supported fields and regular expression limits](runtime-upgrade.md#regular-expression-filters).
+
+### Check request limits
+
+Inspect your reverse proxy and hosting provider's request limits as well as Nightscout's. The smallest limit on the path determines which batches can arrive. Test realistic device status and profile history batches with your usual proxy and Content Security Policy settings. Check that saved rows appear exactly once after a retry. Measure the entire JSON request, including the array wrapper. A valid number of records can still be too large in bytes.
+
+Check the [README](../README.md) for your build. `UPLOAD_BODY_LIMIT` sets one limit for API v1 entries, treatments, device status, profile and food. All five default to 50 MiB per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
+
+API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56) on each Nightscout process. Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
+
+### Check incremental history
+
+**AAPS 4.0.0 can report success with missing treatments.** In a test with 501 changes sharing one server modification time, the client received 500. Treatments recorded hours apart can share that timestamp after a bulk import. After an import or offline sync, compare treatment counts and identifiers with the source before replaying any uploads.
+
+For integrations using the API v3 millisecond history URL, check each response before moving the cursor.
+
+1. If `Nightscout-History-Incomplete: true` is present, **keep the previous cursor**, even on HTTP 200. Retry from that cursor with a larger page, up to `API3_MAX_LIMIT` (1,000 by default). If the group still exceeds the limit, reconcile the collection separately before resuming.
+2. Stop on an empty page. Otherwise, use the modification timestamp from the page's `ETag` for the next request. A short page can mean the server held back a group for the following page.
+
+#### Recover missed treatments without changing AAPSClient
+
+Nightscout raises an admin notice when the first group in a requested treatment history page exceeds a limit of 500 or more. The notice requires admin notifications to be enabled and clears on restart. A client that already advanced past the group may never trigger it. After an import, check the database even if no notice appeared.
+
+Run the following command from the v16 application directory with the site's database and collection settings. The runtime container includes the script. It scans the numeric `srvModified` index, including invalidated records, and prints only aggregate counts and recovery status. Confirm the expected database and collection first. A scan during writes can be inconsistent.
+
+```sh
+node scripts/treatment-history.js
+```
+
+- If `pending` is true, follow the interruption procedure below, even when `affected` is zero.
+- If `affected` is zero and no recovery is pending, no repair is needed for this issue. The scan cannot detect missing timestamps, hard deletions or other causes of missing data.
+- If `groupsOver500` is positive, `affected` counts **all** records in those groups. Clients can have different subsets. Reissuing the whole group gives each client another chance to receive every ID.
+
+**Plan a maintenance window.** Stop all Nightscout instances, importers and other writers. Keep clients disconnected until verification finishes. Take a verified backup and rehearse on an isolated restore. Run the scan again. Use only one recovery process. The flags confirm precautions you have taken yourself. They cannot stop writers or create a backup.
+
+```sh
+node scripts/treatment-history.js --apply --offline --backup-confirmed
+```
+
+The command changes only `srvModified` on affected treatments. It preserves event times, identifiers, amounts, creation times and deletion flags. It requires write access to treatments and a reserved collection named `nightscout_history_repairs` in the same database. A temporary recovery plan stores record IDs and sync times there until verification succeeds. Protect it like the treatment collection. The command refuses more than 50,000 affected records or a clock advance beyond the server's future timestamp tolerance. Seek maintainer help if it refuses the dataset.
+
+**If interrupted**, keep writers stopped, check the error and rerun the read-only scan. If a plan is pending and the data has remained offline and unchanged, resume with the same configuration. If another writer ran, records changed or verification fails, retain the plan and backup for review.
+
+```sh
+node scripts/treatment-history.js --resume --offline --backup-confirmed
+```
+
+Before restarting, confirm a final scan shows `pending: false` and `affected: 0`. After restart, compare treatment IDs and counts with the source on each client, including previously synced records. Check a subsequent sync for duplicates. Other clients will also see these records as updates. Rolling back the application alone leaves the new sync times in place.
+
+### Meal retries and corrections
+
+API v3 distinguishes insulin-only, carb-only and combined Meal Bolus records at the same instant. Save the returned identifier for edits, particularly when adding or removing a component. A retry can retain an existing v15 identifier. The upgrade leaves existing duplicates for review and cannot reconstruct overwritten data.
+
+**An ambiguous upload can be refused with HTTP 400.** AAPS 4.0.0 can continue with later items without retrying that item. Look for the grouped admin notice and the UTC treatment time in the server log. Compare source and stored records before correcting a specific entry. A create-only token can receive 403 on a retry because deduplication requires update permission. See [meal examples and rollback limits](runtime-upgrade.md#meal-uploads-through-api-v3).
+
+## Verify the dashboard and reports
+
+- Modern is the default when no preference is set. Stored browser choices take precedence, including Classic and colour-blind themes. `THEME=default` selects Classic on the server. Use **Reset, and use defaults** to return a browser to the site's settings. See [dashboard preferences](modern-dashboard.md).
+- Check a fresh browser and one with saved preferences. Confirm current glucose, units, trend and age against the uploader. Verify the next live update, reconnect, sound, acknowledgement and snooze expiry on the devices that receive alarms.
+- Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
+- Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
+
+### Check alarm snoozes
+
+**Reload every dashboard after upgrading.** A high snooze leaves low alarms
+enabled and vice versa. Within the same alarm group, an urgent snooze also
+covers warnings in that direction. A warning snooze allows escalation to
+urgent. Automatic treatment snoozes still apply to the whole group.
+
+Compare each device's snooze choices with the server's [alarm settings](../README.md#alarms).
+The server accepts up to the longest entry in the active alarm's
+`ALARM_*_MINS` list. For example, the default `ALARM_URGENT_LOW_MINS` is
+`15 30 45`, so the server declines a 60-minute urgent low snooze. A page
+can still silence its own alarm while other devices continue to sound.
+Check for a warning and confirm the result on a second device.
+
+**For integrations**, acknowledgement requires `notifications:*:ack` and
+the active alarm's level and group. Send the duration (`time` over HTTP)
+as a positive whole number of milliseconds. Omitting it selects 30 minutes or the configured
+maximum, whichever is shorter. With MongoDB sharing enabled, the server
+also rejects shared snoozes longer than 24 hours.
+
+For glucose alarms, echo the received `eventName` (`high` or `low`) in the
+query to `GET /api/v1/notifications/ack` or as the fourth argument of the
+[Socket.IO ack event](../lib/api3/doc/alarmsockets.md#acking-alarms-and-announcements).
+The server rejects a direction mismatch. Older clients that omit it still
+acknowledge the current alarm at that level in that group. A delayed high
+acknowledgement can therefore silence a new low at the same level.
+
+If the server rejects the duration or direction, HTTP returns 400.
+Socket.IO reports `success: false` to the callback or sends `ack_error` to
+the sender. Check the current alarm before trying again.
+
+### Test a disconnect and an alarm acknowledgement
+
+Use an isolated test site with synthetic data and notification delivery disabled for real recipients.
+
+1. Check the source shown for insulin on board (IOB) and carbs on board (COB). Simulate a gap in device status while glucose updates continue. A Care Portal estimate can differ from a device reading. Check that an unavailable value is distinguishable from zero, then resume uploads and confirm the new device values appear.
+2. In Classic and Modern, snooze a test high and confirm a low still sounds. Repeat in reverse. Snooze a warning and verify that an urgent alarm in the same direction still sounds.
+3. Check the full snooze period, reconnect and expiry on each receiving device. If the condition persists, the alarm should sound again after expiry.
+4. If the site uses multiple server processes, test clients on different processes. By default, restarting or switching processes can bring the alarm back early, even when they use the same database.
+
+### Share snoozes across server processes
+
+Snoozes stay in memory by default. A single process needs no configuration change.
+To share manual snoozes across processes serving **one site**, upgrade every process
+to v16, synchronise their clocks and use the same alarm settings and MongoDB database.
+Set `ALARM_SNOOZE_SHARING=on` on each process. Use a dedicated
+`MONGO_ALARMSNOOZE_COLLECTION` per site if several sites use one database.
+Sites with renamed data collections or a custom authentication prefix must also
+choose a non-default snooze collection. Check startup logs for a disabled sharing
+warning or a failed expiry index. No existing data needs converting.
+
+1. On a test site, get the same urgent high alarm on two processes. Acknowledge on the first. The second should clear on its next evaluation. Reconnect to a newly started process and check that the snooze survives until its original expiry.
+2. Verify that a low still sounds during a high snooze, and vice versa. Check that an urgent snooze also covers a warning in that direction and a warning allows escalation.
+3. Let the snooze expire. With the same condition still present, check that every process can sound again.
+
+The process receiving the acknowledgement must have that alarm active. A request
+routed elsewhere can be refused. An evaluation already in progress can still
+sound, and a push already sent cannot be recalled. The default wait for MongoDB
+is 500 ms. A read failure leaves local alarm decisions in force. If a write is
+unconfirmed, the acknowledging process still snoozes locally and other processes
+may sound. See the [storage and failure behaviour](data-schemas/alarmsnooze-schema.md).
+
+**Pushover callbacks.** Only the process that sent an emergency notification
+can match its receipt. A callback routed to another process, or received after
+the sender restarts, returns HTTP 200 without snoozing the alarm. Sharing
+propagates a snooze only after the sender accepts the acknowledgement. Test
+callback routing with a test recipient before relying on this behaviour.
+
+**HTTP integrations.** A 503 from `GET /api/v1/notifications/ack` means the
+local timer started but MongoDB did not confirm the shared write in time.
+Other devices may still sound. Show a warning and check the current alarm
+before retrying. The local alarm may already be clear, so an immediate retry
+can return 400.
+
+To disable sharing, turn it off on all processes and restart them. This clears
+local timers. v15 ignores the extra collection. Re-enabling sharing before
+expiry can restore an earlier snooze.
+
+## If you need to roll back
+
+Pause writes and capture the current database state first. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
+
+Database recovery is a separate operation. If needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.

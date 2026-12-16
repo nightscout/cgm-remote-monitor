@@ -98,6 +98,18 @@ describe('API3 CREATE', function() {
   });
 
 
+  it('answers malformed JSON before any write without echoing the body', async function malformed () {
+    const res = await self.instance.post(self.url, self.jwt.all)
+      .type('application/json').send('{"fixture-private":').expect(400);
+    res.body.should.eql({status: 400, message: 'Bad or missing request body'});
+  });
+
+  it('distinguishes unsupported JSON encodings from server failures', async function unsupported () {
+    const res = await self.instance.post(self.url, self.jwt.all)
+      .set('Content-Encoding', 'unknown').type('application/json').send('{}').expect(415);
+    res.body.should.eql({status: 415, message: 'Unsupported Media Type'});
+  });
+
   it('should require authentication', async () => {
     let res = await self.instance.post(`${self.url}`)
       .send(self.validDoc)
@@ -735,4 +747,26 @@ describe('API3 CREATE', function() {
     await self.cache.nextShouldDeleteLast(self.col);
   });
 
+});
+
+describe('API v3 JSON request failures (BF-244)', function parserErrors () {
+  const express = require('express');
+  const request = require('supertest');
+  const jsonError = require('../lib/api3/shared/jsonError');
+
+  it('admits the exact byte limit and returns 413 above it', async function boundary () {
+    const app = express();
+    app.use(express.json({limit: 10}), jsonError);
+    app.post('/', (req, res) => res.sendStatus(204));
+    await request(app).post('/').type('json').send('{"a":"12"}').expect(204);
+    await request(app).post('/').type('json').send('{"a":"123"}')
+      .expect(413, {status: 413, message: 'Payload Too Large'});
+  });
+
+  it('keeps an unexpected parser failure at 500 without exposing its message', async function unexpected () {
+    const app = express();
+    app.use((req, res, next) => next(new Error('fixture-private')));
+    app.use(jsonError);
+    await request(app).post('/').expect(500, {status: 500, message: 'Internal Server Error'});
+  });
 });

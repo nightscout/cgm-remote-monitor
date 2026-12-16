@@ -153,6 +153,8 @@ Older versions or other browsers might work, but are untested and unsupported. W
 
 ## Installation software requirements:
 
+Upgrading from 15.0.9? Read the [v16 upgrade checklist](docs/upgrade-to-v16.md) before replacing the application or Compose file.
+
 - [Node.js](http://nodejs.org/) Node 22.24.0+ within Node 22, 24.24.0+ within Node 24, or 26.15.0 and later (`^22.24.0 || ^24.24.0 || >=26.15.0`). These minimum versions include the [December 2026 security updates](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases). Node 24 LTS is recommended for new source installations. Nightscout refuses unsupported runtimes at startup, including Node 20, Node 25 and earlier unpatched releases. Future stable majors remain permitted by the range; prereleases are excluded. Keep your runtime patched. Use [Install instructions for Node](https://nodejs.org/en/download/package-manager/) or use `bin/setup.sh`.
 - [MongoDB](https://www.mongodb.com/download-center?jmp=nav#community) 5.0 through 8.0: 5.0.32+ within the 5.0 series, 6.0.27+ within the 6.0 series, or MongoDB 7.0 or 8.0. CI tests the edges of that range, 5.0 and 8.0.
   MongoDB 4.4 and earlier are unsupported. MongoDB 5/6 are upstream end-of-life, so use 7.0 or 8.0 for new deployments. See the [MongoDB support and upgrade notice](docs/runtime-upgrade.md#mongodb-support-during-modernization) before upgrading an existing deployment.
@@ -217,13 +219,18 @@ The Nightscout API enables direct access to your data without the need for Mongo
 You can find CGM data in `/api/v1/entries`, Care Portal Treatments in `/api/v1/treatments`, and Treatment Profiles in `/api/v1/profile`.
 The server status and settings are available from `/api/v1/status.json`.
 
-By default the `/entries` and `/treatments` APIs limit results to the the most recent 10 values from the last 2 days.
-You can get many more results, by using the `count`, `date`, `dateString`, and `created_at` parameters, depending on the type of data you're looking for.
+API v1 applies a four-day window to database reads of entries and treatments when you omit a date filter.
+Use `count` to change the number of results and an explicit date range to read older records.
+Anyone with read access can request that history. The default `AUTH_DEFAULT_ROLES=readable` allows anonymous reads.
+For a private site, set `AUTH_DEFAULT_ROLES=denied` and configure credentials on your uploaders and followers.
 
 Once you've installed Nightscout, you can access API documentation by loading `/api-docs/` URL in your instance.
 
 The `/api/v1/count/:storage/where` endpoint accepts `find` filters for counting records.
 Custom aggregation `pipeline` parameters are rejected with HTTP 400; they are not part of the public count API.
+
+Nightscout 16 screens regular expression filters by default. API v3 also limits `$re` to supported fields in each collection.
+See [regular expression filters](docs/runtime-upgrade.md#regular-expression-filters) for supported fields, custom uploader fields and query limits.
 
 #### Example Queries
 
@@ -289,7 +296,13 @@ autonomy for your data:
 
 ### Alarms
 
-  These alarm setting affect all delivery methods (browser, Pushover, IFTTT, etc.). Values and settings entered here will be the defaults for new browser views, but will be overridden if different choices are made in the settings UI.
+  These alarm settings affect all delivery methods (browser, Pushover, IFTTT, etc.). New browser views use these defaults. Users can change their local preferences in the settings UI.
+
+  Snoozing a high glucose alarm leaves low alarms enabled, and snoozing a low leaves high alarms enabled. An urgent snooze also covers warnings in the same direction. A warning snooze allows escalation to urgent. This applies to the dashboard and shared snoozes. The Bolus Wizard Preview automatic high snooze only covers highs. Treatment notifications retain their group-wide snooze.
+
+  The v16 dashboard identifies the glucose direction when acknowledging an alarm. Older clients can still acknowledge the current alarm by level and group. If an older client's request arrives after a switch in direction at the same level, it can silence the new alarm. Reload dashboards after upgrading and update integrations to include `eventName` (`high` or `low`) from the alarm.
+
+  For a shared snooze, the server uses the longest option in the active alarm’s `ALARM_*_MINS` list as the maximum. For example, the default urgent low limit is 45 minutes. A predictive alarm uses the level and type it reports, even if the corresponding display option is disabled. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
 
   * `ALARM_TYPES` (`simple` if any `BG_`* ENV's are set, otherwise `predict`) - currently 2 alarm types are supported, and can be used independently or combined.  The `simple` alarm type only compares the current BG to `BG_` thresholds above, the `predict` alarm type uses highly tuned formula that forecasts where the BG is going based on it's trend.  `predict` **DOES NOT** currently use any of the `BG_`* ENV's
   * `BG_HIGH` (`260`) - the high BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)
@@ -298,6 +311,8 @@ autonomy for your data:
   * `BG_LOW` (`55`) - the low BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)
   * On a `DISPLAY_UNITS=mmol` site each of the four `BG_` thresholds is read on its own: a value below 30 is taken as mmol/L and converted, and a value of 30 or more (including the defaults above, for any you leave unset) is taken as mg/dl. So you can set only some of them in mmol/L. The server log shows one line for each threshold it converts.
   * `ALARM_URGENT_HIGH` (`on`) - possible values `on` or `off`
+  * `ALARM_SNOOZE_SHARING` (`off`) - Set to `on` on every process serving one site to share acknowledged alarm snoozes through MongoDB. The receiving process must have the alarm active. Other processes apply the snooze on their next evaluation. See [setup and verification](docs/upgrade-to-v16.md#share-snoozes-across-server-processes).
+  * `ALARM_REFRESH_TIMEOUT_MS` (`500`) - Maximum wait in milliseconds for a shared snooze read or write. Accepts integers from 1 to 2000. On timeout the server uses local alarm state.
   * `ALARM_URGENT_HIGH_MINS` (`30 60 90 120`) - Number of minutes to snooze urgent high alarms, space separated for options in browser, first used for pushover
   * `ALARM_HIGH` (`on`) - possible values `on` or `off`
   * `ALARM_HIGH_MINS` (`30 60 90 120`) - Number of minutes to snooze high alarms, space separated for options in browser, first used for pushover
@@ -315,6 +330,7 @@ autonomy for your data:
   * `MONGO_DEVICESTATUS_COLLECTION`(`devicestatus`) - The collection used to store device status information such as uploader battery
   * `MONGO_PROFILE_COLLECTION`(`profile`) - The collection used to store your profiles
   * `MONGO_FOOD_COLLECTION`(`food`) - The collection used to store your food database
+  * `MONGO_ALARMSNOOZE_COLLECTION` (`alarmsnooze`) - Dedicated [snooze collection](docs/data-schemas/alarmsnooze-schema.md) when sharing is enabled. Use a unique name per site if multiple sites use the same database.
   * `MONGO_ACTIVITY_COLLECTION`(`activity`) - The collection used to store activity data
   * `MONGO_POOL_SIZE` (`5`) - MongoDB connection pool size. Adjust for your deployment needs.
   * `MONGO_MIN_POOL_SIZE` (`0`) - Minimum pool connections to keep open.
@@ -365,6 +381,8 @@ For contributors: `npm run headless-test-server` (`scripts/headless-test-server.
   * `EDIT_MODE` (`on`) - possible values `on` or `off`. Enables the icon allowing for editing of treatments in the main view.
 
 ### Predefined values for your server settings (optional)
+  * `STATUS_REQUEST_LIMIT` (`600`) sets the maximum number of API v1 status requests per minute per client address (IPv6 /56) on each Nightscout process. All status formats and failed requests count. The server returns HTTP 429 with `Retry-After` in seconds when the limit is reached. If several clients share an address, allow for simultaneous dashboard reloads and monitoring checks. Verify `TRUST_PROXY` first. Use a positive whole number and restart after changing it. This limit does not apply to uploads or live updates.
+  * `SOCKET_ALLOWED_ORIGINS` (empty) - Additional websites allowed to open live Socket.IO connections. The Nightscout dashboard works on its own origin by default. To trust another browser app, list its exact HTTP or HTTPS origin, including any non-default port, for example `https://viewer.example.org,https://reports.example.org:8443`. Omit paths and trailing slashes. Wildcards are invalid. See the [upgrade guide](docs/runtime-upgrade.md#live-browser-connections).
   * `TRUST_PROXY` (empty) - Empty preserves reverse-proxy compatibility without listing proxy addresses. Set `false` to ignore all forwarded metadata, a whole number of proxy hops (for example `1`) to trust that many proxies, `true` to trust every hop, or comma-separated trusted proxy IP addresses/CIDRs for restricted trust. While it is empty, the client address comes from headers any caller can set, so the failed-login delay (`AUTH_FAIL_DELAY`) does not protect against guessing, and Nightscout logs a `SECURITY:` warning at startup. Behind a TLS-terminating proxy, `false` causes an https redirect loop; remove the setting to undo any value. See the [proxy configuration guide](docs/proposals/trusted-proxy-migration.md) for which value fits which deployment, the security boundary and client-header rules.
   * `INSECURE_USE_HTTP` (`false`) - Redirect unsafe http traffic to https. Possible values `false`, or `true`. Your site redirects to `https` by default. If you don't want that from Nightscout, but want to implement that with a Nginx or Apache proxy, set `INSECURE_USE_HTTP` to `true`. Note: This will allow (unsafe) http traffic to your Nightscout instance and is not recommended.
   * `SECURE_HSTS_HEADER` (`true`) - Add HTTP Strict Transport Security (HSTS) header. Possible values `false`, or `true`.
@@ -380,7 +398,7 @@ For contributors: `npm run headless-test-server` (`scripts/headless-test-server.
 
   * `API3_SECURITY_ENABLE` (`true`) - Every API v3 request must carry a valid access token, and is allowed only what that token's roles allow (see [API v3 security](lib/api3/doc/security.md)). Only `false` or `off` turns this off. **Do not turn it off on a site that holds real data:** with it off, every API v3 request is given full access without any token, so anyone who can reach your site can read, change and delete every record through API v3. It exists for development and testing.
   * `API3_MAX_LIMIT` (`1000`) - The number of records an API v3 search or history request returns when the client does not ask for a number, and the most a client may ask for; a request for more is refused with `400`. Use a whole number above zero. A value that is not a number, or `0`, is replaced by `1000`.
-  * `API3_SETTINGS_STRICT_READ_ENABLED` (`false`) - The `settings` collection holds the saved settings of the apps that use your site. Listing it, following its changes (history), or getting its changes pushed over the websocket needs the `api:settings:admin` permission. Reading one settings record by its `identifier` needs only read permission (`api:settings:read`, which the built-in `readable` role has) while this is off. Turn it on (`true` or `on`; any other value that is not `false` or `off` also turns it on) to ask for `api:settings:admin` for that read too. **Before turning it on, check your apps:** an app that reads its own settings record with a token that has read permission only gets `403` instead, for example the AndroidAPS 4.0 follower app (AAPSClient) when it uses such a token. Tokens with the `admin` role are not affected. Restart Nightscout after changing it.
+  * `API3_SETTINGS_STRICT_READ_ENABLED` (`true`) - By default, reading a saved app settings document by identifier requires `api:settings:admin`. Ordinary readers without this permission receive HTTP 404 so follower apps can continue without settings. Setting this option to `false` or `off` and restarting restores the previous site-wide rule for individual documents, allowing anyone with `api:settings:read` to read any settings record whose identifier they know. Listing settings, reading history and receiving settings over the storage socket always require `api:settings:admin`. See [upgrading followers and API clients](docs/runtime-upgrade.md#api-v3-settings-and-followers) before changing roles.
   * `API3_DEDUP_FALLBACK_ENABLED` (`true`) - When a record is created through API v3, Nightscout first looks for a stored record with the same `identifier` and updates that record instead of adding a duplicate. With this on, it also treats the new record as a duplicate of a stored record that has no `identifier` and the same values in these fields: `created_at` and `device` (devicestatus), `date` and `type` (entries), `created_at` (food and profile), `created_at` and `eventType` (treatments). For `Meal Bolus`, the same components must be present, with zero treated as absent. Records written by API v1 clients usually have no `identifier`, so this is what stops an API v3 upload from repeating them. The settings collection has no such fields and is not affected.
   * `API3_CREATED_AT_FALLBACK_ENABLED` (`true`) - When a record is created or replaced through API v3, its time is read from `date` or, if `date` is missing or not a valid time, from `created_at`, and `created_at` is written next to `date` as an ISO 8601 time, so that clients which read `created_at` keep working. When off, only `date` is read, and `created_at` is removed from the record being written.
   * `API3_AUTOPRUNE_DEVICESTATUS`, `API3_AUTOPRUNE_ENTRIES`, `API3_AUTOPRUNE_FOOD`, `API3_AUTOPRUNE_PROFILE`, `API3_AUTOPRUNE_SETTINGS`, `API3_AUTOPRUNE_TREATMENTS` (not set: nothing is deleted) - **Permanently deletes** older records from that one collection. The value is a number of days, for example `90`. It takes effect only when the value is a number above zero; it is off unless you set it.
@@ -780,7 +798,7 @@ When APNs provides no failure details, the message says so. Unexpected failures 
 
 ##### `cors` (CORS)
   Enabled [CORS](https://en.wikipedia.org/wiki/Cross-origin_resource_sharing) so other websites can make request to your Nightscout site, uses these extended settings:
-  * `CORS_ALLOW_ORIGIN` (`*`) - The list of sites that are allow to make requests
+  * `CORS_ALLOW_ORIGIN` (`*`) - Controls HTTP API CORS responses. Live Socket.IO connections use `SOCKET_ALLOWED_ORIGINS` separately.
 
 ##### `dbsize` (Database Size)
   Show size of Nightscout Database, as a percentage of declared available space or in MiB.
