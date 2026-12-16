@@ -32,7 +32,7 @@
 
 {#if premium}
   <div class="daily-chart-header">
-    <div><h3>{label}</h3></div>
+    <h3>{label}</h3>
     <span class="daily-trend-pill">{options.translate ? options.translate('Smoothed trend') : 'Smoothed trend'}</span>
   </div>
 {:else}
