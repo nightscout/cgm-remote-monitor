@@ -4,6 +4,7 @@ require('should');
 
 const { ObjectId } = require('mongodb');
 const utils = require('../lib/api3/storage/mongoCollection/utils');
+const shapes = require('./lib/regex-shapes');
 
 describe('API3 mongoCollection selector helpers', function () {
   it('treats an object-shaped identifier as a literal value', function () {
@@ -65,5 +66,22 @@ describe('API3 mongoCollection selector helpers', function () {
         }
       ]
     });
+  });
+
+  it('rejects unsafe regular expressions when QUERY_REGEX_REFUSE_UNSAFE=true', function () {
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    try {
+      (() => utils.parseFilter([
+        { field: 'notes', operator: 're', value: shapes.repeatedGroup('a') }
+      ])).should.throw({ code: 'UNSAFE_REGEX' });
+    } finally {
+      delete process.env.QUERY_REGEX_REFUSE_UNSAFE;
+    }
+  });
+
+  it('preserves safe regular expression filters', function () {
+    utils.parseFilter([
+      { field: 'notes', operator: 're', value: '^Correction' }
+    ]).should.eql({ notes: { $regex: '^Correction' } });
   });
 });
