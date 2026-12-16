@@ -146,7 +146,8 @@
         "tests/authorization.resolve-no-address.test.js",
         "tests/pushover-log-redaction.test.js",
         "tests/request-shapes.test.js",
-        "tests/reading-dots.test.js"
+        "tests/reading-dots.test.js",
+        "tests/tenant-write-clock.test.js"
       ],
       "env": true,
       "require": [
@@ -293,7 +294,8 @@
         "tests/start-paths.test.js",
         "tests/headless-test-server.test.js",
         "tests/authorization.non-string-credential.test.js",
-        "tests/socket-authority.revocation.test.js"
+        "tests/socket-authority.revocation.test.js",
+        "tests/authorization-exchange-contract.test.js"
       ],
       "env": true,
       "require": [
