@@ -6,7 +6,7 @@ const { onlyIn } = require('./fixtures/api3/role');
 
 /*
  * Acking an alarm silences it for every viewer of the instance, for a duration
- * the caller chooses. The web-client branch of `subscribe` checks
+ * within the configured limit. The web-client branch of `subscribe` checks
  * notifications:*:ack before wiring the handler up; the access-token branch
  * used not to, so any token that resolved to a known subject could silence
  * everyone's alarms whatever its role said.
@@ -52,9 +52,11 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
 
     // Record what reaches the global ack, rather than inspecting alarm state,
     // so the assertion is about authorization and not about snooze arithmetic.
+    const original = self.instance.ctx.notifications.ackFromClient;
     self.acked = [];
-    self.instance.ctx.notifications.ack = function recordAck (level, group, silenceTime) {
+    self.instance.ctx.notifications.ackFromClient = function recordAck (level, group, silenceTime) {
       self.acked.push({ level, group, silenceTime });
+      return true;
     };
 
     self.readOnly = await connect(self.instance);
@@ -67,6 +69,7 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     await subscribe(self.admin, { accessToken: self.accessToken.adminAll });
     await ackAndSettle(self.admin);
     self.afterAdmin = self.acked.length;
+    self.instance.ctx.notifications.ackFromClient = original;
   });
 
   after(async () => {
@@ -88,4 +91,22 @@ onlyIn('single', 'subject is the alarm socket (websocket)').describe('Alarm sock
     self.acked[0].group.should.equal('default');
   });
 
+  it('enforces the active alarm limit and returns feedback to the sender', async () => {
+    const { ctx, env } = self.instance;
+    env.testMode = true;
+    ctx.ddata.lastUpdated = Date.now();
+    ctx.notifications.initRequests();
+    ctx.notifications.requestNotify({
+      level: 2, eventName: 'low', title: 'test', message: 'test', plugin: { name: 'test' }
+    });
+    ctx.notifications.process();
+    const rejected = new Promise(resolve => self.admin.once('ack_error', resolve));
+    self.admin.emit('ack', 2, 'default', 46 * 60000);
+    (await rejected).success.should.equal(false);
+    const ack = (...args) => self.admin.timeout(3000).emitWithAck('ack', 2, 'default', ...args);
+    (await ack(null)).success.should.equal(false);
+    (await ack()).success.should.equal(true);
+    ctx.notifications.getAlarmForTests(2).silenceTime.should.equal(30 * 60000);
+    (await ack(60000)).success.should.equal(false);
+  });
 });

@@ -12,7 +12,7 @@ function examplePlugin () {}
 
 describe('Notifications API', function ( ) {
 
-  it('ack notifications', function (done) {
+  it('acknowledges the active alarm once using the default duration', async function () {
 
     var known = 'b723e97aa97846eb92d5264f084b2823f57c4aa1';
     delete process.env.API_SECRET;
@@ -42,10 +42,10 @@ describe('Notifications API', function ( ) {
 
     //start fresh to we don't pick up other notifications
     ctx.bus = new Stream;
-    //if notification doesn't get called test will time out
+    let clears = 0;
     ctx.bus.on('notification', function callback (notify) {
       if (notify.clear) {
-        done();
+        clears++;
       }
     });
 
@@ -68,23 +68,16 @@ describe('Notifications API', function ( ) {
     var wares = require('../lib/middleware/')(env);
     app.use('/', notificationsAPI(app, wares, ctx));
 
-    function makeRequest () {
-      request(app)
-        .get('/notifications/ack?level=1')
-        .set('api-secret', known || '')
-        .expect(200)
-        .end(function (err) {
-          should.not.exist(err);
-          if (err) {
-            console.error(err);
-          }
-        });
-    }
-
-    makeRequest();
-
-    //2nd call should have no effect, done should NOT be called again
-    makeRequest();
+    const ack = (query = {}) => request(app).get('/notifications/ack').query({ level: 1, ...query }).set('api-secret', known);
+    await ack({ time: '' }).expect(400);
+    await ack({ time: [1000, 2000] }).expect(400);
+    await ack({ time: 120 * 60000 + 1 }).expect(400);
+    await ack({ group: 'Pump' }).expect(400);
+    clears.should.equal(0);
+    await ack().expect(200);
+    await ack().expect(400);
+    clears.should.equal(1);
+    notifications.getAlarmForTests(1).silenceTime.should.equal(30 * 60000);
   });
 
   it('answers 200 to a Pushover callback for an unknown receipt', function (done) {

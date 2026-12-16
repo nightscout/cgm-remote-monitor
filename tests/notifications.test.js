@@ -205,3 +205,93 @@ describe('notifications', function ( ) {
   });
 
 });
+
+describe('shared alarm snoozes from clients', function () {
+  const assert = require('node:assert/strict');
+  let settings, ctx, service, events;
+
+  beforeEach(function () {
+    settings = require('../lib/settings')();
+    ctx = { bus: new Stream(), ddata: { lastUpdated: Date.now() }, levels };
+    service = require('../lib/notifications')({ settings, testMode: true }, ctx);
+    events = [];
+    ctx.bus.on('notification', event => events.push(event));
+  });
+
+  function raise (level, eventName, group = 'default') {
+    service.initRequests();
+    service.requestNotify({ level, group, eventName, title: 'test', message: 'test', plugin: { name: 'test' } });
+    service.process();
+  }
+
+  for (const [level, name, limit] of [[2, 'low', 45], [1, 'low', 60], [2, 'high', 120],
+    [1, 'high', 120], [2, 'other', 120], [1, 'other', 120]]) {
+    it('uses the configured ' + name + ' limit at level ' + level, function () {
+      raise(level, name);
+      assert.equal(service.ackFromClient(level, 'default', limit * 60000 + 1), false);
+      assert.equal(events.length, 1);
+      assert.equal(service.ackFromClient(String(level), 'default', String(limit * 60000)), true);
+      assert.equal(service.getAlarmForTests(level).silenceTime, limit * 60000);
+      assert.equal(events.length, 2);
+      assert.equal(events[1].clear, true);
+    });
+  }
+
+  it('rejects invalid durations without changing state or clearing the alarm', function () {
+    raise(2, 'low');
+    const alarm = service.getAlarmForTests(2);
+    const before = { ...alarm };
+    for (const duration of [0, -1, 0.5, NaN, Infinity, '', ' 1', '1e3', '3.4', '5s', '0', null, true, [1], {}, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(service.ackFromClient(2, 'default', duration), false);
+    }
+    assert.deepEqual({ ...alarm }, before);
+    assert.equal(events.length, 1);
+    assert.equal(service.ackFromClient(2, 'default', 1), true);
+  });
+
+  it('bounds an omitted duration by the longest valid server option', function () {
+    settings.alarmUrgentLowMins = [10, 5, -1, NaN, Infinity];
+    raise(2, 'low');
+    assert.equal(service.ackFromClient(2, 'default'), true);
+    assert.equal(service.getAlarmForTests(2).silenceTime, 600000);
+    assert.equal(service.getAlarmForTests(1).silenceTime, 600000);
+  });
+
+  it('respects longer custom options and fails closed without a valid choice', function () {
+    settings.alarmWarnMins = [0, -1, NaN];
+    raise(1, 'pump', 'Pump');
+    assert.equal(service.ackFromClient(1, 'Pump'), false);
+    settings.alarmWarnMins = [150, 60];
+    assert.equal(service.ackFromClient(1, 'Pump', 150 * 60000), true);
+  });
+
+  it('requires the current emitted event, including after escalation and auto-clear', function () {
+    assert.equal(service.ackFromClient(1, 'default'), false);
+    raise(1, 'high');
+    raise(2, 'high');
+    raise(2, 'low');
+    assert.equal(service.ackFromClient(1, 'default'), false);
+    assert.equal(service.ackFromClient(2, 'Pump'), false);
+    assert.equal(service.ackFromClient(2, 'default', 60 * 60000), false);
+    service.initRequests();
+    service.process();
+    assert.equal(service.ackFromClient(2, 'default'), false);
+    assert.equal(service.getAlarmForTests(2).silenceTime, 1);
+  });
+
+  it('prevents extension, allows escalation and emits again after expiry', function () {
+    raise(1, 'low');
+    assert.equal(service.ackFromClient(1, 'default', 60000), true);
+    assert.equal(service.ackFromClient(1, 'default'), false);
+    const warning = service.getAlarmForTests(1);
+    assert.equal(warning.silenceTime, 60000);
+    ctx.ddata.lastUpdated = warning.lastAckTime + 1;
+    raise(1, 'low');
+    assert.equal(events.length, 2);
+    raise(2, 'low');
+    assert.equal(events[2].level, 2);
+    ctx.ddata.lastUpdated = warning.lastAckTime + 60001;
+    raise(1, 'low');
+    assert.equal(events[3].level, 1);
+  });
+});

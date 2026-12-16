@@ -296,7 +296,9 @@ autonomy for your data:
 
 ### Alarms
 
-  These alarm setting affect all delivery methods (browser, Pushover, IFTTT, etc.). Values and settings entered here will be the defaults for new browser views, but will be overridden if different choices are made in the settings UI.
+  These alarm settings affect all delivery methods (browser, Pushover, IFTTT, etc.). New browser views use these defaults. Users can change their local preferences in the settings UI.
+
+  For a shared snooze, the server uses the longest option in the active alarm’s `ALARM_*_MINS` list as the maximum. For example, the default urgent low limit is 45 minutes. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
 
   * `ALARM_TYPES` (`simple` if any `BG_`* ENV's are set, otherwise `predict`) - currently 2 alarm types are supported, and can be used independently or combined.  The `simple` alarm type only compares the current BG to `BG_` thresholds above, the `predict` alarm type uses highly tuned formula that forecasts where the BG is going based on it's trend.  `predict` **DOES NOT** currently use any of the `BG_`* ENV's
   * `BG_HIGH` (`260`) - the high BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)

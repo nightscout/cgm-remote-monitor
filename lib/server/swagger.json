@@ -1690,7 +1690,7 @@
     "/notifications/ack": {
       "get": {
         "summary": "Acknowledge an alarm",
-        "description": "Acknowledges, that is silences, the alarm of `level` in `group` for `time` milliseconds (30 minutes if not given). Acknowledging level 2 also acknowledges level 1. The answer is the text `OK`.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
+        "description": "Silences the active alarm of `level` in `group` for up to the longest snooze configured on the server for that alarm. If `time` is omitted, the shorter of 30 minutes and that limit applies. Acknowledging level 2 also acknowledges level 1. The answer is the text `OK`.\n\nPermission: `notifications:*:ack`. Mounted only when `API_SECRET` is set. A caller without the permission is refused; the refusal is currently answered with HTTP 500 rather than 401.\n",
         "operationId": "ackNotification",
         "tags": [
           "Notifications"
@@ -1718,10 +1718,11 @@
           {
             "name": "time",
             "in": "query",
-            "description": "How long to silence the alarm, in milliseconds (default 30 minutes).",
+            "description": "How long to silence the alarm, in whole milliseconds.",
             "required": false,
             "schema": {
-              "type": "integer"
+              "type": "integer",
+              "minimum": 1
             }
           }
         ],
@@ -1736,6 +1737,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "description": "No matching active alarm or invalid duration. The snooze was not applied."
           },
           "500": {
             "description": "Refused for lack of permission (see above)."

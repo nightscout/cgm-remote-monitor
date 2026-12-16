@@ -91,6 +91,21 @@ describe('client alarm snooze when the server ignores the ack', function ( ) {
     }, true);
   });
 
+  it('explains a declined server snooze without retrying it', function () {
+    const previous = client.browserUtils.showNotification;
+    const notices = [];
+    try {
+      client.browserUtils.showNotification = (text, type) => notices.push({ text, type });
+      deliver('ack_error', { success: false });
+      notices.length.should.equal(1);
+      notices[0].type.should.equal('warn');
+      notices[0].text.should.match(/Other devices/);
+      acks.length.should.equal(0);
+    } finally {
+      client.browserUtils.showNotification = previous;
+    }
+  });
+
   function deliver (event, notify) {
     handlers.alarm.should.have.property(event);
     handlers.alarm[event](notify);

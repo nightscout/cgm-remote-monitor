@@ -95,7 +95,14 @@ If the client is successfully subscribed it can ack alarms and announcements by 
   socket.emit('ack', level, group, silenceTimeInMilliseconds); 
 ```
 
-where `level` and `group` are values from alarm being acked and `silenceTimeInMilliseconds` is duration. During this time alarms of the same type are not emmited.
+Use the level and group of the current alarm. Acknowledgement requires `notifications:*:ack`.
+The duration must be a positive whole number of milliseconds up to the longest snooze
+configured on the server for that alarm. Omitting it selects 30 minutes or the configured
+maximum, whichever is shorter. Acknowledging an urgent alarm also silences warnings in that group.
+
+An optional final callback receives `{ success: true }` or `{ success: false }` from the acknowledgement handler.
+Without a callback, a rejected duration or inactive alarm sends `ack_error` to the sender only.
+A viewer without acknowledgement permission can still snooze locally. This does not silence other devices.
 
 ### Receiving events
 After the successful subscription the client can start listening to `announcement`, `alarm` , `urgent_alarm` and/or `clear_alarm` events of the socket.

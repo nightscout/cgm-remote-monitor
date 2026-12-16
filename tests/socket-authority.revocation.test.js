@@ -106,8 +106,9 @@ describe('Socket authorization follows the current credential', function () {
       ctx.ddata = require('../lib/data/ddata')();
       require('../lib/api3/')(self.env, ctx);
       self.acked = [];
-      ctx.notifications.ack = function recordAck (level, group, silenceTime) {
+      ctx.notifications.ackFromClient = function recordAck (level, group, silenceTime) {
         self.acked.push({ level, group, silenceTime });
+        return true;
       };
       self.server = http.createServer(require('express')());
       self.ws = require('../lib/server/websocket')(self.env, ctx, self.server);
