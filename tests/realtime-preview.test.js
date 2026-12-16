@@ -282,6 +282,7 @@ describe('explicit realtime preview source contracts', function () {
   it('matches actual single storage subscribe without inventing offline cursor or replay', async function () {
     const single = new (require('../lib/api3/storageSocket'))({ get: () => ['entries', 'treatments'] }, {}, {
       authorization: { resolveAccessToken: (token, cb) => cb(null, { shiros: [] }), checkMultiple: () => true } });
+    single.authority = { track () {}, untrack () {} };
     const old = new Socket('a.test'); let oldReply;
     single.subscribe(old, { accessToken: 'synthetic', collections: ['entries'] }, value => { oldReply = value; });
     assert.deepEqual(oldReply, { success: true, collections: ['entries'] });
