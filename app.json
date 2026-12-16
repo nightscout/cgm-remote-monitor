@@ -153,7 +153,7 @@
       "required": false 
     },
     "THEME": {
-      "description": "Display theme: 'immersive' (the default; readings coloured by range), 'reserved' (grey readings, colour only when attention is needed) or '2014' (the original Classic page). Earlier values still work: default, colors and modern select immersive; colorblindfriendly selects immersive with PALETTE=blue-orange; classic selects 2014. PALETTE (standard|blue-orange|high-contrast) and READINGS (dots|line|both) are separate settings. Saved browser preferences take precedence.",
+      "description": "Display theme: 'immersive' (the default; readings coloured by range), 'reserved' (grey readings, colour only when attention is needed) or '2014' (the original Classic page). Earlier values still work: default, colors and modern select immersive; colorblindfriendly selects immersive with PALETTE=blue-orange; classic selects 2014. PALETTE (standard|blue-orange|high-contrast|teal-violet) and READINGS (dots|line|both) are separate settings. Saved browser preferences take precedence.",
       "value": "immersive",
       "required": false 
     },

@@ -290,6 +290,24 @@ describe('modern dashboard', function () {
     });
   });
 
+  it('offers every palette in the drawer and checks the server palette', async function () {
+    const display = require('../lib/display-settings');
+    for (const palette of display.CHOICES.palette) {
+      const settings = settingsFor('immersive');
+      settings.palette = palette;
+      const output = await ejs.renderFile(path.join(__dirname, '../views/index.html'), {
+        settings, locals: {bundle: '/bundle', cachebuster: 'test'}, type: 'index', title: ''
+      });
+      const env = createSecureDOM(output, {resources: new NoResources()});
+      const inputs = Array.from(env.document.querySelectorAll('input[name="palette-browser"]'));
+      assert.deepStrictEqual(inputs.map(input => input.value), display.CHOICES.palette);
+      assert.strictEqual(env.document.querySelector('input[name="palette-browser"]:checked').value, palette);
+      env.cleanup();
+    }
+    const html = require('fs').readFileSync(path.join(__dirname, '../views/index.html'), 'utf8');
+    assert.ok(html.includes('Teal and violet (easier to tell apart with blue-yellow colour blindness)'));
+  });
+
   it('honours the saved browser theme preference, including values from earlier releases', function () {
     const env = createSecureDOM('<!doctype html><html><body></body></html>');
     const state = domGlobals.installDomGlobals(env);

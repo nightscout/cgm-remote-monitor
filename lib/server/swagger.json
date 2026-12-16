@@ -2699,10 +2699,11 @@
             "enum": [
               "standard",
               "blue-orange",
-              "high-contrast"
+              "high-contrast",
+              "teal-violet"
             ],
             "default": "standard",
-            "description": "PALETTE: `standard` (green, yellow, red), `blue-orange` (Okabe-Ito sky blue, orange, vermilion) or `high-contrast` (for low vision; at least 7:1 against the dark background); applies under every theme and in reports."
+            "description": "PALETTE: `standard` (green, yellow, red), `blue-orange` (Okabe-Ito sky blue, orange, vermilion), `high-contrast` (for low vision; at least 7:1 against the dark background) or `teal-violet` (teal, violet, red; for blue-yellow colour blindness); applies under every theme and in reports."
           },
           "readings": {
             "type": "string",

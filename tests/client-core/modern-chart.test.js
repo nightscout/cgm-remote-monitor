@@ -438,11 +438,11 @@ describe('urgent reading cue', function () {
   afterEach(function () { restoreDomGlobals(state); });
   // The ring is the non-colour cue for urgent: under every theme and palette.
   ['immersive', 'reserved', '2014'].forEach(theme => {
-    ['standard', 'blue-orange', 'high-contrast'].forEach(palette => {
+    ['standard', 'blue-orange', 'high-contrast', 'teal-violet'].forEach(palette => {
       it('rings both urgent readings with the ' + palette + ' palette under ' + theme, function () {
         client = makeChart(d3, env.window, 'mg/dl', {width: 900, theme, palette});
         const start = client.now - 20 * minute;
-        const urgent = theme === 'immersive' ? {standard: 'red', 'blue-orange': '#D55E00', 'high-contrast': '#FF7766'}[palette] : 'grey';
+        const urgent = theme === 'immersive' ? {standard: 'red', 'blue-orange': '#D55E00', 'high-contrast': '#FF7766', 'teal-violet': '#FF2A1A'}[palette] : 'grey';
         client.entries = [[0, 40, 'urgent'], [5, 120, 'inrange'], [10, 300, 'urgent'], [15, 200, 'warning']].map(([time, mgdl, range]) =>
           ({mills: start + time * minute, mgdl, type: 'sgv', range, color: range === 'urgent' ? urgent : 'grey'}));
         client.latestSGV = client.entries[3];

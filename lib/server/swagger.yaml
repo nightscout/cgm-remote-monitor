@@ -1934,10 +1934,10 @@ components:
             THEME: `immersive` (the responsive page; readings coloured by range), `reserved` (the same page; grey readings, colour only when attention is needed) or `2014` (the original Classic page, grey readings, dots). Earlier values are accepted as aliases: `default`, `colors` and `modern` select `immersive`; `colorblindfriendly` selects `immersive` with palette `blue-orange`; `classic` selects `2014`. Alarms are the same under every theme. Saved browser preferences take precedence.
         palette:
           type: string
-          enum: [standard, blue-orange, high-contrast]
+          enum: [standard, blue-orange, high-contrast, teal-violet]
           default: standard
           description: >-
-            PALETTE: `standard` (green, yellow, red), `blue-orange` (Okabe-Ito sky blue, orange, vermilion) or `high-contrast` (for low vision; at least 7:1 against the dark background); applies under every theme and in reports.
+            PALETTE: `standard` (green, yellow, red), `blue-orange` (Okabe-Ito sky blue, orange, vermilion), `high-contrast` (for low vision; at least 7:1 against the dark background) or `teal-violet` (teal, violet, red; for blue-yellow colour blindness); applies under every theme and in reports.
         readings:
           type: string
           enum: [dots, line, both]

@@ -118,6 +118,16 @@ html.palette-high-contrast {
   --ns-urgent-border: #FF7766;
 }
 
+/* Teal and violet, apart under blue-yellow (tritan) colour blindness. */
+html.palette-teal-violet {
+  --ns-inrange: #40E0D0;
+  --ns-warning: #8F7BFF;
+  --ns-urgent: #FF2A1A;
+  --ns-warning-text: #8F7BFF;
+  --ns-urgent-text: #FF2A1A;
+  --ns-urgent-border: #FF2A1A;
+}
+
 html, body {
   margin: 0;
   padding: 0;

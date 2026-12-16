@@ -30,28 +30,26 @@ function serverSettings (env) {
   return display.applyServer(settings, name => env[name]);
 }
 
+// WCAG 2.2: marks 3:1 (1.4.11) against the dashboard (#101419 responsive,
+// #000 2014) and the report canvas (#fff); alarm text 4.5:1 (1.4.3).
+const NAMED = {red: 'ff0000', yellow: 'ffff00', darkgreen: '006400', grey: '808080', gray: '808080'};
+function luminance (color) {
+  const value = NAMED[color] || color.replace('#', '');
+  return [0, 2, 4].map(i => parseInt(value.slice(i, i + 2), 16) / 255)
+    .map(c => c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+}
+function contrast (a, b) {
+  const [high, low] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+  return (high + 0.05) / (low + 0.05);
+}
+
 function pick (settings) {
   return Object.fromEntries(KEYS.map(key => [key, settings[key]]));
 }
 
 function other (key, value) {
   return display.CHOICES[key].find(choice => choice !== value);
-}
-
-// WCAG 2.2 contrast ratio from relative luminance, for the high-contrast gate.
-function luminance (colour) {
-  const named = {grey: '#808080', gray: '#808080'};
-  const hex = (named[colour] || colour).replace('#', '');
-  const channel = i => {
-    const v = parseInt(hex.substr(i * 2, 2), 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  };
-  return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-}
-
-function ratio (a, b) {
-  const [x, y] = [luminance(a), luminance(b)].sort((p, q) => q - p);
-  return (x + 0.05) / (y + 0.05);
 }
 
 describe('display settings', function () {
@@ -63,6 +61,19 @@ describe('display settings', function () {
     display.CHOICES.theme.forEach(theme => {
       it('takes THEME=' + theme, function () {
         assert.deepStrictEqual(pick(serverSettings({THEME: theme})), Object.assign({}, DEFAULTS, {theme}));
+      });
+    });
+
+    it('offers the standard, blue-orange, high-contrast and teal-violet palettes', function () {
+      assert.deepStrictEqual(display.CHOICES.palette, ['standard', 'blue-orange', 'high-contrast', 'teal-violet']);
+    });
+
+    display.CHOICES.palette.forEach(palette => {
+      it('takes PALETTE=' + palette + ' under every theme', function () {
+        display.CHOICES.theme.forEach(theme => {
+          assert.deepStrictEqual(pick(serverSettings({THEME: theme, PALETTE: palette})), Object.assign({}, DEFAULTS, {theme, palette}), theme);
+        });
+        assert.deepStrictEqual(pick(serverSettings({PALETTE: palette.toUpperCase()})), Object.assign({}, DEFAULTS, {palette}));
       });
     });
 
@@ -195,12 +206,13 @@ describe('display settings', function () {
     const expected = {
       standard: {inrange: '#4cff00', warning: 'yellow', urgent: 'red'},
       'blue-orange': {inrange: '#56B4E9', warning: '#E69F00', urgent: '#D55E00'},
-      'high-contrast': {inrange: '#77DD99', warning: '#FFFF55', urgent: '#FF7766'}
+      'high-contrast': {inrange: '#77DD99', warning: '#FFFF55', urgent: '#FF7766'},
+      'teal-violet': {inrange: '#40E0D0', warning: '#8F7BFF', urgent: '#FF2A1A'}
     };
     // Reserved and 2014 draw readings grey; high contrast uses a lighter grey.
-    const reservedGrey = {standard: 'grey', 'blue-orange': 'grey', 'high-contrast': '#B0B0B0'};
+    const reservedGrey = {standard: 'grey', 'blue-orange': 'grey', 'high-contrast': '#B0B0B0', 'teal-violet': 'grey'};
 
-    ['standard', 'blue-orange', 'high-contrast'].forEach(palette => {
+    display.CHOICES.palette.forEach(palette => {
       Object.keys(values).forEach(range => {
         it('colours ' + range + ' readings under immersive with the ' + palette + ' palette', function () {
           values[range].forEach(sgv => {
@@ -238,15 +250,18 @@ describe('display settings', function () {
       assert.deepStrictEqual([60, 75, 120, 200].map(report('high-contrast')), ['#700000', '#005C33', '#005C33', '#700000']);
       const warning = sgv => display.sgvToColor(sgv, {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260}, {palette: 'high-contrast'}, 'light');
       assert.deepStrictEqual([70, 200].map(warning), ['#906600', '#906600']);
+      assert.deepStrictEqual([60, 75, 120, 200].map(report('teal-violet')), ['#D7190A', '#007F76', '#007F76', '#D7190A']);
+      const warningOnly = {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260};
+      assert.strictEqual(display.sgvToColor(200, warningOnly, {theme: 'immersive', palette: 'teal-violet'}, 'light'), '#6A4CFF');
     });
 
     it('keeps high-contrast reading colours at 7:1 on the dark backgrounds and 5:1 on the report', function () {
       const {dark, light} = display.PALETTES['high-contrast'];
       ['inrange', 'warning', 'urgent', 'reserved'].forEach(role => {
-        ['#101419', '#000000'].forEach(bg => assert.ok(ratio(dark[role], bg) >= 7, role + ' on ' + bg + ': ' + ratio(dark[role], bg)));
+        ['#101419', '#000000'].forEach(bg => assert.ok(contrast(dark[role], bg) >= 7, role + ' on ' + bg + ': ' + contrast(dark[role], bg)));
       });
       ['inrange', 'warning', 'urgent'].forEach(role => {
-        assert.ok(ratio(light[role], '#ffffff') >= 5, role + ' on the report: ' + ratio(light[role], '#ffffff'));
+        assert.ok(contrast(light[role], '#ffffff') >= 5, role + ' on the report: ' + contrast(light[role], '#ffffff'));
       });
     });
 
@@ -254,7 +269,18 @@ describe('display settings', function () {
       ['dark', 'light'].forEach(surface => {
         const c = display.PALETTES['high-contrast'][surface];
         [['inrange', 'warning'], ['inrange', 'urgent'], ['warning', 'urgent']].forEach(([a, b]) => {
-          assert.ok(ratio(c[a], c[b]) >= 1.5, surface + ' ' + a + '/' + b + ': ' + ratio(c[a], c[b]));
+          assert.ok(contrast(c[a], c[b]) >= 1.5, surface + ' ' + a + '/' + b + ': ' + contrast(c[a], c[b]));
+        });
+      });
+    });
+
+    display.CHOICES.palette.forEach(palette => {
+      it('keeps every ' + palette + ' range colour at 3:1 against its background', function () {
+        ['inrange', 'warning', 'urgent'].forEach(range => {
+          const dark = display.PALETTES[palette].dark[range];
+          const light = display.PALETTES[palette].light[range];
+          ['#101419', '#000000'].forEach(bg => assert.ok(contrast(dark, bg) >= 3, palette + ' ' + range + ' ' + dark + ' on ' + bg));
+          assert.ok(contrast(light, '#ffffff') >= 3, palette + ' ' + range + ' ' + light + ' on the report canvas');
         });
       });
     });
@@ -292,10 +318,16 @@ describe('display settings', function () {
 
     it('sets the alarm colours of every palette once, matching the chart', function () {
       const css = fs.readFileSync(path.join(__dirname, '../static/css/main.css'), 'utf8');
-      [[':root', 'standard'], ['html.palette-blue-orange', 'blue-orange'], ['html.palette-high-contrast', 'high-contrast']].forEach(([selector, palette]) => {
+      display.CHOICES.palette.forEach(palette => {
+        const selector = palette === 'standard' ? ':root' : 'html.palette-' + palette;
+        assert.strictEqual(css.split(selector + ' {').length, 2, selector + ' once');
         const vars = block(css, selector);
         ['inrange', 'warning', 'urgent'].forEach(range => {
           assert.strictEqual(vars[range], display.PALETTES[palette].dark[range], selector + ' --ns-' + range);
+        });
+        // Alarm text on the dashboard (pills, current value) needs 4.5:1.
+        ['warning-text', 'urgent-text'].forEach(name => {
+          ['#101419', '#000000'].forEach(bg => assert.ok(contrast(vars[name], bg) >= 4.5, selector + ' --ns-' + name + ' on ' + bg));
         });
       });
     });
@@ -305,7 +337,7 @@ describe('display settings', function () {
       const vars = block(css, 'html.palette-high-contrast');
       // Pill backgrounds from static/css/modern.css (.pill.warn, .pill.urgent) and the Classic pill (#000).
       [['warning-text', '#211f18'], ['urgent-text', '#371d24'], ['warning-text', '#000000'], ['urgent', '#000000'], ['urgent-border', '#101419']].forEach(([name, bg]) => {
-        assert.ok(ratio(vars[name], bg) >= 7, '--ns-' + name + ' on ' + bg + ': ' + ratio(vars[name], bg));
+        assert.ok(contrast(vars[name], bg) >= 7, '--ns-' + name + ' on ' + bg + ': ' + contrast(vars[name], bg));
       });
     });
 
