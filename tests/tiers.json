@@ -138,7 +138,9 @@
         "tests/write-intent.identifier-first.test.js",
         "tests/read-contract.test.js",
         "tests/nightscout-cli.test.js",
-        "tests/serve-listeners.test.js"
+        "tests/serve-listeners.test.js",
+        "tests/authorization.resolve-no-address.test.js",
+        "tests/pushover-log-redaction.test.js"
       ],
       "env": true,
       "require": [
@@ -278,7 +280,9 @@
         "tests/views-equality.test.js",
         "tests/websocket*.test.js",
         "tests/start-paths.test.js",
-        "tests/headless-test-server.test.js"
+        "tests/headless-test-server.test.js",
+        "tests/authorization.non-string-credential.test.js",
+        "tests/socket-authority.revocation.test.js"
       ],
       "env": true,
       "require": [
