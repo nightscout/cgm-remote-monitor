@@ -82,7 +82,7 @@ describe('modern chart integration', function () {
     assert.ok(forecast.compareDocumentPosition(dots[5]) & 4, 'latest observation must be above forecast hit targets');
   });
   ['linear', 'log'].forEach(scaleY => ['mmol', 'mg/dl'].forEach(units => {
-    it('smooths the trend within observed bounds while retaining exact readings on ' + scaleY + ' scales in ' + units, function () {
+    it('draws the trace through every reading without overshooting on ' + scaleY + ' scales in ' + units, function () {
       client = makeChart(d3, env.window, units, {width: 900, theme: 'modern', scaleY});
       client.entries = [140, 300, 80, 80, 260, 40].map((mgdl, index) => ({
         mills: client.now - (5 - index) * 5 * minute, mgdl, type: 'sgv', color: 'yellow'
@@ -97,21 +97,24 @@ describe('modern chart integration', function () {
         const y = layer === 'focus' ? client.chart.yScale : client.chart.yScale2;
         const expected = client.entries.map(p => [x(new Date(p.mills)), y(client.sbx.scaleEntry(p))]);
         const commands = Array.from(path.getAttribute('d').matchAll(/([MLC])([^MLCZ]*)/g));
-        commands.forEach(command => {
-          const values = command[2].split(',').map(Number);
-          // A basis curve stays within its observed control-point hull.
-          for (let control = 0; control < values.length; control += 2) {
-            [0, 1].forEach(axis => {
-              assert.ok(values[control + axis] >= Math.min(...expected.map(p => p[axis])) - 0.001);
-              assert.ok(values[control + axis] <= Math.max(...expected.map(p => p[axis])) + 0.001);
-            });
-          }
+        // One move to the first reading, then one segment ending on each later reading:
+        // the stroke passes through every measurement and never skips a low or a high.
+        assert.strictEqual(commands[0][1], 'M');
+        assert.strictEqual(commands.length, expected.length);
+        commands.forEach((command, index) => {
+          const end = command[2].split(',').map(Number).slice(-2);
+          [0, 1].forEach(axis => assert.ok(Math.abs(end[axis] - expected[index][axis]) < 0.001,
+            'segment ' + index + ' ends on its reading'));
         });
-        const first = commands[0][2].split(',').map(Number);
-        const last = commands[commands.length - 1][2].split(',').map(Number).slice(-2);
-        [0, 1].forEach(axis => {
-          assert.ok(Math.abs(first[axis] - expected[0][axis]) < 0.001);
-          assert.ok(Math.abs(last[axis] - expected[expected.length - 1][axis]) < 0.001);
+        // Between two readings the stroke stays within their values: no invented peak or dip.
+        commands.slice(1).forEach((command, index) => {
+          const values = command[2].split(',').map(Number);
+          const low = Math.min(expected[index][1], expected[index + 1][1]);
+          const high = Math.max(expected[index][1], expected[index + 1][1]);
+          for (let control = 1; control < values.length; control += 2) {
+            assert.ok(values[control] >= low - 0.001 && values[control] <= high + 0.001,
+              'segment ' + (index + 1) + ' stays between its readings');
+          }
         });
         const dots = env.document.querySelectorAll('.chart-' + layer + ' circle' + (layer === 'focus' ? '.entry-dot' : ''));
         assert.strictEqual(dots.length, client.entries.length);
@@ -121,7 +124,7 @@ describe('modern chart integration', function () {
         });
       });
       assert.deepStrictEqual(client.entries.map(p => [p.mills, p.mgdl]), original);
-      assert.strictEqual(env.document.querySelector('.modern-trace-label').textContent, 'Smoothed trend');
+      assert.strictEqual(env.document.querySelector('.modern-trace-label').textContent, 'Sensor readings');
     });
   }));
   it('keeps urgent, isolated and latest readings visible while hiding connected sample bumps', function () {
