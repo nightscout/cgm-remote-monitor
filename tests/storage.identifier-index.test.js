@@ -83,12 +83,59 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
 
     beforeEach(async function () {
       probe = self.ctx.store.collection('identifier_index_probe');
-      await probe.deleteMany({});
-      try { await probe.dropIndex(identifierIndex.INDEX_NAME); } catch { /* not there */ }
+      await probe.drop();
     });
 
     after(async function () {
       try { await probe.drop(); } catch { /* gone */ }
+    });
+
+    function entries () { return [{ name: 'probe', collection: probe }]; }
+
+    it('reuses the original ascending unique index without rebuilding it', async function () {
+      const options = identifierIndex.indexOptions();
+      options.partialFilterExpression.identifier = { $gt: '', $type: 'string' };
+      await probe.createIndex({ identifier: 1 }, options);
+      const status = await identifierIndex.ensure(entries(), 'require');
+      status.collections.probe.state.should.equal('present');
+      (await identifierIndex.existingIndex(probe)).key.should.eql({ identifier: 1 });
+    });
+
+    it('neither trusts nor drops a same-name index that excludes deleted records', async function () {
+      const options = identifierIndex.indexOptions();
+      options.partialFilterExpression.isValid = true;
+      await probe.createIndex(identifierIndex.INDEX_KEY, options);
+      await probe.insertMany([{ identifier: ID, isValid: false }, { identifier: ID, isValid: false }]);
+      const warnings = [];
+      for (const mode of ['require', 'try', 'off', 'drop']) {
+        const status = await identifierIndex.ensure(entries(), mode, { log: { warn: line => warnings.push(line) } });
+        status.ready.should.equal(false);
+        status.collections.probe.state.should.equal('failed');
+        if (mode === 'require') status.errors.length.should.equal(1);
+      }
+      should.exist(await identifierIndex.existingIndex(probe));
+      warnings.join(' ').should.containEql('another definition');
+    });
+
+    it('leaves an index with a different collation alone', async function () {
+      const options = identifierIndex.indexOptions();
+      options.collation = { locale: 'en', strength: 2 };
+      await probe.createIndex(identifierIndex.INDEX_KEY, options);
+      const status = await identifierIndex.ensure(entries(), 'drop', { log: { warn: function () {} } });
+      status.collections.probe.state.should.equal('failed');
+      should.exist(await identifierIndex.existingIndex(probe));
+    });
+
+    it('coexists with the API v3 identifier index in either creation order', async function () {
+      for (const apiFirst of [true, false]) {
+        await probe.drop();
+        if (apiFirst) await probe.createIndex({ identifier: 1 });
+        const status = await identifierIndex.ensure(entries(), 'require');
+        status.errors.should.eql([]);
+        if (!apiFirst) await probe.createIndex({ identifier: 1 });
+        (await probe.indexes()).map(index => index.name).sort().should.eql(['_id_', 'identifier_1', 'identifier_unique']);
+        (await identifierIndex.ensure(entries(), 'require')).collections.probe.state.should.equal('present');
+      }
     });
 
     it('is built over records without a string identifier, any number of each', async function () {
@@ -127,6 +174,51 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
       }).then(function () { return null; }, function (e) { return e; });
       should.exist(other);
       identifierIndex.isDuplicateIdentifier(other).should.equal(false, 'a duplicate _id is not one');
+    });
+  });
+
+  describe('builds that outlast the try wait', function () {
+    function delayed (name, counts) {
+      const gate = Promise.withResolvers();
+      const collection = {
+        indexes: () => gate.promise
+        , aggregate: () => ({ toArray: async () => counts })
+        , createIndex: async () => {}
+        , countDocuments: async () => 0
+      };
+      return { name, collection, finish: () => gate.resolve([]) };
+    }
+
+    it('updates readiness only after the last successful build', async function () {
+      const first = delayed('entries', []);
+      const last = delayed('food', []);
+      const status = await identifierIndex.ensure([first, last], 'try', { waitMs: 1, log: { warn: function () {} } });
+      status.collections.entries.state.should.equal('building');
+      first.finish();
+      await new Promise(setImmediate);
+      status.ready.should.equal(false);
+      last.finish();
+      await new Promise(setImmediate);
+      identifierIndex.summary(status).ready.should.equal(true);
+    });
+
+    it('logs and notifies once for each early and late duplicate result', async function () {
+      const counts = [{ identifiers: 1, records: 2 }];
+      const early = delayed('entries', counts);
+      const late = delayed('food', counts);
+      const warnings = [];
+      const notified = [];
+      early.finish();
+      const status = await identifierIndex.ensure([early, late], 'try', {
+        waitMs: 1, log: { warn: line => warnings.push(line) }, onBlocked: names => notified.push(...names)
+      });
+      status.collections.food.state.should.equal('building');
+      late.finish();
+      await new Promise(setImmediate);
+      status.collections.food.state.should.equal('blocked');
+      status.ready.should.equal(false);
+      warnings.filter(line => line.includes('2 records')).length.should.equal(2);
+      notified.should.eql(['entries', 'food']);
     });
   });
 
@@ -498,6 +590,23 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
       report.treatments.groups[0].pick.should.eql(newer);
     });
 
+    it('previews the same groups and picks as apply after releasing arrays', async function () {
+      await dropIdentifierIndexes();
+      const treatments = col('treatments');
+      await treatments.insertMany([ID, [ID, OTHER], OTHER, OTHER].map(identifier => ({ identifier, idxTest: true })));
+      const args = [self.ctx.store.db, tool.collectionNames(self.env), ['treatments']];
+      const before = await treatments.find({ idxTest: true }).sort({ _id: 1 }).toArray();
+      const report = await tool.run(...args);
+      report.treatments.identifiers.should.equal(2);
+      const dry = await tool.run(...args, { resolve: true });
+      (await treatments.find({ idxTest: true }).sort({ _id: 1 }).toArray()).should.eql(before);
+      const applied = await tool.run(...args, { resolve: true, apply: true });
+      dry.treatments.groups.should.eql(applied.treatments.groups);
+      dry.treatments.identifiers.should.equal(1);
+      dry.treatments.records.should.equal(2);
+      dry.treatments.nonString.should.equal(applied.treatments.nonStringReleased);
+    });
+
     it('reports stored non-string identifiers and unsets them only with --apply', async function () {
       await dropIdentifierIndexes();
       await col('treatments').insertMany([
@@ -511,6 +620,8 @@ describe('ID-UNIQUE-INDEX: the partial unique index on identifier', function () 
       report.treatments.identifiers.should.equal(1, 'the arrays share the key ""');
       var dry = await tool.run(self.ctx.store.db, names, ['treatments'], { resolve: true });
       dry.treatments.nonStringReleased.should.equal(0);
+      dry.treatments.identifiers.should.equal(0);
+      dry.treatments.groups.should.eql([]);
       (await col('treatments').countDocuments({ idxTest: true, identifier: { $exists: true } })).should.equal(3);
       var applied = await tool.run(self.ctx.store.db, names, ['treatments'], { resolve: true, apply: true });
       applied.treatments.nonStringReleased.should.equal(3);

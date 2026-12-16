@@ -19,6 +19,7 @@ const ID_Y = 'f1d2c3b4-0000-4000-8000-00000000e002';
 const WRITES = ['replaceFiltered', 'bulkUpsert', 'updateMany', 'deleteMany', 'insertOne', 'updateOne', 'replaceOne'];
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
+const { isReadOnlyRead } = require('./lib/read-only-read');
 
 // Storage that answers the identifier-held read (a filter on `identifier`)
 // with the holders that read does not exclude, and every other read (the
@@ -29,7 +30,8 @@ function storage (x, holders) {
     calls,
     findFiltered: async function (ast, opts) {
       // ID-FIRST-MATCH slice 3: the on-deleted read; X is live here.
-      if (isOnDeletedRead(ast)) return [ ];
+      // BF-250: the read-only read; X is not read-only here.
+      if (isOnDeletedRead(ast) || isReadOnlyRead(ast)) return [ ];
       const text = JSON.stringify(ast);
       if (text.indexOf('"field":"identifier"') === -1) { calls.push(['read-x']); return x ? [Object.assign({ }, x)] : [ ]; }
       calls.push(['read-held', ast]);

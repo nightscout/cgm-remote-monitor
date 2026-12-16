@@ -14,7 +14,7 @@ Nightscout (cgm-remote-monitor) is an open-source, real-time Continuous Glucose 
 - **Version:** 15.0.4
 - **License:** AGPL-3.0
 - **Primary Stack:** Node.js + MongoDB + Socket.IO
-- **Node.js Support:** ^22.23.4 || ^24.22.1 || >=26.12.1, including the CVE-2026-111497 fix (see package.json, which is authoritative)
+- **Node.js Support:** ^22.24.0 || ^24.24.0 || >=26.15.0, including the December 2026 security updates (see package.json, which is authoritative)
 - **Supported NPM:** ^6.x
 
 ---

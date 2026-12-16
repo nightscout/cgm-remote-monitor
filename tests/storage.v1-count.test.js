@@ -63,7 +63,7 @@ describe('API v1 count through the storage interface', function ( ) {
     require('../lib/middleware/configure-request')(app);
     app.set('query parser', 'extended');
     app.use(require('../lib/api/entries')(app, {
-      sendJSONStatus: pass, rawParser: pass, bodyParser: express
+      sendJSONStatus: pass, rawParser: pass, uploadJsonParser: express.json()
       , urlencodedParser: express.urlencoded({ extended: true }), extensions: ( ) => pass, obscure_device: pass
     }, {
       entries: require('../lib/server/entries')(env, ctx)

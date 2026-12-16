@@ -18,6 +18,7 @@
         "tests/apn-transport.test.js",
         "tests/ar2.test.js",
         "tests/basalprofileplugin.test.js",
+        "tests/basal-adjustments.test.js",
         "tests/bgnow.test.js",
         "tests/boluswizardpreview.test.js",
         "tests/boot-await-indexes.test.js",
@@ -56,6 +57,7 @@
         "tests/iob.test.js",
         "tests/jquery-global.test.js",
         "tests/language.test.js",
+        "tests/language.module-path.test.js",
         "tests/legacy-bridge-boot-errors.test.js",
         "tests/levels.test.js",
         "tests/lint-cleanup-contracts.test.js",
@@ -137,7 +139,10 @@
         "tests/write-intent.identifier-first.test.js",
         "tests/read-contract.test.js",
         "tests/nightscout-cli.test.js",
-        "tests/serve-listeners.test.js"
+        "tests/serve-listeners.test.js",
+        "tests/authorization.resolve-no-address.test.js",
+        "tests/pushover-log-redaction.test.js",
+        "tests/request-shapes.test.js"
       ],
       "env": true,
       "require": [
@@ -153,6 +158,7 @@
         "tests/pentagon-report.test.js",
         "tests/boluscalc.quickpick-rebuild.test.js",
         "tests/boluscalc.quickpick.test.js",
+        "tests/calibrations-report.test.js",
         "tests/client.alarm-no-reading.test.js",
         "tests/client.alarm-snooze.test.js",
         "tests/client.renderer.tooltip-units.test.js",
@@ -160,6 +166,7 @@
         "tests/editor-navigation.test.js",
         "tests/food-editor-touch-scroll.test.js",
         "tests/glucosedistribution.test.js",
+        "tests/hourly-basal-report.test.js",
         "tests/loopalyzer-report.test.js",
         "tests/modern-panels.test.js",
         "tests/modern-reports.test.js",
@@ -277,7 +284,9 @@
         "tests/views-equality.test.js",
         "tests/websocket*.test.js",
         "tests/start-paths.test.js",
-        "tests/headless-test-server.test.js"
+        "tests/headless-test-server.test.js",
+        "tests/authorization.non-string-credential.test.js",
+        "tests/socket-authority.revocation.test.js"
       ],
       "env": true,
       "require": [
