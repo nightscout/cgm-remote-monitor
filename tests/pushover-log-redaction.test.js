@@ -30,7 +30,7 @@ describe('pushover log redaction', function () {
     const acked = [];
     const ctx = {
       levels
-      , notifications: { currentAlarmId () { return 1; }, ackFromClient: (...a) => acked.push(a) }
+      , notifications: { currentAlarmId () { return 1; }, ackFromClient (...args) { acked.push(args); return true; } }
       , pushover: pushoverApi
     };
     return { env, ctx, acked };

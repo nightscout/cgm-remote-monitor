@@ -280,6 +280,41 @@ describe('shared alarm snoozes from clients', function () {
     assert.equal(events[5].eventName, 'high');
   });
 
+  it('starts both automatic timers during a short manual snooze without extending them on repeat', function manualOverlap () {
+    const realNow = Date.now;
+    const start = realNow();
+    function minute (offset) {
+      ctx.ddata.lastUpdated = start + offset * 60000;
+      Date.now = function now () { return ctx.ddata.lastUpdated; };
+    }
+    try {
+      minute(0);
+      raise(2, 'high');
+      assert.equal(service.ackFromClient(2, 'default', 5 * 60000, 'high'), true);
+      for (const offset of [1, 8]) {
+        minute(offset);
+        service.initRequests();
+        const high = { level: 2, eventName: 'high', title: 'preview', message: 'test' };
+        service.requestNotify({ ...high, plugin: { name: 'test' } });
+        service.requestSnooze({ ...high, lengthMills: 30 * 60000 });
+        service.requestSnooze({ level: 2, title: 'treatment', message: 'test', lengthMills: 20 * 60000 });
+        service.process();
+      }
+      minute(22);
+      const count = events.length;
+      raise(2, 'high');
+      assert.equal(events.length, count);
+      raise(2, 'low');
+      assert.equal(events.at(-1).eventName, 'low');
+      minute(32);
+      raise(2, 'high');
+      assert.equal(events.at(-1).eventName, 'high');
+      assert.ok(!events.at(-1).clear);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
   for (const highMinutes of [20, 30]) {
     for (const highFirst of [true, false]) {
       it('keeps both automatic snooze scopes for ' + highMinutes + ' min high, high first ' + highFirst, function overlap () {

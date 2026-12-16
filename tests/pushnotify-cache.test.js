@@ -189,14 +189,27 @@ describe('push notification deduplication cache', function () {
     ctx.pushover.cancelWithReceipt = function cancel (id) { cancelled.push(id); };
     const push = initialize(env, ctx, caches);
     ctx.bus.on('notification', push.emitNotification);
-    function tick (eventName, level = levels.URGENT) {
-      ctx.ddata.lastUpdated = now += 60000;
+    function tick (eventName, level = levels.URGENT, elapsed = 60000) {
+      ctx.ddata.lastUpdated = now += elapsed;
       ctx.notifications.initRequests();
       if (eventName) ctx.notifications.requestNotify({eventName, level, title: 'test', message: 'test', plugin: {name: eventName === 'bwp' ? 'bwp' : 'simplealarms'}});
       ctx.notifications.process();
     }
     return {tick, cancelled, callbacks, push};
   }
+
+  it('keeps a delayed emergency push live across a temporary severity change', function lateUrgent () {
+    const {tick, cancelled, callbacks, push} = alarmFixture(true);
+    tick('low');
+    // Respond inside the 30-second provisional delivery window.
+    tick('low', levels.WARN, 5000);
+    callbacks[0]();
+    tick('low');
+    assert.deepEqual(cancelled, []);
+    assert.deepEqual(sent, ['low', 'low']);
+    assert.equal(push.pushoverAck({receipt: '1'}), true);
+    ctx.bus.emit('teardown');
+  });
 
   it('checks the current severity while preserving per-level delivery suppression', function escalate () {
     const {tick, push} = alarmFixture();
