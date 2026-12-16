@@ -78,6 +78,17 @@ jobs:
             mongodb-version: 6.0
           - node-version: '22'
             mongodb-version: 6.0
+    # MongoDB runs as a service container pulled from ECR Public's copy of
+    # the Docker Official Images (same digests as Docker Hub), so test jobs
+    # make no Docker Hub requests: shared runner addresses hit Docker Hub's
+    # anonymous and failed-login limits (429), which stopped every database
+    # job on dev 285e944a8 before a test ran. Only the publish jobs, which log
+    # in, pull from Docker Hub.
+    services:
+      mongodb:
+        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        ports:
+          - 27017:27017
     env:
       TZ: ${{ matrix.tz || 'UTC' }}
       TEST_SHUFFLE_SEED: ${{ matrix.shuffle && github.run_id || '' }}
@@ -95,21 +106,18 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Start MongoDB ${{ matrix.mongodb-version }}
-        uses: supercharge/mongodb-github-action@310bd1bbeb878d9de3e54ee492cbd9643b1e8875 # 1.3.0
-        with:
-          mongodb-version: ${{ matrix.mongodb-version }}
-
       - name: Install dependencies
         run: npm ci
       - name: Wait for MongoDB
+        env:
+          WAIT_MONGODB_CONTAINER: ${{ job.services.mongodb.id }}
         run: node tools/wait-for-mongodb.js
       # The tiers that pass with no database run in test-no-db.
       - name: Run Tests
         run: node scripts/test-tiers.js run integration,stress --ci
       - name: Show the MongoDB log
         if: failure()
-        run: docker logs --tail 200 mongodb
+        run: docker logs --tail 200 "${{ job.services.mongodb.id }}"
       - name: Run installed connector regression tests
         run: npm run test:connect
       - name: Validate built and pruned runtime
@@ -184,6 +192,12 @@ jobs:
         # MongoDB (5.0).
         node-version: ['26']
         mongodb-version: ['8.0.29']
+    # As in the test job: MongoDB from ECR Public, not Docker Hub.
+    services:
+      mongodb:
+        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        ports:
+          - 27017:27017
 
     steps:
       - name: Git Checkout
@@ -197,16 +211,13 @@ jobs:
           check-latest: true
           package-manager-cache: false
 
-      - name: Start MongoDB ${{ matrix.mongodb-version }}
-        uses: supercharge/mongodb-github-action@310bd1bbeb878d9de3e54ee492cbd9643b1e8875 # 1.3.0
-        with:
-          mongodb-version: ${{ matrix.mongodb-version }}
-
       - name: Install dependencies
         run: npm ci
       - name: Validate dependency resolution
         run: npm ls brace-expansion postcss mocha nanoid js-yaml eslint nyc dompurify socket.io-parser fast-uri ip-address d3 d3-color express body-parser socket.io socket.io-client engine.io engine.io-client socket.io-adapter ws axios @babel/core @babel/preset-env babel-loader uuid --all
       - name: Wait for MongoDB
+        env:
+          WAIT_MONGODB_CONTAINER: ${{ job.services.mongodb.id }}
         run: node tools/wait-for-mongodb.js
       - name: Run Tests
         run: npm run-script test-ci
@@ -225,6 +236,15 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           node tools/validate-pruned-runtime.js
 
+      - name: Pull the rehearsal's MongoDB images from ECR Public
+        if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
+        # The rehearsal runs mongo:<version>; tagging the ECR Public copies
+        # under that name keeps it off Docker Hub without changing the tool.
+        run: |
+          for version in 5.0.32 6.0.27 7.0.40 8.0.29; do
+            docker pull --quiet public.ecr.aws/docker/library/mongo:"$version"
+            docker tag public.ecr.aws/docker/library/mongo:"$version" mongo:"$version"
+          done
       - name: Rehearse owned database upgrades and backup recovery
         if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
         run: python3 tools/rehearse-database-upgrade.py "$RUNNER_TEMP/nightscout-database-upgrade"
@@ -238,7 +258,7 @@ jobs:
             ${{ runner.temp }}/nightscout-database-upgrade/metadata.json
       - name: Show the MongoDB log
         if: failure()
-        run: docker logs --tail 200 mongodb
+        run: docker logs --tail 200 "${{ job.services.mongodb.id }}"
 
   browser-test:
     name: Browser tests (${{ matrix.node-version }}, ${{ matrix.browser }})
@@ -405,6 +425,13 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          # This job does not log in. Take BuildKit and the Dockerfile's base
+          # image from mirror.gcr.io (same digests), falling back to Docker Hub.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build Docker image without publishing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
