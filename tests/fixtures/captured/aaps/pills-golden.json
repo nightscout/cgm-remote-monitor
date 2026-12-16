@@ -29,6 +29,10 @@
           {
             "label": "Careportal IOB",
             "value": "0.22"
+          },
+          {
+            "label": "Time",
+            "value": "1m ago"
           }
         ],
         "label": "IOB",
@@ -45,6 +49,10 @@
           {
             "label": "Device",
             "value": "openaps://AndroidAPS"
+          },
+          {
+            "label": "Time",
+            "value": "1m ago"
           }
         ],
         "label": "COB",

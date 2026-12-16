@@ -111,7 +111,7 @@
   "dependencies": {
     "@aws-sdk/credential-providers": "3.1127.0",
     "@cacheable/node-cache": "3.1.1",
-    "@parse/node-apn": "8.1.0",
+    "@parse/node-apn": "8.2.0",
     "axios": "1.20.0",
     "braces": "^3.0.2",
     "compression": "^1.8.2",
@@ -143,7 +143,7 @@
     "qs": "6.17.2",
     "safe-regex": "^2.1.1",
     "sanitize-html": "2.18.1",
-    "semver": "^7.8.5",
+    "semver": "^7.8.6",
     "shiro-trie": "^0.4.9",
     "socket.io": "~4.8.3",
     "socks": "2.8.10",
