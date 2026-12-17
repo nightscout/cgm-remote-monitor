@@ -31,8 +31,8 @@ describe('server alarms on the main page in a real browser', function () {
       title: 'Urgent, LOW', message: 'BG Now: 44 mg/dl'};
   }
 
-  async function withMainPage(payload, run) {
-    fixture = await createPageFixture({payload});
+  async function withMainPage(payload, run, theme) {
+    fixture = await createPageFixture({payload, theme});
     const context = await getBrowser().newContext({serviceWorkers: 'block'});
     const errors = [];
     try {
@@ -74,6 +74,36 @@ describe('server alarms on the main page in a real browser', function () {
       await run({page, state, send, dataUpdate, silence});
     } finally {await context.close();}
     assert.deepEqual(errors, [], 'Uncaught page errors');
+  }
+
+  for (const theme of ['immersive', 'reserved', '2014']) {
+    it('keeps urgent dots and alarm text visible under ' + theme + ' with and without palette styles', async function () {
+      const payload = inRange();
+      payload.sgvs[0].mgdl = 320;
+      await withMainPage(payload, async ({page, send, silence}) => {
+        await page.waitForSelector('circle.urgent-cue');
+        const colours = () => page.evaluate(() => {
+          const style = selector => getComputedStyle(document.querySelector(selector));
+          return [style('.currentBG').color, style('.bgButton .direction').color, style('.bgButton').backgroundColor,
+            style('circle.urgent-cue').fill];
+        });
+        const black = 'rgb(0, 0, 0)';
+        const warning = [black, black, 'rgb(255, 255, 0)', 'none'];
+        await send('alarm', pump(1));
+        assert.deepEqual(await colours(), warning);
+        if (theme !== '2014') assert.equal(await page.locator('.modern-glucose-unit').evaluate(el => getComputedStyle(el).color), black);
+        // The fallback must not override an available palette.
+        await page.addStyleTag({content: ':root { --ns-warning: #E69F00; }'});
+        assert.equal((await colours())[2], 'rgb(230, 159, 0)');
+        // Simulate an older base stylesheet without the alarm palette.
+        await page.addStyleTag({content: ':root { --ns-warning: initial; --ns-urgent: initial; }'});
+        assert.deepEqual(await colours(), warning);
+        await silence();
+        assert.equal(await page.locator('#container.alarming').count(), 0);
+        await send('urgent_alarm', pump(2));
+        assert.deepEqual(await colours(), [black, black, 'rgb(255, 0, 0)', 'none']);
+      }, theme);
+    });
   }
 
   it('presents an urgent pump alarm on a page with no reading, and not a glucose alarm', async function () {

@@ -286,6 +286,7 @@ label {
 :is(#daytodaycharts, #weektoweekcharts) .high-line {  stroke: #eceff1;}
 :is(#daytodaycharts, #weektoweekcharts) > table {  background: #ffffff;  border: 1px solid #e4e7eb;  border-radius: 12px;  box-shadow: 0 1px 3px rgba(0,0,0,0.06);  padding: 10px 14px;  margin: 0 0 16px 0;  border-collapse: separate;}
 :is(#daytodaycharts, #weektoweekcharts) svg rect, :is(#daytodaycharts, #weektoweekcharts) svg path,:is(#daytodaycharts, #weektoweekcharts) svg circle, :is(#daytodaycharts, #weektoweekcharts) svg polyline,:is(#daytodaycharts, #weektoweekcharts) svg line {  -webkit-print-color-adjust: exact;  print-color-adjust: exact;}
+#daytodaycharts .daily-profile-target { fill: #007f80; fill-opacity: .22; stroke: #007f80; stroke-width: 1; pointer-events: none; }
 
 /* Weekly chart styles share the static report stylesheet. */
 #weektoweekcharts {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
@@ -302,6 +303,12 @@ label {
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > span { color: #60768e; font-size: 12px; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric strong { color: #243b55; font-size: 13px; font-weight: 650; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > small { grid-column: 1 / -1; color: #7a8ba0; font-size: 10px; }
+/* The IOB and COB curves can cross a reading. Keep the reading as the hover target. */
+#daytodaycharts polyline { pointer-events: none; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob { grid-template-columns: auto 1fr auto; align-items: baseline; padding: 3px 0; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob small,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob small { grid-column: 2; grid-row: 1; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-basal strong { color: #215d9c; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-treatments { min-height: 56px; margin-top: 5px; padding-top: 9px; border-top: 1px solid #e4ebf3; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; color: #526984; font-size: 11px; font-weight: 600; }

@@ -37,6 +37,8 @@ describe('Service worker in a real browser', function () {
       } else if (bundles.has(url.pathname)) {
         response.setHeader('Content-Type', 'application/javascript');
         response.end(bundles.get(url.pathname).replace('__FIXTURE_VERSION__', JSON.stringify(version)));
+      } else if (url.pathname === '/css/main.css') {
+        response.setHeader('Content-Type', 'text/css'); response.end('/* ' + version + ' */');
       } else if (staticPaths.has(url.pathname)) {
         response.setHeader('Content-Type', 'text/plain'); response.end('fixture asset');
       } else response.writeHead(404).end();
@@ -91,6 +93,7 @@ describe('Service worker in a real browser', function () {
     await withWorker(async ({page, context, expectUnavailableAsset}) => {
       for (const name of ['reports', 'admin', 'profile', 'food']) assert.ok(!requests.includes(asset(name)));
       assert.ok(requests.includes(asset('app')));
+      assert.ok(requests.includes('/css/main.css?v=v1'));
       await page.addScriptTag({url: origin + asset('reports')});
       assert.deepEqual(await page.evaluate(() => window.fixtureAsset), {path: '/bundle/js/bundle.reports.js', version: 'v1'});
       assert.ok(await page.evaluate(async url => !!(await (await caches.open('v1')).match(url)), origin + asset('reports')), 'The worker must cache the first page asset before offline mode');
