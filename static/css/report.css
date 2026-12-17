@@ -290,6 +290,10 @@ label {
 }
 #rp_optionsiob + span::before, #daytodaycharts .daily-legend-iob::before { background: #2f80ed; }
 #rp_optionscob + span::before, #daytodaycharts .daily-legend-cob::before { background: #f2994a; }
+#daytodaycharts .daily-duration-label {
+  fill: #27384b; stroke: white; stroke-width: 3px; paint-order: stroke;
+  font-size: 12px; font-weight: bold; pointer-events: none;
+}
 #daytodaycharts .axis text {  fill: #607d8b;  stroke: none;}
 #daytodaycharts .axis path.domain, #daytodaycharts .axis line {  stroke: #cfd8dc;  stroke-width: 1;  shape-rendering: crispEdges;}
 #daytodaycharts .high-line { stroke: #a4b4c4; pointer-events: none; }
