@@ -6,6 +6,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const { createSecureDOM } = require('./fixtures/secure-jsdom');
 const createHuman = require('../lib/client/human-session');
+const installHumanUi = require('../lib/client/human-session-hashauth');
 const csrf = 's'.repeat(43);
 const next = () => new Promise(resolve => setImmediate(resolve));
 const valid = () => ({ status: 200, body: { enabled: true, credentialPresent: true, csrf,
@@ -25,27 +26,23 @@ function authentication (client, window, stored) {
   const module = { exports: {} };
   const $ = require('jquery')(window);
   $.ajax = () => { throw new Error('Unexpected legacy authentication AJAX'); };
-  const sandbox = (module) => ({
+  const storage = { localStorage: {
+    get: key => stored[key] || null, remove: key => { delete stored[key]; }, set: (key, value) => { stored[key] = value; }
+  } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/hashauth.js'), 'utf8'), {
     module, window, document: window.document, TextEncoder, Uint8Array, URL, console,
     require (name) {
-      if (name === './storage') return { localStorage: {
-        get: key => stored[key] || null, remove: key => { delete stored[key]; }, set: (key, value) => { stored[key] = value; }
-      } };
+      if (name === './storage') return storage;
       if (name === '../utils/html') return require('../lib/utils/html');
       if (name === '../display-settings') return require('../lib/display-settings');
       throw new Error('Unexpected hashauth dependency');
     }
-  });
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/hashauth.js'), 'utf8'),
-    sandbox(module), { filename: 'hashauth.js' });
+  }, { filename: 'hashauth.js' });
   const auth = module.exports.init(client, $);
   client.hashauth = auth;
   // The page installs the OIDC branches from the lazy chunk (lib/client/index.js
-  // loadHumanSession); install the same module here.
-  const ui = { exports: {} };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/human-session-hashauth.js'), 'utf8'),
-    sandbox(ui), { filename: 'human-session-hashauth.js' });
-  ui.exports(auth, client, $);
+  // loadHumanSession); the same module, given this test's storage and window.
+  installHumanUi(auth, client, $, { storage, window });
   return { auth, $ };
 }
 
