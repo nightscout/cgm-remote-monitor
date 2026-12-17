@@ -375,7 +375,9 @@ describe('single-site OIDC configuration sources', function () {
   it('refuses unknown role names in the list or fallback before writing anything', async function () {
     const authorization = { roles: DEFAULTS.map(role => ({ ...role })), saveSubject: async () => assert.fail('wrote'), removeSubject: async () => assert.fail('wrote') };
     const collection = { updateOne: async () => assert.fail('wrote') };
-    await assert.rejects(provision({ collection, authorization, entries: [{ issuer: ISSUER, subject: 'a', roles: ['readble'] }] }), /unknown role: readble/);
-    await assert.rejects(provision({ collection, authorization, fallbackRoles: ['reader'] }), /unknown role: reader/);
+    await assert.rejects(provision({ collection, authorization, entries: [{ issuer: ISSUER, subject: 'a', roles: ['readble'] }] }),
+      error => /unknown role/.test(error.message) && !error.message.includes('readble') && error.detail.includes('readble'));
+    await assert.rejects(provision({ collection, authorization, fallbackRoles: ['reader'] }),
+      error => /unknown role/.test(error.message) && !error.message.includes('reader') && error.detail.includes('reader'));
   });
 });
