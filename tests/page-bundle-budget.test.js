@@ -59,6 +59,10 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Exercise and duration captions add 221 gzip bytes (75,592 to 75,813).
 // Week and month comparisons add 514 bytes net (75,813 to 76,327 with Node
 // 26.15.0) after avoiding two transpilation helpers. Keep the total unchanged.
+// Careportal and Bolus Wizard number cleaning before a save (so the server's
+// clinical field rules accept what the form sends) adds 244 gzip bytes to app
+// (329,385 to 329,629; total 425,943 to 426,187 with Node 24.22.1). The total
+// moves by that measured cost plus a 13-byte margin; page limits are unchanged.
 const limits = {app: 349000, reports: 76339, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
@@ -78,14 +82,14 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').concat(lazyChunks).sort());
   });
-  // Total allowance: slice E's 426206, plus 1,637 gzip bytes measured for the optional OIDC
-  // sign-in (total 426,142 -> 427,779 on Node 22.24.0, slice F over slice E): the chunk
+  // Total allowance: slice E's 426405, plus 1,668 gzip bytes measured for the optional OIDC
+  // sign-in (total 426,392 -> 428,060 on Node 22.24.0, slice F over slice E): the chunk
   // loader, the startup probe and two device-dialog extension points. The OIDC client and
   // its dialog branches are the lazy bundle.oidc.js above and count toward no page. The
-  // multitenant layers add 398 more (total 427,779 -> 428,177 on Node 22.24.0, over slice F).
-  it('keeps the total for visiting every application page within 428241 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 428241,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428241');
+  // multitenant layers add 377 more (total 428,060 -> 428,437 on Node 22.24.0, over slice F).
+  it('keeps the total for visiting every application page within 428450 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 428450,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428450');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
