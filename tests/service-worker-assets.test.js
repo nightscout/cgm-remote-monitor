@@ -7,6 +7,15 @@ const vm = require('vm');
 const ejs = require('ejs');
 
 describe('versioned dashboard assets', function () {
+  it('versions the shared stylesheet in every page that loads it', async function () {
+    for (const name of ['index', 'adminindex', 'foodindex', 'profileindex', 'reportindex', 'frame']) {
+      const html = await ejs.renderFile(path.join(__dirname, '../views/' + name + '.html'), {
+        settings: {theme: 'immersive'}, locals: {bundle: '/bundle', cachebuster: 'release-2'}, type: name, title: ''
+      });
+      assert.ok(html.includes('css/main.css?v=release-2"'), name);
+    }
+  });
+
   it('uses a new bundle URL after restart and serves that bundle offline from the worker cache', async function () {
     const origin = 'https://nightscout.test';
     const version = 'new-release';
