@@ -20,7 +20,7 @@ module.exports = function template ({ nonce, tenants, publicKeys, sourceRoot, so
     humanConnectionEnv:'HUMAN_SESSION_PG_APP_URL',settingsReaderConnectionEnv:'OWNER_DISPLAY_PG',
     ownerPreview:{version:1,postgres:{writerConnectionEnv:'OWNER_WRITE_PG',accessConnectionEnv:'OWNER_READ_PG',
       namespaces:{authorization:'$native.authority',access:'$native.access',credentials:ns('legacy')}},
-      ownerPolicy:{catalogue:['*']},resolution:{mode:'direct-alias'},
+      ownerPolicy:{catalogue:['*']},resolution:{trustProxy:'false'},
       tenants:[{id:tenants[0],aliases:['localhost']},{id:tenants[1],aliases:['foreign.synthetic.invalid']}],
       management:{issuer:'synthetic-headless-owner',audience:'synthetic-owner-management',purpose:'management',consumer:'oidc',
         keys:tenants.map((tenant,index)=>({tenant,kid:'owner'+index,publicKey:publicKeys[index]}))},

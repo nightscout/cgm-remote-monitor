@@ -21,10 +21,12 @@ CREATE FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candid
 
 -- The two registry readers bind each tenant they look at and put the caller's binding back before they return
 -- (a function SET clause for a custom setting would need a superuser to create).
-CREATE FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) RETURNS TABLE(tenant_id uuid, state text)
+-- One exact host (the primary key) of any kind selects its tenant (decision deployment-ingress-peer-list-trust,
+-- amended 2026-12-17); the kind says only whether the name is a login origin.
+CREATE FUNCTION nightscout.tenant_registry_lookup(lookup_host text) RETURNS TABLE(tenant_id uuid, state text, kind text)
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'nightscout', 'pg_catalog'
-    AS $$ DECLARE t uuid; caller text := coalesce(current_setting('app.current_tenant_id', true), ''); BEGIN IF lookup_host IS NULL OR lookup_kind IS NULL OR length(lookup_host) > 259 THEN RAISE EXCEPTION 'TENANT_REGISTRY_LOOKUP_REFUSED'; END IF; SELECT h.tenant_id INTO t FROM tenant_registry_hosts h WHERE h.host = lookup_host AND h.kind = lookup_kind; IF t IS NULL THEN RETURN; END IF; PERFORM set_config('app.current_tenant_id', t::text, true); RETURN QUERY SELECT r.tenant_id, r.state FROM tenant_registry r WHERE r.tenant_id = t; PERFORM set_config('app.current_tenant_id', caller, true); END $$;
+    AS $$ DECLARE t uuid; k text; caller text := coalesce(current_setting('app.current_tenant_id', true), ''); BEGIN IF lookup_host IS NULL OR length(lookup_host) > 259 THEN RAISE EXCEPTION 'TENANT_REGISTRY_LOOKUP_REFUSED'; END IF; SELECT h.tenant_id, h.kind INTO t, k FROM tenant_registry_hosts h WHERE h.host = lookup_host; IF t IS NULL THEN RETURN; END IF; PERFORM set_config('app.current_tenant_id', t::text, true); RETURN QUERY SELECT r.tenant_id, r.state, k FROM tenant_registry r WHERE r.tenant_id = t; PERFORM set_config('app.current_tenant_id', caller, true); END $$;
 
 CREATE FUNCTION nightscout.tenant_registry_revision() RETURNS bigint
     LANGUAGE plpgsql STABLE SECURITY DEFINER

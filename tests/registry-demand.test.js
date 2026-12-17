@@ -121,3 +121,24 @@ describe('demand-driven registry membership', function () {
     } finally { await set.close(); }
   });
 });
+
+// Realtime resolves socket hosts with the deployment's peer list (decision
+// deployment-ingress-peer-list-trust, amended 2026-12-17).
+describe('demand registry socket host resolution', function () {
+  it('DEMAND_TRUST: forwarded headers are accepted only from the trustedProxy peers it is given, and never select', async function () {
+    const A = tenant(1), B = tenant(2);
+    const names = new Map([['internal-a.example.test', { tenant: A, state: 'active', kind: 'internal' }], ['public-b.example.test', { tenant: B, state: 'active', kind: 'alias' }]]);
+    const store = { async revision () { return '1'; }, async page () { return { revision: '1', tenants: [] }; }, async lookup (host) { return names.get(host) || null; }, async entry () {} };
+    const open = trustedProxy => demand({ store, settings: { refreshMs: 250, maxTenants: 10 }, maxTenants: 2, build: id => ({ id }), schedule: () => null, ...(trustedProxy ? { trustedProxy } : {}) });
+    const req = (peer, extra = []) => ({ rawHeaders: ['Host', 'internal-a.example.test', ...extra], socket: { remoteAddress: peer } });
+    const trusted = await open(require('../lib/server/serve/peer-trust').predicate('10.0.0.0/24'));
+    const none = await open();
+    try {
+      assert.equal(await trusted.resolver.resolve(req('10.0.0.9', ['X-Forwarded-Host', 'public-a.example.test'])), A);
+      await assert.rejects(trusted.resolver.resolve(req('10.0.0.9', ['X-Forwarded-Host', 'public-b.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
+      await assert.rejects(trusted.resolver.resolve(req('192.0.2.9', ['X-Forwarded-Host', 'public-a.example.test'])), { code: 'TENANT_PROXY_UNTRUSTED' });
+      await assert.rejects(none.resolver.resolve(req('10.0.0.9', ['X-Forwarded-Host', 'public-a.example.test'])), { code: 'TENANT_PROXY_UNTRUSTED' });
+      assert.equal(await none.resolver.resolve(req('192.0.2.9')), A);
+    } finally { await trusted.close(); await none.close(); }
+  });
+});

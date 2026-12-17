@@ -2,12 +2,12 @@
 
 This opt-in service does not install middleware, bind tenant scope, authorize a
 caller, or enable any serving role. Existing single-tenant paths do not use it.
-The default `direct-alias` mode preserves the public-alias lookup behavior.
+One rule (decision `deployment-ingress-peer-list-trust`, amended 2026-12-17),
+the same as the registry resolver: `Host` selects among every configured name.
 
 ```js
 const createResolver = require('./lib/tenant-resolution');
 const resolver = createResolver({
-  mode: 'direct-alias',
   aliases: [
     { host: 'alias-one.example.org', tenant: 'tenant_42' },
     { host: 'alias-two.example.org', tenant: 'tenant_42' }
@@ -31,11 +31,12 @@ Proxy headers are rejected by default. An optional synchronous
 `X-Forwarded-Host` or `X-Resolved-Tenant` is accepted. The operator must base this
 decision on an authenticated transport or trusted peer, not caller headers.
 The edge must remove caller-supplied proxy headers and set its own. An approved
-`X-Forwarded-Host` supplies the public alias when Host names the app backend.
-Host must still be present and well formed.
+`X-Forwarded-Host` never selects: it refuses when it names another tenant's
+name and is ignored when no tenant configured it. Host selects, and must be
+present and well formed.
 
 `X-Resolved-Tenant` is an optional internal handoff assertion: it must equal the
-identity mapped from the public alias. It cannot replace a known public alias,
+identity mapped from Host. It cannot replace a known name,
 create a tenant, or grant access. This keeps the handoff tied to the same
 operator mapping, not to the app backend location. Unknown aliases, duplicate
 selector fields (even equal ones), comma lists, and conflicting identities fail
@@ -44,20 +45,19 @@ not include selector values. A thrown transport-trust decision is treated as an
 unavailable dependency by the tenant app. Authentication and authorization
 remain separate.
 
-## Canonical internal mode
+## Internal names
 
-Use `canonical-internal` only when a trusted immediate edge rewrites `Host` to
-an operator-configured internal name. This mode requires an explicitly supplied
-synchronous `trustedProxy(request)` predicate and checks it on every request,
-including requests with only `Host`. The predicate must verify immediate
-transport or peer provenance; forwarded headers and Express proxy trust are not
-proof. False, non-`true`, or asynchronous results refuse the request. A thrown
-trust decision fails closed and reaches the tenant app's sanitized unavailable
-response.
+`internalNames` adds the names an operator's edge sends as `Host` (any number per
+tenant); they select exactly like aliases. A name belongs to one tenant
+(`TENANT_HOST_AMBIGUOUS` across the two lists). The predicate must verify
+immediate transport or peer provenance (the deployment passes its `TRUST_PROXY`
+peer list, lib/server/serve/peer-trust.js); forwarded headers are not proof.
+False, non-`true`, or asynchronous results refuse a request that carries
+forwarded headers; a thrown trust decision fails closed and reaches the tenant
+app's sanitized unavailable response.
 
 ```js
 const resolver = createResolver({
-  mode: 'canonical-internal',
   internalNames: [
     { host: 'tenant-a.internal.example.net', tenant: 'tenant_42' }
   ],
@@ -68,12 +68,5 @@ const resolver = createResolver({
 });
 ```
 
-`internalNames` is a copied snapshot with one portless canonical DNS name per
-stable tenant ID. A request selects only by its normalized `Host`; a public
-alias or `X-Resolved-Tenant` cannot select or rescue an unknown canonical name.
-An optional `aliases` map is used only to reject a known public alias for a
-different tenant. A well-formed unknown `X-Forwarded-Host` is non-authoritative
-metadata, so public-name rotation does not change the selected identity.
-Duplicate, ambiguous and malformed selectors still refuse. These static maps
-do not provide allocation, persistence, lifecycle, atomic publication or
-invalidation; no registry or production transport adapter is implied.
+These static maps do not provide allocation, persistence, lifecycle, atomic
+publication or invalidation; the registry resolver (lib/tenant-registry) does.

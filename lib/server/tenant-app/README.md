@@ -16,9 +16,9 @@ other collections and unmapped method/path families explicitly refuse in that br
 The tenant constructor requires:
 
 - `resolver`: the existing `lib/tenant-resolution` service. Configure public host
-  aliases there for the default `direct-alias` mode, or explicitly configure
-  `canonical-internal` names and a trusted immediate-peer predicate when an edge
-  rewrites `Host`. Express proxy trust stays disabled; resolved-tenant headers
+  aliases and internal names there, with the deployment's peer predicate
+  (`TRUST_PROXY`, lib/server/serve/peer-trust.js); `Host` selects and forwarded
+  headers never do. Express proxy trust stays disabled; resolved-tenant headers
   never select a tenant or authorize callers.
 - `verifyCredential({tenant, credential, plane})`: verify the Bearer credential
   **after** resolution, against that tenant's provisioned credential authority.

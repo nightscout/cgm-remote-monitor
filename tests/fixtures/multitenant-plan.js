@@ -26,7 +26,9 @@ function documents ({ urls = {}, vaultAddress = 'https://vault.example.test:8200
   const envName = require('../../lib/server/internal-api/listener-config').envName;
   // The synthetic deployment signing secret (decision deployment-signing-secret).
   const signingSecret = require('./signing-secret').env();
-  const common = { NS_VAULT_ADDR: vaultAddress, NS_SECRETS_DIR: CONFIG_DIRECTORY, ...signingSecret, ...extra,
+  // TRUST_PROXY (required, lib/server/serve/peer-trust.js): no peer in front of
+  // the test roles unless a suite names one in `settings`.
+  const common = { NS_VAULT_ADDR: vaultAddress, NS_SECRETS_DIR: CONFIG_DIRECTORY, TRUST_PROXY: 'false', ...signingSecret, ...extra,
     ...Object.fromEntries(serviceRoles.map(role => [envName(role) + 'SOCKET', socketOf(role)])) };
   const present = value => Object.fromEntries(Object.entries(value).filter(([, v]) => v !== undefined));
   const readers = { NS_DISPLAY_PG: urls.display_reader };

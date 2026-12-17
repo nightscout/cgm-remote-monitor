@@ -33,7 +33,7 @@ database URLs, passwords, roots, access tokens or Vault tokens.
     "mount": "transit",
     "timeoutMs": 5000
   },
-  "resolution": { "mode": "direct-alias" },
+  "resolution": { "trustProxy": "false" },
   "tenants": [
     {
       "id": "11111111-1111-4111-8111-111111111111",
@@ -123,33 +123,26 @@ For disposable loopback development only, `vault.allowInsecureLoopback: true`
 permits HTTP to loopback Vault. It does not permit non-loopback HTTP or disable
 TLS certificate verification.
 
-### Canonical ingress
+### Tenant resolution and the edge
 
-Default `direct-alias` mode refuses **all** `X-Forwarded-Host` and
-`X-Resolved-Tenant` selectors. Select tenants with their configured `Host`.
+One rule (decision `deployment-ingress-peer-list-trust`, amended 2026-12-17):
+`Host` selects the tenant among every name it registered, public names (kind
+`alias`) and the internal name an operator's lookup chain sends (kind
+`internal`) alike. `resolution.trustProxy` is the deployment's `TRUST_PROXY`, the
+single-site setting with the single-site rules (`lib/server/client-ip.js`), and it
+is required: a multitenant role does not start without it (`false` when nothing
+sits in front of the role). From a peer it does not trust, `X-Forwarded-Host` and
+`X-Resolved-Tenant` refuse the request. From a trusted peer they never select: a
+forwarded host that names another tenant, or an asserted id that differs, refuses
+(`TENANT_SELECTOR_CONFLICT`); a forwarded host no tenant registered is ignored.
+A tenant may register any number of names. Multitenant keeps no copy of an
+operator's public names: behind a lookup chain it holds the internal name, plus a
+public login name where a tenant uses OIDC (an `alias` is the only kind a login
+origin may use).
 
-To run behind an operator-controlled edge that rewrites `Host`, set:
-
-```json
-{
-  "mode": "canonical-internal",
-  "trustedPeers": ["192.0.2.10"]
-}
-```
-
-in `resolution`, and add a distinct portless `canonicalHost` to every tenant.
-The canonical name is selected from `Host`, never a forwarded public alias.
-Every request, including Host-only requests, requires an exact match against
-the **immediate socket's** `remoteAddress`. IPv4-mapped IPv6 peers require their
-actual mapped address in the allowlist. CIDRs, hostnames, wildcard trust,
-`X-Forwarded-For` and Express trust-proxy are unsupported. Unknown but
-well-formed public forwarded aliases are disposable; known aliases or tenant
-assertions conflicting with the canonical tenant refuse.
-
-Allowlisting a peer is an operator trust decision: the edge must enforce
-tenant routing and prevent clients from reaching the listener directly.
-This is not a durable canonical registry, allocation/rename lifecycle,
-workload identity, or a production transport acceptance claim.
+Trusting a peer is an operator decision: the edge must enforce tenant routing,
+clear forwarded headers from its own untrusted clients, and keep clients from
+reaching the listener directly.
 
 ## Operator preparation and readiness
 

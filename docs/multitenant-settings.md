@@ -35,9 +35,7 @@ are keyed by them.
 | `NS_SECRETS_DIR` | all | `/run/ns-config` | directory of mounted secret files (below) |
 | `NS_VAULT_ADDR` | api, tenant-admin, admin, vcpool | none (required) | Vault origin |
 | `NS_VAULT_ALLOW_INSECURE_LOOPBACK` | same | `false` | `true` admits `http://` to a loopback Vault (tests, labs) |
-| `NS_TENANT_RESOLUTION` | api, tenant-admin | `direct-alias` | `canonical-internal` resolves tenants behind a trusted proxy |
-| `NS_TRUSTED_PEERS` | api, tenant-admin | none | comma list of proxy IP addresses, required for `canonical-internal` |
-| `TRUST_PROXY` | realtime | unset | the single-site setting with the single-site rules (`lib/server/client-ip.js`): realtime's browser origin check (`lib/server/socket-origin.js`) takes `X-Forwarded-Host`/`-Proto` as the public origin only from a peer it trusts; unset keeps the single-site compatibility default (every peer trusted), `false` trusts none. Forwarded headers never select the tenant |
+| `TRUST_PROXY` | api, realtime, tenant-admin | none (required) | the deployment's one peer list, the single-site setting with the single-site rules (`lib/server/client-ip.js`): the addresses or CIDRs of the edge in front of the role (or a hop count, or `false` when nothing sits in front of it). A role refuses to start without it. Tenant resolution takes `X-Forwarded-Host` and `X-Resolved-Tenant` only from these peers and never selects with them: `Host` selects among the tenant's registered names, and a forwarded host or asserted id naming another tenant refuses. Realtime's browser origin check (`lib/server/socket-origin.js`) takes `X-Forwarded-Host`/`-Proto` as the public origin only from them; client addresses resolve through them |
 | `NS_REGISTRY_REFRESH_MS` | all | `2000` | tenant registry refresh |
 | `NS_REGISTRY_MAX_TENANTS` | all | `10000` | registry working-set bound |
 | `NS_OWNER_CATALOGUE` | api, tenant-admin, admin | `*` | comma list: the owner and root permission ceiling |

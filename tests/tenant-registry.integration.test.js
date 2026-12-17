@@ -47,26 +47,31 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
   });
   const reader = kind => registry.create({ connection: connections[kind] });
 
-  it('TR_LOOKUP: one exact host of one kind maps to its tenant id and state; anything else maps to nothing', async function () {
+  it('TR_LOOKUP: one exact host of any kind maps to its tenant id, state and kind; anything else maps to nothing', async function () {
     const r = reader('api');
-    assert.deepEqual({ ...await r.lookup('one.example.test', 'alias') }, { tenant: A, state: 'active' });
-    assert.deepEqual({ ...await r.lookup('one-internal.svc.test', 'internal') }, { tenant: A, state: 'active' });
-    assert.equal(await r.lookup('one-internal.svc.test', 'alias'), null, 'kind is part of the key');
-    assert.equal(await r.lookup('ONE.example.test', 'alias'), null, 'exact match only; callers normalise');
-    assert.equal(await r.lookup('example.test', 'alias'), null, 'no suffix or prefix match');
-    assert.deepEqual({ ...await r.lookup('three.example.test', 'alias') }, { tenant: C, state: 'removed' });
+    assert.deepEqual({ ...await r.lookup('one.example.test') }, { tenant: A, state: 'active', kind: 'alias' });
+    assert.deepEqual({ ...await r.lookup('one-internal.svc.test') }, { tenant: A, state: 'active', kind: 'internal' });
+    assert.equal(await r.lookup('ONE.example.test'), null, 'exact match only; callers normalise');
+    assert.equal(await r.lookup('example.test'), null, 'no suffix or prefix match');
+    assert.deepEqual({ ...await r.lookup('three.example.test') }, { tenant: C, state: 'removed', kind: 'alias' });
+    // The function's one read is `host = $1`, the primary key, whatever the kind.
+    await q('BEGIN'); await q('SET LOCAL enable_seqscan = off');
+    try {
+      const plan = JSON.stringify((await q('EXPLAIN (FORMAT JSON) SELECT h.tenant_id, h.kind FROM nightscout.tenant_registry_hosts h WHERE h.host = $1', ['one.example.test'])).rows);
+      assert.match(plan, /tenant_registry_hosts_pkey/, 'host lookups stay on the primary key');
+    } finally { await q('ROLLBACK'); }
   });
 
-  it('TR_DEFINER_NARROW: the definer functions return only the host mapping (two columns, at most one row) and active ids, and leave no binding behind', async function () {
+  it('TR_DEFINER_NARROW: the definer functions return only the host mapping (three columns, at most one row) and active ids, and leave no binding behind', async function () {
     const client = new Client({ connectionString: urls.api }); await client.connect();
     const rt = new Client({ connectionString: urls.realtime }); await rt.connect();
     try {
       await client.query('BEGIN READ ONLY');
-      const hit = await client.query(`SELECT * FROM nightscout.tenant_registry_lookup($1, 'alias')`, ['one.example.test']);
-      assert.deepEqual(hit.fields.map(field => field.name), ['tenant_id', 'state']);
-      assert.deepEqual(hit.rows, [{ tenant_id: A, state: 'active' }]);
+      const hit = await client.query(`SELECT * FROM nightscout.tenant_registry_lookup($1)`, ['one.example.test']);
+      assert.deepEqual(hit.fields.map(field => field.name), ['tenant_id', 'state', 'kind']);
+      assert.deepEqual(hit.rows, [{ tenant_id: A, state: 'active', kind: 'alias' }]);
       for (const probe of ['', '%', '*', 'two.example.test OR true', 'one.example.test.']) {
-        const rows = (await client.query(`SELECT * FROM nightscout.tenant_registry_lookup($1, 'alias')`, [probe]).catch(() => ({ rows: [] }))).rows;
+        const rows = (await client.query(`SELECT * FROM nightscout.tenant_registry_lookup($1)`, [probe]).catch(() => ({ rows: [] }))).rows;
         assert.deepEqual(rows, [], 'probe ' + JSON.stringify(probe) + ' maps to nothing');
       }
       const bound = (await client.query("SELECT coalesce(current_setting('app.current_tenant_id', true), '') AS bound")).rows[0].bound;
@@ -100,7 +105,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
   });
 
   it('TR_GRANTS: PUBLIC and an ungranted login cannot execute the functions; the resolver cannot enumerate', async function () {
-    await assert.rejects(reader('intruder').lookup('one.example.test', 'alias'), /permission denied/);
+    await assert.rejects(reader('intruder').lookup('one.example.test'), /permission denied/);
     await assert.rejects(reader('api').page(null, 10), /permission denied/);
     const acl = (await q(`SELECT bool_or(EXISTS (SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee = 0)) AS public FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'nightscout' AND p.proname LIKE 'tenant\\_registry\\_%'`)).rows[0];
     assert.equal(acl.public, false);

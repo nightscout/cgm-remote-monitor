@@ -1,6 +1,6 @@
 'use strict';
 
-// covers: lib/server/serve/deployment-settings.js
+// covers: lib/server/serve/deployment-settings.js, lib/server/serve/peer-trust.js
 // Old layout versus new (decision config-few-dozen-env): the configuration each
 // role builds from its environment equals the document the deployment wrote
 // (tests/fixtures/deployment-documents-8d4475e.json) with every schema name
@@ -15,7 +15,7 @@ const settings = require('../lib/server/serve/deployment-settings');
 const golden = require('./fixtures/deployment-documents-8d4475e.json');
 
 const url = name => 'postgres://nsdemo_' + name + ':synthetic@postgres:5432/nightscout';
-const env = { NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_EVALUATOR_PG: url('evaluator'), NS_ALARM_PG: url('alarm'), NS_LIFETIME_PG: url('lifetime_api'),
+const env = { TRUST_PROXY: '10.217.17.0/24', NS_VAULT_ADDR: 'https://vault.example.test:8200', NS_EVALUATOR_PG: url('evaluator'), NS_ALARM_PG: url('alarm'), NS_LIFETIME_PG: url('lifetime_api'),
   NS_PROVISIONER_PG: url('provisioner'), NS_OWNERSHIP_PG: url('ownership_operator'), NS_CONNECTOR_SOURCES_PG: url('connector_writer'), NS_MANAGEMENT_SESSIONS_PG: url('management_issuer') };
 
 // The deployment document without the keys that named a schema.
@@ -38,6 +38,9 @@ describe('deployment settings: the environment builds the deployment\'s document
     delete expected.realtime.activity;
     delete expected.realtime.trustedWorker;
     delete expected.evaluator.trustedWorker;
+    // One peer list (decision deployment-ingress-peer-list-trust, amended 2026-12-17):
+    // TRUST_PROXY replaces the resolution mode, and realtime resolves with it too.
+    expected.api.resolution = expected['tenant-admin'].resolution = expected.realtime.resolution = { trustProxy: '10.217.17.0/24' };
     // One Vault transit mount.
     expected.api.vault.mount = expected['tenant-admin'].ownerCredentials.vault.mount = settings.MOUNT;
     for (const role of ['api', 'realtime', 'evaluator', 'tenant-admin']) {
@@ -55,6 +58,8 @@ describe('deployment settings: the environment builds the deployment\'s document
 
   it('DS_ADMIN: the admin configuration equals the deployment document; the completed checkpoint carries the native contract digest', function () {
     const expected = unschemed(golden.admin), built = settings.configuration('admin', env);
+    // Provisioning has no resolution mode (decision deployment-ingress-peer-list-trust, amended 2026-12-17).
+    delete expected.provisioning.mode;
     // Realtime keeps no checkpoint row; the two evaluator rows carry the digests the role computes itself.
     expected.provisioning.checkpoints = expected.provisioning.checkpoints.filter(row => row.consumer.startsWith('evaluator-compose-demo'));
     const completed = expected.provisioning.checkpoints.find(row => row.consumer.endsWith('-completed'));
@@ -131,5 +136,21 @@ describe('deployment settings: the environment builds the deployment\'s document
       assert.strictEqual(settings.withSecrets({ NS_SECRETS_DIR: dir }).NS_REALTIME_PG, undefined);
       assert.strictEqual(settings.configuration('api', { ...env, NS_SECRETS_DIR: dir }).vault.tokenFile, path.join(dir, 'vault-token'));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+// Decisions deployment-ingress-peer-list-trust and failed-login-delay-core: a
+// multitenant role with a public listener refuses to start without TRUST_PROXY,
+// and that one list is the role's tenant-resolution trust.
+describe('deployment settings: TRUST_PROXY', function () {
+  it('DS_TRUST_PROXY_REQUIRED: api, realtime and tenant-admin refuse an unset or empty TRUST_PROXY and carry the one list', function () {
+    const { TRUST_PROXY, ...unset } = env;
+    assert.ok(TRUST_PROXY);
+    for (const role of ['api', 'realtime', 'tenant-admin']) {
+      assert.throws(() => settings.configuration(role, unset), /TRUST_PROXY/, role);
+      assert.throws(() => settings.configuration(role, { ...env, TRUST_PROXY: ' ' }), /TRUST_PROXY/, role);
+      assert.throws(() => settings.configuration(role, { ...env, TRUST_PROXY: 'edge.example.test' }), /TRUST_PROXY/, role);
+      assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: '10.0.0.0/24' }).resolution, { trustProxy: '10.0.0.0/24' }, role);
+    }
   });
 });

@@ -136,7 +136,7 @@ describe('preview root subject administration configuration', function () {
       postgres: { connectionEnv: 'RA_API_PG', readinessConnectionEnv: 'RA_READINESS_PG' },
       vault: { address: 'http://127.0.0.1:8200', mount: 'ra_transit', allowInsecureLoopback: true, tokenEnv: 'RA_VAULT' },
       localDataAuthentication: 'node', accessTokens: { issuer: 'ra-data', audience: 'ra-api' },
-      resolution: { mode: 'direct-alias' }, registry: {},
+      resolution: { trustProxy: 'false' }, registry: {},
       tenantSettings: { connectionEnv: 'RA_SETTINGS_PG' },
       ...(subjectAdmin === undefined ? {} : { subjectAdmin }) },
     { RA_API_PG: url('api'), RA_READINESS_PG: url('readiness'), RA_SETTINGS_PG: url('settings'), RA_VAULT: 'synthetic', ...require('./fixtures/signing-secret').env(), ...extra });

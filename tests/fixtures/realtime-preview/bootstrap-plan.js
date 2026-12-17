@@ -89,10 +89,10 @@ function documents ({selected,layout: l,paths}) {
   const realtime={version:1,postgres:{connectionEnv:'RT_BOOTSTRAP_RT_PG'},
     consumer:'realtime-joined-fixture',maxRows:o.realtimeMaxRows,maxBytes:o.maxBytes,maxTenants:2,
     maxMessageBytes:o.maxMessageBytes,operationTimeoutMs:o.timeoutMs,authorizationRecheckMs:o.recoveryIntervalMs,
-    registry,tenantSettings,completedOutput:{consumer:evaluator.consumer}};
+    registry,tenantSettings,resolution:{trustProxy:'false'},completedOutput:{consumer:evaluator.consumer}};
   const api={version:1,domains:[...clinical,'settings'],legacy:true,context:true,writeClock:true,
     postgres:{connectionEnv:'RT_BOOTSTRAP_API_PG',readinessConnectionEnv:'RT_BOOTSTRAP_READINESS_PG'},
-    vault:{address:selected.vault.url.origin,mount:l.mount,allowInsecureLoopback:true,timeoutMs:o.timeoutMs,tokenEnv:'RT_BOOTSTRAP_VAULT_ROLE'},resolution:{mode:'direct-alias'},
+    vault:{address:selected.vault.url.origin,mount:l.mount,allowInsecureLoopback:true,timeoutMs:o.timeoutMs,tokenEnv:'RT_BOOTSTRAP_VAULT_ROLE'},resolution:{trustProxy:'false'},
     registry,tenantSettings,activity:true,
     accessTokens:{issuer:'nightscout-joined-fixture',audience:'nightscout-data'},localDataAuthentication:'node',
     socketForwarding:{maxTenants:2,maxMessageBytes:o.maxMessageBytes,operationTimeoutMs:o.timeoutMs,alarm:{connectionEnv:'RT_BOOTSTRAP_ALARM_PG'}}};

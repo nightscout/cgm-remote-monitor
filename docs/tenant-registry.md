@@ -37,7 +37,7 @@ another shape than the functions return with `TENANT_REGISTRY_FUNCTION_UNSAFE`.
 
 | Function | Returns | Executable by | Never reveals |
 |---|---|---|---|
-| `tenant_registry_lookup(host text, kind text)` | zero or one row `(tenant_id, state)` for that exact host of that kind | resolvers: api, tenant-admin and realtime | any other host, any list of hosts or tenants, prefixes or partial matches, keys or signing versions |
+| `tenant_registry_lookup(host text)` | zero or one row `(tenant_id, state, kind)` for that exact host, of any kind (the primary key) | resolvers: api, tenant-admin and realtime | any other host, any list of hosts or tenants, prefixes or partial matches, keys or signing versions |
 | `tenant_registry_revision()` | the aggregate revision, a `bigint` | resolvers and enumerators | which tenant or host changed |
 | `tenant_registry_tenants(after uuid, page_size integer)` | up to `page_size` (1..10,000) active tenant ids after `after`, in id order | enumerators: evaluator and realtime | hosts, removed tenants, keys, signing versions |
 

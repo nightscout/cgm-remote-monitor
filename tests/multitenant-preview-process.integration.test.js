@@ -492,7 +492,7 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       for (const [settings, expected] of [
         [{ NS_VAULT_ADDR: '' }, /NS_VAULT_ADDR/],
         [{ NS_API_PG: '' }, /same database|environment reference is missing/],
-        [{ NS_TENANT_RESOLUTION: 'canonical-internal' }, /allowlist/],
+        [{ TRUST_PROXY: '' }, /TRUST_PROXY is required/],
         [{ NS_VAULT_ALLOW_INSECURE_LOOPBACK: 'false' }, /provider or ingress configuration/]
       ]) {
         const worker = await refused(settings);
@@ -519,12 +519,12 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       await assertPoolsClosed();
     });
 
-    it('requires an explicitly allowlisted immediate peer even for Host-only canonical requests', async function () {
+    it('selects by an internal Host name; forwarded headers need an allowlisted immediate peer (TRUST_PROXY)', async function () {
       for (const [i, tenant] of [A, B].entries()) await admin.query(
         'INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES($1,$2,$3)',
         ['tenant-' + i + '.internal.test', tenant, 'internal']);
       async function listen (trustedPeer) {
-        const worker = start({ NS_TENANT_RESOLUTION: 'canonical-internal', NS_TRUSTED_PEERS: trustedPeer });
+        const worker = start({ TRUST_PROXY: trustedPeer });
         await fixture.until(async () => {
           assert.equal(worker.exit, null, worker.stderr);
           const found = /Listening for role api on 127\.0\.0\.1:(\d+)/.exec(worker.stdout);
@@ -544,9 +544,11 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
       await stop(worker);
       const untrusted = await listen('127.0.0.2');
       assert.equal((await http(untrusted, A, 'GET', '/api/v3/entries', undefined, undefined,
-        { Host: 'tenant-0.internal.test' })).status, 400);
+        { Host: 'tenant-0.internal.test' })).status, 403, 'Host alone selects from any peer');
+      assert.equal((await http(untrusted, A, 'GET', '/api/v3/entries', undefined, undefined,
+        { Host: 'tenant-0.internal.test', 'X-Forwarded-Host': 'disposable.example.test' })).status, 400);
       assert.equal((await http(untrusted, A, 'GET', '/api/v3/entries', response.body.token, undefined,
-        { Host: 'tenant-0.internal.test', 'X-Forwarded-For': '127.0.0.2' })).status, 400);
+        { Host: 'tenant-0.internal.test', 'X-Forwarded-For': '127.0.0.2', 'X-Resolved-Tenant': A })).status, 400);
       await stop(untrusted);
     });
   });

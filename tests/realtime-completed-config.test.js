@@ -13,7 +13,7 @@ describe('maintained realtime completed-source product configuration',function()
  });
  it('builds its boot configuration from the environment once; live tenant authority is supplied by registry and committed settings',function(){
   const {source}=fixture();
-  const loaded=config.load({...source,NS_REALTIME_PG:source.RT_DB,NS_DISPLAY_PG:source.RT_SETTINGS_DB});
+  const loaded=config.load({...source,NS_REALTIME_PG:source.RT_DB,NS_DISPLAY_PG:source.RT_SETTINGS_DB,TRUST_PROXY:'false'});
   assert.equal(loaded.readCurrent,null);assert.equal(loaded.readAll,null);assert.equal(loaded.completedOutput.consumer,'evaluator-compose-demo');
  });
 });

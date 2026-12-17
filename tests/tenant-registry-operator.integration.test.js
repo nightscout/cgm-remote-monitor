@@ -199,7 +199,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
         const loser = results.find(row => row.outcome === 'refused'), winner = results.find(row => row.outcome === 'created');
         assert.equal(loser.code, 'TENANT_PROVISION_CONFLICT');
         await nothingAdmitted(loser.id);
-        assert.deepEqual({ ...await reader.lookup(host, 'alias') }, { tenant: winner.id, state: 'active' });
+        assert.deepEqual({ ...await reader.lookup(host) }, { tenant: winner.id, state: 'active', kind: 'alias' });
         assert.equal((await provisioning.inspect(winner.id)).provisioning, 'complete');
         assert.ok(['absent', 'residue'].includes((await provisioning.inspect(loser.id)).provisioning));
       }

@@ -16,9 +16,9 @@ function fakeStore () {
   return {
     calls,
     failRevision: false,
-    add (tenant, host, kind = 'alias') { states.set(tenant, 'active'); hosts.set(kind + ' ' + host, tenant); revision++; },
-    remove (tenant) { for (const [key, value] of hosts) if (value === tenant) hosts.delete(key); states.set(tenant, 'removed'); revision++; },
-    async lookup (host, kind) { calls.lookup++; const tenant = hosts.get(kind + ' ' + host); return tenant ? { tenant, state: states.get(tenant) } : null; },
+    add (tenant, host, kind = 'alias') { states.set(tenant, 'active'); hosts.set(host, { tenant, kind }); revision++; },
+    remove (tenant) { for (const [key, value] of hosts) if (value.tenant === tenant) hosts.delete(key); states.set(tenant, 'removed'); revision++; },
+    async lookup (host) { calls.lookup++; const row = hosts.get(host); return row ? { tenant: row.tenant, state: states.get(row.tenant), kind: row.kind } : null; },
     async revision () { calls.revision++; if (this.failRevision) throw new Error('unavailable'); return String(revision); },
     async entry (tenant) { calls.entry++; return states.has(tenant) ? { tenant, state: states.get(tenant), signingVersion: 1, keys: [] } : null; }
   };
@@ -58,18 +58,17 @@ describe('tenant registry resolver', function () {
 
   it('RR_ORIGIN: derives HTTPS only from a registered alias of the resolved tenant', async function () {
     assert.deepEqual(await resolver.resolveOrigin(request('ONE.example.test:443')), { tenant: A, origin: 'https://one.example.test' });
-    const canonical = createRegistryResolver({ store, mode: 'canonical-internal', trustedProxy: () => true,
-      refreshMs: 1000, schedule: () => null, cancel: () => {} });
+    const behind = createRegistryResolver({ store, trustedProxy: () => true, refreshMs: 1000, schedule: () => null, cancel: () => {} });
     store.add(A, 'internal.example.test', 'internal');
     store.add(B, 'other.example.test');
-    await canonical.start();
+    await behind.start();
     try {
-      assert.deepEqual(await canonical.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'one.example.test'])),
+      assert.deepEqual(await behind.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'one.example.test'])),
         { tenant: A, origin: 'https://one.example.test' });
-      await assert.rejects(canonical.resolveOrigin(request('internal.example.test')), { code: 'TENANT_ORIGIN_REFUSED' });
-      await assert.rejects(canonical.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'unregistered.example.test'])), { code: 'TENANT_ORIGIN_REFUSED' });
-      await assert.rejects(canonical.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'other.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
-    } finally { canonical.close(); }
+      await assert.rejects(behind.resolveOrigin(request('internal.example.test')), { code: 'TENANT_ORIGIN_REFUSED' });
+      await assert.rejects(behind.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'unregistered.example.test'])), { code: 'TENANT_ORIGIN_REFUSED' });
+      await assert.rejects(behind.resolveOrigin(request('internal.example.test', ['X-Forwarded-Host', 'other.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
+    } finally { behind.close(); }
   });
 
   it('RR_UNKNOWN_HOST: the same refusal as today, one lookup per host per revision', async function () {
@@ -129,18 +128,20 @@ describe('tenant registry resolver', function () {
     small.close();
   });
 
-  it('RR_CANONICAL: canonical-internal mode needs a trusted peer, an internal name and agreeing selectors', async function () {
+  it('RR_INTERNAL: an internal name selects like any other; forwarded selectors need a trusted peer and must agree', async function () {
     store.add(A, 'a.internal.test', 'internal');
     store.add(B, 'two.example.test');
     store.add(B, 'b.internal.test', 'internal');
-    const trusted = createRegistryResolver({ store, mode: 'canonical-internal', trustedProxy: req => req.trusted === true,
+    const trusted = createRegistryResolver({ store, trustedProxy: req => req.trusted === true,
       refreshMs: 1000, now: () => clock.t, schedule: () => null, cancel: () => {} });
     await trusted.start();
     const req = (host, extra, trust = true) => ({ ...request(host, extra), trusted: trust });
     assert.equal(await trusted.resolve(req('a.internal.test', ['X-Forwarded-Host', 'one.example.test'])), A);
-    await assert.rejects(trusted.resolve(req('a.internal.test', [], false)), { code: 'TENANT_PROXY_UNTRUSTED' });
-    await assert.rejects(trusted.resolve(req('one.example.test', [])), { code: 'TENANT_HOST_UNKNOWN' }, 'a public alias is not an internal name');
+    assert.equal(await trusted.resolve(req('a.internal.test', [], false)), A, 'Host alone needs no trust');
+    await assert.rejects(trusted.resolve(req('a.internal.test', ['X-Forwarded-Host', 'one.example.test'], false)), { code: 'TENANT_PROXY_UNTRUSTED' });
+    assert.equal(await trusted.resolve(req('one.example.test', [])), A, 'a public alias selects too');
     await assert.rejects(trusted.resolve(req('a.internal.test', ['X-Forwarded-Host', 'two.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
+    await assert.rejects(trusted.resolve(req('a.internal.test', ['X-Forwarded-Host', 'b.internal.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
     await assert.rejects(trusted.resolve(req('a.internal.test', ['X-Resolved-Tenant', B])), { code: 'TENANT_SELECTOR_CONFLICT' });
     trusted.close();
   });
@@ -154,10 +155,10 @@ describe('tenant registry resolver', function () {
       const s = fakeStore(), stamps = new Map();
       let revision = 1;
       Object.assign(s, {
-        add (tenant, host) { revision++; this.hosts.set('alias ' + host, tenant); this.states.set(tenant, 'active'); stamps.set(tenant, revision); },
+        add (tenant, host) { revision++; this.hosts.set(host, tenant); this.states.set(tenant, 'active'); stamps.set(tenant, revision); },
         remove (tenant) { revision++; for (const [key, value] of this.hosts) if (value === tenant) this.hosts.delete(key); this.states.set(tenant, 'removed'); stamps.set(tenant, revision); },
         hosts: new Map(), states: new Map(),
-        async lookup (host, kind) { s.calls.lookup++; const tenant = this.hosts.get(kind + ' ' + host); return tenant ? { tenant, state: this.states.get(tenant) } : null; },
+        async lookup (host) { s.calls.lookup++; const tenant = this.hosts.get(host); return tenant ? { tenant, state: this.states.get(tenant), kind: 'alias' } : null; },
         async entry (tenant) { s.calls.entry++; return this.states.has(tenant) ? { tenant, state: this.states.get(tenant), signingVersion: 1, keys: [] } : null; },
         async revision () { s.calls.revision++; return String(revision); },
         async changed (after, tenants) { s.calls.revision++; return { revision: String(revision), changed: tenants.filter(tenant => (stamps.get(tenant) || 0) > Number(after)) }; }
@@ -190,7 +191,7 @@ describe('tenant registry resolver', function () {
     assert.throws(() => createRegistryResolver({ store, maxTenants: 0 }));
     assert.throws(() => createRegistryResolver({ store, maxTenants: 100001 }));
     assert.throws(() => createRegistryResolver({ store, refreshMs: 100 }));
-    assert.throws(() => createRegistryResolver({ store, mode: 'canonical-internal' }), /trusted-proxy/);
+    assert.throws(() => createRegistryResolver({ store, trustedProxy: true }), /trusted-proxy/);
   });
 });
 
@@ -323,5 +324,58 @@ describe('revision-first registry polling', function () {
     store.revision = revision;
     store.remove(B);
     assert.equal(await resolver.poll(), '5');
+  });
+});
+
+// Decision deployment-ingress-peer-list-trust, amended 2026-12-17: one rule in
+// every role. `Host` selects among every registered name of any kind; a
+// forwarded host from a trusted peer only must not name another tenant;
+// forwarded or selector headers from an untrusted peer are refused.
+describe('one tenant-resolution rule (registry)', function () {
+  const A = randomUUID(), B = randomUUID();
+  let resolver;
+  function kindless () {
+    // Answers by host alone: the name's kind never decides selection.
+    const rows = new Map([['public-a.example.test', [A, 'alias']], ['internal-a.example.test', [A, 'internal']],
+      ['public-b.example.test', [B, 'alias']]]);
+    return { async lookup (host) { const row = rows.get(host); return row ? { tenant: row[0], state: 'active', kind: row[1] } : null; },
+      async revision () { return '1'; }, async entry (tenant) { return { tenant, state: 'active', signingVersion: 1, keys: [] }; } };
+  }
+  const req = (host, extra = [], trusted = true) => ({ ...request(host, extra), trusted });
+  beforeEach(async function () {
+    resolver = createRegistryResolver({ store: kindless(), trustedProxy: r => r.trusted === true, refreshMs: 1000, schedule: () => null, cancel: () => {} });
+    await resolver.start();
+  });
+  afterEach(() => resolver.close());
+
+  it('RULE_HOST_SELECTS: Host selects among every registered name; a trusted forwarded host that names no tenant is ignored', async function () {
+    assert.equal(await resolver.resolve(req('internal-a.example.test')), A);
+    assert.equal(await resolver.resolve(req('public-a.example.test')), A);
+    assert.equal(await resolver.resolve(req('internal-a.example.test', ['X-Forwarded-Host', 'unregistered.example.test'])), A);
+    assert.equal(await resolver.resolve(req('internal-a.example.test', ['X-Forwarded-Host', 'public-a.example.test'])), A);
+    assert.equal(await resolver.resolve(req('public-a.example.test', ['X-Forwarded-Host', 'public-a.example.test'])), A);
+    await assert.rejects(resolver.resolve(req('unregistered.example.test', ['X-Forwarded-Host', 'public-a.example.test'])), { code: 'TENANT_HOST_UNKNOWN' },
+      'a forwarded host never selects');
+  });
+
+  it('RULE_TRUSTED_CONFLICT: a trusted forwarded host or asserted id naming another tenant is refused', async function () {
+    await assert.rejects(resolver.resolve(req('internal-a.example.test', ['X-Forwarded-Host', 'public-b.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
+    await assert.rejects(resolver.resolve(req('public-a.example.test', ['X-Forwarded-Host', 'public-b.example.test'])), { code: 'TENANT_SELECTOR_CONFLICT' });
+    await assert.rejects(resolver.resolve(req('internal-a.example.test', ['X-Resolved-Tenant', B])), { code: 'TENANT_SELECTOR_CONFLICT' });
+    assert.equal(await resolver.resolve(req('internal-a.example.test', ['X-Resolved-Tenant', A])), A);
+  });
+
+  it('RULE_UNTRUSTED_REFUSED: forwarded or selector headers from an untrusted peer are refused; Host alone needs no trust', async function () {
+    await assert.rejects(resolver.resolve(req('public-a.example.test', ['X-Forwarded-Host', 'public-a.example.test'], false)), { code: 'TENANT_PROXY_UNTRUSTED' });
+    await assert.rejects(resolver.resolve(req('public-a.example.test', ['X-Resolved-Tenant', A], false)), { code: 'TENANT_PROXY_UNTRUSTED' });
+    assert.equal(await resolver.resolve(req('internal-a.example.test', [], false)), A);
+  });
+
+  it('RULE_LOGIN_ORIGIN: the login origin is the public name the request used, only when it is an alias of the resolved tenant', async function () {
+    assert.deepEqual(await resolver.resolveOrigin(req('internal-a.example.test', ['X-Forwarded-Host', 'public-a.example.test'])),
+      { tenant: A, origin: 'https://public-a.example.test' });
+    assert.deepEqual(await resolver.resolveOrigin(req('public-a.example.test')), { tenant: A, origin: 'https://public-a.example.test' });
+    await assert.rejects(resolver.resolveOrigin(req('internal-a.example.test')), { code: 'TENANT_ORIGIN_REFUSED' }, 'an internal name is not a login origin');
+    await assert.rejects(resolver.resolveOrigin(req('internal-a.example.test', ['X-Forwarded-Host', 'unregistered.example.test'])), { code: 'TENANT_ORIGIN_REFUSED' });
   });
 });

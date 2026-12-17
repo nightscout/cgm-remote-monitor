@@ -20,7 +20,6 @@ function resolver (options = {}) {
 
 function canonicalResolver (options = {}) {
   return createResolver({
-    mode: 'canonical-internal',
     internalNames: [
       { host: 'internal-one.example.net', tenant: 'internal_42' },
       { host: 'internal-other.example.net', tenant: 'internal_99' }
@@ -45,7 +44,6 @@ describe('tenant resolution boundary', function () {
     assert.equal(resolve.resolve(request('RANDOM-ONE.EXAMPLE.ORG:443')), 'internal_42');
     assert.equal(resolve.resolve(request('random-two.example.org')), 'internal_42');
     assert.equal(resolve.resolve(request('other.example.org')), 'internal_99');
-    assert.equal(resolver({ mode: 'direct-alias' }).resolve(request('random-one.example.org')), 'internal_42');
   });
 
   it('copies configuration and rejects duplicate canonical aliases', function () {
@@ -108,14 +106,14 @@ describe('tenant resolution boundary', function () {
     }
   });
 
-  it('uses a trusted public alias independently of the backend and checks the internal handoff', function () {
+  it('a trusted forwarded host never selects: Host does, and the forwarded host may not name another tenant', function () {
     const resolve = resolver({ trustedProxy: req => req.socket.trusted === true });
     const req = request('backend.example.net:3000', [
       'X-Forwarded-Host', 'random-two.example.org', 'X-Resolved-Tenant', 'internal_42'
     ]);
     refuses(resolve, req, 'TENANT_PROXY_UNTRUSTED');
     req.socket.trusted = true;
-    assert.equal(resolve.resolve(req), 'internal_42');
+    refuses(resolve, req, 'TENANT_HOST_UNKNOWN');
     const direct = request('random-one.example.org', ['X-Resolved-Tenant', 'internal_42']);
     direct.socket.trusted = true;
     assert.equal(resolve.resolve(direct), 'internal_42');
@@ -125,12 +123,17 @@ describe('tenant resolution boundary', function () {
     refuses(resolve, direct, 'TENANT_ID_INVALID');
     direct.rawHeaders[3] = 'internal_42\n';
     refuses(resolve, direct, 'TENANT_ID_INVALID');
-    req.rawHeaders[3] = 'unknown.example.org';
-    refuses(resolve, req, 'TENANT_HOST_UNKNOWN');
-    req.rawHeaders[3] = 'https://random-one.example.org';
-    refuses(resolve, req, 'TENANT_HOST_INVALID');
-    req.rawHeaders[1] = 'bad host';
-    refuses(resolve, req, 'TENANT_HOST_INVALID');
+    const forwarded = request('random-one.example.org', ['X-Forwarded-Host', 'random-two.example.org']);
+    forwarded.socket.trusted = true;
+    assert.equal(resolve.resolve(forwarded), 'internal_42', 'another name of the same tenant');
+    forwarded.rawHeaders[3] = 'unknown.example.org';
+    assert.equal(resolve.resolve(forwarded), 'internal_42', 'a name no tenant registered is ignored');
+    forwarded.rawHeaders[3] = 'other.example.org';
+    refuses(resolve, forwarded, 'TENANT_SELECTOR_CONFLICT');
+    forwarded.rawHeaders[3] = 'https://random-one.example.org';
+    refuses(resolve, forwarded, 'TENANT_HOST_INVALID');
+    forwarded.rawHeaders[1] = 'bad host';
+    refuses(resolve, forwarded, 'TENANT_HOST_INVALID');
   });
 
   it('requires valid operator configuration', function () {
@@ -143,40 +146,30 @@ describe('tenant resolution boundary', function () {
       { code: 'TENANT_ID_INVALID' });
   });
 
-  it('validates canonical mode and copies unique, unambiguous canonical maps', function () {
+  it('copies internal names; a tenant may have many names of either kind; a name belongs to one tenant', function () {
     const internalNames = [{ host: 'internal-one.example.net', tenant: 'internal_42' }];
     const resolve = canonicalResolver({ internalNames, aliases: [] });
     internalNames[0].tenant = 'internal_99';
-    assert.equal(resolve.resolve(Object.assign(request('internal-one.example.net'), {
-      socket: { trusted: true }
-    })), 'internal_42');
-
-    assert.throws(() => createResolver({ mode: 'unknown', aliases: [] }), TypeError);
-    assert.throws(() => createResolver({ mode: 'canonical-internal', internalNames: [
-      { host: 'one.example.net', tenant: 'internal_42' }
-    ] }), TypeError);
-    assert.throws(() => createResolver({ mode: 'canonical-internal', trustedProxy: () => true }), TypeError);
-    assert.throws(() => resolver({ internalNames: [] }), TypeError);
+    assert.equal(resolve.resolve(request('internal-one.example.net')), 'internal_42');
+    const many = canonicalResolver({ internalNames: [
+      { host: 'internal-one.example.net', tenant: 'internal_42' },
+      { host: 'internal-two.example.net', tenant: 'internal_42' }
+    ] });
+    assert.equal(many.resolve(request('internal-two.example.net')), 'internal_42');
+    assert.equal(createResolver({ aliases: [{ host: 'orphan.example.org', tenant: 'internal_77' }] })
+      .resolve(request('orphan.example.org')), 'internal_77', 'public names alone');
+    assert.throws(() => createResolver({ mode: 'canonical-internal', internalNames }), TypeError, 'the mode setting is gone');
+    assert.throws(() => createResolver({ aliases: [], internalNames: [] }), TypeError);
     assert.throws(() => canonicalResolver({ internalNames: [
       { host: 'internal-one.example.net', tenant: 'internal_42' },
       { host: 'INTERNAL-one.example.net', tenant: 'internal_99' }
     ] }), { code: 'TENANT_INTERNAL_NAME_DUPLICATE' });
-    assert.throws(() => canonicalResolver({ internalNames: [
-      { host: 'internal-one.example.net', tenant: 'internal_42' },
-      { host: 'internal-two.example.net', tenant: 'internal_42' }
-    ] }), { code: 'TENANT_CANONICAL_NAME_DUPLICATE' });
     assert.throws(() => canonicalResolver({ aliases: [
       { host: 'INTERNAL-one.example.net', tenant: 'internal_42' }
     ] }), { code: 'TENANT_HOST_AMBIGUOUS' });
-    assert.throws(() => canonicalResolver({ internalNames: [
-      { host: 'internal-one.example.net:443', tenant: 'internal_42' }
-    ] }), { code: 'TENANT_HOST_INVALID' });
-    assert.throws(() => canonicalResolver({ aliases: [
-      { host: 'orphan.example.org', tenant: 'internal_77' }
-    ] }), { code: 'TENANT_CANONICAL_NAME_MISSING' });
   });
 
-  it('selects only the trusted canonical Host while public names rotate as metadata', function () {
+  it('selects the internal Host while public names rotate as metadata', function () {
     const resolve = canonicalResolver();
     const knownAlias = request('INTERNAL-ONE.EXAMPLE.NET:443', [
       'X-Forwarded-Host', 'public-two.example.org'
@@ -210,9 +203,10 @@ describe('tenant resolution boundary', function () {
     }
   });
 
-  it('requires fresh exact synchronous transport trust even for Host-only requests', function () {
+  it('needs no trust for Host alone; a forwarded header needs fresh exact synchronous trust', function () {
     const resolve = canonicalResolver();
-    const req = request('internal-one.example.net');
+    assert.equal(resolve.resolve(request('internal-one.example.net')), 'internal_42');
+    const req = request('internal-one.example.net', ['X-Forwarded-Host', 'public-one.example.org']);
     refuses(resolve, req, 'TENANT_PROXY_UNTRUSTED');
     req.socket.trusted = true;
     assert.equal(resolve.resolve(req), 'internal_42');
@@ -221,14 +215,14 @@ describe('tenant resolution boundary', function () {
 
     for (const trustedProxy of [() => 'true', async () => true]) {
       const untrusted = canonicalResolver({ trustedProxy });
-      refuses(untrusted, request('internal-one.example.net'), 'TENANT_PROXY_UNTRUSTED');
+      refuses(untrusted, request('internal-one.example.net', ['X-Forwarded-Host', 'public-one.example.org']), 'TENANT_PROXY_UNTRUSTED');
     }
     assert.throws(() => canonicalResolver({ trustedProxy: () => { throw new Error('private detail'); } })
-      .resolve(Object.assign(request('internal-one.example.net'), { socket: { trusted: true } })),
+      .resolve(Object.assign(request('internal-one.example.net', ['X-Resolved-Tenant', 'internal_42']), { socket: { trusted: true } })),
     error => !/^TENANT_/.test(error.code || '') && !error.message.includes('private detail'));
   });
 
-  it('retains strict wire selector parsing in canonical mode', function () {
+  it('retains strict wire selector parsing with internal names', function () {
     const resolve = canonicalResolver();
     const malformedCases = [
       [request('internal-one.example.net', ['X-Forwarded-Host', 'public-one.example.org',
@@ -246,5 +240,25 @@ describe('tenant resolution boundary', function () {
       req.socket.trusted = true;
       refuses(resolve, req, code);
     }
+  });
+});
+
+// Decision deployment-ingress-peer-list-trust, amended 2026-12-17: the static
+// resolver applies the same one rule as the registry resolver.
+describe('one tenant-resolution rule (static)', function () {
+  const one = () => createResolver({
+    aliases: [{ host: 'public-a.example.org', tenant: 'tenant_a' }, { host: 'public-b.example.org', tenant: 'tenant_b' }],
+    internalNames: [{ host: 'internal-a.example.net', tenant: 'tenant_a' }],
+    trustedProxy: req => req.socket.trusted === true
+  });
+  const trusted = (host, extra = []) => ({ rawHeaders: ['Host', host, ...extra], socket: { trusted: true } });
+  it('RULE_STATIC: Host selects any registered name; a trusted forwarded host may not name another tenant; untrusted is refused', function () {
+    const r = one();
+    assert.equal(r.resolve(trusted('internal-a.example.net', ['X-Forwarded-Host', 'unregistered.example.org'])), 'tenant_a');
+    assert.equal(r.resolve(trusted('public-a.example.org', ['X-Forwarded-Host', 'public-a.example.org'])), 'tenant_a');
+    assert.equal(r.resolve(request('internal-a.example.net')), 'tenant_a');
+    refuses(r, trusted('internal-a.example.net', ['X-Forwarded-Host', 'public-b.example.org']), 'TENANT_SELECTOR_CONFLICT');
+    refuses(r, trusted('unregistered.example.org', ['X-Forwarded-Host', 'public-a.example.org']), 'TENANT_HOST_UNKNOWN');
+    refuses(r, request('public-a.example.org', ['X-Forwarded-Host', 'public-a.example.org']), 'TENANT_PROXY_UNTRUSTED');
   });
 });

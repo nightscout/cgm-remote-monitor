@@ -87,7 +87,8 @@ describe('nightscout multitenant: roles (PLAT-SERVE)', function () {
   it('refuses realtime without explicit preview configuration before any socket or storage boot', function () {
     const result = cli(['multitenant', 'realtime']);
     assert.equal(result.status, 78);
-    assert.match(result.stderr, /REALTIME_CONFIG_REFUSED/);
+    // TRUST_PROXY is the first setting a realtime role refuses without (decision deployment-ingress-peer-list-trust).
+    assert.match(result.stderr, /TRUST_PROXY is required/);
   });
 
   it('refuses evaluator without explicit preview configuration before any storage boot', function () {
@@ -99,8 +100,11 @@ describe('nightscout multitenant: roles (PLAT-SERVE)', function () {
   it('refuses headless tenant-admin without explicit preview configuration before any storage boot', function () {
     const result = cli(['multitenant', 'tenant-admin']);
     assert.equal(result.status, 78);
-    assert.match(result.stderr, /NS_VAULT_ADDR is required/);
+    assert.match(result.stderr, /TRUST_PROXY is required/);
     assert.doesNotMatch(result.stdout + result.stderr, /Listening|postgres:|API_SECRET|Mongo/);
+    const withPeers = cli(['multitenant', 'tenant-admin'], { ...cleanEnv(), TRUST_PROXY: 'false' });
+    assert.equal(withPeers.status, 78);
+    assert.match(withPeers.stderr, /NS_VAULT_ADDR is required/);
   });
 
   it('refuses api without explicit preview configuration before single-tenant bootstrap', function () {

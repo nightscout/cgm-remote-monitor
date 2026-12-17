@@ -25,7 +25,7 @@ The explicit bounded JSON file has this shape (synthetic public metadata only):
     "writerConnectionEnv": "OWNER_WRITER_PG",
     "accessConnectionEnv": "OWNER_ACCESS_PG"
   },
-  "resolution": { "mode": "direct-alias" },
+  "resolution": { "trustProxy": "false" },
   "tenants": [
     { "id": "11111111-1111-4111-8111-111111111111", "aliases": ["one.example.test"] }
   ],

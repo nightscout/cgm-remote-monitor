@@ -142,10 +142,15 @@ describe('dormant tenant HTTP composition', function () {
     assert.deepEqual(untrusted.events, []);
     const { app } = fixture({ trustedProxy: req =>
       ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) });
-    await tenantRequest(app, '/api/v3/entries', 'A-data', 'backend.example.org')
+    await tenantRequest(app, '/api/v3/entries', 'A-data', 'one.example.org')
       .set('X-Forwarded-Host', 'rotated.example.org').set('X-Resolved-Tenant', 'A').expect(200);
-    await tenantRequest(app, '/api/v3/entries', 'B-data', 'backend.example.org')
+    await tenantRequest(app, '/api/v3/entries', 'B-data', 'rotated.example.org')
       .set('X-Forwarded-Host', 'one.example.org').set('X-Resolved-Tenant', 'A').expect(401);
+    // Forwarded headers never select (decision deployment-ingress-peer-list-trust, amended 2026-12-17).
+    await tenantRequest(app, '/api/v3/entries', 'A-data', 'backend.example.org')
+      .set('X-Forwarded-Host', 'one.example.org').expect(404);
+    await tenantRequest(app, '/api/v3/entries', 'A-data', 'one.example.org')
+      .set('X-Forwarded-Host', 'two.example.org').expect(400);
     await tenantRequest(app, '/api/v3/entries', 'A-data')
       .set('X-Resolved-Tenant', 'B').expect(400);
     await request(app).get('/api/v3/entries').set('Host', 'one.example.org')
@@ -250,9 +255,8 @@ describe('dormant tenant HTTP composition', function () {
     assert.throws(() => createTenantApp({ ...options, verifyCredential: undefined }), TypeError);
   });
 
-  it('uses canonical Host for exchange, data and owner planes without changing their authorization', async function () {
+  it('uses the internal Host for exchange, data and owner planes without changing their authorization', async function () {
     const resolver = createResolver({
-      mode: 'canonical-internal',
       internalNames: [
         { host: 'internal-a.example.net', tenant: 'A' },
         { host: 'internal-b.example.net', tenant: 'B' }
@@ -285,9 +289,8 @@ describe('dormant tenant HTTP composition', function () {
       ['data', 'owner']);
   });
 
-  it('refuses unknown canonical Hosts, untrusted requests and sanitizes trust outages', async function () {
+  it('refuses unknown Hosts, untrusted forwarded headers and sanitizes trust outages', async function () {
     const canonical = options => createResolver({
-      mode: 'canonical-internal',
       internalNames: [{ host: 'internal-a.example.net', tenant: 'A' }],
       aliases: [{ host: 'one.example.org', tenant: 'A' }],
       trustedProxy: () => true,
@@ -300,18 +303,19 @@ describe('dormant tenant HTTP composition', function () {
     assert.deepEqual(unknown.events, []);
     const untrusted = fixture({ resolver: canonical({ trustedProxy: () => false }) });
     await tenantRequest(untrusted.app, '/api/v3/entries', 'A-data', 'internal-a.example.net')
+      .set('X-Forwarded-Host', 'one.example.org')
       .expect(400, { error: 'TENANT_REFUSED' });
     const unavailable = fixture({
       resolver: canonical({ trustedProxy: () => { throw new Error('transport secret-value'); } })
     });
     await tenantRequest(unavailable.app, '/api/v3/entries', 'A-data', 'internal-a.example.net')
+      .set('X-Forwarded-Host', 'one.example.org')
       .expect(503, { error: 'AUTHORITY_UNAVAILABLE' })
       .then(result => assert.equal(JSON.stringify(result.body).includes('secret-value'), false));
   });
 
   it('replaces an injected resolver snapshot without preserving retired tenant mappings', async function () {
     const make = internalNames => createResolver({
-      mode: 'canonical-internal',
       internalNames,
       trustedProxy: () => true
     });

@@ -363,7 +363,7 @@ optInSuite(enabled, 'NS_TENANT_COMMIT_CLOCK_HTTP_DOCKER_TEST=1')(
                 cohort, clockEnabled: true, sampleCount, concurrency, configuredTenants: bench.tenants.length, processes: workers.length,
                 configuration: { role: 'api', writeClock: config.writeClock ?? 'omitted',
                   domains: config.domains,
-                  legacy: config.legacy, context: config.context, resolution: config.resolution.mode,
+                  legacy: config.legacy, context: config.context, resolution: config.resolution.trustProxy,
                   accessTokenIssuer: config.accessTokens.issuer, accessTokenAudience: config.accessTokens.audience,
                   unusedClockSchemaProvisioned: false },
                 nodeVersion: process.version, postgresVersion, freshFixturePerCohort: true,

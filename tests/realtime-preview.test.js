@@ -70,10 +70,12 @@ describe('explicit realtime preview source contracts', function () {
     // Decision realtime-no-socket-cap: a file that still sets maxSockets is refused with its own code.
     assert.throws(() => parse({ ...value, maxSockets: 2000 }, source), error => error.code === 'REALTIME_CONFIG_MAX_SOCKETS_REMOVED' && /remove maxSockets/.test(error.message),
       'RT_MAX_SOCKETS_REMOVED');
-    for (const mutate of [v => { v.consumer = 'evaluator-shared'; }, v => { v.unauthorizedDeadlineMs = 0; }, v => { v.maxBytes = undefined; }, v => { v.postgres.namespaces = { checkpoint: 'public' }; }]) {
+    for (const mutate of [v => { v.consumer = 'evaluator-shared'; }, v => { v.unauthorizedDeadlineMs = 0; }, v => { v.maxBytes = undefined; }, v => { v.postgres.namespaces = { checkpoint: 'public' }; },
+      v => { delete v.resolution; }, v => { v.resolution.trustProxy = ''; }, v => { v.resolution.trustProxy = 'edge.example.test'; }]) {
       const bad = structuredClone(value); mutate(bad); assert.throws(() => parse(bad, source));
     }
-    assert.throws(() => require('../lib/server/realtime/config').load({}), /REFUSED|configuration/);
+    assert.throws(() => require('../lib/server/realtime/config').load({}), /REFUSED|configuration|TRUST_PROXY/);
+    assert.equal(typeof selected.trustedProxy, 'function', 'socket host resolution trusts the TRUST_PROXY peers');
   });
   it('requires same origin for browsers and allows native absent Origin without trusting engine path', function () {
     assert.equal(protocolFactory.origin({ headers: { host: 'a.test:123' }, socket: {} }), true);

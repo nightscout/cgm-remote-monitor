@@ -25,7 +25,7 @@ const SOURCE = { APP_PG: 'postgres://app:synthetic@db.example.test/ns', CHECK_PG
 function apiConfig (extra = {}) {
   return { version: 1, writeClock: true, postgres: { connectionEnv: 'APP_PG', readinessConnectionEnv: 'CHECK_PG' },
   localDataAuthentication: 'node', accessTokens: { issuer: 'data', audience: 'api' },
-  vault: { address: 'https://vault.example.test/', mount: 'nightscout_transit', tokenEnv: 'VAULT_TOKEN' }, resolution: { mode: 'direct-alias' },
+  vault: { address: 'https://vault.example.test/', mount: 'nightscout_transit', tokenEnv: 'VAULT_TOKEN' }, resolution: { trustProxy: 'false' },
   registry: { refreshMs: 1000 },
   tenantSettings: { connectionEnv: 'SETTINGS_PG' }, ...extra };
 }
@@ -115,7 +115,7 @@ describe('registry-mode role configuration', function () {
   it('RC_TENANT_ADMIN: tenant-admin loads with a registry; a tenant list or per-tenant management keys beside it are refused', function () {
     const ownerConfig = require('../lib/server/serve/owner-preview-config');
     const base = { version: 1, postgres: { writerConnectionEnv: 'APP_PG', accessConnectionEnv: 'CHECK_PG' },
-      resolution: { mode: 'direct-alias' }, registry: { refreshMs: 1000 }, ownerPolicy: { catalogue: ['*'] },
+      resolution: { trustProxy: 'false' }, registry: { refreshMs: 1000 }, ownerPolicy: { catalogue: ['*'] },
       management: { issuer: 'i', audience: 'a', purpose: 'management', consumer: 'owner' } };
     const parsed = ownerConfig.parse(base, SOURCE);
     assert.deepEqual([...parsed.tenantIds], ['registry:nightscout']);

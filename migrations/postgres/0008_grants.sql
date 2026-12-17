@@ -18,7 +18,7 @@ REVOKE ALL ON FUNCTION nightscout.tenant_lifecycle_backend_birth() FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_notification_mark_ack(subject uuid, route text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_registry_alias(selected uuid) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) FROM PUBLIC;
-REVOKE ALL ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_registry_revision() FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_registry_stamp() FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.tenant_registry_tenants(after_tenant uuid, page_size integer) FROM PUBLIC;
@@ -42,7 +42,7 @@ GRANT EXECUTE ON FUNCTION nightscout.tenant_lifecycle_backend_birth() TO nightsc
 GRANT EXECUTE ON FUNCTION nightscout.tenant_notification_mark_ack(subject uuid, route text) TO nightscout_api;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_alias(selected uuid) TO nightscout_api;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_api;
-GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) TO nightscout_api;
+GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text) TO nightscout_api;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_revision() TO nightscout_api;
 GRANT EXECUTE ON FUNCTION nightscout.treatments_lean_iso_ms(ms bigint) TO nightscout_api;
 GRANT EXECUTE ON FUNCTION nightscout.treatments_lean_labels_valid(integer, integer) TO nightscout_api;
@@ -96,7 +96,7 @@ GRANT EXECUTE ON FUNCTION nightscout.human_session_expire() TO nightscout_api;
 -- nightscout_realtime
 GRANT EXECUTE ON FUNCTION nightscout.tenant_lifecycle_backend_birth() TO nightscout_realtime;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_realtime;
-GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) TO nightscout_realtime;
+GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text) TO nightscout_realtime;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_revision() TO nightscout_realtime;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_tenants(after_tenant uuid, page_size integer) TO nightscout_realtime;
 GRANT SELECT ON nightscout.schema_migrations TO nightscout_realtime;
@@ -163,7 +163,7 @@ GRANT SELECT ON nightscout.treatments_rows TO nightscout_evaluator;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_lifecycle_backend_birth() TO nightscout_tenant_admin;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_alias(selected uuid) TO nightscout_tenant_admin;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_tenant_admin;
-GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) TO nightscout_tenant_admin;
+GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text) TO nightscout_tenant_admin;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_revision() TO nightscout_tenant_admin;
 GRANT SELECT ON nightscout.access_credentials TO nightscout_tenant_admin;
 GRANT SELECT ON nightscout.access_keys TO nightscout_tenant_admin;
@@ -247,7 +247,7 @@ GRANT SELECT, INSERT ON nightscout.tenant_write_clock TO nightscout_admin;
 
 -- nightscout_ui
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_changed(after_revision bigint, candidates uuid[]) TO nightscout_ui;
-GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text, lookup_kind text) TO nightscout_ui;
+GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_lookup(lookup_host text) TO nightscout_ui;
 GRANT EXECUTE ON FUNCTION nightscout.tenant_registry_revision() TO nightscout_ui;
 GRANT SELECT ON nightscout.schema_migrations TO nightscout_ui;
 

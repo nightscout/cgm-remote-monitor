@@ -8,7 +8,7 @@ const key = crypto.generateKeyPairSync('ed25519');
 const publicKey = Buffer.from(key.publicKey.export({ format: 'jwk' }).x, 'base64url').toString('base64');
 const environment = { OWNER_WRITE_PG: 'postgres://writer:synthetic@localhost:5432/test', OWNER_READ_PG: 'postgres://reader:synthetic@localhost:5432/test' };
 const config = () => ({ version: 1, postgres: { writerConnectionEnv: 'OWNER_WRITE_PG', accessConnectionEnv: 'OWNER_READ_PG' },
-  ownerPolicy: { catalogue: ['api:entries:read'] }, resolution: { mode: 'direct-alias' }, tenants: [{ id: A, aliases: ['one.example.test'] }],
+  ownerPolicy: { catalogue: ['api:entries:read'] }, resolution: { trustProxy: 'false' }, tenants: [{ id: A, aliases: ['one.example.test'] }],
   management: { issuer: 'synthetic-operator', audience: 'synthetic-headless', purpose: 'management', consumer: 'owner-preview',
     keys: [{ tenant: A, kid: 'management-key', publicKey }] } });
 function token (override = {}, header = {}) {
@@ -34,7 +34,7 @@ describe('explicit headless owner preview trust boundary', function () {
     for (const mutate of [c => { c.management.maxLifetimeSeconds = 601; }, c => { c.management.purpose = 'data'; },
       c => { delete c.management.consumer; }, c => { c.management.keys[0].tenant = B; },
       c => { c.management.keys.push(c.management.keys[0]); },
-      c => { c.ownerPolicy.catalogue = ['*', '*']; }, c => { c.resolution.trustedPeers = ['127.0.0.1']; }]) {
+      c => { c.ownerPolicy.catalogue = ['*', '*']; }, c => { c.resolution.trustProxy = ''; }, c => { c.resolution.mode = 'direct-alias'; }]) {
       const value = config(); mutate(value); assert.throws(() => parse(value, environment));
     }
   });

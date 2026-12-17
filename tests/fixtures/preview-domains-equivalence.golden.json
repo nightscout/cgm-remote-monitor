@@ -139,6 +139,7 @@
   "extendedSettings": {},
   "uuidHandling": true,
   "predictionsMaxSize": 288,
+  "trustProxy": "",
   "entries_collection": "entries",
   "treatments_collection": "treatments",
   "devicestatus_collection": "devicestatus",

@@ -240,7 +240,7 @@ describe('independent tenant startup admission (source protocol)', function () {
   it('preserves actual resolver refusals before the API3 parser when lazy startup has no window', async function () {
     const {EventEmitter}=require('node:events'),{Readable}=require('node:stream');
     const create=require('../lib/server/tenant-app').createTenantApp,resolve=require('../lib/tenant-resolution');
-    const direct=resolve({aliases:[{host:'a.test',tenant:A}]}),canonical=resolve({mode:'canonical-internal',
+    const direct=resolve({aliases:[{host:'a.test',tenant:A}]}),canonical=resolve({
       aliases:[{host:'a.test',tenant:A}],internalNames:[{host:'tenant-0.internal.test',tenant:A}],
       trustedProxy:req=>req.socket.remoteAddress==='127.0.0.2'});
     const unsupported={read:async()=>{},replace:async()=>{},rollback:async()=>{}};
@@ -261,7 +261,7 @@ describe('independent tenant startup admission (source protocol)', function () {
     for(const prepare of [false,true]) {
       const unknown=await request({host:'unknown.test',prepare});
       assert.deepEqual(unknown,{status:404,body:{error:'TENANT_REFUSED'},events:[]},'UNKNOWN_HOST_PRESERVES_404');
-      for(const options of [{extra:{'x-forwarded-host':'a.test'}},{resolver:canonical,host:'tenant-0.internal.test',extra:{'x-forwarded-for':'127.0.0.2'}}]) {
+      for(const options of [{extra:{'x-forwarded-host':'a.test'}},{resolver:canonical,host:'tenant-0.internal.test',extra:{'x-forwarded-for':'127.0.0.2','x-forwarded-host':'a.test'}}]) {
         assert.deepEqual(await request({...options,prepare}),{status:400,body:{error:'TENANT_REFUSED'},events:[]},'UNTRUSTED_SELECTOR_PRESERVES_400');
       }
     }
