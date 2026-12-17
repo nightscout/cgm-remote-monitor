@@ -170,7 +170,7 @@ describe('selected API evaluator metadata without worker credentials',function()
       await assert.rejects(call(make()),/SOCKET_FORWARD_UNAVAILABLE/);
       assert.deepEqual(a.rows(),[],'settings identity change between ACK admission and recheck rolls back');
       // An ACK needs a delivered alarm (C2(8)): the producer state holds an active urgent alarm.
-      const bus=new (require('node:events').EventEmitter)(),at=a.now,delivered=require('../lib/notifications').privateState(
+      const bus=new (require('node:events').EventEmitter)(),at=a.now,delivered=require('../lib/tenant-notifications/private-state')(
         require('../lib/server/tenant-app/environment')({settings:{}}),{bus,levels:require('../lib/levels'),ddata:{lastUpdated:at}},{clock:()=>at,maxRows:20,maxBytes:100000});
       delivered.notifications.requestNotify({level:2,title:'Synthetic',message:'Synthetic',plugin:{name:'synthetic'}});delivered.notifications.process();
       const producer={alarms:delivered.snapshot(),effects:[],acks:[],output:null};bus.emit('teardown');

@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const {EventEmitter} = require('node:events');
-const make = require('../lib/notifications');
+const make = {privateState: require('../lib/tenant-notifications/private-state')};
 const levels = require('../lib/levels');
 const env = require('../lib/server/tenant-app/environment')({settings: {}});
 

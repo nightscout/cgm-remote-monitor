@@ -144,7 +144,7 @@ it('an ACK admitted between the suppression pre-read and the producer lock is ap
     async function criterion (makeProducer, preread) {
       await lab.admin.query('TRUNCATE nightscout.tenant_notification_state,nightscout.tenant_alarm_suppression');
       const at = Date.now(), bus = new EventEmitter();
-      const service = require('../lib/notifications').privateState({}, { bus, levels: require('../lib/levels'), ddata: { lastUpdated: at } }, { clock: () => at, maxRows: 10, maxBytes: 65536 });
+      const service = require('../lib/tenant-notifications/private-state')({}, { bus, levels: require('../lib/levels'), ddata: { lastUpdated: at } }, { clock: () => at, maxRows: 10, maxBytes: 65536 });
       service.notifications.requestNotify({ level: 2, title: 'Synthetic urgent', message: 'Synthetic', plugin: { name: 'synthetic' } });
       service.notifications.process();
       const seeded = { alarms: service.snapshot(), effects: [], acks: [], output: null }; bus.emit('teardown');
@@ -261,7 +261,7 @@ it('native stream ACK reads persisted producer state without a live evaluator or
     db = await require('../lib/storage/postgres-connection')({connectionString: await lab.login('api'), max: 1, statement_timeout: 5000});
     const consumer = 'native-stream-ack', at = Date.now();
     const bus = new EventEmitter();
-    const service = require('../lib/notifications').privateState({}, {bus, levels: require('../lib/levels'), ddata: {lastUpdated: at}}, {
+    const service = require('../lib/tenant-notifications/private-state')({}, {bus, levels: require('../lib/levels'), ddata: {lastUpdated: at}}, {
       clock: () => at, maxRows: 20, maxBytes: 100000
     });
     service.notifications.requestNotify({level: 1, title: 'Synthetic', message: 'Synthetic', plugin: {name: 'synthetic'}});
