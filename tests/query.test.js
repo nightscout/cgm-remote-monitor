@@ -6,6 +6,8 @@ var moment = require('moment');
 
 describe('query', function ( ) {
   var query = require('../lib/server/query');
+  var safeRegex = require('../lib/server/safe-regex');
+  var shapes = require('./lib/regex-shapes');
 
   it('should provide default options', function ( ) {
     var opts = query();
@@ -359,5 +361,188 @@ describe('query', function ( ) {
         Array.from(kinds).sort().should.eql(['boolean', 'integer', 'number']);
       });
     });
+  });
+
+  function withRefuseUnsafe (fn) {
+    process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'true';
+    try { return fn(); } finally { delete process.env[safeRegex.REFUSE_UNSAFE_ENV]; }
+  }
+
+  it('rejects the patterns the backtracking check refuses before they reach MongoDB', function () {
+    withRefuseUnsafe(function () {
+      (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedGroup('a') } }))
+        .should.throw({ code: 'UNSAFE_REGEX' });
+      (() => safeRegex.validateQuery({ notes: { $regex: shapes.repeatedChoice('a', 'aa') } }))
+        .should.throw({ code: 'UNSAFE_REGEX' });
+    });
+  });
+
+  it('screens caller patterns by default and supports an explicit compatibility setting', function () {
+    const name = safeRegex.REFUSE_UNSAFE_ENV;
+    const previous = process.env[name];
+    const pattern = nestedQuantifier('x');
+    try {
+      delete process.env[name];
+      (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+      for (const value of ['true', 'on', '', 'unexpected']) {
+        process.env[name] = value;
+        (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+      }
+      for (const value of ['false', 'OFF']) {
+        process.env[name] = value;
+        safeRegex.validate(pattern).should.equal(pattern);
+        (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
+          .should.throw({ code: 'UNSAFE_REGEX' });
+      }
+    } finally {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    }
+  });
+
+  it('distinguishes single-character alternatives from overlapping or nested choices', function () {
+    for (const pattern of ['^([A-Z]|[a-z])+[/-][AB]$', '^(?:A|B)+$', '^[+|()]+$', '^Sensor\\+']) {
+      safeRegex.validate(pattern).should.equal(pattern);
+    }
+    for (const pattern of [shapes.repeatedChoice('[A-Z]', '[A-F]'), shapes.repeatedChoice('a', 'aa'),
+      shapes.group(shapes.group('a|aa')) + '+', shapes.repeatedGroup('x')]) {
+      (() => safeRegex.validate(pattern)).should.throw({ code: 'UNSAFE_REGEX' });
+    }
+  });
+
+  it('returns query validation errors for malformed caller patterns and shorthand flags', function () {
+    (() => safeRegex.validate('^(A|a)+$', 'i')).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validate('Sensor', ['i'])).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validate('[')).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => query.parseRegEx('/Sensor/ii')).should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
+  it('refuses a pattern over the length limit whether or not the check is on', function () {
+    var long = shapes.overLength(safeRegex.MAX_PATTERN_LENGTH);
+    (() => safeRegex.validate(long)).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validateGenerated(long)).should.throw({ code: 'UNSAFE_REGEX' });
+    (() => safeRegex.validateQuery({ dateString: { $regex: new RegExp(long) } }))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
+  it('keeps ordinary regular expression filters working', function () {
+    safeRegex.validateQuery({ notes: { $regex: '^Correction' } });
+    query.parseRegEx('/^Correction/i').should.eql(/^Correction/i);
+  });
+
+  function nestedQuantifier (term) {
+    return shapes.repeatedGroup(term);
+  }
+
+  it('checks a compiled RegExp under $regex by its source', function () {
+    // /api/v1/times and /slice build this shape: a RegExp for the prefix and
+    // an $in list of RegExp, not strings.
+    var built = { dateString: { $in: [new RegExp('^2014-07.*T09')], $regex: new RegExp('^2014-07') } };
+    safeRegex.validateQuery(built).should.equal(built);
+    query({ find: built }, { useEpoch: true }).dateString.$regex.should.be.instanceof(RegExp);
+
+    // A RegExp the server built is held to the length limit only, with the
+    // check for caller-written patterns on or off.
+    withRefuseUnsafe(function () {
+      var generated = { dateString: { $regex: new RegExp('^2017-11.*T(20|22)*') } };
+      safeRegex.validateQuery(generated).should.equal(generated);
+    });
+  });
+
+  it('reads the caller time limit from the environment when the query is built', function () {
+    var cursor = { maxTimeMS: function (value) { this.timeout = value; return this; } };
+    process.env.MONGO_USER_REGEX_MAX_TIME_MS = '7';
+    try {
+      query.withRegexTimeout(cursor, { notes: { $regex: '^a' } }, true);
+    } finally {
+      delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+    }
+    cursor.timeout.should.equal(7);
+  });
+
+  describe('API v1 answers for the regular-expression guards', function () {
+    var sendQueryValidationError = require('../lib/api/shared/query-error');
+
+    function fakeRes () {
+      return {
+        status: function (code) { this.code = code; return this; }
+        , json: function (body) { this.body = body; return this; }
+      };
+    }
+
+    it('answers a refused pattern with 400 and the guard\'s message', function () {
+      var res = fakeRes();
+      var err;
+      withRefuseUnsafe(function () {
+        try { safeRegex.validate(nestedQuantifier('x')); } catch (e) { err = e; }
+      });
+      sendQueryValidationError(res, err).should.equal(true);
+      res.code.should.equal(400);
+      res.body.should.eql({ status: 400, message: 'Regular expression may cause excessive backtracking' });
+    });
+
+    it('answers a query stopped at the time limit with 503 and no driver text', function () {
+      var res = fakeRes();
+      var err = new Error('Executor error during find command :: caused by :: operation exceeded time limit');
+      err.code = 50;
+      err.codeName = 'MaxTimeMSExpired';
+      sendQueryValidationError(res, err).should.equal(true);
+      res.code.should.equal(503);
+      res.body.should.eql({ status: 503, message: 'Query took too long' });
+    });
+
+    it('leaves other errors to the caller', function () {
+      var res = fakeRes();
+      sendQueryValidationError(res, new Error('connection reset')).should.equal(false);
+      (res.code === undefined).should.equal(true);
+    });
+  });
+
+  it('rejects oversized regular expressions', function () {
+    (() => safeRegex.validate(shapes.overLength(safeRegex.MAX_PATTERN_LENGTH)))
+      .should.throw({ code: 'UNSAFE_REGEX' });
+  });
+
+  it('applies the shared MongoDB query timeout to cursors', function () {
+    var cursor = {
+      maxTimeMS: function (value) {
+        this.timeout = value;
+        return this;
+      }
+    };
+
+    query.withMaxTimeMS(cursor).should.equal(cursor);
+    cursor.timeout.should.equal(query.MAX_USER_REGEX_TIME_MS);
+  });
+
+  it('does not time-limit queries without regular expressions', function () {
+    var cursor = { maxTimeMS: function () { throw new Error('unexpected timeout'); } };
+    query.withRegexTimeout(cursor, { date: { $gte: 1 } }, true).should.equal(cursor);
+  });
+
+  it('allows sequential quantified patterns to reach the bounded query path', function () {
+    var pattern = shapes.optionalRun('a', 6, 'b');
+    safeRegex.validate(pattern);
+    query.hasRegex({ notes: { $regex: pattern } }).should.equal(true);
+  });
+
+  it('detects native regular expressions in user-controlled queries', function () {
+    var pattern = query.parseRegEx('/' + shapes.optionalRun('a', 6, 'b') + '/');
+    pattern.should.be.instanceof(RegExp);
+    query.hasRegex({ notes: pattern }).should.equal(true);
+    query.hasRegex({ nested: [{ notes: pattern }] }).should.equal(true);
+  });
+
+  it('walks a query with a cycle in it once, as the query leaf walker does', function () {
+    var plain = { date: { $gte: 1 } };
+    plain.self = plain;
+    query.hasRegex(plain).should.equal(false);
+    safeRegex.validateQuery(plain).should.equal(plain);
+
+    var looped = { notes: { $regex: '^Correction' } };
+    looped.notes.back = looped;
+    query.hasRegex(looped).should.equal(true);
+    looped.notes.$regex = shapes.overLength(safeRegex.MAX_PATTERN_LENGTH);
+    (() => safeRegex.validateQuery(looped)).should.throw({ code: 'UNSAFE_REGEX' });
   });
 });

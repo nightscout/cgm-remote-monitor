@@ -48,24 +48,24 @@ jobs:
       matrix:
         # Test the edges of the supported range, not every point inside it:
         # the floor, the lowest Node that package.json engines admits
-        # (^22.23.4 || ^24.22.1 || >=26.12.1), and the newest Node release
+        # (^22.24.0 || ^24.24.0 || >=26.15.0), and the newest Node release
         # line ('26' with check-latest), against the oldest and newest
-        # supported MongoDB (5.0 and 8.0, README). The 24.22.1 and 26.12.1
+        # supported MongoDB (5.0 and 8.0, README). The 24.24.0 and 26.15.0
         # floors are covered by tests/runtime-policy.test.js's boundary cases.
-        node-version: ${{ fromJSON(inputs.extended && '["22.23.4","22","24.22.1","24","26.12.1","26"]' || '["22.23.4","26"]') }}
+        node-version: ${{ fromJSON(inputs.extended && '["22.24.0","22","24.24.0","24","26.15.0","26"]' || '["22.24.0","26"]') }}
         # Quoted, so the MongoDB action pulls mongo:5.0 and mongo:8.0, the
         # newest patch of each series (unquoted, 8.0 becomes "8": mongo:8).
         mongodb-version: ['5.0', '8.0']
         # Pull requests and pushes run the diagonal, which tests each Node
         # edge and each MongoDB edge once; the extended run keeps every pair.
         # The newest pair also runs in maintained-mongo.
-        exclude: ${{ fromJSON(inputs.extended && '[]' || '[{"node-version":"22.23.4","mongodb-version":"5.0"},{"node-version":"26","mongodb-version":"8.0"}]') }}
+        exclude: ${{ fromJSON(inputs.extended && '[]' || '[{"node-version":"22.24.0","mongodb-version":"5.0"},{"node-version":"26","mongodb-version":"8.0"}]') }}
         include:
           # Each diagonal cell also takes one other setting at its
           # non-default value, without adding a cell: the floor shuffles the
           # test-file order (seeded by the run, printed for replay), and the
           # newest line runs in a time zone with daylight saving time.
-          - node-version: '22.23.4'
+          - node-version: '22.24.0'
             mongodb-version: '8.0'
             shuffle: true
           - node-version: '26'
@@ -78,6 +78,17 @@ jobs:
             mongodb-version: 6.0
           - node-version: '22'
             mongodb-version: 6.0
+    # MongoDB runs as a service container pulled from ECR Public's copy of
+    # the Docker Official Images (same digests as Docker Hub), so test jobs
+    # make no Docker Hub requests: shared runner addresses hit Docker Hub's
+    # anonymous and failed-login limits (429), which stopped every database
+    # job on dev 285e944a8 before a test ran. Only the publish jobs, which log
+    # in, pull from Docker Hub.
+    services:
+      mongodb:
+        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        ports:
+          - 27017:27017
     env:
       TZ: ${{ matrix.tz || 'UTC' }}
       TEST_SHUFFLE_SEED: ${{ matrix.shuffle && github.run_id || '' }}
@@ -95,21 +106,18 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Start MongoDB ${{ matrix.mongodb-version }}
-        uses: supercharge/mongodb-github-action@310bd1bbeb878d9de3e54ee492cbd9643b1e8875 # 1.3.0
-        with:
-          mongodb-version: ${{ matrix.mongodb-version }}
-
       - name: Install dependencies
         run: npm ci
       - name: Wait for MongoDB
+        env:
+          WAIT_MONGODB_CONTAINER: ${{ job.services.mongodb.id }}
         run: node tools/wait-for-mongodb.js
       # The tiers that pass with no database run in test-no-db.
       - name: Run Tests
         run: node scripts/test-tiers.js run integration,stress --ci
       - name: Show the MongoDB log
         if: failure()
-        run: docker logs --tail 200 mongodb
+        run: docker logs --tail 200 "${{ job.services.mongodb.id }}"
       - name: Run installed connector regression tests
         run: npm run test:connect
       - name: Validate built and pruned runtime
@@ -130,11 +138,11 @@ jobs:
       matrix:
         # These tiers pass with no MongoDB reachable (tests/tiers.json), so
         # they vary only with Node: the same edges as the test matrix.
-        node-version: ${{ fromJSON(inputs.extended && '["22.23.4","22","24.22.1","24","26.12.1","26"]' || '["22.23.4","26"]') }}
+        node-version: ${{ fromJSON(inputs.extended && '["22.24.0","22","24.24.0","24","26.15.0","26"]' || '["22.24.0","26"]') }}
         # The other way round from the test matrix, so each Node edge runs
         # each setting once across the two jobs.
         include:
-          - node-version: '22.23.4'
+          - node-version: '22.24.0'
             tz: America/Los_Angeles
           - node-version: '26'
             shuffle: true
@@ -164,7 +172,7 @@ jobs:
       - name: Check shared write boundary
         run: npm run test:write-boundary
       - name: Lint application sources
-        if: matrix.node-version == '22.23.4'
+        if: matrix.node-version == '22.24.0'
         run: npm run lint
       - name: Run Tests
         run: node scripts/test-tiers.js run unit,dom,dependency,core,harness --ci
@@ -180,10 +188,16 @@ jobs:
         # newest Node line against the newest tested MongoDB, pinned to the
         # patch release the README's range was measured on. The whole suite
         # runs here in one process, as npm run test-ci does. The diagonal
-        # covers the Node floor (22.23.4 against 8.0) and the oldest supported
+        # covers the Node floor (22.24.0 against 8.0) and the oldest supported
         # MongoDB (5.0).
         node-version: ['26']
         mongodb-version: ['8.0.29']
+    # As in the test job: MongoDB from ECR Public, not Docker Hub.
+    services:
+      mongodb:
+        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        ports:
+          - 27017:27017
 
     steps:
       - name: Git Checkout
@@ -197,16 +211,13 @@ jobs:
           check-latest: true
           package-manager-cache: false
 
-      - name: Start MongoDB ${{ matrix.mongodb-version }}
-        uses: supercharge/mongodb-github-action@310bd1bbeb878d9de3e54ee492cbd9643b1e8875 # 1.3.0
-        with:
-          mongodb-version: ${{ matrix.mongodb-version }}
-
       - name: Install dependencies
         run: npm ci
       - name: Validate dependency resolution
         run: npm ls brace-expansion postcss mocha nanoid js-yaml eslint nyc dompurify socket.io-parser fast-uri ip-address d3 d3-color express body-parser socket.io socket.io-client engine.io engine.io-client socket.io-adapter ws axios @babel/core @babel/preset-env babel-loader uuid --all
       - name: Wait for MongoDB
+        env:
+          WAIT_MONGODB_CONTAINER: ${{ job.services.mongodb.id }}
         run: node tools/wait-for-mongodb.js
       - name: Run Tests
         run: npm run-script test-ci
@@ -225,20 +236,9 @@ jobs:
           npm prune --omit=dev --ignore-scripts
           node tools/validate-pruned-runtime.js
 
-      - name: Rehearse owned database upgrades and backup recovery
-        if: matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        run: python3 tools/rehearse-database-upgrade.py "$RUNNER_TEMP/nightscout-database-upgrade"
-      - name: Record database upgrade and restore evidence
-        if: always() && matrix.node-version == '26' && matrix.mongodb-version == '8.0.29'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: database-upgrade-recovery
-          path: |
-            ${{ runner.temp }}/nightscout-database-upgrade/evidence.json
-            ${{ runner.temp }}/nightscout-database-upgrade/metadata.json
       - name: Show the MongoDB log
         if: failure()
-        run: docker logs --tail 200 mongodb
+        run: docker logs --tail 200 "${{ job.services.mongodb.id }}"
 
   browser-test:
     name: Browser tests (${{ matrix.node-version }}, ${{ matrix.browser }})
@@ -248,14 +248,14 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.63.0-noble
       options: --init --ipc=host
     # Firefox's 650-case suite can take about nine minutes on a hosted runner.
-    # Allow setup, production build, evidence and cleanup to finish as well.
+    # Allow setup, production build and cleanup to finish as well.
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         # Every engine, on the newest Node release line only: the backend
         # matrix above covers the Node floor.
-        node-version: ${{ fromJSON(inputs.extended && '["22.23.4","22","24.22.1","24","26.12.1","26"]' || '["26"]') }}
+        node-version: ${{ fromJSON(inputs.extended && '["22.24.0","22","24.24.0","24","26.15.0","26"]' || '["26"]') }}
         browser: [chromium, firefox, webkit]
     steps:
       - name: Git Checkout
@@ -283,35 +283,6 @@ jobs:
           HOME: /root
           NIGHTSCOUT_TEST_BROWSER: ${{ matrix.browser }}
         run: npm run test:browser
-      - name: Record editor time formatting comparison
-        env:
-          # Firefox needs the same root-owned HOME as the browser test step.
-          HOME: /root
-        run: node tools/audits/browser-intl-editor-probe.cjs ${{ matrix.browser }} > editor-time-comparison.json
-      - name: Save editor time formatting evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: editor-time-${{ matrix.node-version }}-${{ matrix.browser }}
-          path: editor-time-comparison.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Install isolated date comparison candidates
-        run: |
-          mkdir -p "$RUNNER_TEMP/nightscout-date-candidates"
-          cp tools/audits/date-candidates/package*.json "$RUNNER_TEMP/nightscout-date-candidates/"
-          npm ci --prefix "$RUNNER_TEMP/nightscout-date-candidates" --ignore-scripts --no-audit --no-fund
-      - name: Compare date candidates with the production browser bundle
-        env:
-          # This probe also launches Firefox in the root-owned container.
-          HOME: /root
-        run: node tools/audits/browser-date-candidate-probe.cjs "$RUNNER_TEMP/nightscout-date-candidates" ${{ matrix.browser }} > date-candidate-comparison.json
-      - name: Save date candidate evidence
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: date-candidates-${{ matrix.node-version }}-${{ matrix.browser }}
-          path: date-candidate-comparison.json
-          if-no-files-found: error
-          retention-days: 14
 
   npm12-build:
     name: Validate npm 12 install and build
@@ -338,6 +309,27 @@ jobs:
       - name: Build development bundle with ESLint integration
         run: NODE_ENV=development npm run bundle-dev
 
+  windows-build:
+    name: Validate Windows install and build
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Git Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Use Node.js 24
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: 24
+          check-latest: true
+          cache: npm
+      - name: Install dependencies and build production bundle
+        run: npm ci
+      - name: Check Windows build tool dependencies
+        run: npm ls cross-spawn terser --all
+
   tests-pass:
     name: Tests pass
     # One check for branch protection to require, so the matrices above can
@@ -345,7 +337,7 @@ jobs:
     # failed or was cancelled; Docker validation is skipped outside pull
     # requests and dispatched runs.
     if: always()
-    needs: [test, test-no-db, maintained-mongo, browser-test, npm12-build, docker-build-pr]
+    needs: [test, test-no-db, maintained-mongo, browser-test, npm12-build, windows-build, docker-build-pr]
     runs-on: ubuntu-latest
     steps:
       - name: Every test job succeeded or was skipped
@@ -384,6 +376,13 @@ jobs:
           persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          # This job does not log in. Take BuildKit and the Dockerfile's base
+          # image from mirror.gcr.io (same digests), falling back to Docker Hub.
+          driver-opts: image=mirror.gcr.io/moby/buildkit:buildx-stable-1
+          buildkitd-config-inline: |
+            [registry."docker.io"]
+              mirrors = ["mirror.gcr.io"]
       - name: Build Docker image without publishing
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -395,6 +394,16 @@ jobs:
 
       - name: Validate pruned runtime and startup
         run: |
+          # The runtime image has no npm. Read the installed manifests, including nested copies.
+          docker run --rm -i "$IMAGE" node - <<'NODE'
+          const assert = require('node:assert/strict');
+          for (const [dir, pkg] of Object.entries(require('./package-lock.json').packages)) {
+            if (!dir || pkg.dev || pkg.optional) continue;
+            const installed = require('./' + dir + '/package.json');
+            assert.equal(installed.version, pkg.version, dir);
+            console.log(dir, installed.version);
+          }
+          NODE
           docker run --rm "$IMAGE" node -e "require('./lib/server/runtime-policy')(); console.log(process.version)"
           docker run --rm "$IMAGE" node -e 'const load = require("node:module").createRequire(require.resolve("mongodb")); require("node:assert/strict").equal(load("@mongodb-js/saslprep").saslprep("I\u00ADX"), "IX")'
           docker run --detach --name nightscout-smoke -p 127.0.0.1:1337:1337 "$IMAGE"

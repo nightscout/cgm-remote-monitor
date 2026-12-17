@@ -31,7 +31,7 @@ describe('Public count query boundary', function () {
     const pass = (req, res, next) => next();
     const storage = require('../lib/server/entries')({entries_collection:entries.collectionName}, {store:db});
     app.use(require('../lib/api/entries')(app, {
-      sendJSONStatus:pass, rawParser:pass, bodyParser:express,
+      sendJSONStatus:pass, rawParser:pass, uploadJsonParser:express.json(),
       urlencodedParser:express.urlencoded({extended:true}), extensions:() => pass, obscure_device:pass
     }, {entries:storage, treatments:storage, devicestatus:storage,
       authorization:{isPermitted:() => pass}}, {settings:{}}));

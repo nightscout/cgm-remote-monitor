@@ -91,6 +91,9 @@
           },
           "406": {
             "$ref": "#/components/responses/406NotAcceptable"
+          },
+          "503": {
+            "description": "Query took too long. Narrow the search and retry."
           }
         }
       },
@@ -100,7 +103,7 @@
         ],
         "summary": "CREATE: Inserts a new document into the collection",
         "operationId": "CREATE",
-        "description": "Using this operation you can insert new documents into collection. Normally the operation ends with 201 HTTP status code, `Last-Modified` and `Location` headers specified. `identifier` is included in response body or it can be parsed from the `Location` response header.\n\nWhen the document to post is marked as a duplicate (using rules described at `API3_DEDUP_FALLBACK_ENABLED` switch), the update operation takes place instead of inserting. In this case the original document in the collection is found and it gets updated by the actual operation POST body. Finally the operation ends with 200 HTTP status code along with `Last-Modified` and correct `Location` headers. The response body then includes `isDeduplication`=`true` and `deduplicatedIdentifier` fields. For `devicestatus`, a document whose `identifier` is already stored is not updated; the stored document is left as it is and the operation ends with 200 HTTP status code, `isDeduplication`=`true` and the stored `identifier`; a device status is a snapshot, so it is acknowledged and not stored again.\n\nThis operation provides autopruning of the collection (if autopruning is enabled).\n\nThis operation requires `create` (and/or `update` for deduplication) permission for the API and the collection (e.g. `api:treatments:create` and `api:treatments:update`)",
+        "description": "Using this operation you can insert new documents into collection. Normally the operation ends with 201 HTTP status code, `Last-Modified` and `Location` headers specified. `identifier` is included in response body or it can be parsed from the `Location` response header.\n\nWhen the document to post is marked as a duplicate (using rules described at `API3_DEDUP_FALLBACK_ENABLED` switch), the update operation takes place instead of inserting. In this case the original document in the collection is found and it gets updated by the actual operation POST body. Finally the operation ends with 200 HTTP status code along with `Last-Modified` and correct `Location` headers. The response body then includes `isDeduplication`=`true` and `deduplicatedIdentifier` fields. For `devicestatus`, a document whose `identifier` is already stored is not updated; the stored document is left as it is and the operation ends with 200 HTTP status code, `isDeduplication`=`true` and the stored `identifier`; a device status is a snapshot, so it is acknowledged and not stored again.\n\nFor Meal Bolus treatments, keep the returned `identifier` for edits. A retry without an ID that uniquely matches the amounts and uploader details of a meal under its earlier component key or one of several same-time v1 meals can return 200 with `isDeduplication` and the stored `identifier` without changing the record.\n\nAn ambiguous meal or an ID-less replay that would undo a component edit returns 400 with a `message`, no identifier and no write. Check the original records before correcting by ID. Without update permission a deduplicating POST returns 403 instead.\n\nThis operation provides autopruning of the collection (if autopruning is enabled).\n\nThis operation requires `create` (and/or `update` for deduplication) permission for the API and the collection (e.g. `api:treatments:create` and `api:treatments:update`)",
         "requestBody": {
           "description": "JSON with new document to insert",
           "required": true,
@@ -169,7 +172,7 @@
         ],
         "summary": "READ: Retrieves a single document from the collection",
         "operationId": "READ",
-        "description": "Basically this operation looks for a document matching the `identifier` field returning 200 or 404 HTTP status code.\n\nIf the document has been found in the collection but it had already been deleted, 410 HTTP status code is to be returned.\n\nWhen `If-Modified-Since` header is used and its value is greater than the timestamp of the document in the collection, 304 HTTP status code with empty response content is returned. It means that the document has not been modified on server since the last retrieval to client side. With `If-Modified-Since` header and less or equal timestamp `srvModified` a normal 200 HTTP status with full response is returned.\n\nThis operation requires `read` permission for the API and the collection (e.g. `api:treatments:read`)",
+        "description": "Basically this operation looks for a document matching the `identifier` field returning 200 or 404 HTTP status code.\n\nIf the document has been found in the collection but it had already been deleted, 410 HTTP status code is to be returned.\n\nWhen `If-Modified-Since` header is used and its value is greater than the timestamp of the document in the collection, 304 HTTP status code with empty response content is returned. It means that the document has not been modified on server since the last retrieval to client side. With `If-Modified-Since` header and less or equal timestamp `srvModified` a normal 200 HTTP status with full response is returned.\n\nThis operation requires `read` permission for the API and collection (e.g. `api:treatments:read`). For `settings`, the default is `api:settings:admin`. Ordinary readers without this permission receive 404 for both existing and missing documents. Callers with neither permission receive 403. Explicitly disabling `API3_SETTINGS_STRICT_READ_ENABLED` changes that requirement to `api:settings:read`.",
         "parameters": [
           {
             "$ref": "#/components/parameters/ifModifiedSinceHeader"
@@ -444,7 +447,7 @@
         ],
         "summary": "HISTORY: Retrieves incremental changes since timestamp",
         "operationId": "HISTORY2",
-        "description": "This HISTORY operation variant is more precise than the previous one with `Last-Modified` request HTTP header), because it does not loose milliseconds precision.\n\nSince this variant queries for changed documents by timestamp precisely and exclusively, the last modified document does not repeat itself in following calls. That is the reason why is this variant more suitable for continuous synchronization with other systems.\n\nThis variant behaves quite the same as the previous one in all other aspects.",
+        "description": "This variant uses a millisecond cursor. It returns changes strictly after the requested timestamp. When equal modification times straddle a page boundary, the last group is deferred to the next request if it fits on a page. Continue from the ETag of each successful page until the response is empty. A short page can have more changes after it.\nIf Nightscout-History-Incomplete is true, the first group alone exceeds the requested limit. Do not advance the cursor. Retry from the same timestamp with a larger limit up to the server maximum. If that still fails, reconcile the collection separately before resuming. A millisecond timestamp cannot identify a position within that group.",
         "parameters": [
           {
             "$ref": "#/components/parameters/limitParam"
@@ -645,7 +648,7 @@
           }
         },
         "style": "spaceDelimited",
-        "description": "Any number of filtering operators.\n\nEach filtering operator has name like `<field-name>$<operator>`, e.g. `carbs$gt=2` which represents filtering rule \"The field carbs must be present and greater than 2\".\n\nYou can choose from operators&#58;\n\n`eq`=equals, `insulin$eq=1.5`\n\n`ne`=not equals, `insulin$ne=1.5`\n\n`gt`=greater than, `carbs$gt=30`\n\n`gte`=greater than or equal, `carbs$gte=30`\n\n`lt`=less than, `carbs$lt=30`\n\n`lte`=less than or equal, `carbs$lte=30`\n\n`in`=in specified set, `type$in=sgv|mbg|cal`\n\n`nin`=not in specified set, `eventType$nin=Temp%20Basal|Temporary%20Target`\n\n`re`=regex pattern, `eventType$re=Temp.%2A`\n\nWhen filtering by field `date`, `created_at`, `srvModified` or `srvCreated`, you can choose from three input formats\n- Unix epoch in milliseconds (1525383610088)\n- Unix epoch in seconds (1525383610)\n- ISO 8601 with optional timezone ('2018-05-03T21:40:10.088Z' or '2018-05-03T23:40:10.088+02:00')\n\nThe date is always queried in a normalized form - UTC with zero offset and with the correct format (1525383610088 for `date`, '2018-05-03T21:40:10.088Z' for `created_at`)."
+        "description": "Any number of filtering operators.\n\nEach filtering operator has name like `<field-name>$<operator>`, e.g. `carbs$gt=2` which represents filtering rule \"The field carbs must be present and greater than 2\".\n\nYou can choose from operators&#58;\n\n`eq`=equals, `insulin$eq=1.5`\n\n`ne`=not equals, `insulin$ne=1.5`\n\n`gt`=greater than, `carbs$gt=30`\n\n`gte`=greater than or equal, `carbs$gte=30`\n\n`lt`=less than, `carbs$lt=30`\n\n`lte`=less than or equal, `carbs$lte=30`\n\n`in`=in specified set, `type$in=sgv|mbg|cal`\n\n`nin`=not in specified set, `eventType$nin=Temp%20Basal|Temporary%20Target`\n\n`re`=regex pattern, `eventType$re=Temp.%2A`. Supply a single string of up to 512 characters on a supported text field. The same rules apply inside `filter_parameters`. See the runtime upgrade guide for fields by collection and `API3_REGEX_EXTRA_FIELDS`. Refused fields or patterns return HTTP 400. A MongoDB query timeout returns HTTP 503 (default limit 5 seconds).\n\nWhen filtering by field `date`, `created_at`, `srvModified` or `srvCreated`, you can choose from three input formats\n- Unix epoch in milliseconds (1525383610088)\n- Unix epoch in seconds (1525383610)\n- ISO 8601 with optional timezone ('2018-05-03T21:40:10.088Z' or '2018-05-03T23:40:10.088+02:00')\n\nThe date is always queried in a normalized form - UTC with zero offset and with the correct format (1525383610088 for `date`, '2018-05-03T21:40:10.088Z' for `created_at`)."
       },
       "lastModifiedRequiredHeader": {
         "in": "header",
@@ -715,7 +718,7 @@
         }
       },
       "200Deduplication": {
-        "description": "Successfully updated a duplicate document in the collection",
+        "description": "Successfully updated a duplicate document or acknowledged it without a write",
         "headers": {
           "Last-Modified": {
             "$ref": "#/components/headers/LastModified"
@@ -813,7 +816,7 @@
         }
       },
       "400BadRequest": {
-        "description": "The request is malformed. There may be some required parameters missing or there are unrecognized parameters present.",
+        "description": "The request is malformed or cannot be resolved safely. This includes an ambiguous meal on a treatment POST, which leaves stored records unchanged and returns no identifier.",
         "content": {
           "application/json": {
             "schema": {
@@ -821,6 +824,9 @@
                 "status": {
                   "type": "integer",
                   "example": 400
+                },
+                "message": {
+                  "type": "string"
                 }
               }
             }
@@ -1044,6 +1050,12 @@
           }
         },
         "headers": {
+          "Nightscout-History-Incomplete": {
+            "description": "On the millisecond route only, true when the first group of equally timed changes exceeds the limit.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
           "Last-Modified": {
             "$ref": "#/components/headers/LastModifiedMaximum"
           },
@@ -1141,7 +1153,7 @@
       },
       "isDeduplicationField": {
         "type": "boolean",
-        "description": "Flag whether the operation found a duplicate document (to update)",
+        "description": "Whether the operation found a duplicate document to update or acknowledge",
         "example": true
       },
       "deduplicatedIdentifierField": {
@@ -1153,7 +1165,7 @@
         "description": "Shared base for all documents",
         "properties": {
           "identifier": {
-            "description": "Main addressing, required field that identifies document in the collection.\n\nThe identifier is the record's sync identity, assigned by the client (its own id for the record), the same on every retry and on every device that uploads the same record. It is compared exactly as sent (case-sensitive, no trimming) and does not have to be a UUID. One identifier names one document in the collection.\n\nWhen the client sends none, the server calculates one from the `device`, `date` and `eventType` fields, so the same record uploaded twice gets the same identifier.\n\nA create whose identifier matches a stored document updates that document instead of storing a second one; the reply then carries `isDeduplication`.\n\n`_id` is the storage key Nightscout assigns. API v3 does not return it, and it refuses a request body that carries `_id` with 400; send the record's own id in `identifier` instead.\n\nThe best practise for all applications is not to loose identifiers from received documents, but save them carefully for other consumer applications/systems.\n\nAPI v3 has a fallback mechanism in place, for documents without `identifier` field the `identifier` is set to internal `_id`, when reading or addressing these documents.\n\nNote&#58; this field is immutable by the client (it cannot be updated or patched)",
+            "description": "Main addressing, required field that identifies document in the collection.\n\nThe identifier is the record's sync identity, assigned by the client (its own id for the record), the same on every retry and on every device that uploads the same record. It is compared exactly as sent (case-sensitive, no trimming) and does not have to be a UUID. One identifier names one document in the collection.\n\nWhen the client sends none, the server calculates one from the `device`, `date` and `eventType` fields. For Meal Bolus treatments, the presence of insulin and carbs also contributes to the ID. Zero counts as absent. An edit by ID preserves that ID even if these components change.\n\nA successful create matching a stored document updates or acknowledges it without storing a second one. The reply carries `isDeduplication`.\n\n`_id` is the storage key Nightscout assigns. API v3 does not return it, and it refuses a request body that carries `_id` with 400; send the record's own id in `identifier` instead.\n\nThe best practise for all applications is not to loose identifiers from received documents, but save them carefully for other consumer applications/systems.\n\nAPI v3 has a fallback mechanism in place, for documents without `identifier` field the `identifier` is set to internal `_id`, when reading or addressing these documents.\n\nNote&#58; this field is immutable by the client (it cannot be updated or patched)",
             "type": "string",
             "example": "53409478-105f-11e9-ab14-d663bd873d93"
           },
@@ -1385,7 +1397,7 @@
         ]
       },
       "Settings": {
-        "description": "A document representing persisted settings of some application or system (it could by Nightscout itself as well). This pack of options serves as a backup or as a shared centralized storage for multiple client instances. It is a probably good idea to `PATCH` the document instead of `UPDATE` operation, e.g. when changing one settings option in a client application. Settings documents are stored exactly as sent, without the HTML cleaning applied to the other collections, so a client that displays their values must treat them as untrusted (see the *API v3* section of the README).\n\n`identifier` represents a client application name here, e.g. `xdrip` or `aaps`.\n\n`Settings` collection has a more specific authorization required. For the `SEARCH` and `HISTORY` operations within this collection, you need an `admin` permission, such as `api:settings:admin`. The goal is to isolate individual client application settings. `READ` of one document by its identifier needs `read` permission, or `admin` permission when `API3_SETTINGS_STRICT_READ_ENABLED` is on.",
+        "description": "A document representing persisted settings of some application or system (it could by Nightscout itself as well). This pack of options serves as a backup or as a shared centralized storage for multiple client instances. It is a probably good idea to `PATCH` the document instead of `UPDATE` operation, e.g. when changing one settings option in a client application. Settings documents are stored exactly as sent, without the HTML cleaning applied to the other collections, so a client that displays their values must treat them as untrusted (see the *API v3* section of the README).\n\n`identifier` represents a client application name here, e.g. `xdrip` or `aaps`.\n\n`Settings` collection has a more specific authorization required. For the `SEARCH` and `HISTORY` operations within this collection, you need an `admin` permission, such as `api:settings:admin`. By default, `READ` by identifier also requires `api:settings:admin`. When `API3_SETTINGS_STRICT_READ_ENABLED` is off, only this operation switches to `api:settings:read`.",
         "allOf": [
           {
             "$ref": "#/components/schemas/DocumentBase"
@@ -1706,6 +1718,7 @@
             "type": "object",
             "properties": {
               "apiPermissions": {
+                "description": "Each letter indicates create, read by identifier, update or delete access.\nCheck for `r` before reading settings by identifier. A settings value of\n`\"\"` preserves the response shape for readers with no effective settings access.\nA missing collection also indicates no advertised permissions.\n",
                 "type": "object",
                 "properties": {
                   "devicestatus": {

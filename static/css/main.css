@@ -86,6 +86,48 @@
 .plugicon-database:before { content: "\e901"; }
 .plugicon-notifies:before { content: "\e91a"; }
 
+/* Display palette (lib/display-settings.js PALETTES.*.dark carries the same
+   values; tests/display-settings.test.js keeps them equal). Every alarm and
+   range colour on the dashboard reads these, so a palette is set here once. */
+:root {
+  --ns-inrange: #4cff00;
+  --ns-warning: yellow;
+  --ns-urgent: red;
+  --ns-warning-text: #ffff00;
+  --ns-urgent-text: #ff6565;
+  --ns-urgent-border: #ff5353;
+}
+
+html.palette-blue-orange {
+  --ns-inrange: #56B4E9;
+  --ns-warning: #E69F00;
+  --ns-urgent: #D55E00;
+  --ns-warning-text: #E69F00;
+  --ns-urgent-text: #F07030;
+  --ns-urgent-border: #D55E00;
+}
+
+/* High contrast, for low vision: every colour at least 7:1 on #000 and
+   #101419, and urgent text 7:1 on the urgent pill. */
+html.palette-high-contrast {
+  --ns-inrange: #77DD99;
+  --ns-warning: #FFFF55;
+  --ns-urgent: #FF7766;
+  --ns-warning-text: #FFFF55;
+  --ns-urgent-text: #FFA090;
+  --ns-urgent-border: #FF7766;
+}
+
+/* Teal and violet, apart under blue-yellow (tritan) colour blindness. */
+html.palette-teal-violet {
+  --ns-inrange: #40E0D0;
+  --ns-warning: #8F7BFF;
+  --ns-urgent: #FF2A1A;
+  --ns-warning-text: #8F7BFF;
+  --ns-urgent-text: #FF2A1A;
+  --ns-urgent-border: #FF2A1A;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -129,11 +171,11 @@ a, a:visited, a:link {
 }
 
 #container.alarming.urgent .customTitle {
-  color: red;
+  color: var(--ns-urgent);
 }
 
 #container.alarming.warning .customTitle {
-  color: yellow;
+  color: var(--ns-warning);
 }
 
 .primary {
@@ -151,15 +193,15 @@ a, a:visited, a:link {
 }
 
 .urgent .bgButton {
-  color: red;
+  color: var(--ns-urgent);
 }
 
 .warning .bgButton {
-  color: yellow;
+  color: var(--ns-warning);
 }
 
 .inrange .bgButton {
-  color: #4cff00;
+  color: var(--ns-inrange);
 }
 
 .bgStatus .bgSpan {
@@ -190,6 +232,22 @@ a, a:visited, a:link {
 .bgStatus .majorPills {
   font-size: 30px;
   line-height: 34px;
+}
+
+#profile-setup {
+  color: #fff;
+  background: #303944;
+  padding-inline: .4em;
+  font-size: 14px;
+  line-height: 1.4;
+  white-space: normal;
+  flex-wrap: wrap;
+}
+
+#profile-setup a {
+  margin-inline-start: .5em;
+  color: inherit;
+  text-decoration: underline;
 }
 
 .minorPills {
@@ -238,25 +296,25 @@ a, a:visited, a:link {
 }
 
 .container .pill.warn em {
-  color: yellow;
+  color: var(--ns-warning);
 }
 
 .container .pill.urgent em {
-  color: red;
+  color: var(--ns-urgent);
 }
 
 .alarming-timeago .timeago.pill.warn {
-  border-color: yellow;
+  border-color: var(--ns-warning);
 }
 .alarming-timeago .timeago.pill.warn label {
-  background: yellow;
+  background: var(--ns-warning);
 }
 
 .alarming-timeago .timeago.pill.urgent {
-  border-color: red;
+  border-color: var(--ns-urgent);
 }
 .alarming-timeago .timeago.pill.urgent label {
-  background: red;
+  background: var(--ns-urgent);
 }
 
 .bgStatus.current .currentBG {
@@ -378,11 +436,11 @@ a, a:visited, a:link {
 }
 
 .alarming.urgent .bgButton {
-  background-color: red;
+  background-color: var(--ns-urgent, red);
 }
 
 .alarming.warning .bgButton {
-  background-color: yellow;
+  background-color: var(--ns-warning, yellow);
 }
 
 .alarming .bgButton:active {
@@ -835,4 +893,15 @@ a, a:visited, a:link {
     font-size: 12px;
     line-height: 13px;
   }
+}
+
+/* Non-colour cue for urgent readings under every theme and palette
+   (WCAG 2.2 1.4.1): a ring around the reading, in the reading's own colour
+   (grey under Reserved and 2014). lib/client/renderer.js. */
+.urgent-cue {
+  stroke-width: 1.5;
+}
+
+html.palette-high-contrast .urgent-cue {
+  stroke-width: 2.5;
 }

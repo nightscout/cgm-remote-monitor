@@ -25,6 +25,15 @@ eviction nor the maintained library's throwing `maxKeys` limit is enabled:
 both would change delivery/acknowledgement behavior. A hard delivery-state cap
 would require a separate persistent-state or explicit overload policy.
 
+## v16 alarm delivery update
+
+The v16 receipt snapshot adds a numeric `alarmId` to the three fields measured
+above. It identifies a continuous alarm within one server process. A direction
+change or recovery retires that ID. Severity can vary within an episode, and
+acknowledgement still requires the current level. Generated alarm delivery keys
+include this ID so a cancelled push cannot suppress the next episode.
+The cache lifetimes and the original measurements below are unchanged.
+
 ## Compatibility and dependency review
 
 The [maintained package documentation](https://cacheable.org/docs/node-cache/)

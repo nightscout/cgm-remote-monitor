@@ -248,7 +248,7 @@ npm run test:browser
 
 Use `NIGHTSCOUT_TEST_BROWSER=firefox` or `webkit` after installing that engine.
 Ordinary CI runs all three browser engines once on Node 26. Server compatibility
-uses the Node 22.23.4/26 and MongoDB 5.0/8.0 edges, each tested once (below),
+uses the Node 22.24.0/26 and MongoDB 5.0/8.0 edges, each tested once (below),
 plus the two transitional required lanes. Browser downloads are separate from ordinary npm installs
 and production deployment. See the [browser test specification](docs/test-specs/browser-tests.md)
 for isolation, coverage boundaries and additional test-tool disk/RAM costs.
@@ -259,10 +259,11 @@ Ordinary and release PRs run these validation jobs:
 
 | Job | Lanes | What runs |
 |---|---|---|
-| Tests without a database | Node 22.23.4 and 26, no MongoDB | the `unit`, `dom`, `dependency`, `core` and `harness` tiers, the tier map check and the dependency check |
-| Run Tests | (22.23.4, MongoDB 8.0) and (26, MongoDB 5.0), plus the two required lanes | the `integration` and `stress` tiers, then the pruned runtime check |
+| Tests without a database | Node 22.24.0 and 26, no MongoDB | the `unit`, `dom`, `dependency`, `core` and `harness` tiers, the tier map check and the dependency check |
+| Run Tests | (22.24.0, MongoDB 8.0) and (26, MongoDB 5.0), plus the two required lanes | the `integration` and `stress` tiers, then the pruned runtime check |
 | Maintained MongoDB | Node 26 against MongoDB 8.0.29 | the whole suite in one process (`test-ci`) and `test:core` |
 | Browser tests | chromium, firefox, webkit on Node 26 | the `browser` tier |
+| Windows build | Node 24 on pull requests and manual runs | clean install, production build and cross-spawn/Terser dependency check |
 | npm 12, Docker (amd64, arm64), CodeQL | one each | install, build and image start-up |
 | Tests pass | one | succeeds only if every job above succeeded or was skipped |
 

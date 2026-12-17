@@ -3,6 +3,7 @@
 'use strict';
 
 require('should');
+const shapes = require('./lib/regex-shapes');
 
 
 /**
@@ -66,6 +67,46 @@ function containsMembers(requiredMembers, arrayToCheck, propertiesToCompare) {
 
 describe('API3 SEARCH INPUT', function() {
   const input = require('../lib/api3/generic/search/input');
+  const regexFields = require('../lib/api3/generic/search/regex-fields');
+
+  it('scopes regex searches to exact field names in each collection', function () {
+    for (const [collection, field] of Object.entries({
+      entries: 'direction', treatments: 'eventType', food: 'name', profile: 'defaultProfile',
+      devicestatus: 'openaps.suggested.reason', settings: 'name'
+    })) {
+      const allowed = regexFields(collection);
+      allowed.has(field).should.equal(true);
+      allowed.has('device').should.equal(true);
+      allowed.has('vendor.model').should.equal(false);
+    }
+
+    const extra = 'entries.vendor.model, devicestatus.other.label,entries.vendor.*,entries..x,entries.$bad';
+    const allowed = regexFields('entries', extra);
+    [...allowed].should.eql([...regexFields('entries'), 'vendor.model']);
+    regexFields('devicestatus', extra).has('other.label').should.equal(true);
+    regexFields('treatments', extra).has('vendor.model').should.equal(false);
+    regexFields('entries').has('vendor.model').should.equal(false);
+  });
+
+  it('normalizes created_at dates while preserving regex prefixes in both filter forms', function checkDates () {
+    const fields = regexFields('treatments');
+    const utc = '2026-01-10T00:00:00.000Z';
+    const ms = Date.parse(utc);
+    const prefix = '^2026-01-10';
+    for (const value of [String(ms), String(ms / 1000), '2026-01-10', '2026-01-10T02:00:00+02:00', utc, prefix]) {
+      const expected = value === prefix ? prefix : utc;
+      for (const query of [{ 'created_at$re': value }, { filter_parameters: 'created_at$re=' + value }]) {
+        input.parseFilter({ query }, {}, fields).should.eql([{ field: 'created_at', operator: 're', value: expected }]);
+      }
+    }
+  });
+
+  it('preserves numeric-looking patterns as text in both filter forms', function () {
+    const fields = regexFields('entries');
+    for (const query of [{ 'device$re': '0001' }, { filter_parameters: "device$re='0001'" }]) {
+      input.parseFilter({ query }, {}, fields).should.eql([{ field: 'device', operator: 're', value: '0001' }]);
+    }
+  });
 
   it('should ignore non-scalar filter_parameters values without string coercion', function() {
     const maliciousValue = {
@@ -82,6 +123,28 @@ describe('API3 SEARCH INPUT', function() {
     }, {});
 
     filter.should.eql([]);
+  });
+
+  it('rejects unsafe regular expression filters when QUERY_REGEX_REFUSE_UNSAFE=true', function() {
+    const response = {
+      status: function (status) {
+        this.statusCode = status;
+        return this;
+      },
+      json: function () {}
+    };
+    process.env.QUERY_REGEX_REFUSE_UNSAFE = 'true';
+    let filter;
+    try {
+      filter = input.parseFilter({
+        query: { 'notes$re': shapes.repeatedGroup('a') }
+      }, response, new Set(['notes']));
+    } finally {
+      delete process.env.QUERY_REGEX_REFUSE_UNSAFE;
+    }
+
+    should.equal(filter, null);
+    response.statusCode.should.equal(400);
   });
 });
 

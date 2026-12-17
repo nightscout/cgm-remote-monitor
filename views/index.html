@@ -1,8 +1,19 @@
 <!DOCTYPE html>
-<html<% if (settings.theme === 'modern') { %> class="modern-ui"<% } %>>
+<%
+  // THEME, PALETTE and READINGS as lib/display-settings.js resolved them on the
+  // server: 2014 is the Classic page, immersive and reserved the responsive one
+  // (isResponsive there; the client applies the same rule after a saved choice).
+  var responsive = settings.theme !== '2014';
+  var displayClasses = [responsive ? 'modern-ui' : ''];
+  if (settings.theme) displayClasses.push('theme-' + settings.theme);
+  if (settings.palette) displayClasses.push('palette-' + settings.palette);
+  if (settings.readings) displayClasses.push('readings-' + (responsive ? settings.readings : 'dots'));
+  displayClasses = displayClasses.filter(Boolean).join(' ');
+%>
+<html<% if (displayClasses) { %> class="<%= displayClasses %>"<% } %>>
 
 <head>
-  <% if (settings.theme === 'modern') { %>
+  <% if (responsive) { %>
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <% } else { %>
   <meta name="viewport" content="width=device-width, maximum-scale=1, initial-scale=0.9, user-scalable=0">
@@ -35,7 +46,7 @@
   <link rel="preload" href="css/ui-darkness/jquery-ui.min.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="stylesheet" href="css/help-tooltips.css">
   <link rel="preload" href="css/jquery.tooltips.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
-  <link rel="preload" href="css/main.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <link rel="preload" href="css/main.css?v=<%= encodeURIComponent(locals.cachebuster || '') %>" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="css/drawer.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="css/dropdown.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="css/modern.css?<%= locals.cachebuster %>" as="style" onload="this.onload=null;this.rel='stylesheet'">
@@ -123,13 +134,13 @@
       </div>
     </div>
   </div>
-  <% if (settings.theme === 'modern') { %>
+  <% if (responsive) { %>
   <%- include('partials/modern-dashboard') %>
   <% } else { %>
   <%- include('partials/classic-dashboard') %>
   <% } %>
   <template id="alternate-dashboard">
-    <%- include(settings.theme === 'modern' ? 'partials/classic-dashboard' : 'partials/modern-dashboard') %>
+    <%- include(responsive ? 'partials/classic-dashboard' : 'partials/modern-dashboard') %>
   </template>
   <div id="drawer">
     <form id="settings-form" role="form">
@@ -256,10 +267,23 @@
         </dl>
         <dl class="radio">
           <dt class="translate">Theme</dt>
-          <dd><input type="radio" name="theme-browser" id="theme-modern-browser" value="modern"<% if (settings.theme === 'modern') { %> checked<% } %>><label for="theme-modern-browser" class="translate">Modern</label></dd>
-          <dd><input type="radio" name="theme-browser" id="theme-default-browser" value="default"<% if (settings.theme === 'default') { %> checked<% } %>><label for="theme-default-browser" class="translate">Classic</label></dd>
-          <dd><input type="radio" name="theme-browser" id="theme-colors-browser" value="colors"<% if (settings.theme === 'colors') { %> checked<% } %>><label for="theme-colors-browser" class="translate">Colors</label></dd>
-          <dd><input type="radio" name="theme-browser" id="theme-colorblindfriendly-browser" value="colorblindfriendly"<% if (settings.theme === 'colorblindfriendly') { %> checked<% } %>><label for="theme-colorblindfriendly-browser" class="translate">Colorblind-friendly colors</label></dd>
+          <dd><input type="radio" name="theme-browser" id="theme-immersive-browser" value="immersive"<% if (settings.theme === 'immersive') { %> checked<% } %>><label for="theme-immersive-browser" class="translate">Immersive: readings coloured by range</label></dd>
+          <dd><input type="radio" name="theme-browser" id="theme-reserved-browser" value="reserved"<% if (settings.theme === 'reserved') { %> checked<% } %>><label for="theme-reserved-browser" class="translate">Reserved: grey readings, colour only when attention is needed</label></dd>
+          <dd><input type="radio" name="theme-browser" id="theme-2014-browser" value="2014"<% if (settings.theme === '2014') { %> checked<% } %>><label for="theme-2014-browser" class="translate">2014: the original Classic page</label></dd>
+        </dl>
+        <dl class="radio">
+          <dt class="translate">Palette</dt>
+          <dd><input type="radio" name="palette-browser" id="palette-standard-browser" value="standard"<% if (settings.palette === 'standard') { %> checked<% } %>><label for="palette-standard-browser" class="translate">Standard (green, yellow, red)</label></dd>
+          <dd><input type="radio" name="palette-browser" id="palette-blue-orange-browser" value="blue-orange"<% if (settings.palette === 'blue-orange') { %> checked<% } %>><label for="palette-blue-orange-browser" class="translate">Blue and orange (easier to tell apart with red-green colour blindness)</label></dd>
+          <dd><input type="radio" name="palette-browser" id="palette-high-contrast-browser" value="high-contrast"<% if (settings.palette === 'high-contrast') { %> checked<% } %>><label for="palette-high-contrast-browser" class="translate">High contrast (for low vision)</label></dd>
+          <dd><input type="radio" name="palette-browser" id="palette-teal-violet-browser" value="teal-violet"<% if (settings.palette === 'teal-violet') { %> checked<% } %>><label for="palette-teal-violet-browser" class="translate">Teal and violet (easier to tell apart with blue-yellow colour blindness)</label></dd>
+        </dl>
+        <dl class="radio">
+          <dt class="translate">Show readings as</dt>
+          <dd><input type="radio" name="readings-browser" id="readings-dots-browser" value="dots"<% if (settings.readings === 'dots') { %> checked<% } %>><label for="readings-dots-browser" class="translate">Dots</label></dd>
+          <dd><input type="radio" name="readings-browser" id="readings-line-browser" value="line"<% if (settings.readings === 'line') { %> checked<% } %>><label for="readings-line-browser" class="translate">Line through readings</label></dd>
+          <dd><input type="radio" name="readings-browser" id="readings-both-browser" value="both"<% if (settings.readings === 'both') { %> checked<% } %>><label for="readings-both-browser" class="translate">Dots and line</label></dd>
+          <dd class="drawer-note translate">Does not apply to the 2014 theme, which always shows dots.</dd>
         </dl>
         <dl id="show-plugins" class="toggle">
           <dt class="translate">Show Plugins</dt>

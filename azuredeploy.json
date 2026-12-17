@@ -60,12 +60,15 @@
     "theme": {
       "type": "string",
       "allowedValues": [
+        "immersive",
+        "reserved",
+        "2014",
+        "classic",
         "default",
         "colors",
-        "colorblindfriendly",
-        "modern"
+        "colorblindfriendly"
       ],
-      "defaultValue": "modern"
+      "defaultValue": "immersive"
     },
     "time_format": {
       "type": "string",

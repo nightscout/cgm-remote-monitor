@@ -426,6 +426,7 @@ describe('boluswizardpreview', function ( ) {
 
     ar2.checkNotifications(sbx);
     boluswizardpreview.checkNotifications(sbx);
+    should(ctx.notifications.snoozedBy({ level: 2, group: 'default', eventName: 'low' })).not.be.ok();
     ctx.notifications.process();
 
   });

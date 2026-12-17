@@ -119,6 +119,48 @@ describe('API3 history after a server restart', function () {
     assert.deepStrictEqual(changes.body.result.map(doc => doc.sgv), [151, 152]);
   });
 
+  it('keeps equal modification times together across a 500-record ETag boundary', async function () {
+    await stop();
+    const since = Number(childEnv.HISTORY_TEST_NOW) + 100000;
+    const collection = client.db().collection(prefix + 'treatments');
+    const records = Array.from({length: 502}, (_, index) => ({
+      identifier: 'boundary-' + index, app: 'test', eventType: 'Note', notes: 'private',
+      date: since, srvModified: since + (index === 500 ? 500 : index + 1),
+      isValid: index !== 500
+    }));
+    await collection.insertMany(records);
+    try {
+      await start();
+      const history = async (cursor, limit) => request(url)
+        .get('/api/v3/treatments/history/' + cursor + '?limit=' + limit + '&fields=identifier,eventType').expect(200);
+      const first = await history(since, 500);
+      const cursor = Number(/^W\/"(\d+)"$/.exec(first.headers.etag)[1]);
+      const next = await history(cursor, 500);
+      const all = first.body.result.concat(next.body.result);
+      assert.strictEqual(new Set(all.map(row => row.identifier)).size, records.length);
+      assert.strictEqual(all.length, records.length);
+      assert.strictEqual(first.body.result.length, 499);
+      assert.strictEqual(cursor, since + 499);
+      assert.strictEqual(next.headers.etag, 'W/"' + (since + 502) + '"');
+      assert.strictEqual(next.body.result.length, 3);
+      assert(all.every(row => !Object.hasOwn(row, 'notes')));
+      assert.strictEqual(first.headers['nightscout-history-incomplete'], undefined);
+      const exact = await history(cursor, 2);
+      assert.strictEqual(exact.body.result.length, 2);
+      assert.strictEqual(exact.headers['nightscout-history-incomplete'], undefined);
+      assert.strictEqual(exact.headers.etag, 'W/"' + (since + 500) + '"');
+      // A millisecond cursor cannot subdivide a tie. Preserve the requested
+      // limit and signal that the client must retry from its previous cursor.
+      const small = await history(cursor, 1);
+      assert.strictEqual(small.body.result.length, 1);
+      assert.strictEqual(small.headers['nightscout-history-incomplete'], 'true');
+      assert.strictEqual((await collection.countDocuments({srvModified: {$gt: since}})), records.length);
+    } finally {
+      await stop();
+      await collection.deleteMany({srvModified: {$gt: since}});
+    }
+  });
+
   names.forEach(function (name, index) {
     it('recovers the latest stored time from the configured ' + name + ' collection', async function () {
       await stop();

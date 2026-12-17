@@ -241,6 +241,27 @@ describe('Entries REST api', function ( ) {
       });
   });
 
+  it('keeps other fields and same-field operators when composing a time pattern', async function () {
+    const res = await request(self.app)
+      .get('/times/echo/2014-07.json?find[dateString][$gte]=2014-07-17&find[sgv][$gte]=160')
+      .expect(200);
+    const find = res.body.req.query.find;
+    find.dateString.$gte.should.equal('2014-07-17');
+    find.dateString.$in.should.be.an.Array();
+    find.sgv.$gte.should.equal('160');
+  });
+
+  it('refuses conflicting scalar filters instead of dropping the supplied constraint', async function () {
+    await request(self.app)
+      .get('/slice/entries/dateString/sgv/2014-07.json?find[dateString]=2014-07-17')
+      .expect(400);
+  });
+
+  it('requires ordinary field components in slice paths', async function () {
+    await request(self.app).get('/slice/entries/nested.name/sgv/2014-07.json').expect(200, []);
+    await request(self.app).get('/slice/entries/nested..name/sgv/2014-07.json').expect(400);
+  });
+
   it('/slice/ can slice with multiple prefix', function (done) {
     var app = self.app;
     request(app)
@@ -360,6 +381,130 @@ describe('Entries REST api', function ( ) {
           res.body.pattern.should.have.lengthOf(192);
           res.body.pattern[0].should.equal('^2014.*T13:00');
           res.body.pattern[191].should.equal('^2015.*T18:15');
+          done( );
+        });
+    });
+  });
+
+  describe('brace patterns are limited to 10 levels of nesting', function ( ) {
+    function nested (depth, open, close) {
+      return open.repeat(depth) + 'a' + close.repeat(depth);
+    }
+
+    function refused (url, done) {
+      var started = Date.now();
+      request(self.app)
+        .get(url)
+        .expect(400)
+        .end(function (err, res) {
+          if (err) return done(err);
+          (Date.now() - started).should.be.below(500);
+          res.body.status.should.equal(400);
+          res.body.description.should.match(/at most 10 levels/);
+          done( );
+        });
+    }
+
+    it('/times/echo refuses a prefix nested 11 levels deep', function (done) {
+      refused('/times/echo/' + nested(11, '{', '}') + '/T.json', done);
+    });
+
+    it('/times refuses a regex nested 11 levels deep', function (done) {
+      refused('/times/2014/' + nested(11, '(', ')') + '.json', done);
+    });
+
+    it('/slice refuses a prefix nested 11 levels deep', function (done) {
+      refused('/slice/entries/dateString/sgv/' + nested(11, '{', '}') + '.json', done);
+    });
+
+    it('/times/echo counts braces and parentheses together', function (done) {
+      refused('/times/echo/2014/' + nested(6, '{(', ')}') + '.json', done);
+    });
+
+    it('/times/echo reads bracket expressions and quotes as text, as braces does', function (done) {
+      refused('/times/echo/' + nested(11, '{[}]"}"', '}') + '/T.json', done);
+    });
+
+    it('/times/echo refuses a pattern nested 2000 levels deep, and the server answers afterwards', function (done) {
+      refused('/times/echo/' + nested(2000, '{', '}') + '/T.json', function (err) {
+        if (err) return done(err);
+        request(self.app)
+          .get('/times/echo/20{14..15}/T{13..18}:{00..15}.json')
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.pattern.should.have.lengthOf(192);
+            done( );
+          });
+      });
+    });
+
+    it('/times/echo expands a pattern nested 10 levels deep as before', function (done) {
+      var prefix = nested(10, '{', ',b}');
+      request(self.app)
+        .get('/times/echo/' + prefix + '/T.json')
+        .expect(200)
+        .end(function (err, res) {
+          if (err) return done(err);
+          res.body.pattern.should.eql(require('braces').expand('^' + prefix + '.*T'));
+          done( );
+        });
+    });
+  });
+
+  // The uses in "Get one day data out of Nightscout"
+  // (https://gist.github.com/bewest/dbe590ab131edfdddd4d988d58c25930) keep
+  // their answers with the pattern limits in place.
+  describe('the one-day queries keep working', function ( ) {
+    function echoes (path, pattern) {
+      it('/times/echo' + path + ' builds ' + pattern.length + ' pattern(s)', function (done) {
+        request(self.app)
+          .get('/times/echo' + path + '?count=1000')
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.pattern.should.eql(pattern);
+            done( );
+          });
+      });
+    }
+
+    echoes('/2017-/11-23.csv', ['.*11-23']);
+    echoes('/2017-/11-{1-3}.csv', ['.*11-{1-3}']);
+    echoes('/2017-/11-[1-3].csv', ['.*11-[1-3]']);
+    echoes('/2017-/11-*T{20,22,23,24,00,01,02,03,04,05,06,07,08}.csv',
+      ['20', '22', '23', '24', '00', '01', '02', '03', '04', '05', '06', '07', '08']
+        .map(function (h) { return '.*11-*T' + h; }));
+
+    ['/times/2017-/11-23.json?count=1000', '/times/2017-11-23.json?count=1000'].forEach(function (path) {
+      it(path + ' answers 200 with JSON', function (done) {
+        request(self.app)
+          .get(path)
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.should.be.an.Array();
+            done( );
+          });
+      });
+    });
+
+    ['/times/2017-/11-23.csv?count=1000', '/times/2017-11-23.csv?count=1000'].forEach(function (path) {
+      it(path + ' answers 200 with CSV', function (done) {
+        request(self.app)
+          .get(path)
+          .expect('Content-Type', /text\/csv/)
+          .expect(200, done);
+      });
+    });
+
+    it('/echo/entries.json shows the date bounds as the query', function (done) {
+      request(self.app)
+        .get('/echo/entries.json?count=1000&find[dateString][$lt]=2017-11-24Z&find[dateString][$gte]=2017-11-23Z')
+        .expect(200)
+        .end(function (err, res) {
+          if (err) return done(err);
+          res.body.query.dateString.should.eql({ $lt: '2017-11-24Z', $gte: '2017-11-23Z' });
           done( );
         });
     });

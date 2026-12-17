@@ -14,6 +14,22 @@ describe('treatmentnotify', function ( ) {
 
   var now = Date.now();
 
+  it('uses a stable identity only when a treatment lacks a timestamp', function () {
+    function key (extra) {
+      ctx.notifications.initRequests();
+      ctx.ddata.treatments = [{eventType: 'Meal Bolus', insulin: 1, mills: now, ...extra}];
+      const sbx = require('../lib/sandbox')().serverInit(env, ctx);
+      treatmentnotify.checkNotifications(sbx);
+      return ctx.notifications.findUnSnoozeable()[0].notifyhash;
+    }
+    key({identifier: 'one'}).should.equal(key({identifier: 'one', insulin: 2, mills: now - 1000}));
+    key({identifier: 'one'}).should.not.equal(key({identifier: 'two'}));
+    key({_id: 'one'}).should.not.equal(key({_id: 'two'}));
+    key({}).should.not.equal(key({mills: now - 1000}));
+    const timestamp = new Date(now).toISOString();
+    key({timestamp, identifier: 'one'}).should.equal(key({timestamp, identifier: 'two'}));
+  });
+
   it('Request a snooze for a recent treatment and request an info notify', function (done) {
     ctx.notifications.initRequests();
     ctx.ddata.sgvs = [{mills: now, mgdl: 100}];

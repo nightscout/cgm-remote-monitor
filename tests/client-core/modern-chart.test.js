@@ -6,10 +6,18 @@ const d3 = require('../fixtures/d3');
 const {createSecureDOM} = require('../fixtures/secure-jsdom');
 const {installDomGlobals, restoreDomGlobals} = require('../fixtures/dom-globals');
 const makeChart = require('../fixtures/d3-chart');
+const readingDots = require('../../lib/client/reading-dots');
 
 const minute = 60000;
 function point (time, mgdl, extra) {
   return Object.assign({mills: 1700000000000 + time * minute, mgdl: mgdl || 100, color: 'yellow', type: 'sgv'}, extra);
+}
+
+// The latest reading's radius for a chart, from lib/client/reading-dots.js:
+// responsive dots are sized by the spacing between readings.
+function latestRadius (client, readings) {
+  return readingDots.latestRadius({width: client.chart.prevChartWidth, focusRangeMS: client.focusRangeMS,
+    intervalMS: readingDots.samplingInterval(client.entries), readings});
 }
 
 describe('glucose trace semantics', function () {
@@ -56,7 +64,7 @@ describe('modern chart integration', function () {
   beforeEach(function () {
     env = createSecureDOM('<!doctype html><html><body></body></html>');
     state = installDomGlobals(env);
-    client = makeChart(d3, env.window, 'mmol', {width: 390, theme: 'modern'});
+    client = makeChart(d3, env.window, 'mmol', {width: 390, theme: 'immersive', readings: 'line'});
     const start = client.now - 30 * minute;
     client.entries = [0, 5, 10, 20, 25, 30].map(time => ({mills: start + time * minute, mgdl: 180 + time, type: 'sgv', color: 'yellow'}));
     client.latestSGV = client.entries[5];
@@ -75,15 +83,16 @@ describe('modern chart integration', function () {
     assert.ok(env.window.document.querySelector('.chart-focus .modern-plot').getAttribute('clip-path'));
     const dots = env.window.document.querySelectorAll('.entry-dot');
     assert.strictEqual(dots.length, 6);
-    assert.strictEqual(+dots[5].getAttribute('r'), 4.5);
+    assert.strictEqual(+dots[5].getAttribute('r'), latestRadius(client, 'line'));
+    assert.ok(+dots[5].getAttribute('r') >= 4.5, 'the latest reading is never smaller than before');
     assert.strictEqual(+dots[0].getAttribute('r'), 1.3);
     assert.strictEqual(+dots[0].getAttribute('stroke-width'), 12, 'small dots retain their touch targets');
     const forecast = env.window.document.querySelector('.forecast-dot');
     assert.ok(forecast.compareDocumentPosition(dots[5]) & 4, 'latest observation must be above forecast hit targets');
   });
   ['linear', 'log'].forEach(scaleY => ['mmol', 'mg/dl'].forEach(units => {
-    it('smooths the trend within observed bounds while retaining exact readings on ' + scaleY + ' scales in ' + units, function () {
-      client = makeChart(d3, env.window, units, {width: 900, theme: 'modern', scaleY});
+    it('draws the trace through every reading without overshooting on ' + scaleY + ' scales in ' + units, function () {
+      client = makeChart(d3, env.window, units, {width: 900, theme: 'immersive', readings: 'line', scaleY});
       client.entries = [140, 300, 80, 80, 260, 40].map((mgdl, index) => ({
         mills: client.now - (5 - index) * 5 * minute, mgdl, type: 'sgv', color: 'yellow'
       }));
@@ -97,21 +106,24 @@ describe('modern chart integration', function () {
         const y = layer === 'focus' ? client.chart.yScale : client.chart.yScale2;
         const expected = client.entries.map(p => [x(new Date(p.mills)), y(client.sbx.scaleEntry(p))]);
         const commands = Array.from(path.getAttribute('d').matchAll(/([MLC])([^MLCZ]*)/g));
-        commands.forEach(command => {
-          const values = command[2].split(',').map(Number);
-          // A basis curve stays within its observed control-point hull.
-          for (let control = 0; control < values.length; control += 2) {
-            [0, 1].forEach(axis => {
-              assert.ok(values[control + axis] >= Math.min(...expected.map(p => p[axis])) - 0.001);
-              assert.ok(values[control + axis] <= Math.max(...expected.map(p => p[axis])) + 0.001);
-            });
-          }
+        // One move to the first reading, then one segment ending on each later reading:
+        // the stroke passes through every measurement and never skips a low or a high.
+        assert.strictEqual(commands[0][1], 'M');
+        assert.strictEqual(commands.length, expected.length);
+        commands.forEach((command, index) => {
+          const end = command[2].split(',').map(Number).slice(-2);
+          [0, 1].forEach(axis => assert.ok(Math.abs(end[axis] - expected[index][axis]) < 0.001,
+            'segment ' + index + ' ends on its reading'));
         });
-        const first = commands[0][2].split(',').map(Number);
-        const last = commands[commands.length - 1][2].split(',').map(Number).slice(-2);
-        [0, 1].forEach(axis => {
-          assert.ok(Math.abs(first[axis] - expected[0][axis]) < 0.001);
-          assert.ok(Math.abs(last[axis] - expected[expected.length - 1][axis]) < 0.001);
+        // Between two readings the stroke stays within their values: no invented peak or dip.
+        commands.slice(1).forEach((command, index) => {
+          const values = command[2].split(',').map(Number);
+          const low = Math.min(expected[index][1], expected[index + 1][1]);
+          const high = Math.max(expected[index][1], expected[index + 1][1]);
+          for (let control = 1; control < values.length; control += 2) {
+            assert.ok(values[control] >= low - 0.001 && values[control] <= high + 0.001,
+              'segment ' + (index + 1) + ' stays between its readings');
+          }
         });
         const dots = env.document.querySelectorAll('.chart-' + layer + ' circle' + (layer === 'focus' ? '.entry-dot' : ''));
         assert.strictEqual(dots.length, client.entries.length);
@@ -121,11 +133,12 @@ describe('modern chart integration', function () {
         });
       });
       assert.deepStrictEqual(client.entries.map(p => [p.mills, p.mgdl]), original);
-      assert.strictEqual(env.document.querySelector('.modern-trace-label').textContent, 'Smoothed trend');
+      assert.strictEqual(env.document.querySelector('.modern-trace-label').textContent, 'Sensor readings');
     });
   }));
   it('keeps urgent, isolated and latest readings visible while hiding connected sample bumps', function () {
     client.entries[1].color = 'red';
+    client.entries[1].range = 'urgent';
     const isolated = {mills: client.now - 90 * minute, mgdl: 150, color: 'yellow', type: 'sgv'};
     client.entries.unshift(isolated);
     client.renderer.addFocusCircles();
@@ -183,21 +196,24 @@ describe('modern chart integration', function () {
   });
   it('keeps latest-reading emphasis aligned through redraw and clears it when the source disappears', function () {
     client.renderer.addFocusCircles();
-    const dot = Array.from(env.document.querySelectorAll('.entry-dot')).find(dot => +dot.getAttribute('r') === 4.5);
+    const latest = latestRadius(client, 'line');
+    const dot = Array.from(env.document.querySelectorAll('.entry-dot')).find(dot => +dot.getAttribute('r') === latest);
     dot.dispatchEvent(new env.window.MouseEvent('mouseover', {bubbles: true, clientX: 50, clientY: 80}));
-    assert.strictEqual(+env.document.querySelector('.modern-hover-dot').getAttribute('r'), 6.5);
+    assert.strictEqual(+env.document.querySelector('.modern-hover-dot').getAttribute('r'), latest + 2);
     client.layout.width = 1200;
     client.chart.update(false);
     client.renderer.addFocusCircles();
     assert.strictEqual(env.document.querySelector('.modern-hover-dot').getAttribute('cx'), dot.getAttribute('cx'));
-    assert.strictEqual(+dot.getAttribute('r'), 4.5);
+    // A wider chart spaces the readings further apart, so the latest dot grows.
+    assert.strictEqual(+dot.getAttribute('r'), latestRadius(client, 'line'));
+    assert.ok(latestRadius(client, 'line') > latest);
     client.entries = [];
     client.renderer.addFocusCircles();
     assert.strictEqual(env.document.querySelector('.modern-hover-dot'), null);
     assert.strictEqual(client.tooltip.style('display'), 'none');
   });
   it('leaves classic point hover styling unchanged', function () {
-    client.settings.theme = 'default';
+    client.settings.theme = '2014';
     client.renderer.addFocusCircles();
     const dot = env.document.querySelector('.entry-dot');
     const radius = dot.getAttribute('r');
@@ -346,11 +362,98 @@ describe('modern chart integration', function () {
     assert.strictEqual(client.chart.brush.extent()()[1][0], 1176);
   });
   it('leaves classic rendering dot-only', function () {
-    client.settings.theme = 'default';
+    client.settings.theme = '2014';
     // An actual classic page starts without any modern layers.
     env.window.document.querySelectorAll('.modern-lines').forEach(el => el.remove());
     client.renderer.addFocusCircles();
     assert.strictEqual(env.window.document.querySelectorAll('.modern-trace').length, 0);
     assert.strictEqual(+env.window.document.querySelector('.entry-dot').getAttribute('r'), 2);
+  });
+});
+
+describe('READINGS on the responsive layout', function () {
+  let env, state, client;
+  function setup (settings) {
+    client = makeChart(d3, env.window, 'mg/dl', Object.assign({width: 900, theme: 'immersive'}, settings));
+    const start = client.now - 30 * minute;
+    client.entries = [0, 5, 10, 20, 25, 30].map(time => ({mills: start + time * minute, mgdl: 180 + time, type: 'sgv', color: 'yellow', range: 'warning'}));
+    client.latestSGV = client.entries[5];
+    client.renderer.addFocusCircles();
+    client.renderer.addContextCircles();
+  }
+  function count (selector) { return env.document.querySelectorAll(selector).length; }
+  beforeEach(function () {
+    env = createSecureDOM('<!doctype html><html><body></body></html>');
+    state = installDomGlobals(env);
+  });
+  afterEach(function () { restoreDomGlobals(state); });
+
+  [undefined, 'dots'].forEach(readings => {
+    it('draws every reading as a dot and no line with ' + (readings || 'the default'), function () {
+      setup({readings});
+      assert.strictEqual(count('.modern-trace'), 0);
+      assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+      const dots = Array.from(env.document.querySelectorAll('.entry-dot'));
+      assert.strictEqual(dots.length, client.entries.length);
+      dots.slice(0, 5).forEach(dot => assert.ok(+dot.getAttribute('r') >= 2, 'a full dot, not a line sample'));
+    });
+  });
+  it('draws the line through the readings and hides the connected ones at rest with line', function () {
+    setup({readings: 'line'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+    assert.strictEqual(count('.chart-context .modern-trace'), 2);
+    assert.ok(count('.entry-dot.modern-connected-sample') > 0);
+    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 1.3);
+  });
+  it('draws the line and every dot with both', function () {
+    setup({readings: 'both'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+    assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+    const full = readingDots.diameter(readingDots.pitch({width: client.chart.prevChartWidth, focusRangeMS: client.focusRangeMS,
+      intervalMS: readingDots.samplingInterval(client.entries)})) / 2;
+    assert.strictEqual(+env.document.querySelector('.entry-dot').getAttribute('r'), 0.6 * full);
+  });
+  it('draws the line under reserved as under immersive', function () {
+    setup({theme: 'reserved', readings: 'line'});
+    assert.strictEqual(count('.chart-focus .modern-trace'), 2);
+  });
+  ['line', 'both'].forEach(readings => {
+    it('draws dots and no line under 2014 with ' + readings, function () {
+      setup({theme: '2014', readings});
+      assert.strictEqual(count('.modern-trace'), 0);
+      assert.strictEqual(count('.modern-connected-sample'), 0, 'no reading is hidden');
+      const dots = Array.from(env.document.querySelectorAll('.entry-dot'));
+      assert.strictEqual(dots.length, client.entries.length);
+      dots.forEach(dot => assert.ok(+dot.getAttribute('r') >= 2, 'a full dot'));
+    });
+  });
+});
+
+describe('urgent reading cue', function () {
+  let env, state, client;
+  beforeEach(function () {
+    env = createSecureDOM('<!doctype html><html><body></body></html>');
+    state = installDomGlobals(env);
+  });
+  afterEach(function () { restoreDomGlobals(state); });
+  // The ring is the non-colour cue for urgent: under every theme and palette.
+  ['immersive', 'reserved', '2014'].forEach(theme => {
+    ['standard', 'blue-orange', 'high-contrast', 'teal-violet'].forEach(palette => {
+      it('rings both urgent readings with the ' + palette + ' palette under ' + theme, function () {
+        client = makeChart(d3, env.window, 'mg/dl', {width: 900, theme, palette});
+        const start = client.now - 20 * minute;
+        const urgent = theme === 'immersive' ? {standard: 'red', 'blue-orange': '#D55E00', 'high-contrast': '#FF7766', 'teal-violet': '#FF2A1A'}[palette] : 'grey';
+        client.entries = [[0, 40, 'urgent'], [5, 120, 'inrange'], [10, 300, 'urgent'], [15, 200, 'warning']].map(([time, mgdl, range]) =>
+          ({mills: start + time * minute, mgdl, type: 'sgv', range, color: range === 'urgent' ? urgent : 'grey'}));
+        client.latestSGV = client.entries[3];
+        client.renderer.addFocusCircles();
+        const cues = Array.from(env.document.querySelectorAll('circle.urgent-cue'));
+        assert.strictEqual(cues.length, 2);
+        cues.forEach(cue => {
+          assert.strictEqual(cue.getAttribute('stroke'), urgent, 'the ring adds no colour the reading does not have');
+          assert.strictEqual(cue.getAttribute('fill'), 'none', 'the reading stays visible before styles load');
+        });
+      });
+    });
   });
 });

@@ -411,7 +411,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
           const ctx = {moment, settings: {units: 'mg/dl'}, language: {translate: value => value}};
           const profile = {data: null, parseInTimezone: value => moment.tz(value, 'America/Los_Angeles'),
             applyTimezone: value => value.tz('America/Los_Angeles')};
-          const client = {ctx, settings: {units: 'mg/dl', theme: 'modern', scaleY: 'linear', thresholds: {bgTargetBottom: 80, bgTargetTop: 180}},
+          const client = {ctx, settings: {units: 'mg/dl', theme: 'immersive', scaleY: 'linear', thresholds: {bgTargetBottom: 80, bgTargetTop: 180}},
             careportal: {events: []}, headers: () => ({}), translate: ctx.language.translate,
             utils: window.NightscoutTestModules.utils(ctx), sbx: {data: {profile}}, profilefunctions: {data: [{}]},
             dataLastUpdated: 1, ddata: {processDurations: value => value},
@@ -475,7 +475,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
   });
 
   describe('report page reconnect initialization', function () {
-    for (const theme of ['default', 'modern']) {
+    for (const theme of ['2014', 'immersive']) {
       it('builds and wires the ' + theme + ' report GUI only for the first authorized connection', async function () {
         requests = [];
         await withReportPage(async page => {
@@ -515,7 +515,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
           await page.locator('#tabnav > li').nth(1).click();
           const chosen = await page.evaluate(() => window.reportGuiState());
           assert.notEqual(chosen.selected, first.selected);
-          if (theme === 'modern') assert.equal(chosen.pressed, 'true');
+          if (theme === 'immersive') assert.equal(chosen.pressed, 'true');
           for (let cycle = 0; cycle < 2; cycle++) {
             await page.evaluate(() => window.reconnectReport());
             await page.waitForFunction(() => window.$.active === 0);

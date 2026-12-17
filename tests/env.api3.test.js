@@ -11,6 +11,7 @@ describe('API v3 settings are read by env.js', function () {
   const NAMES = [
     'API3_SECURITY_ENABLE', 'API3_DEDUP_FALLBACK_ENABLED', 'API3_CREATED_AT_FALLBACK_ENABLED', 'API3_MAX_LIMIT'
     , 'API3_SETTINGS_STRICT_READ_ENABLED'
+    , 'API3_REGEX_EXTRA_FIELDS'
     , 'API3_AUTOPRUNE_DEVICESTATUS', 'API3_AUTOPRUNE_ENTRIES', 'API3_AUTOPRUNE_FOOD'
     , 'API3_AUTOPRUNE_PROFILE', 'API3_AUTOPRUNE_SETTINGS', 'API3_AUTOPRUNE_TREATMENTS'
   ];
@@ -59,7 +60,7 @@ describe('API v3 settings are read by env.js', function () {
       , API3_DEDUP_FALLBACK_ENABLED: true
       , API3_CREATED_AT_FALLBACK_ENABLED: true
       , API3_MAX_LIMIT: 1000
-      , API3_SETTINGS_STRICT_READ_ENABLED: false
+      , API3_SETTINGS_STRICT_READ_ENABLED: true
       , CI: false
       , API3_AUTOPRUNE_DEVICESTATUS: undefined
       , API3_AUTOPRUNE_ENTRIES: undefined
@@ -67,6 +68,7 @@ describe('API v3 settings are read by env.js', function () {
       , API3_AUTOPRUNE_PROFILE: undefined
       , API3_AUTOPRUNE_SETTINGS: undefined
       , API3_AUTOPRUNE_TREATMENTS: undefined
+      , API3_REGEX_EXTRA_FIELDS: undefined
     });
   });
 
