@@ -133,6 +133,8 @@ describe('headless test server (PLAT-SERVE)', function () {
     try {
       ctx = await bootProfile('single', env, language);
       assert.throws(() => assertApiOnly(ctx, counts), /constructed bus 1 time/);
+      const app = require('../lib/server/app')(env, ctx);
+      await require('supertest')(app).get('/api/health').expect(200, {status: 'ok'});
       assert.ok(counts.ddata > 0 && counts.dataloader > 0 && counts.cache > 0 && counts.plugins > 0);
     } finally {
       restore();
@@ -140,7 +142,7 @@ describe('headless test server (PLAT-SERVE)', function () {
     }
   });
 
-  it('serves API v3 and the authorization endpoints, and nothing else, on its own listener', async function () {
+  it('serves readiness, API v3 and the authorization endpoints, and nothing else, on its own listener', async function () {
     const { counts, restore } = countFactories();
     const serve = require('../lib/server/serve');
     let running;
@@ -148,6 +150,9 @@ describe('headless test server (PLAT-SERVE)', function () {
       running = await serve.start(['api'], env, language, { API_HOSTNAME: '127.0.0.1', API_PORT: '0' });
       assertApiOnly(running.contexts.api, counts);
       const { port } = running.servers[0].address();
+      const ready = await get(port, '/api/health');
+      assert.equal(ready.status, 200);
+      assert.deepEqual(JSON.parse(ready.body), {status: 'ok'});
       const version = await get(port, '/api/v3/version');
       assert.equal(version.status, 200);
       assert.ok(JSON.parse(version.body).result.apiVersion);

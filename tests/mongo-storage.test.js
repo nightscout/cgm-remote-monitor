@@ -6,7 +6,9 @@ var assert = require('assert');
 var productionSafety = require('./lib/production-safety');
 
 describe('mongo storage', function () {
-  var env = require('../lib/server/env')();
+  // Missing and invalid connection tests mutate top-level settings. Keep
+  // them off the shared object other suites capture during registration.
+  const env = { ...require('../lib/server/env')() };
 
   before(function (done) {
     delete env.api_secret;
@@ -159,20 +161,9 @@ describe('mongo storage', function () {
     done();
   });
 
-  it('An invalid connection-string should throw an error.', function (done) {
+  it('An invalid connection-string should throw an error.', async function () {
     env.storageURI = 'This is not a MongoDB connection-string';
-
-    (async function () {
-      try {
-        let foo = await require('../lib/storage/mongo-storage')(env, false, true);
-        false.should.be.true();
-      }
-      catch (err) {
-        console.log('We have failed, this is good!');
-        done();
-      }
-    })();
-    
+    await assert.rejects(require('../lib/storage/mongo-storage')(env, false, true), /MONGODB_URI seems invalid/);
   });
 
 });

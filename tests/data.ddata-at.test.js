@@ -7,6 +7,7 @@ const request = require('supertest');
 const dataloaderInit = require('../lib/data/dataloader');
 const createDData = require('../lib/data/ddata');
 const ddataEndpoints = require('../lib/data/endpoints');
+const shape = require('./support/shape');
 
 // Storage stubs answer on a later tick, as the database driver does, and
 // record the queries the loader sends.
@@ -140,32 +141,24 @@ describe('ddata at a past time (BF-204)', function () {
     console.log = originalLog;
   });
 
-  function sgv (id, date) {
-    return { _id: id, type: 'sgv', sgv: 120, date: date, dateString: new Date(date).toISOString() };
-  }
-  function treatment (id, mills) {
-    return { _id: id, eventType: 'Note', created_at: new Date(mills).toISOString() };
-  }
-  function status (id, mills) {
-    return { _id: id, device: 'test', created_at: new Date(mills).toISOString() };
-  }
-
-  // Readings, treatments and device statuses every 5 minutes for the last
-  // 4 days; the live cache is filled from the newest of them first.
+  // Five days of a Loop site ending now (a committed shape, shifted to the
+  // moment of load): a reading every 5 minutes, Loop statuses, and about 233
+  // treatments a day, so documents sit minutes from any requested time; the
+  // live cache is filled from the newest of them first.
   function seed (now) {
-    const stored = { entries: [], treatments: [], devicestatus: [] };
-    for (let t = now - 96 * HOUR, i = 0; t <= now; t += 5 * 60 * 1000, i++) {
-      stored.entries.push(sgv('e' + i, t));
-      stored.treatments.push(treatment('t' + i, t));
-      stored.devicestatus.push(status('d' + i, t));
-    }
+    const docs = shape.materialize('looping-history', { now: now });
+    const stored = {};
+    ['entries', 'treatments', 'devicestatus'].forEach(function (name) {
+      stored[name] = docs[name].map(function (doc, i) { return Object.assign({ _id: name[0] + i }, doc); });
+    });
     return stored;
   }
 
   it('answers with the frame ending at the requested time, not the live window, and leaves the cache as it was', function (done) {
     const now = Date.now();
     const queries = [];
-    const setup = makeCtx(queries, seed(now));
+    const stored = seed(now);
+    const setup = makeCtx(queries, stored);
     setup.ctx.dataloader.update(setup.ctx.ddata, function liveLoaded () {
       const cached = {
         entries: setup.ctx.cache.getData('entries').length,
@@ -183,10 +176,15 @@ describe('ddata at a past time (BF-204)', function () {
           res.body.sgvs.length.should.be.above(0);
           res.body.sgvs.filter(function (s) { return s.mills > at; }).should.have.length(0);
           res.body.sgvs.filter(function (s) { return s.mills < at - 48 * HOUR - 1; }).should.have.length(0);
-          res.body.treatments.length.should.be.above(0);
+          res.body.treatments.length.should.be.above(100);
           res.body.treatments.filter(function (t) { return t.mills > at; }).should.have.length(0);
-          res.body.devicestatus.length.should.be.above(0);
+          res.body.devicestatus.length.should.be.above(100);
           res.body.devicestatus.filter(function (d) { return d.mills > at; }).should.have.length(0);
+          // the shape has documents just after the requested time, so the
+          // frame's edge is tested: the newest kept is within minutes of it
+          stored.treatments.filter(function (t) { return Date.parse(t.created_at) > at; }).length.should.be.above(0);
+          (at - Math.max.apply(null, res.body.treatments.map(function (t) { return t.mills; }))).should.be.below(30 * 60 * 1000);
+          (at - Math.max.apply(null, res.body.devicestatus.map(function (d) { return d.mills; }))).should.be.below(10 * 60 * 1000);
 
           setup.ctx.cache.getData('entries').length.should.equal(cached.entries);
           setup.ctx.cache.getData('treatments').length.should.equal(cached.treatments);
