@@ -103,6 +103,29 @@ statuses2.forEach(function updateMills (status) {
 
 describe('pump', function ( ) {
 
+  it('does not infer a high Insulet reservoir from a missing value between low readings', function () {
+    for (const model of ['Dash', 'Eros']) {
+      for (const [fields, display, level] of [
+        [{reservoir: 2.1}, '2.10U', levels.URGENT],
+        [{}, 'Unknown', levels.NONE],
+        [{reservoir: null}, 'Unknown', levels.NONE],
+        [{reservoir: 0}, '0.00U', levels.URGENT],
+        [{reservoir_display_override: '50+ U'}, '50+ U', levels.NONE],
+        [{reservoir: 48}, '48.0U', levels.NONE]
+      ]) {
+        const status = {device: 'loop://test', mills: +now, created_at: now.toISOString(),
+          pump: Object.assign({manufacturer: 'Insulet', model, clock: now.toISOString()}, fields)};
+        const ctx = {settings: {units: 'mg/dl'}, levels, language, pluginBase: {
+          updatePillText (plugin, options) { options.value.should.equal(display); }
+        }};
+        const sbx = sandbox.clientInit(ctx, +now, {devicestatus: [status]});
+        pump.setProperties(sbx);
+        sbx.properties.pump.data.level.should.equal(level);
+        pump.updateVisualisation(sbx);
+      }
+    }
+  });
+
   it('set the property and update the pill', function (done) {
     var ctx = {
       settings: {
