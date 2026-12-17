@@ -155,6 +155,13 @@ describe('legacy move adapters and configuration', function () {
       assert.ok(!JSON.stringify(receipt).includes(secret));
       res = await post('/v1/migration/tools/compare', { tenant });
       assert.equal(res.status, 400); assert.equal((await res.json()).checked.some(check => check.name === 'arguments'), true);
+      // An output directory is the command's flag, not a request field: no path from a body reaches the filesystem.
+      const named = path.join(dir, 'named-by-request');
+      for (const verb of ['compare', 'repair']) {
+        res = await post('/v1/migration/tools/' + verb, { tenant, legacy: origin, multitenant: origin, host: 'site.example.test', window: '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z', out: named });
+        assert.equal(res.status, 400, verb); assert.equal((await res.json()).checked[0].detail.code, 'COMPARE_OUT', verb);
+        assert.equal(fs.existsSync(named), false, verb + ' wrote under a directory the request named');
+      }
       res = await post('/v1/migration/tools/repair', { tenant, legacy: origin, multitenant: origin, window: '2026-01-01T00:00:00.000Z/2026-01-02T00:00:00.000Z' });
       assert.ok([200, 400].includes(res.status)); assert.equal((await res.json()).verb, 'repair');
       res = await fetch(base + '/v1/migration/tools/unknown', { method: 'POST' }); assert.equal(res.status, 404);
