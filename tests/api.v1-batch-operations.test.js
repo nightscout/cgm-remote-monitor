@@ -52,9 +52,20 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
 
   beforeEach(function(done) {
     // Clear treatments before each test
-    self.ctx.treatments.remove({ 
-      find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } } 
+    self.ctx.treatments.remove({
+      find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } }
     }, done);
+  });
+
+  // Leave the shared test database as found: the last tests store 103 entries,
+  // and a later file whose own safety check counts entries (the default limit
+  // is 100) refuses to run when the shuffled order puts it after this one.
+  after(function(done) {
+    self.ctx.entries.remove({ find: { date: { '$gte': 0 } } }, function() {
+      self.ctx.treatments.remove({
+        find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } }
+      }, done);
+    });
   });
 
   describe('Batch Insert Semantics (Section 6.1.1)', function() {
