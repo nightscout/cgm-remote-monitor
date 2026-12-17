@@ -32,6 +32,7 @@ function authentication (client, window, stored) {
         get: key => stored[key] || null, remove: key => { delete stored[key]; }, set: (key, value) => { stored[key] = value; }
       } };
       if (name === '../utils/html') return require('../lib/utils/html');
+      if (name === '../display-settings') return require('../lib/display-settings');
       throw new Error('Unexpected hashauth dependency');
     }
   }, { filename: 'hashauth.js' });
@@ -240,7 +241,7 @@ describe('existing browser consumes optional human sessions (hermetic DOM/source
 
   it('fits the additional human provider/error content while retaining default-off legacy dialog height', async function () {
     const { auth, $ } = authentication(client, window, stored);
-    client.settings.theme = 'default';
+    client.settings.theme = '2014';
     let dialog;
     $.fn.dialog = function (options) { dialog = options; return this; };
     auth.requestAuthentication();
