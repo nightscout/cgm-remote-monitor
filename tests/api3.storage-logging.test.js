@@ -76,6 +76,8 @@ describe('API3 storage subscription logging', function () {
   for (const variable of ['NO_COLOR', 'NODE_DISABLE_COLORS']) {
     it(`logs plain lines when ${variable} is set`, function () {
       const saved = process.env[variable];
+      const force = process.env.FORCE_COLOR;
+      delete process.env.FORCE_COLOR;
       process.env[variable] = '1';
       try {
         const { socket, storage } = fixture(new Error('storage-test-private-credential'));
@@ -84,6 +86,7 @@ describe('API3 storage subscription logging', function () {
         assert.ok(logs.every(line => line.includes('STORAGE SOCKET: ')), 'the prefix is still there');
         assert.equal(logs.some(line => line.includes('\x1B[')), false, 'no escape codes');
       } finally {
+        if (force !== undefined) process.env.FORCE_COLOR = force;
         if (saved === undefined) delete process.env[variable];
         else process.env[variable] = saved;
       }

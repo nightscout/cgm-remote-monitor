@@ -43,8 +43,14 @@ describe('log colours', function () {
     assert.equal(colorsEnabled(terminal, { NODE_DISABLE_COLORS: 'true' }), false);
   });
 
-  it('keeps the colour for NODE_DISABLE_COLORS=0, which Node reads as off', function () {
-    assert.equal(colorsEnabled(terminal, { NODE_DISABLE_COLORS: '0' }), true);
+  it('matches Node colour switches, including empty and invalid values', function () {
+    const depth = require('node:tty').WriteStream.prototype.getColorDepth;
+    for (const name of ['NO_COLOR', 'NODE_DISABLE_COLORS', 'FORCE_COLOR']) {
+      for (const value of ['', '0', 'false', 'true', '1', '2', '3', '4', 'other']) {
+        const env = { TERM: 'xterm-256color', [name]: value };
+        assert.equal(colorsEnabled({isTTY: true, getColorDepth: depth}, env), depth(env) > 1, name + '=' + value);
+      }
+    }
   });
 
   it('honours FORCE_COLOR on a pipe and above NO_COLOR', function () {
@@ -65,7 +71,7 @@ describe('log colours', function () {
 
   it('defaults to stdout and process.env', function () {
     const coloured = colorsEnabled(process.stdout, process.env);
-    assert.equal(colorsEnabled(undefined, {}), coloured);
+    assert.equal(colorsEnabled(undefined, process.env), coloured);
     assert.equal(logPrefix('WS: ', 'green'), coloured ? '\x1B[32mWS: \x1B[0m' : 'WS: ');
   });
 });
