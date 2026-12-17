@@ -334,6 +334,14 @@ describe('Complete page template startup', function () {
 
         fixtureState.blockBundles = false; fixtureState.buildVersion = 'page-upgrade'; fixtureState.bundleRequests = [];
         stage = 'new document under old worker';
+        // Existing installs may have a pre-palette sheet at the unversioned URL.
+        // Poison both old keys so a stale match is visible in computed styles.
+        await page.evaluate(async () => {
+          const cache = await caches.open('page-startup');
+          for (const url of ['/css/main.css', '/css/main.css?v=page-startup']) {
+            await cache.put(url, new Response(':root { --stale-sheet: yes; }', {headers: {'Content-Type': 'text/css'}}));
+          }
+        });
         await page.goto(origin + '/report/');
         await page.waitForFunction(readyEntry, 'reports');
         assert.ok(fixtureState.bundleRequests.includes('/bundle/js/bundle.app.js?v=page-upgrade'));
@@ -344,6 +352,10 @@ describe('Complete page template startup', function () {
         await page.goto(origin);
         await page.waitForFunction(readyEntry, 'app');
         assert.equal(await page.evaluate(() => Boolean(navigator.serviceWorker.controller)), true, 'Dashboard is controlled before worker update');
+        assert.deepEqual(await page.evaluate(() => {
+          const style = getComputedStyle(document.documentElement);
+          return [style.getPropertyValue('--stale-sheet'), style.getPropertyValue('--ns-warning').trim()];
+        }), ['', 'yellow'], 'the current dashboard loads its own palette while the previous worker is active');
         const beforeUpdate = navigations;
         fixtureState.workerVersion = fixtureState.buildVersion;
         await Promise.all([
