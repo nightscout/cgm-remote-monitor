@@ -175,7 +175,7 @@ describe('optional OIDC sign-in on a single site (ENABLE=oidc, actual boot)', fu
 describe('optional OIDC on a single site: misconfigured and off', function () {
   this.timeout(30000);
 
-  it('ENABLE=oidc with a missing setting boots with a boot error naming settings, never a value', function (done) {
+  it('ENABLE=oidc with a missing setting boots with a boot error that carries no setting value', function (done) {
     const secret = 'synthetic-client-secret-' + randomBytes(8).toString('hex');
     bootSite('careportal oidc', { OIDC_ISSUER: 'https://identity.synthetic.invalid', OIDC_CLIENT_ID: 'nightscout-synthetic',
       OIDC_CLIENT_SECRET: secret, OIDC_ORIGIN: ORIGIN }, (env, ctx) => {
@@ -183,7 +183,9 @@ describe('optional OIDC on a single site: misconfigured and off', function () {
         assert.equal(ctx.humanSessions, undefined);
         const errors = (ctx.bootErrors || []).filter(error => error.desc === 'Unable to setup optional OIDC');
         assert.equal(errors.length, 1, JSON.stringify(ctx.bootErrors));
-        assert.match(String(errors[0].err), /cookie key|OIDC/);
+        // A TypeError from the settings check is not an operator-written
+        // message (OIDC_CONFIGURATION_INVALID), so the generic text is shown.
+        assert.equal(errors[0].err, 'OIDC configuration or dependency unavailable');
         assert.equal(JSON.stringify(ctx.bootErrors).includes(secret), false);
         done();
       } catch (error) { done(error); }
