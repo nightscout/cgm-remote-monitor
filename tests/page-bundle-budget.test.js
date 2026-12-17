@@ -78,12 +78,13 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').concat(lazyChunks).sort());
   });
-  // Total allowance: slice E's 426206, plus 2,242 gzip bytes measured for the optional OIDC
-  // sign-in (total 426,142 -> 428,384 on Node 22.24.0, slice F over slice E). The OIDC
-  // client itself is the lazy bundle.oidc.js above and counts toward no page.
-  it('keeps the total for visiting every application page within 428448 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 428448,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428448');
+  // Total allowance: slice E's 426206, plus 1,637 gzip bytes measured for the optional OIDC
+  // sign-in (total 426,142 -> 427,779 on Node 22.24.0, slice F over slice E): the chunk
+  // loader, the startup probe and two device-dialog extension points. The OIDC client and
+  // its dialog branches are the lazy bundle.oidc.js above and count toward no page.
+  it('keeps the total for visiting every application page within 427843 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 427843,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427843');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
