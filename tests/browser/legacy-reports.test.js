@@ -701,6 +701,8 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await scroll.evaluate(node => node.scrollWidth > node.clientWidth), true);
           await scroll.focus(); await page.keyboard.press('ArrowRight');
           await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft > 0);
+          await page.keyboard.press('ArrowLeft');
+          await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft === 0);
           if (process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS) {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-phone.png'});
           }
