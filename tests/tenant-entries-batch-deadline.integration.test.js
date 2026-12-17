@@ -110,6 +110,36 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       assert.equal(await stored(lab.A), 3);
     });
 
+    it('batch-partial-commit: a batch statement the server cancels (statement_timeout, SQLSTATE 57014) is refused with 503 and writes nothing', async function () {
+      // The server's 5 s statement_timeout cancels a batch statement before its
+      // 15 s local deadline. pg_cancel_backend raises the same SQLSTATE without
+      // waiting the 5 s.
+      const holder = new Client({ connectionString: lab.db.url });
+      await holder.connect();
+      const docs = batch(Date.now() - 60000, 3);
+      let reply;
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
+        const pending = lab.legacyHttp('post', '/api/v1/entries').timeout({ response: 0, deadline: 15000 }).send(docs).then(r => r, error => error);
+        let cancelled = false;
+        while (!cancelled) {
+          cancelled = (await lab.admin.query(`SELECT bool_or(pg_cancel_backend(pid)) AS ok FROM pg_stat_activity
+            WHERE usename = $1 AND wait_event_type = 'Lock'`, [lab.role])).rows[0].ok === true;
+          if (!cancelled) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        reply = await pending;
+      } finally {
+        await holder.query('COMMIT');
+        await holder.end();
+      }
+      if (reply instanceof Error) throw reply;
+      assert.equal(reply.status, 503, 'REFUSED_NOT_500 ' + reply.text);
+      assert.deepEqual(reply.body, { error: 'STORAGE_TIMEOUT' });
+      assert.ok(Number(reply.headers['retry-after']) >= 1);
+      assert.equal(await stored(lab.A), 0, 'NOTHING_COMMITTED');
+    });
+
     it('batch-partial-commit: chunks commit oldest first; a later chunk failing answers STORAGE_COMMIT_UNKNOWN with no gap', async function () {
       const anchor = Date.now() - 60000;
       // 120 entries sent newest first, as Share catch-up sends them: chunks of 50 in ascending time.
