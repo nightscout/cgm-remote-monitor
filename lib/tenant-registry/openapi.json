@@ -400,8 +400,8 @@
         "type": "object", "additionalProperties": false, "required": ["id"],
         "properties": {
           "id": { "$ref": "#/components/schemas/TenantId" },
-          "hosts": { "type": "array", "maxItems": 16, "items": { "$ref": "#/components/schemas/Host" }, "description": "Public aliases; at least one in direct-alias mode." },
-          "internalHost": { "$ref": "#/components/schemas/Host", "description": "The canonical internal name; required in canonical-internal mode, refused otherwise." },
+          "hosts": { "type": "array", "items": { "$ref": "#/components/schemas/Host" }, "description": "Public names (kind alias): each selects the tenant and may serve as its login origin. Any number; the tenant needs at least one name in hosts or internalHost." },
+          "internalHost": { "$ref": "#/components/schemas/Host", "description": "The name an operator's lookup chain sends as Host (kind internal): it selects the tenant and is never a login origin." },
           "ref": { "type": "string", "pattern": "^[A-Za-z0-9_.-]{1,64}$", "description": "An opaque caller label echoed in the result." },
           "issueRootSecret": { "type": "boolean", "description": "Return the tenant's root secret once, on 'created'." },
           "rootSecret": { "type": "string", "minLength": 12, "maxLength": 1024, "description": "A legacy move: the site's own root secret, used instead of a generated one (decision legacy-move-credentials). Never returned or logged; refused with issueRootSecret or bootstrap." },

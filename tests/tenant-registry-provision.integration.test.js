@@ -65,7 +65,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     const connection = await connect({ connectionString: lab.urls.api, max: 1 });
     try {
       const reader = registry.create({ connection });
-      assert.deepEqual({ ...await reader.lookup('t1.example.test', 'alias') }, { tenant: request.id, state: 'active' });
+      assert.deepEqual({ ...await reader.lookup('t1.example.test') }, { tenant: request.id, state: 'active', kind: 'alias' });
       const entry = await reader.entry(request.id);
       assert.deepEqual(entry.keys.map(key => key.purpose + ':' + key.kid), ['human-data:human-data-1', 'human-management:human-management-1', 'management:management-1']);
       const signing = require('./fixtures/signing-secret').signing;
@@ -170,6 +170,31 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.deepEqual(await lab.rowsFor(other.id), {});
     assert.equal((await provisioning.provision({ id: randomUUID(), hosts: ['bad host'] })).code, 'TENANT_PROVISION_HOST_INVALID');
     assert.equal((await provisioning.provision({ id: randomUUID(), hosts: ['t9.example.test:443'] })).code, 'TENANT_PROVISION_HOST_INVALID');
+    assert.equal((await provisioning.provision({ id: randomUUID(), hosts: [] })).code, 'TENANT_PROVISION_HOST_INVALID', 'a tenant registers at least one name');
+    assert.equal((await provisioning.provision({ id: randomUUID(), hosts: ['t9.example.test'], internalHost: 't9.example.test' })).code, 'TENANT_PROVISION_HOST_INVALID');
+  });
+
+  // Decision deployment-ingress-peer-list-trust, amended 2026-12-17: a tenant
+  // registers any number of names of either kind (the former 16-host cap is
+  // gone); a retry with the same names is `existing`, with one name fewer or
+  // more a conflict; every name selects through the serving lookup.
+  it('PV_MANY_NAMES: any number of public names plus an internal name; internal-only tenants; retries compare the whole set', async function () {
+    const many = { id: randomUUID(), hosts: Array.from({ length: 40 }, (_, i) => 'm' + i + '.many.example.test'), internalHost: 'many.internal.test' };
+    assert.equal((await provisioning.provision(many)).outcome, 'created');
+    assert.equal((await provisioning.provision(many)).outcome, 'existing');
+    assert.equal((await provisioning.provision({ ...many, hosts: many.hosts.slice(1) })).code, 'TENANT_PROVISION_CONFLICT');
+    assert.equal((await provisioning.provision({ ...many, hosts: [...many.hosts, 'extra.many.example.test'] })).code, 'TENANT_PROVISION_CONFLICT');
+    const internalOnly = { id: randomUUID(), internalHost: 'only.internal.test' };
+    assert.equal((await provisioning.provision(internalOnly)).outcome, 'created');
+    assert.deepEqual({ ...await provisioning.get(internalOnly.id) }, { id: internalOnly.id, state: 'active', signingVersion: 1, hosts: [], internalHost: 'only.internal.test' });
+    assert.equal((await provisioning.get(many.id)).hosts.length, 40);
+    const connection = await connect({ connectionString: lab.urls.api, max: 1 });
+    try {
+      const reader = registry.create({ connection });
+      assert.deepEqual({ ...await reader.lookup('m39.many.example.test') }, { tenant: many.id, state: 'active', kind: 'alias' });
+      assert.deepEqual({ ...await reader.lookup('many.internal.test') }, { tenant: many.id, state: 'active', kind: 'internal' });
+      assert.deepEqual({ ...await reader.lookup('only.internal.test') }, { tenant: internalOnly.id, state: 'active', kind: 'internal' });
+    } finally { await connection.end(); }
   });
 
   for (const at of STEPS) it('PV_PARTIAL_' + at.toUpperCase() + ': a failure injected at "' + at + '" leaves no partial tenant; a re-run converges to the complete state', async function () {
@@ -427,7 +452,7 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.notEqual((await lab.admin.query(`SELECT revision::text FROM nightscout.tenant_registry_clock`)).rows[0].revision, before, 'the revision moved');
     assert.deepEqual({ ...await provisioning.get(request.id) }, { id: request.id, state: 'removed', signingVersion: 1, hosts: [] });
     const connection = await connect({ connectionString: lab.urls.api, max: 1 });
-    try { assert.equal(await registry.create({ connection }).lookup(request.hosts[0], 'alias'), null); }
+    try { assert.equal(await registry.create({ connection }).lookup(request.hosts[0]), null); }
     finally { await connection.end(); }
     assert.deepEqual(await provisioning.remove(request.id), { id: request.id, outcome: 'existing', state: 'removed' });
     assert.equal((await provisioning.provision(request)).code, 'TENANT_PROVISION_REMOVED');
