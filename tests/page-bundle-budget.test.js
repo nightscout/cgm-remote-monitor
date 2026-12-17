@@ -50,7 +50,8 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Scheduled profile targets and decimal axis labels add 937 compressed bytes
 // (73,021 to 73,958 with Node 26.15.0). Retain the existing overall limit.
 // Profile-local shortcuts and hourly keyboard scrolling add 226 bytes (73,958 to 74,184).
-const limits = {app: 349000, reports: 74196, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Treatment notes search adds 151 gzip bytes (74,184 to 74,335).
+const limits = {app: 349000, reports: 74347, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
