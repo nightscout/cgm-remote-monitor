@@ -299,26 +299,32 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
 
   describe('Mixed Valid/Invalid Documents (Section 4.6)', function() {
 
-    it.skip('Batch with mixed valid/invalid documents handles appropriately', function(done) {
-      // SPEC: Edge case - mixed validity (Section 4.6)
-      // NOTE: Current behavior may vary - this test documents expected behavior
-      // SKIPPED: This test currently times out - needs investigation
-      // The isValid field may be causing issues with the current implementation
-      
-      const batch = fixtures.edgeCases.mixedValidity;
-      
-      request(self.app)
-        .post('/api/entries/')
-        .set('api-secret', api_secret_hash)
-        .set('Accept', 'application/json')
-        .send(batch)
-        .expect(200)
-        .end(function(err, res) {
-          should.not.exist(err);
-          // Both should be inserted - isValid is data field, not validation
-          res.body.length.should.equal(batch.length);
-          done();
-        });
+    it('keeps entry order and isValid flags in a mixed batch', async function mixedValidity () {
+      const device = 'mixed-validity-' + require('node:crypto').randomUUID();
+      const batch = fixtures.edgeCases.mixedValidityBatch.map(entry => ({ ...entry, device }));
+      const collection = self.ctx.store.collection(self.env.entries_collection);
+      const values = entry => [entry.sgv, entry.date, entry.isValid];
+      const expected = batch.map(values);
+      batch.map(entry => entry.isValid).should.eql([true, false, true]);
+
+      try {
+        const res = await request(self.app)
+          .post('/api/entries/')
+          .set('api-secret', api_secret_hash)
+          .set('Accept', 'application/json')
+          .send(batch)
+          .expect(200);
+
+        res.body.map(values).should.eql(expected);
+
+        // Read storage directly because a normal listing can hide invalid rows.
+        const stored = await collection.find({device}).toArray();
+        stored.length.should.equal(batch.length);
+        const byId = new Map(stored.map(row => [String(row._id), values(row)]));
+        res.body.map(row => byId.get(String(row._id))).should.eql(expected);
+      } finally {
+        await collection.deleteMany({device});
+      }
     });
 
   });

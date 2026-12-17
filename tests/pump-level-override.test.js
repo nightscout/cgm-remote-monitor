@@ -84,6 +84,13 @@ function expectAlarm (result, level, title) {
 
 describe('pump: reservoir_level_override raises the alarm (BF-213)', function () {
 
+  it('uses the alert title when the uploader sends only a level', function () {
+    var result = check({ reservoir_level_override: levels.WARN });
+    result.refused.should.eql([]);
+    should.exist(result.highest);
+    result.highest.message.should.equal('Warning, Pump Reservoir');
+  });
+
   it('URGENT override without a reservoir value', function () {
     expectAlarm(check({
       manufacturer: 'Insulet'

@@ -34,7 +34,7 @@ describe('Profile query JavaScript HTTP boundary', function () {
     authorization.storage.roles = [{name:'owned-profile-role', permissions:['api:profile:read']}];
     const pass = (req, res, next) => next();
     app.use(require('../lib/api/profile')(app, {
-      sendJSONStatus:require('../lib/middleware/send-json-status')(), rawParser:pass, jsonParser:express.json(), urlencodedParser:express.urlencoded({extended:true})
+      sendJSONStatus:require('../lib/middleware/send-json-status')(), rawParser:pass, uploadJsonParser:express.json(), urlencodedParser:express.urlencoded({extended:true})
     }, {
       profile:require('../lib/server/profile')(collectionName, {store:db}),
       authorization

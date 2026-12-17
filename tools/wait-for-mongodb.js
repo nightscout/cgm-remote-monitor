@@ -2,8 +2,8 @@
 
 // CI: wait until the MongoDB the workflow started answers a ping.
 //
-// supercharge/mongodb-github-action starts a single-node container and
-// returns without waiting for it. When mongod never came up, every database
+// The workflow's MongoDB service container has no health check, so the job
+// starts without waiting for mongod. When mongod never came up, every database
 // test failed in its before-all hook instead (212 failing in 47 minutes,
 // pull_request run 40532337252). This fails within about 90 seconds, with the
 // container's log and the runner's kernel: MongoDB 8.0 refuses to start on
@@ -14,6 +14,8 @@ const os = require('node:os');
 const { MongoClient } = require('mongodb');
 
 const URL = process.env.WAIT_MONGODB_URL || 'mongodb://127.0.0.1:27017/';
+// The workflow passes the service container's id; 'mongodb' is the name a
+// locally started container usually has.
 const CONTAINER = process.env.WAIT_MONGODB_CONTAINER || 'mongodb';
 const ATTEMPTS = Number(process.env.WAIT_MONGODB_ATTEMPTS || 30);
 

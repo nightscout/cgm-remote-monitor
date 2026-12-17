@@ -65,8 +65,8 @@ describe('stored-data browser output encoding in a real browser', function () {
         window.sinkFixture = {plugins, scripts: Array.from(document.scripts)};
         window.sinkFixture.reportClient = () => ({
           careportal: {resolveEventName: value => value}, profilefunctions: {listBasalProfiles: () => []},
-          sbx: {data: {profile: {applyTimezone: value => window.moment(value)}}},
-          settings: {timeFormat: 24, units: 'mg/dl'}, translate, utils: {}
+          sbx: {data: {profile: {getUnits: () => 'mg/dl', applyTimezone: value => window.moment(value)}}},
+          settings: {theme: '2014', timeFormat: 24, units: 'mg/dl'}, translate, utils: {}
         });
         if (chart) window.sinkFixture.client = window.NightscoutTestModules.makeChart(window.d3, window);
       }, chart);
@@ -110,7 +110,7 @@ describe('stored-data browser output encoding in a real browser', function () {
     await withSink('', async page => {
       await page.evaluate(() => {
         const $ = window.$, client = window.sinkFixture.reportClient(), plugin = window.sinkFixture.plugins('treatments');
-        client.settings.theme = 'modern';
+        client.settings.theme = 'immersive';
         client.sbx.data.profile.parseInTimezone = value => window.moment(value);
         client.utils.toRoundedStr = value => String(value);
         window.Nightscout.client = client;
@@ -233,7 +233,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         const profile = window.NightscoutTestModules.profilefunctions([{startDate: '1980-01-01',
           defaultProfile: 'Default', store: {Default: {timezone: 'UTC'}}}], {moment});
         const client = {plugins: () => ({isDeviceStatusAvailable: () => false}), profilefunctions: {activeProfileToTime: () => ''},
-          sbx: {data: {profile}}, settings: {timeFormat: 24}, ticks: () => [], tooltip: d3.select('body').append('div'),
+          sbx: {data: {profile}}, settings: {theme: '2014', timeFormat: 24}, ticks: () => [], tooltip: d3.select('body').append('div'),
           translate: value => value, utils: {scaleMgdl: value => value, roundBGForDisplay: value => value}};
         window.Nightscout.client = client; window.Nightscout.predictions.offset = 0;
         window.sinkFixture.plugins.utils.scaledTreatmentBG = () => 100;

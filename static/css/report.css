@@ -302,6 +302,12 @@ label {
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > span { color: #60768e; font-size: 12px; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric strong { color: #243b55; font-size: 13px; font-weight: 650; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > small { grid-column: 1 / -1; color: #7a8ba0; font-size: 10px; }
+/* The IOB and COB curves can cross a reading. Keep the reading as the hover target. */
+#daytodaycharts polyline { pointer-events: none; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob { grid-template-columns: auto 1fr auto; align-items: baseline; padding: 3px 0; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob small,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob small { grid-column: 2; grid-row: 1; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-basal strong { color: #215d9c; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-treatments { min-height: 56px; margin-top: 5px; padding-top: 9px; border-top: 1px solid #e4ebf3; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; color: #526984; font-size: 11px; font-weight: 600; }
@@ -320,6 +326,53 @@ label {
 #treatments-report .filterbar {  margin:0.6em 0;}
 #treatments-report .filterbar select {  margin-right:0.8em;}
 #treatments-report .filterbar .recordcount {  color:#666;}
+
+/* Distribution range totals, chart and filters. */
+.gd-summary { margin: 6px 0 16px; overflow-x: auto; }
+#glucosedistribution-totals table { width: 100%; table-layout: fixed; text-align: center; overflow-wrap: anywhere; }
+#glucosedistribution-totals td { font-size: 1.25em; font-weight: bold; }
+.gd-rangeselect { margin-bottom: 16px; }
+.gd-main {
+  display: flex;
+  gap: 18px;
+  align-items: stretch;
+  margin: 8px 0 18px 0;
+  flex-wrap: wrap;
+}
+#glucosedistribution-overviewchart { flex: 0 0 auto; display: flex; align-items: stretch; }
+.gd-vbar {
+  width: 66px;
+  min-height: 340px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid #bbb;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.gd-vseg {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #111;
+  font-weight: bold;
+  font-size: 11px;
+  line-height: 1;
+  overflow: hidden;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+#glucosedistribution-totals { break-inside: avoid; }
+#glucosedistribution-totals caption { font-weight: bold; }
+#glucosedistribution-totals th, #glucosedistribution-totals td { text-align: center; padding: 4px; }
+.gd-reportcard { overflow-x: auto; }
+.gd-hours label { display: inline-block; }
+@media print {
+  .gd-summary, .gd-reportcard { overflow: visible; }
+  .gd-summary table { font-size: 9pt; }
+}
 
 /* Glucose pentagon: scalable SVG with text values retained for print and AT. */
 .gd-pentagon { margin: 4px 0 18px; color: #243246; }

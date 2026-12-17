@@ -31,7 +31,10 @@ describe('API3 storage subscription logging', function () {
     const app = { get: name => name === 'enabledCollections' ? ['entries', 'treatments'] : undefined };
     const socket = new EventEmitter();
     socket.join = () => {};
-    return { socket, storage: new StorageSocket(app, {}, ctx) };
+    const storage = new StorageSocket(app, {}, ctx);
+    // init() hands the namespace the socket recheck; subscribe is called directly here.
+    storage.authority = { track () { return true; }, untrack () {} };
+    return { socket, storage };
   }
 
   for (const mode of ['accessToken', 'missingCredentials']) {

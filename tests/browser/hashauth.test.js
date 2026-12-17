@@ -211,3 +211,58 @@ describe('hashauth in a real browser', function () {
     }, {fallback: true});
   });
 });
+
+describe('Treatment permissions on the dashboard', function () {
+  const {getBrowser} = require('./hooks');
+  const {createPageFixture, hash} = require('../fixtures/page-startup/server');
+
+  for (const theme of ['2014', 'immersive']) {
+    it('shows scoped actions and refreshes the grants once on renewal in ' + theme, async function () {
+      const fixture = await createPageFixture({theme, enable: 'careportal'});
+      const context = await getBrowser().newContext({serviceWorkers: 'block'});
+      let renew;
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        const now = Math.floor(Date.now() / 1000);
+        const subject = {token: 'test-subject', sub: 'Follower', iat: now, exp: now + 60,
+          permissionGroups: [['*:*:read'], ['api:treatments:create']]};
+        await page.route('**/api/v1/status.json*', async route => {
+          const response = await route.fetch();
+          const data = await response.json();
+          data.settings.showPlugins = 'careportal';
+          await route.fulfill({json: {...data, authorized: subject}});
+        });
+        await page.route('**/api/v1/verifyauth*', route => route.fulfill({
+          json: {message: {rolefound: 'FOUND', canRead: true, canWrite: false}}
+        }));
+        const renewed = new Promise(resolve => {renew = resolve;});
+        await page.route('**/api/v2/authorization/request/*', async route => {
+          await renewed;
+          await route.fulfill({json: {...subject, token: 'renewed', exp: now + 3600, permissionGroups: [['*:*:read']]}});
+        });
+        await page.addInitScript(hash => localStorage.setItem('apisecrethash', hash), hash);
+        await page.goto(fixture.origin + '/');
+        const status = page.locator('#authorizationstatus');
+        await status.waitFor({state: 'attached'});
+        const text = await status.textContent();
+        assert.match(text, /General write access: No/);
+        assert.match(text, /Add treatments: Yes/);
+        assert.match(text, /Edit treatments: No/);
+        assert.match(text, /Delete treatments: No/);
+        assert.doesNotMatch(text, /Data writes not enabled/);
+        assert.equal(await page.locator('#treatmentDrawerToggle').evaluate(el => el.style.display !== 'none'), true);
+        renew();
+        await page.waitForFunction(() => window.Nightscout.client.authorized.token === 'renewed');
+        assert.match(await status.textContent(), /Add treatments: No/);
+        assert.equal(await page.locator('#treatmentDrawerToggle').evaluate(el => el.style.display), 'none');
+        assert.equal(await page.evaluate(() => window.Nightscout.client.isAuthorized('api:entries:read')), true);
+        assert.equal(await page.locator('#requestauthenticationdialog').count(), 1);
+      } finally {
+        if (renew) renew();
+        await context.close();
+        await new Promise(resolve => fixture.io.close(resolve));
+      }
+    });
+  }
+});

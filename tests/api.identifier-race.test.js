@@ -209,6 +209,17 @@ describe('ID-UNIQUE-INDEX: two uploads of one record that race', function () {
       r.loser.body.lastModified.should.equal(docs[0].srvModified);
     });
 
+    it('racing uploads of the same meal component insert once with or without zero filler', async function () {
+      const g = gate(self.instance.env.treatments_collection, 'insertOne', 2);
+      opened.push(g);
+      const meal = { date: T, utcOffset: 0, app: 'AAPS', eventType: 'Meal Bolus', insulin: 2 };
+      const replies = await Promise.all([post('treatments', meal), post('treatments', { ...meal, carbs: 0 })]);
+      g.arrived.should.equal(2);
+      const { winner, loser } = winnerAndLoser(replies);
+      loser.body.identifier.should.equal(winner.body.identifier);
+      (await col('treatments').countDocuments({ date: T, eventType: 'Meal Bolus' })).should.equal(1);
+    });
+
     // Slice 4 (merge on match): the loser is applied as a serial re-send is,
     // merged into the stored record (a device status too, ID-Q2), and for
     // treatments replaced. The first upload is stored first and the second,

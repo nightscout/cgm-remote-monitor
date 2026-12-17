@@ -66,7 +66,7 @@ describe('modern basal rendering', function () {
   });
 
   it('keeps classic chart sizing, paint and labels unchanged', function () {
-    const client = render('colors', 'default');
+    const client = render('2014', 'default');
     assert.strictEqual(client.chart.basalsHeight, client.chart.focusHeight / 4);
     assert.deepStrictEqual(client.chart.yScaleBasals.range(), [0, client.chart.focusHeight / 4]);
     assert.strictEqual(env.document.querySelector('.basalarea').getAttribute('fill'), '#0099ff');

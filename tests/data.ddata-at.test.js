@@ -45,6 +45,15 @@ function makeCtx (queries, stored) {
     store: { db: { stats: function () { return Promise.resolve({ dataSize: 1, indexSize: 1 }); } } },
     authorization: {
       isPermitted: function () { return function (req, res, next) { next(); }; }
+      // the caller's permissions come from the x-test-perms header, as shiro strings
+      , resolveWithRequest: function (req, callback) {
+        const shiro = require('shiro-trie').new();
+        shiro.add((req.headers['x-test-perms'] || '*').split(','));
+        callback(null, { shiros: [shiro] });
+      }
+      , checkMultiple: function (permission, shiros) {
+        return shiros.some(function (shiro) { return shiro.check(permission); });
+      }
     }
   };
   ctx.ddata.processTreatments = function () {};
@@ -200,6 +209,58 @@ describe('dataloader time guard', function () {
         queries.should.have.length(0);
         // let any loader that was started anyway run to completion
         setImmediate(done);
+      });
+    });
+  });
+
+  describe('per-collection read permission', function () {
+    const COLLECTIONS = ['profiles', 'devicestatus', 'food', 'activity'];
+
+    function filled () {
+      const setup = makeCtx([]);
+      setup.ctx.ddata.lastUpdated = Date.now();
+      setup.ctx.ddata.profiles = [{ _id: 'p1' }];
+      setup.ctx.ddata.devicestatus = [{ _id: 'd1' }];
+      setup.ctx.ddata.food = [{ _id: 'f1' }];
+      setup.ctx.ddata.activity = [{ _id: 'a1' }];
+      setup.ctx.ddata.sgvs = [{ _id: 's1' }];
+      setup.ctx.ddata.treatments = [{ _id: 't1' }];
+      return setup;
+    }
+
+    function get (setup, perms) {
+      return request(makeApp(setup)).get('/api/v2/ddata/at/' + new Date().toISOString()).set('x-test-perms', perms).expect(200);
+    }
+
+    it('empties the collections a caller with only entries and treatments read cannot read', function () {
+      const setup = filled();
+      return get(setup, 'api:entries:read,api:treatments:read').then(function (res) {
+        COLLECTIONS.forEach(function (key) { res.body[key].should.eql([]); });
+        res.body.sgvs.length.should.equal(1);
+        res.body.treatments.length.should.equal(1);
+        // the shared bundle is not mutated
+        setup.ctx.ddata.profiles.length.should.equal(1);
+      });
+    });
+
+    it('keeps exactly the collections the caller can read', function () {
+      return get(filled(), 'api:entries:read,api:treatments:read,api:profile:read,api:food:read').then(function (res) {
+        res.body.profiles.length.should.equal(1);
+        res.body.food.length.should.equal(1);
+        res.body.devicestatus.should.eql([]);
+        res.body.activity.should.eql([]);
+      });
+    });
+
+    it('leaves the bundle whole for a caller holding the wildcard', function () {
+      return get(filled(), '*').then(function (res) {
+        COLLECTIONS.forEach(function (key) { res.body[key].length.should.equal(1); });
+      });
+    });
+
+    it('leaves the bundle whole for a caller holding read on every collection', function () {
+      return get(filled(), '*:*:read').then(function (res) {
+        COLLECTIONS.forEach(function (key) { res.body[key].length.should.equal(1); });
       });
     });
   });

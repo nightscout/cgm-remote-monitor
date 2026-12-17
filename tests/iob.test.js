@@ -289,6 +289,39 @@ describe('IOB', function() {
       });
     });
 
+    it('keeps a pump total of zero even when bolus IOB is present', function () {
+      const status = { mills: time, pump: { iob: { iob: 0, bolusiob: 0.87 } } };
+      iob.calcTotal([], [status], profile, time).should.containEql({ iob: 0, display: '0' });
+      for (const missing of [null, undefined, '']) {
+        status.pump.iob.iob = missing;
+        iob.calcTotal([], [status], profile, time).iob.should.equal(0.87);
+      }
+    });
+
+    it('does not display a missing Loop IOB as zero', function () {
+      const status = { mills: time, loop: { iob: { iob: null } } };
+      for (const missing of [null, undefined, '', '  ', false, 'unknown']) {
+        status.loop.iob.iob = missing;
+        iob.calcTotal([], [status], profile, time).should.eql({});
+      }
+      status.loop.iob.iob = '0';
+      iob.calcTotal([], [status], profile, time).iob.should.equal(0);
+    });
+
+    it('checks the IOB timestamp inside a fresh status before preferring Loop', function () {
+      const fresh = { mills: time, openaps: { iob: { iob: 0.8 } } };
+      const loop = { mills: time, loop: { iob: { iob: 0, timestamp: time - iob.RECENCY_THRESHOLD } } };
+      const statuses = [fresh, loop];
+      const read = () => iob.calcTotal([], statuses, profile, time);
+      read().should.containEql({ iob: 0, source: 'Loop' });
+      loop.loop.iob.timestamp--;
+      read().should.containEql({ iob: 0.8, source: 'OpenAPS' });
+      loop.loop.iob.timestamp = time + 5 * 60000 + 1;
+      read().source.should.equal('OpenAPS');
+      loop.loop.iob.timestamp = time;
+      read().source.should.equal('Loop');
+    });
+
     it('should return IOB data from MiniMed Connect', function () {
       var devicestatus = [{
         device: 'connect://paradigm',

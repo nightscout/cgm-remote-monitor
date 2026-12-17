@@ -217,17 +217,22 @@ html.modern-ui {
 }
 .modern-ui .modern-dashboard .pill em { color: #e7ecf3; font-weight: 600; }
 .modern-ui .modern-dashboard .pill.warn:not(.direction):not(.rawbg) { border-color: #5b4c20; background: #211f18; }
-.modern-ui .modern-dashboard .pill.warn em { color: #ffff00; }
-.modern-ui .modern-dashboard .pill.urgent:not(.direction):not(.rawbg) { border-color: #ff5353; background: #371d24; }
-.modern-ui .modern-dashboard .pill.urgent em { color: #ff6565; }
+html.palette-high-contrast.modern-ui .modern-dashboard .pill.warn:not(.direction):not(.rawbg) { border-color: var(--ns-warning); }
+.modern-ui .modern-dashboard .pill.warn em { color: var(--ns-warning-text); }
+.modern-ui .modern-dashboard .pill.urgent:not(.direction):not(.rawbg) { border-color: var(--ns-urgent-border); background: #371d24; }
+.modern-ui .modern-dashboard .pill.urgent em { color: var(--ns-urgent-text); }
+/* The glucose heading already shows the unit. Wait for a delta value,
+   including +0, before showing a second label beside it. */
+.modern-ui .modern-dashboard .pill.delta:has(> em:empty) { display: none; }
 .modern-ui .modern-dashboard .pill.hidden { display: none !important; }
 .modern-ui .modern-dashboard .pill.rawbg { vertical-align: middle; font-size: 14px; }
-/* Retain alarm emphasis and stale-reading strike-through from the classic UI. */
+/* Keep black text legible even before the shared palette has loaded. */
+.modern-ui .alarming .modern-glucose-unit { color: inherit; }
 .modern-ui .alarming .bgButton { border-color: #e5e9ef; color: #000; }
-.modern-ui .alarming.urgent .bgButton { background: red; }
-.modern-ui .alarming.warning .bgButton { background: yellow; }
-.modern-ui .alarming-timeago .timeago.pill.warn { border: 2px solid yellow; }
-.modern-ui .alarming-timeago .timeago.pill.urgent { border: 2px solid red; }
+.modern-ui .alarming.urgent .bgButton { background: var(--ns-urgent, red); }
+.modern-ui .alarming.warning .bgButton { background: var(--ns-warning, yellow); }
+.modern-ui .alarming-timeago .timeago.pill.warn { border: 2px solid var(--ns-warning); }
+.modern-ui .alarming-timeago .timeago.pill.urgent { border: 2px solid var(--ns-urgent); }
 .modern-ui .alarming-timeago .timeago.pill label { background: none; }
 .modern-ui .focus-range {
   grid-area: range;
@@ -322,6 +327,8 @@ html.modern-ui {
 .modern-ui #viewMenu { grid-area: range; top: 100%; left: 0; right: auto; max-width: calc(100vw - 24px); font-size: 16px; }
 .modern-ui #viewMenu li { white-space: normal; }
 .modern-ui #silenceBtn { grid-area: glucose; top: 100%; right: 0; max-width: calc(100vw - 24px); }
+/* Keep clicks on the snooze link. An inline list item can cover its flex child. */
+.modern-ui #silenceBtn li { display: block; }
 .modern-ui #silenceBtn a { box-sizing: border-box; min-height: 44px; padding: 10px 12px; font-size: 18px; white-space: normal; }
 .modern-ui #drawer,
 .modern-ui #treatmentDrawer,
@@ -501,6 +508,7 @@ html.modern-ui {
 .modern-ui #drawer dl.radio dd { padding: 8px; min-height: 42px; border: 1px solid #334151; border-radius: 8px; background: #1b2430; }
 .modern-ui #drawer dl.radio dd:has(input:checked) { border-color: #729dc5; background: #23344a; }
 .modern-ui #drawer dl.radio label { font-size: 13px; }
+.modern-ui #drawer dl.radio dd.drawer-note { grid-column: 1 / -1; padding: 0 2px; min-height: 0; border: 0; background: none; color: #9aa7b4; font-size: 12px; }
 .modern-ui #drawer select,
 .modern-ui #drawer input[type="text"],
 .modern-ui #drawer input[type="number"] {

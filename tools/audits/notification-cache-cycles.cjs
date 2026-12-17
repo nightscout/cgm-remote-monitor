@@ -31,7 +31,11 @@ try {
   }};
   vm.runInNewContext(fs.readFileSync(filename, 'utf8'), sandbox, {filename});
   const levels = localRequire('../levels');
-  const ctx = {levels, bus: new EventEmitter(), notifications: {ack() {acks++;}}, pushover: {
+  const ctx = {levels, bus: new EventEmitter(), notifications: {
+    ack () { acks++; } // Pre-v16 baseline
+    , currentAlarmId () { return 1; }
+    , ackFromClient () { acks++; return true; }
+  }, pushover: {
     send(notify, callback) {sends++; callback(null, JSON.stringify({receipt: notify.notifyhash}));},
     cancelWithReceipt(receipt, callback) {cancels++; callback(null);}
   }};

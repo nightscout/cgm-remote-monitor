@@ -79,7 +79,7 @@ describe('Drawer size after a window resize (UI-DRAWER-RESIZE)', function () {
     ['shrinks from 1440px to 390px', {width: 1440, height: 900}, {width: 390, height: 844}]
   ];
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     for (const id of ['#drawer', '#adminNotifiesDrawer']) {
       for (const [label, from, to] of heightChanges) {
         it(theme + ' ' + id + ' keeps the size of a fresh open when the window ' + label, async function () {
