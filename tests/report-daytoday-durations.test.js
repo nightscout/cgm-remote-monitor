@@ -378,8 +378,7 @@ describe('day-to-day report: events with a duration', function () {
 
   function bands (day) {
     const svg = env.document.querySelector('#daytodaychart-' + day + ' svg');
-    return Array.from(svg.querySelectorAll('rect'))
-      .filter(rect => rect.getAttribute('opacity') === '0.2')
+    return Array.from(svg.querySelectorAll('rect.daily-duration'))
       .map(rect => ({
         fill: rect.getAttribute('fill')
         , x: Number(rect.getAttribute('x'))
@@ -395,6 +394,22 @@ describe('day-to-day report: events with a duration', function () {
 
   function assertNear (actual, expected, message) {
     assert.ok(Math.abs(actual - expected) < 1e-6, message + ' (x ' + actual + ', should be ' + expected + ')');
+  }
+
+  for (const scale of ['linear', 'log']) {
+    it('separates exercise labels and identifies uncaptioned events on ' + scale + ' charts', function () {
+      render([DAY1], [
+        event('Exercise', DAY1, 4, 60, {notes: 'Run'}),
+        event('Temporary Target', DAY1, 10, 90, {targetBottom: 108, targetTop: 144}),
+        event('Pump Disconnect', DAY1, 13, 20)
+      ], {othertreatments: true, units: 'mmol', scale});
+      const band = env.document.querySelector('rect.daily-duration');
+      const labelNode = env.document.querySelector('text.daily-duration-label');
+      assert.equal(labelNode.textContent, 'Run');
+      assert.ok(+labelNode.getAttribute('y') >= +band.getAttribute('y') + +band.getAttribute('height') - 0.01);
+      assert.ok(label(DAY1, 'Temporary Target 6.0–8.0 mmol/L'));
+      assert.ok(label(DAY1, 'Pump Disconnect'));
+    });
   }
 
   it('draws an event that crosses midnight on both days, clipped to each day', function () {
@@ -429,7 +444,7 @@ describe('day-to-day report: events with a duration', function () {
       assertNear(band.end, xAt(DAY2, 2), band.fill + ' band ends when the event ends');
     });
     ['Override', 'Note', 'Offline', 'Target'].forEach(function (text) {
-      assertNear(label(DAY2, text), xAt(DAY2, 1), text + ' label centred on 00:00 to 02:00');
+      assertNear(label(DAY2, text === 'Target' ? 'Target 140 mg/dL' : text), xAt(DAY2, 1), text + ' label centred on 00:00 to 02:00');
     });
   });
 
