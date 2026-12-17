@@ -5,15 +5,14 @@
 const { generateKeyPairSync, sign } = require('node:crypto');
 const { createHumanAccess } = require('../../lib/human-session/access');
 
-module.exports = function humanAccessFixture ({ tenant, mode = tenant === 'single' ? 'single' : 'multi',
+module.exports = function humanAccessFixture ({ tenant = 'single',
   now = () => Math.floor(Date.now() / 1000), issuer = 'synthetic-nightscout-human-access',
   audiences = { data: 'synthetic-human-data', management: 'synthetic-human-management' } } = {}) {
-  if (!tenant) throw new TypeError('Explicit fixture authority binding required');
   const keys = ['data', 'management'].map(purpose => {
     const pair = generateKeyPairSync('ed25519');
     return { tenant, purpose, kid: 'human-' + purpose + '-v1', publicKey: pair.publicKey, current: true,
       sign: async input => sign(null, input, pair.privateKey) };
   });
-  return Object.freeze({ access: createHumanAccess({ issuer, audiences, keys, mode, now }), keys,
+  return Object.freeze({ access: createHumanAccess({ issuer, audiences, keys, now }), keys,
     acceptedKeys: keys.map(({ kid, purpose }) => ({ kid, purpose, active: true })), issuer, audiences });
 };

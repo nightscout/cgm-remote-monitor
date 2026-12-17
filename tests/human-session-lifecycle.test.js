@@ -286,7 +286,7 @@ describe('human-session lifecycle (source doubles, actual engine and aggregate C
     const next = humanAccessFixture({ tenant, now: f.now }).keys.find(key => key.purpose === 'management');
     next.kid = 'human-management-v2';
     const keys = f.crypto.keys.map(key => ({ ...key, current: key.purpose !== 'management' })).concat(next);
-    const rotated = createHumanAccess({ issuer: f.crypto.issuer, audiences: f.crypto.audiences, keys, mode: 'single', now: f.now });
+    const rotated = createHumanAccess({ issuer: f.crypto.issuer, audiences: f.crypto.audiences, keys, now: f.now });
     const engine = createEngine({ store: createMongoStore({ collection: f.collection, tenant, consumer: 'oidc', roles: f.collection.roles }), access: rotated, now: f.now });
     f.collection.document.keys.push({ kid: next.kid, purpose: 'management', active: false });
     await assert.rejects(engine.renew({ tenant, token: issued.token, identity: f.proof() }), { code: 'HUMAN_AUTHORITY_REFUSED' });

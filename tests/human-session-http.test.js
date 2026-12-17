@@ -38,8 +38,9 @@ function request (router, { method = 'GET', path, headers = {}, body, rawBody } 
 
 describe('shared human OIDC HTTP boundary (Express without listening)', function () {
   this.timeout(10000);
-  const tenant = '11111111-1111-4111-8111-111111111111';
-  const other = '22222222-2222-4222-8222-222222222222';
+  // The single-site binding; a flow sealed under any other binding is refused.
+  const tenant = 'single';
+  const other = 'another-binding';
   const origin = 'https://nightscout.synthetic.invalid';
   let token, managementToken, profile, source, provider, service, calls, time, resolvedTenant, engine;
 
