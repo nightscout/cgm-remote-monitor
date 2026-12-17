@@ -511,7 +511,6 @@
         "tests/secrets-audit-batch.test.js",
         "tests/registry-human-session.test.js",
         "tests/connector-sources.test.js",
-        "tests/converge-rules.test.js",
         "tests/evaluator-job-context.test.js",
         "tests/evaluator-inspection.test.js",
         "tests/trusted-worker.test.js",
@@ -851,7 +850,8 @@
         "tests/tenant-archive.test.js",
         "tests/tenant-archive.integration.test.js",
         "tests/authorization.non-string-credential.test.js",
-        "tests/socket-authority.revocation.test.js"
+        "tests/socket-authority.revocation.test.js",
+        "tests/converge-rules.test.js"
       ],
       "env": true,
       "require": [
