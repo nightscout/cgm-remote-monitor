@@ -62,6 +62,11 @@ describe('human-session lifecycle (actual engine and MongoDB store)', function (
     const authority = hooked('human_lifecycle_authority_' + suffix);
     const sessions = hooked('human_lifecycle_sessions_' + suffix);
     await prepareSessions(sessions);
+    // The engine runs on a synthetic clock near 1970, so every session's
+    // expireAt is long past on the wall clock that MongoDB's TTL monitor reads
+    // (once a minute): it would remove sessions in the middle of a test. The
+    // engine checks expiry itself; the site test checks the index is created.
+    await db.collection(sessions.collectionName).dropIndex('human_session_expiry');
     await authority.insertOne({ _id: authorityId(tenant), tenant, revision: 1, keys: crypto.acceptedKeys,
       principals: [{ id: principalId(tenant, issuer, 'human-a'), issuer, providerSubject: 'human-a',
         subject: 'local_a', consumer: 'oidc', enabled: true, generation: 1, credentialGeneration: 1,
