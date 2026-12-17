@@ -131,7 +131,7 @@
 
 <style>
   /* Insulin-distribution and recorded-carbs cards (was static/css/report.css). */
-  :global(#daytodaycharts .daily-distribution) { display: grid; gap: 12px; min-width: 280px; padding-top: 14px; }
+  :global(#daytodaycharts .daily-distribution) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 280px; padding-top: 14px; }
   :global(#daytodaycharts .daily-distribution > .report-card) { --report-card-pad: 16px; margin: 0; color: var(--text-body); }
   :global(#daytodaycharts .daily-summary-caption) { margin: 0; color: var(--text-daily-summary-caption); font-size: 11px; line-height: 1.5; }
   :global(#daytodaycharts .daily-insulin-body) { display: grid; grid-template-columns: 128px minmax(0,1fr); align-items: center; gap: 12px; margin-top: 12px; }

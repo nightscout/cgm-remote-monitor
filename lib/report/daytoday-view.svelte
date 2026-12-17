@@ -129,10 +129,11 @@
   <div id="daytodaycharts" class="report-grid">
     {#each days as entry (entry.day)}
     <div class="report-card single-page" data-span="full">
+      <h3>{entry.label}</h3>
       <div class="report-scroll">
         <figure class="daily-chart-main">
           <DaytodayChart day={entry.day} data={entry.chart.data} options={entry.chart.options}
-            env={entry.chart.env} premium={entry.chart.premium} label={entry.label}/>
+            env={entry.chart.env} premium={entry.chart.premium}/>
         </figure>
       </div>
       {#if entry.distribution}

@@ -18,7 +18,6 @@
     , options = {}
     , env = {}
     , premium = false
-    , label = ''
   } = $props();
 
   let host = $state(null);
@@ -32,11 +31,8 @@
 
 {#if premium}
   <div class="daily-chart-header">
-    <h3>{label}</h3>
     <span class="daily-trend-pill">{options.translate ? options.translate('Smoothed trend') : 'Smoothed trend'}</span>
   </div>
-{:else}
-  <div class="daily-chart-date"><b>{label}</b></div>
 {/if}
 <div id="daytodaychart-{day}" bind:this={host} data-testid="day-chart"></div>
 
