@@ -81,6 +81,16 @@ describe('Service worker asset cache contracts', function () {
     }
   });
 
+  it('serves only the current main stylesheet offline, leaving newer pages to the network', async function () {
+    const state = worker('old');
+    await state.install();
+    state.offline = true;
+    assert.equal(state.fetch('/css/main.css'), undefined);
+    assert.equal(state.fetch('/css/main.css?v=new'), undefined);
+    const sheet = '/css/main.css?v=old';
+    assert.equal(await (await state.fetch(sheet)).text(), 'old:' + sheet);
+  });
+
   it('keeps installation pending until cache writes finish', async function () {
     const state = worker();
     let release, installed = false;

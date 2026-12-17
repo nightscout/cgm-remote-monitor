@@ -24,7 +24,7 @@
   <meta name="msapplication-config" content="/browserconfig.xml">
   <meta name="theme-color" content="#333333">
 
-  <link rel="preload" href="/css/main.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
+  <link rel="preload" href="/css/main.css?v=<%= encodeURIComponent(locals.cachebuster || '') %>" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="/css/drawer.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="/css/report.css?v=<%= locals.cachebuster %>" as="style" onload="this.onload=null;this.rel='stylesheet'">
   <link rel="preload" href="/css/dropdown.css" as="style" onload="this.onload=null;this.rel='stylesheet'">
@@ -50,9 +50,13 @@
           <label for="rp_from" class="translate">From</label>: <input type="date" id="rp_from">
           <label for="rp_to" class="translate">To</label>: <input type="date" id="rp_to">
           <span class="report-date-presets"><a href="#" days="1" class="presetdates"><span class="translate">Today</span></a>
+          <a href="#" days="1" data-ago="1" class="presetdates"><span class="translate">Yesterday</span></a>
+          <a href="#" days="1" data-ago="2" class="presetdates"><span class="translate">2 days ago</span></a>
           <a href="#" days="2" class="presetdates"><span class="translate">Last 2 days</span></a>
           <a href="#" days="3" class="presetdates"><span class="translate">Last 3 days</span></a>
           <a href="#" days="7" class="presetdates"><span class="translate">Last week</span></a>
+          <a href="#" days="7" data-weeks="1" class="presetdates"><span class="translate">Previous week</span></a>
+          <a href="#" days="7" data-weeks="2" class="presetdates"><span class="translate">2 weeks ago</span></a>
           <a href="#" days="14" class="presetdates"><span class="translate">Last 2 weeks</span></a>
           <a href="#" days="31" class="presetdates"><span class="translate">Last month</span></a>
           <a href="#" days="90" class="presetdates"><span class="translate">Last 3 months</span></a></span>
@@ -84,6 +88,13 @@
           <td><input type="checkbox" id="rp_enableeventtype" aria-label="Filter by event type"></td>
           <td>
             <label for="rp_eventtype" class="translate">Days with event type</label>: <select id="rp_eventtype"></select>
+          </td>
+        </tr>
+        <tr>
+          <td><input type="checkbox" id="rp_enableexclude" aria-label="Exclude days with event type"></td>
+          <td>
+            <label for="rp_exclude" class="translate">Exclude days with event type</label>: <select id="rp_exclude"></select>
+            <label for="rp_excludedate" class="translate">Exclude date</label>: <input type="date" id="rp_excludedate">
           </td>
         </tr>
         <tr>
