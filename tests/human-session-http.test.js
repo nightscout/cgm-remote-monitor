@@ -305,9 +305,10 @@ describe('shared human OIDC HTTP boundary (Express without listening)', function
   });
 
   it('refuses duplicate credentials and cross-origin browser requests while preserving Origin-less direct human bearer', async function () {
-    assert.throws(() => credential({ headers: { cookie: COOKIE + '=' + token }, rawHeaders: ['Authorization', 'Bearer ' + token] }),
+    const accepts = value => profile.access.accepts(value);
+    assert.throws(() => credential({ headers: { cookie: COOKIE + '=' + token }, rawHeaders: ['Authorization', 'Bearer ' + token] }, { accepts }),
       /HUMAN_CREDENTIAL_AMBIGUOUS/);
-    assert.throws(() => credential({ headers: {}, rawHeaders: ['Authorization', 'Bearer ' + token, 'Authorization', 'Bearer ' + token] }),
+    assert.throws(() => credential({ headers: {}, rawHeaders: ['Authorization', 'Bearer ' + token, 'Authorization', 'Bearer ' + token] }, { accepts }),
       /HUMAN_CREDENTIAL_AMBIGUOUS/);
     assert.throws(() => credential({ headers: { cookie: COOKIE + '=' + token + '; ' + COOKIE + '=' + token }, rawHeaders: [] }),
       /HUMAN_COOKIE_REFUSED/);
@@ -315,6 +316,46 @@ describe('shared human OIDC HTTP boundary (Express without listening)', function
     assert.equal(foreign.status, 403);
     const headless = await request(service.router, { path: '/session', headers: { authorization: 'Bearer ' + token } });
     assert.equal(headless.status, 200);
+  });
+});
+
+describe('which credential takes the human path (credential())', function () {
+  const profile = humanAccessFixture({ tenant: 'single' });
+  let token;
+  before(async function () {
+    const time = Math.floor(Date.now() / 1000);
+    token = await profile.access.issue({ tenant: 'single', subject: 'synthetic-subject', session: 'synthetic-data',
+      purpose: 'data', credentialVersion: 1, issuedAt: time, expiresAt: time + 600 });
+  });
+  const accepts = value => profile.access.accepts(value);
+  const req = (headers = {}, rawHeaders = [], extra = {}) => ({ headers, rawHeaders, ...extra });
+
+  it('an Authorization header that is not a human Bearer token is left to the existing authorization', function () {
+    assert.equal(credential(req({}, ['Authorization', 'Basic c3ludGhldGljOnByb3h5']), { accepts }), null);
+    assert.equal(credential(req({}, ['Authorization', 'Bearer synthetic-legacy-token']), { accepts }), null);
+    assert.equal(credential(req({}, ['Authorization', 'Basic a', 'Authorization', 'Basic b']), { accepts }), null);
+    assert.deepEqual(credential(req({ cookie: COOKIE + '=' + token }, ['Authorization', 'Basic c3ludGhldGljOnByb3h5']), { accepts }),
+      { token, cookie: true });
+    assert.deepEqual(credential(req({}, ['Authorization', 'Bearer ' + token]), { accepts }), { token, cookie: false });
+  });
+
+  it('any human credential, of either purpose, with an API secret or token is refused for every purpose', function () {
+    const legacy = [
+      { headers: { 'api-secret': 'synthetic' } }, { query: { secret: 'synthetic' } }, { query: { token: 'synthetic' } },
+      { body: { secret: 'synthetic' } }, { body: [{ token: 'synthetic' }] }, { rawHeaders: ['Authorization', 'Bearer synthetic-legacy-token'] }
+    ];
+    const human = [{ headers: { cookie: COOKIE + '=' + token } }, { headers: { cookie: MANAGEMENT_COOKIE + '=' + token } },
+      { rawHeaders: ['Authorization', 'Bearer ' + token] }];
+    for (const one of human) {
+      for (const other of legacy) {
+        for (const purpose of ['data', 'management']) {
+          const request = req({ ...one.headers, ...other.headers }, [...(one.rawHeaders || []), ...(other.rawHeaders || [])],
+            { query: other.query, body: other.body });
+          assert.throws(() => credential(request, { purpose, accepts }), /HUMAN_CREDENTIAL_AMBIGUOUS/, JSON.stringify([one, other, purpose]));
+        }
+      }
+    }
+    assert.equal(credential(req({ 'api-secret': 'synthetic' }), { accepts }), null);
   });
 });
 

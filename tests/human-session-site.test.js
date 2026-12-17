@@ -338,3 +338,56 @@ describe('optional OIDC on a single site: concurrency, delivery and lifetime', f
     await request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(401);
   });
 });
+
+describe('optional OIDC on a single site: transports, mixing and refusals', function () {
+  this.timeout(60000);
+  const site = withSite();
+  const ack = '/api/v1/notifications/ack?level=1&group=default&time=60000';
+
+  it('a cookie request to a state-changing GET route needs same-origin evidence; a bearer does not', async function () {
+    const cookie = await site.cookieFor('carer-1');
+    site.acked.length = 0;
+    await request(site.app).get(ack).set('Cookie', cookie).set('Sec-Fetch-Site', 'same-site').expect(403);
+    await request(site.app).get(ack).set('Cookie', cookie).expect(403);
+    assert.equal(site.acked.length, 0);
+    await request(site.app).get(ack).set('Cookie', cookie).set('Sec-Fetch-Site', 'same-origin').expect(200);
+    await request(site.app).get(ack).set('Cookie', cookie).set('Origin', ORIGIN).expect(200);
+    await request(site.app).get(ack).set('Authorization', 'Bearer ' + await site.tokenFor('carer-1')).expect(200);
+    assert.equal(site.acked.length, 3);
+  });
+
+  it('renewing a cookie session never yields a bearer token', async function () {
+    const cookie = await site.cookieFor('alice-1');
+    const probe = await request(site.app).get('/api/v2/oidc/session').set('Cookie', cookie).expect(200);
+    const renew = transport => request(site.app).post('/api/v2/oidc/renew').set('Cookie', cookie).set('Origin', ORIGIN)
+      .set('x-ns-csrf', probe.body.csrf).send({ transport });
+    assert.equal((await renew('bearer')).status, 400);
+    assert.equal((await renew('cookie')).status, 200);
+  });
+
+  it('an Authorization header that is not a human bearer token keeps the API secret path', async function () {
+    await request(site.app).get('/api/v1/entries.json').set('api-secret', site.hash)
+      .set('Authorization', 'Basic ' + Buffer.from('synthetic:proxy').toString('base64')).expect(200);
+    await request(site.app).get('/api/v1/entries.json').set('api-secret', site.hash)
+      .set('Authorization', 'Bearer synthetic-not-a-human-token').expect(200);
+  });
+
+  it('any human credential together with an API secret is refused on every route', async function () {
+    const cookie = await site.cookieFor('carer-1');
+    const token = await site.tokenFor('carer-1');
+    const managementNamed = '__Host-ns-human-management=' + token;
+    for (const path of ['/api/v1/entries.json', '/api/v2/authorization/subjects']) {
+      await request(site.app).get(path).set('api-secret', site.hash).expect(200);
+      await request(site.app).get(path).set('api-secret', site.hash).set('Cookie', cookie).expect(401);
+      await request(site.app).get(path).set('api-secret', site.hash).set('Cookie', managementNamed).expect(401);
+      await request(site.app).get(path).set('api-secret', site.hash).set('Authorization', 'Bearer ' + token).expect(401);
+    }
+  });
+
+  it('a refused human transport on the alarm ACK route answers 403, a human refusal 401', async function () {
+    const token = await site.tokenFor('carer-1');
+    await request(site.app).get(ack).set('Authorization', 'Bearer ' + token).set('Sec-Fetch-Site', 'cross-site').expect(403);
+    const viewer = await site.tokenFor('viewer-1');
+    await request(site.app).get(ack).set('Authorization', 'Bearer ' + viewer).expect(401);
+  });
+});
