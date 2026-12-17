@@ -152,6 +152,7 @@
         "tests/human-access.test.js",
         "tests/human-access-vault.test.js",
         "tests/human-access-vault-native-guard.test.js",
+        "tests/human-session-client.test.js",
         "tests/human-session-http.test.js",
         "tests/human-session-lifecycle.test.js",
         "tests/human-session-provider.test.js",
@@ -304,7 +305,8 @@
         "tests/authorization.non-string-credential.test.js",
         "tests/socket-authority.revocation.test.js",
         "tests/authorization-exchange-contract.test.js",
-        "tests/human-session-provision.test.js"
+        "tests/human-session-provision.test.js",
+        "tests/human-session-site.test.js"
       ],
       "env": true,
       "require": [

@@ -1,0 +1,206 @@
+'use strict';
+
+// Optional OIDC sign-in on a single site, through the actual boot
+// (lib/server/bootevent.js), the actual server app and the actual sockets,
+// against the MongoDB test database. The identity provider is the in-process
+// synthetic fixture (tests/fixtures/human-oidc-provider.js); no request leaves
+// the process. Identities and keys are synthetic and generated per run.
+//
+// - ENABLE=oidc with complete settings: a listed person signs in and the human
+//   session authorizes API v1, API v3, the socket and the alarm ACK with the
+//   bound subject's current roles; a refused or revoked session gets nothing.
+// - ENABLE=oidc with incomplete settings: the site boots with a boot error that
+//   names the setting, never a value.
+// - ENABLE without oidc: no OIDC routes, no human session, today's replies.
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const { createHash, generateKeyPairSync, randomBytes } = require('node:crypto');
+const request = require('supertest');
+const io = require('socket.io-client');
+const providerFixture = require('./fixtures/human-oidc-provider');
+const language = require('../lib/language')();
+
+const PREFIX = 'oidcsite_';
+const ORIGIN = 'https://site.example.test';
+const OIDC_NAMES = ['OIDC_ISSUER', 'OIDC_CLIENT_ID', 'OIDC_CLIENT_SECRET', 'OIDC_ORIGIN', 'OIDC_COOKIE_KEY',
+  'OIDC_ACCESS_SIGNING_KEY', 'OIDC_IDENTITIES', 'OIDC_FALLBACK_ROLES'];
+
+// Boots a site with ENABLE and the given OIDC settings in the process
+// environment, restoring both after the boot (runtime.single reads them once).
+function bootSite (enable, settings, done) {
+  const saved = Object.fromEntries(['ENABLE', 'API_SECRET', 'AUTH_DEFAULT_ROLES', 'MONGO_AUTHENTICATION_COLLECTIONS_PREFIX', ...OIDC_NAMES]
+    .map(name => [name, process.env[name]]));
+  for (const name of OIDC_NAMES) delete process.env[name];
+  const apiSecret = randomBytes(24).toString('hex');
+  Object.assign(process.env, { ENABLE: enable, API_SECRET: apiSecret, AUTH_DEFAULT_ROLES: 'denied',
+    MONGO_AUTHENTICATION_COLLECTIONS_PREFIX: PREFIX }, settings);
+  const env = require('../lib/server/env')();
+  env.insecureUseHttp = true;
+  require('../lib/server/bootevent')(env, language).boot(ctx => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    done(env, ctx, createHash('sha1').update(apiSecret).digest('hex'));
+  });
+}
+
+async function wipe (ctx) {
+  for (const name of ['human_authority', 'subjects', 'roles']) await ctx.store.collection(PREFIX + name).deleteMany({});
+}
+
+describe('optional OIDC sign-in on a single site (ENABLE=oidc, actual boot)', function () {
+  this.timeout(30000);
+  const self = this;
+  let fetch;
+
+  before(function (done) {
+    providerFixture({ redirectUri: ORIGIN + '/api/v2/oidc/callback' }).then(provider => {
+      self.provider = provider;
+      fetch = globalThis.fetch;
+      globalThis.fetch = provider.fetch;
+      const pem = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
+      bootSite('careportal api oidc', { OIDC_ISSUER: provider.issuer, OIDC_CLIENT_ID: provider.clientId,
+        OIDC_CLIENT_SECRET: provider.clientSecret, OIDC_ORIGIN: ORIGIN, OIDC_COOKIE_KEY: randomBytes(32).toString('base64'),
+        OIDC_ACCESS_SIGNING_KEY: pem, OIDC_IDENTITIES: 'sub:alice-1=careportal+readable,sub:viewer-1=readable,sub:carer-1=admin' }, (env, ctx) => {
+        self.env = env;
+        self.ctx = ctx;
+        self.acked = [];
+        self.app = require('../lib/server/app')(env, ctx);
+        ctx.notifications.ackFromClient = async (level, group, silenceTime) => { self.acked.push({ level, group, silenceTime }); return true; };
+        self.server = http.createServer(self.app);
+        require('../lib/server/websocket')(env, ctx, self.server);
+        self.server.listen(0, '127.0.0.1', () => { self.port = self.server.address().port; done(); });
+      });
+    }, done);
+  });
+  after(async function () {
+    globalThis.fetch = fetch;
+    for (const socket of self.sockets || []) socket.close();
+    if (self.server) await new Promise(resolve => self.server.close(resolve));
+    if (self.ctx) {
+      await wipe(self.ctx);
+      await self.ctx.store.collection('treatments').deleteMany({ enteredBy: 'oidc-site-test' });
+    }
+  });
+
+  const cookie = (response, name) => (response.headers['set-cookie'] || []).map(value => value.split(';')[0])
+    .find(value => value.startsWith(name) && !value.endsWith('='));
+
+  // The browser's code flow, through the mounted routes; bearer transport
+  // returns the access token in the callback's JSON body.
+  async function signIn (subject) {
+    const start = await request(self.app).post('/api/v2/oidc/login').set('Origin', ORIGIN).send({ transport: 'bearer' }).expect(200);
+    const callback = new URL(self.provider.authorize(start.body.location, { subject }));
+    return request(self.app).get(callback.pathname + callback.search).set('Cookie', cookie(start, '__Host-ns-oidc-flow-'));
+  }
+  async function tokenFor (subject) {
+    const done = await signIn(subject);
+    assert.equal(done.status, 200, JSON.stringify(done.body));
+    assert.equal(typeof done.body.token, 'string');
+    return done.body.token;
+  }
+  function open (path) {
+    const socket = io('http://127.0.0.1:' + self.port + path, { transports: ['websocket'], forceNew: true, reconnection: false });
+    (self.sockets = self.sockets || []).push(socket);
+    return new Promise((resolve, reject) => { socket.once('connect', () => resolve(socket)); socket.once('connect_error', reject); });
+  }
+  const call = (socket, event, ...args) => new Promise(resolve => socket.emit(event, ...args, resolve));
+
+  it('boots with the OIDC routes mounted and no boot error', function () {
+    assert.equal(typeof self.ctx.humanSessions?.authenticate, 'function');
+    assert.deepEqual((self.ctx.bootErrors || []).map(error => error.desc), []);
+  });
+
+  it('signs in a listed person, and the session authorizes API v1 and API v3 with that subject\'s roles', async function () {
+    const token = await tokenFor('alice-1');
+    const bearer = { Authorization: 'Bearer ' + token };
+    await request(self.app).get('/api/v1/entries.json').set(bearer).expect(200);
+    await request(self.app).post('/api/v1/treatments').set(bearer)
+      .send({ eventType: 'Note', notes: 'synthetic', enteredBy: 'oidc-site-test', created_at: new Date().toISOString() }).expect(200);
+    const v3 = await request(self.app).get('/api/v3/treatments?limit=1').set(bearer);
+    assert.equal(v3.status, 200, JSON.stringify(v3.body));
+    // careportal + readable grant no admin: the management API stays closed.
+    await request(self.app).get('/api/v2/authorization/subjects').set(bearer).expect(401);
+  });
+
+  it('a read-only person reads but cannot write', async function () {
+    const bearer = { Authorization: 'Bearer ' + await tokenFor('viewer-1') };
+    await request(self.app).get('/api/v1/entries.json').set(bearer).expect(200);
+    await request(self.app).post('/api/v1/treatments').set(bearer)
+      .send({ eventType: 'Note', notes: 'synthetic', enteredBy: 'oidc-site-test' }).expect(401);
+  });
+
+  it('refuses an unlisted person at sign-in and a forged or revoked session at every API', async function () {
+    const refused = await signIn('stranger-1');
+    assert.notEqual(refused.status, 200);
+    assert.equal(refused.body.token, undefined);
+    const token = await tokenFor('alice-1');
+    const forged = token.slice(0, -4) + (token.endsWith('AAAA') ? 'BBBB' : 'AAAA');
+    await request(self.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + forged).expect(401);
+    await request(self.app).get('/api/v3/entries?limit=1').set('Authorization', 'Bearer ' + forged).expect(401);
+    await request(self.app).post('/api/v2/oidc/logout').set('Authorization', 'Bearer ' + token).send({}).expect(200);
+    await request(self.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(401);
+  });
+
+  it('authorizes a socket through the human session and refuses its writes once the session is revoked', async function () {
+    const token = await tokenFor('carer-1');
+    const socket = await open('');
+    const authorized = await call(socket, 'authorize', { token });
+    assert.equal(authorized.read, true, JSON.stringify(authorized));
+    const added = await call(socket, 'dbAdd', { collection: 'treatments',
+      data: { eventType: 'Note', notes: 'synthetic', enteredBy: 'oidc-site-test', created_at: new Date().toISOString() } });
+    assert.equal(Array.isArray(added), true, JSON.stringify(added));
+    await request(self.app).post('/api/v2/oidc/logout').set('Authorization', 'Bearer ' + token).send({}).expect(200);
+    const after = await call(socket, 'dbAdd', { collection: 'treatments',
+      data: { eventType: 'Note', notes: 'synthetic', enteredBy: 'oidc-site-test', created_at: new Date().toISOString() } });
+    assert.deepEqual(after, { result: 'Not authorized' });
+  });
+
+  it('acknowledges an alarm through the human session, and not after it is revoked', async function () {
+    const token = await tokenFor('carer-1');
+    const socket = await open('/alarm');
+    const subscribed = await call(socket, 'subscribe', { humanToken: token });
+    assert.equal(subscribed.success, true, JSON.stringify(subscribed));
+    assert.equal(subscribed.ack, true);
+    self.acked.length = 0;
+    assert.deepEqual(await call(socket, 'ack', 1, 'default', 60000), { success: true });
+    assert.deepEqual(self.acked, [{ level: 1, group: 'default', silenceTime: 60000 }]);
+    await request(self.app).post('/api/v2/oidc/logout').set('Authorization', 'Bearer ' + token).send({}).expect(200);
+    const late = await Promise.race([call(socket, 'ack', 1, 'default', 60000), new Promise(resolve => setTimeout(() => resolve('no reply'), 1000))]);
+    assert.notDeepEqual(late, { success: true });
+    assert.equal(self.acked.length, 1);
+  });
+});
+
+describe('optional OIDC on a single site: misconfigured and off', function () {
+  this.timeout(30000);
+
+  it('ENABLE=oidc with a missing setting boots with a boot error naming settings, never a value', function (done) {
+    const secret = 'synthetic-client-secret-' + randomBytes(8).toString('hex');
+    bootSite('careportal oidc', { OIDC_ISSUER: 'https://identity.synthetic.invalid', OIDC_CLIENT_ID: 'nightscout-synthetic',
+      OIDC_CLIENT_SECRET: secret, OIDC_ORIGIN: ORIGIN }, (env, ctx) => {
+      try {
+        assert.equal(ctx.humanSessions, undefined);
+        const errors = (ctx.bootErrors || []).filter(error => error.desc === 'Unable to setup optional OIDC');
+        assert.equal(errors.length, 1, JSON.stringify(ctx.bootErrors));
+        assert.match(String(errors[0].err), /cookie key|OIDC/);
+        assert.equal(JSON.stringify(ctx.bootErrors).includes(secret), false);
+        done();
+      } catch (error) { done(error); }
+    });
+  });
+
+  it('ENABLE without oidc mounts no OIDC route and keeps API secret authorization', function (done) {
+    bootSite('careportal api', { OIDC_ISSUER: 'https://identity.synthetic.invalid' }, (env, ctx, hash) => {
+      (async () => {
+        assert.equal(ctx.humanSessions ?? null, null);
+        assert.deepEqual((ctx.bootErrors || []).map(error => error.desc), []);
+        const app = require('../lib/server/app')(env, ctx);
+        await request(app).get('/api/v2/oidc/session').expect(404);
+        await request(app).post('/api/v2/oidc/login').set('Origin', ORIGIN).send({}).expect(404);
+        await request(app).get('/api/v1/entries.json').expect(401);
+        await request(app).get('/api/v1/entries.json').set('api-secret', hash).expect(200);
+      })().then(() => done(), done);
+    });
+  });
+});
