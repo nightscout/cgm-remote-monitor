@@ -703,6 +703,7 @@
         "tests/authdelay.test.js",
         "tests/authorization-reload-boundary.test.js",
         "tests/human-session-provision.test.js",
+        "tests/human-session-site.test.js",
         "tests/authsubjects.test.js",
         "tests/boot-index-ready.test.js",
         "tests/boot-sequence-integration.test.js",
