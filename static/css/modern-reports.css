@@ -190,6 +190,7 @@
 .modern-ui .report-page .daily-chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #edf1f6; color: #657c97; font-size: 11px; }
 .modern-ui .report-page .daily-chart-legend span { display: inline-flex; align-items: center; gap: 8px; }
 .modern-ui .report-page .daily-chart-legend span::before { content: ''; display: inline-block; width: 22px; height: 3px; border-radius: 3px; background: #009b73; }
+.modern-ui .report-page .daily-chart-legend .daily-legend-profile::before { height: 8px; border: 1px solid #007f80; background: #c6e6e6; }
 .modern-ui .report-page .daily-chart-legend .daily-legend-target::before { height: 10px; border: 1px solid #d3eee1; background: #e8f7ef; }
 .modern-ui .report-page .daily-chart-legend .daily-legend-basal::before { height: 2px; background: #347de1; }
 .modern-ui .report-page .daily-chart-legend :is(.daily-legend-bolus, .daily-legend-carbs)::before { width: 8px; height: 8px; border-radius: 50%; background: #347de1; }
