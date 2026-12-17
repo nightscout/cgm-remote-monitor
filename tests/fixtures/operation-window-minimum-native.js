@@ -38,9 +38,11 @@ function create ({ receiptPrefix = '' } = {}) {
     previousMode = scope.getTenancyMode(); scope.setTenancyMode('multi');
     console.log('MINIMUM_NATIVE_START ' + JSON.stringify({ pid: process.pid, container, image: IMAGE, boundSeconds: 180, tmpfs: true }));
     const password = crypto.randomBytes(24).toString('hex');
-    containerID = execFileSync('docker', ['run', '--pull', 'never', '--tmpfs', '/var/lib/postgresql/data:rw,size=768m', '--name', container, '--label', 'nightscout.test=operation-window-minimum', '-d', '-p', '127.0.0.1::5432',
+    // Pulled when absent, as the other fixtures that pin this digest do; the
+    // bound covers a first pull on a fresh CI runner.
+    containerID = execFileSync('docker', ['run', '--tmpfs', '/var/lib/postgresql/data:rw,size=768m', '--name', container, '--label', 'nightscout.test=operation-window-minimum', '-d', '-p', '127.0.0.1::5432',
       '-e', 'POSTGRES_USER=bootstrap', '-e', 'POSTGRES_PASSWORD', '-e', 'POSTGRES_DB=nightscout_minimum_test', IMAGE],
-    { env: { ...process.env, POSTGRES_PASSWORD: password }, timeout: 30000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    { env: { ...process.env, POSTGRES_PASSWORD: password }, timeout: 150000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
     assert.match(containerID, /^[a-f0-9]{64}$/);
     owned = true;
     spawn('sh', ['-c', 'while kill -0 "$1" 2>/dev/null; do sleep 2; done; docker rm -f -v "$2" >/dev/null 2>&1', 'reaper', String(process.pid), containerID],
