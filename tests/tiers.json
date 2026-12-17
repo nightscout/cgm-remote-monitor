@@ -181,6 +181,7 @@
         "tests/profile-sinks.test.js",
         "tests/profileeditor.defaults.test.js",
         "tests/profileeditor.empty-name.test.js",
+        "tests/report-weektoweek.test.js",
         "tests/report-daytoday-durations.test.js"
       ],
       "env": true,

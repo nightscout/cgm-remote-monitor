@@ -402,6 +402,11 @@ label {
 @media print { .gd-pentagon { break-inside: avoid; } }
 
 
+.wtw-comparison { max-width: 100%; overflow: auto; margin: 12px 0; }
+.wtw-comparison summary { cursor: pointer; font-weight: bold; }
+.wtw-comparison table { width: 100%; font-variant-numeric: tabular-nums; }
+.wtw-comparison th, .wtw-comparison td { text-align: right; white-space: nowrap; padding: 6px; }
+.wtw-comparison th:first-child { text-align: left; }
 .wtw-legend { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 12px 0 16px; padding: 10px 14px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; font-size: 13px; color: #334155; }
 .wtw-legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .wtw-legend-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }

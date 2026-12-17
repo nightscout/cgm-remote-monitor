@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 
 const assert = require('assert/strict');
 const moment = require('moment'); require('moment-timezone');
@@ -40,7 +40,7 @@ describe('week-to-week report', function () {
     const record = {
       startDate: '2020-01-01T00:00:00Z',
       defaultProfile: 'Default',
-      store: { Default: { timezone: 'UTC', basal } }
+      store: { Default: { timezone: options.timezone || 'UTC', basal } }
     };
     const profile = createProfile(structuredClone([record]), { moment });
 
@@ -69,7 +69,7 @@ describe('week-to-week report', function () {
       alldays: days.length,
       combobolusTreatments: [],
       devicestatus: [],
-      profiles: [structuredClone(record)],
+      profiles: options.profiles || [structuredClone(record)],
       profileSwitchTreatments: [],
       tempbasalTreatments: [],
       treatments: []
@@ -191,12 +191,31 @@ describe('week-to-week report', function () {
     assert.equal(week2Aside.querySelector('.daily-carbs-track > span').style.width, '100%');
   });
 
+  it('separates months and averages only selected days across DST and gaps', function () {
+    render(['2025-03-30', '2025-03-31', '2025-04-02'], {theme: 'immersive', timezone: 'Europe/London'}, {
+      '2025-03-31': {dailyCarbs: 50}, '2025-04-02': {dailyCarbs: 75}
+    });
+    const rows = Array.from(env.document.querySelectorAll('.wtw-comparison tr'), row => Array.from(row.cells, cell => cell.textContent));
+    assert.deepEqual(rows[1].slice(0, 4), ['2025-03', '2', '23.5 / 11.8', '23.5 / 11.8']);
+    assert.equal(rows[1][5], '50.0 / 25.0');
+    assert.equal(rows[2][5], '75.0 / 75.0');
+    assert.equal(rows[3][1], '3');
+    assert.equal(rows[3][5], '125.0 / 41.7');
+    assert.ok(env.document.querySelector('.daily-chart-header'));
+  });
+
+  it('withholds unknown profile totals and future insulin while keeping recorded carbs', function () {
+    for (const [day, options] of [['2025-01-01', {profiles: []}], ['2099-01-01', {}]]) {
+      render([day], options, {[day]: {dailyCarbs: 30}});
+      assert.equal(env.document.querySelector('.daily-insulin-total').textContent, '—');
+      assert.equal(env.document.querySelector('.daily-carbs-total').textContent, '30 g');
+    }
+  });
+
   it('supports default (non-modern) theme rendering without errors', function () {
-    render(['2025-01-01'], { theme: 'default' });
+    render(['2025-01-01'], { theme: '2014' });
     const chart = env.document.querySelector('#weektoweekchart-2025-01-01-2025-01-01');
     assert.ok(chart.querySelector('b'));
     assert.equal(chart.querySelector('.daily-chart-header'), null);
   });
 });
-
-

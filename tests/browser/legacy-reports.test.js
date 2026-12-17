@@ -994,7 +994,17 @@ describe('legacy reports in a real browser', function () {
       await page.locator('#weektoweek').click();
       for (const scale of ['wrp_log', 'wrp_linear']) {
         await page.locator('#' + scale).check(); await show(page);
-        const colors = await page.locator('#weektoweek-placeholder circle[cx][cy]').evaluateAll(nodes => nodes.filter(node => node.__data__.type === 'sgv').map(node => node.getAttribute('fill')));
+        const colors = await page.locator('#weektoweek-placeholder .daily-chart-svg').evaluateAll(charts => charts.flatMap(svg => [
+          ...Array.from(svg.querySelectorAll('circle')).filter(n => n.__data__.type === 'sgv').map(n => n.getAttribute('fill')),
+          ...Array.from(svg.querySelectorAll('.daytoday-glucose-line')).flatMap(n => n.__data__.map(() => n.getAttribute('stroke')))
+        ]));
+        await page.locator('.wtw-comparison summary').click();
+        const monthly = await page.locator('.wtw-comparison tr').nth(1).locator('th, td').allTextContents();
+        assert.deepEqual(monthly.slice(0, 2), ['2015-09', '7']);
+        const previous = await page.locator('.wtw-comparison tr').nth(2).locator('th, td').allTextContents();
+        assert.deepEqual(previous.slice(0, 2), ['2015-08', '24']);
+        assert.equal(monthly.length, 8);
+        assert.ok(!monthly.join().includes('NaN'));
         assert.equal(colors.length, 16);
         for (const color of ['31, 119, 180', '255, 127, 14', '44, 160, 44', '214, 39, 40', '148, 103, 189', '140, 86, 75', '23, 190, 207']) assert.ok(colors.includes('rgb(' + color + ')'));
       }
