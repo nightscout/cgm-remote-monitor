@@ -1,7 +1,7 @@
 'use strict';
 
 // Actual engine and Ed25519 access in both modes. Single uses the actual Mongo
-// aggregate adapter over doubled I/O; multitenant uses the explicitly test-only
+// adapter over doubled I/O (the authority document and one document per session); multitenant uses the explicitly test-only
 // authority store below. No PostgreSQL adapter, native DB or process is claimed.
 const { createEngine } = require('../../lib/human-session/engine');
 const { createMongoStore, authorityId, principalId } = require('../../lib/human-session/mongo');
@@ -28,6 +28,47 @@ module.exports = function fixture ({ tenant, now = () => Math.floor(Date.now() /
       this.document = clone(next);
       return clone(next);
     }
+  };
+  // Single-site sessions are one document each (mongo.js, slice F e3de110c1):
+  // an in-memory collection with the queries and updates the adapter sends.
+  const sessionDocuments = new Map();
+  const matches = (document, filter) => Object.entries(filter).every(([key, wanted]) => {
+    if (key === 'tokens.hash') return document.tokens.some(token => token.hash === wanted);
+    const value = document[key];
+    if (wanted && typeof wanted === 'object' && !(wanted instanceof Date)) {
+      if (Object.hasOwn(wanted, '$in')) return wanted.$in.includes(value);
+      if (Object.hasOwn(wanted, '$lte')) return value <= wanted.$lte;
+    }
+    return value instanceof Date ? value.getTime() === wanted.getTime() : value === wanted;
+  });
+  const copy = document => ({ ...clone(document), expireAt: new Date(document.expireAt.getTime()) });
+  const apply = (document, update) => {
+    Object.assign(document, update.$set || {});
+    for (const [key, by] of Object.entries(update.$inc || {})) document[key] += by;
+    for (const [key, value] of Object.entries(update.$max || {})) if (value > document[key]) document[key] = value;
+  };
+  const selected = filter => [...sessionDocuments.values()].filter(document => matches(document, filter));
+  const sessions = {
+    async findOne (filter) { const [found] = selected(filter); return found ? copy(found) : null; },
+    find (filter) { return { toArray: async () => selected(filter).map(copy) }; },
+    async insertOne (document) { sessionDocuments.set(document._id, copy(document)); },
+    async updateOne (filter, update) {
+      const [found] = selected(filter);
+      if (found) apply(found, update);
+      return { matchedCount: found ? 1 : 0, modifiedCount: found ? 1 : 0 };
+    },
+    async updateMany (filter, update) {
+      const found = selected(filter);
+      for (const document of found) apply(document, update);
+      return { matchedCount: found.length, modifiedCount: found.length };
+    },
+    async findOneAndReplace (filter, next) {
+      const [found] = selected(filter);
+      if (!found) return null;
+      sessionDocuments.set(found._id, copy(next));
+      return copy(next);
+    },
+    async deleteMany (filter) { for (const document of selected(filter)) sessionDocuments.delete(document._id); }
   };
   let fence = Promise.resolve();
   const multitenantTestStore = {
@@ -70,7 +111,7 @@ module.exports = function fixture ({ tenant, now = () => Math.floor(Date.now() /
   const subjects = { 'synthetic-human': collection.document.principals[0].permissionGroups };
   const roles = { forSubject: async id => Object.hasOwn(subjects, id) ? subjects[id] : null, fallback: null };
   const worker = () => createEngine({ store: tenant === 'single'
-    ? createMongoStore({ collection, tenant, consumer: 'oidc', roles }) : multitenantTestStore, access: crypto.access, now });
+    ? createMongoStore({ collection, sessions, tenant, consumer: 'oidc', roles }) : multitenantTestStore, access: crypto.access, now });
   const engine = worker();
   return { crypto, collection, subjects, identity, engine, worker,
     login: purpose => engine.login({ tenant, identity, purpose: purpose || 'data' }) };
