@@ -49,7 +49,8 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // (72,792 reports / 414,249 combined), with no change to these limits.
 // Scheduled profile targets and decimal axis labels add 937 compressed bytes
 // (73,021 to 73,958 with Node 26.15.0). Retain the existing overall limit.
-const limits = {app: 349000, reports: 73970, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Profile-local report shortcuts add 112 bytes (73,958 to 74,070).
+const limits = {app: 349000, reports: 74082, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;

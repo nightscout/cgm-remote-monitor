@@ -297,6 +297,28 @@ describe('legacy reports in a real browser', function () {
     });
   }
 
+  it('selects profile-local days and complete weeks separately from rolling ranges', async function () {
+    await withReports(async page => {
+      await page.clock.setFixedTime(new Date('2025-03-11T03:00:00Z'));
+      await page.evaluate(() => {
+        window.Nightscout.client.sbx.data.profile.loadData([{defaultProfile: 'Home', startDate: '2020-01-01',
+          store: {Home: {timezone: 'America/Los_Angeles'}}}]);
+      });
+      for (const [selector, from, to] of [
+        ['[days="1"]:not([data-ago])', '2025-03-10', '2025-03-10'],
+        ['[data-ago="1"]', '2025-03-09', '2025-03-09'],
+        ['[data-ago="2"]', '2025-03-08', '2025-03-08'],
+        ['[data-weeks="1"]', '2025-03-03', '2025-03-09'],
+        ['[data-weeks="2"]', '2025-02-24', '2025-03-02'],
+        ['[days="7"]:not([data-weeks])', '2025-03-04', '2025-03-10']
+      ]) {
+        await page.locator('a.presetdates' + selector).click();
+        assert.equal(await page.locator('#rp_from').inputValue(), from);
+        assert.equal(await page.locator('#rp_to').inputValue(), to);
+      }
+    });
+  });
+
   it('should produce some html', async function () {
     this.timeout(90000);
     await withReports(async page => {
