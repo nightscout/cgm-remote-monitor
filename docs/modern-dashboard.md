@@ -100,6 +100,10 @@ Care Portal retains event-specific field visibility and treatment validation. It
 
 ## Reports
 
+In **Week to Week**, open **Weekly and monthly totals and daily averages**. Each pair of numbers shows the total followed by the daily average. The table groups selected days by calendar month and by the same seven-day windows as the charts. Excluded days do not count toward the average. A week can span two months.
+
+Basal uses historical profile rates and recorded adjustments. If a period includes an unfinished day or lacks profile coverage, a dash replaces basal and total insulin. Recorded boluses and nutrition remain visible. A zero for a recorded field means there were no amounts in the available records. Gaps in uploads can affect these figures.
+
 In **Day to Day**, turn on **Profile targets** and press **Show** to compare the scheduled range (teal) with the fixed report range (green). Hover over a reading to see the schedule at that time. This overlay follows historical profiles and profile switches. Temporary targets and Loop overrides can change the active target independently. Missing schedules or unknown units leave a gap. Report statistics still use the fixed range.
 
 In **Day to Day**, select **IOB**, **COB** or both and press **Show**. Hover over a glucose reading to see the insulin on board (U) and carbs on board (g) reported by Loop. Each value shows its own measurement time. The tooltip uses the most recent value at or before the selected time, up to 15 minutes earlier. A reported zero appears as zero. If a value is missing or older, its row is omitted. These rows use Loop history only, even when Nightscout can draw an estimated curve from treatments.

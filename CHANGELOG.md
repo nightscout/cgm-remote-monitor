@@ -9,6 +9,7 @@ All notable changes to cgm-remote-monitor are documented in this file.
 - **Dashboard settings** can show scheduled basal alongside a temporary rate, reported OpenAPS insulin activity, and fields from the latest OpenAPS suggestion. These options default to off.
 - **Day to Day** now labels exercise and temporary targets, matches the prediction key to the chart and shows a right-hand IOB scale. Day to Day and Loopalyzer check for uploaded IOB and COB separately each day and identify treatment estimates.
 - **Reports** can exclude days by event type or date. Treatments can filter individual notes, and Profiles shows uploaded Loop limits and override presets.
+- **Week to Week** shows weekly insulin and nutrition cards. Expand the comparison table for totals and daily averages by week and calendar month, using only selected days.
 - **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
 - **Day to Day** can overlay scheduled profile targets and show them alongside historical Loop IOB and COB on hover. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
 
