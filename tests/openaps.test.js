@@ -264,10 +264,13 @@ describe('openaps', function ( ) {
     value.should.equal('2m ago');
     sbx.extendedSettings = {showDetails: true};
     openaps.updateVisualisation(sbx);
-    value.should.equal('2m ago T 5.5 ISF 2.5 CR 7.9 SR 1');
+    value.should.equal('2m ago (Uploader units) T 5.5 ISF 2.5 CR 7.9 SR 1');
     prop.lastSuggested = {moment: prop.lastLoopMoment, current_target: 150, ISF: 86, CR: 11, reason: 'Target: <b>oops</b>, CR: 4.2x'};
     openaps.updateVisualisation(sbx);
-    value.should.equal('2m ago T 150 ISF 86 CR 11');
+    value.should.equal('2m ago (Uploader units) T 150 ISF 86 CR 11');
+    prop.lastSuggested = {moment: prop.lastLoopMoment, reason: 'Target: 5,5, ISF: 2,4, CR: 7,9'};
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago');
     prop.lastSuggested.moment = prop.lastLoopMoment.clone().subtract(1, 'hour');
     openaps.updateVisualisation(sbx);
     value.should.equal('2m ago');
