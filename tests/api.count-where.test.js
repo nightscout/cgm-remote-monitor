@@ -59,15 +59,18 @@ describe('Count REST api', function ( ) {
     self.docs = await shape.load(self.ctx, 'days-of-history');
   });
 
-  afterEach(async function () {
+  // The shape also writes device statuses and a profile; clear every collection
+  // it wrote, or later files (shuffled after this one) read five days of statuses.
+  async function clearShape () {
     await self.archive( ).deleteMany({ });
     await self.treatments( ).deleteMany({ });
-  });
+    await self.ctx.devicestatus( ).deleteMany({ });
+    await self.ctx.profile( ).deleteMany({ });
+  }
 
-  after(async function () {
-    await self.archive( ).deleteMany({ });
-    await self.treatments( ).deleteMany({ });
-  });
+  afterEach(clearShape);
+
+  after(clearShape);
 
   function countOf (body) {
     return body && body.length ? body[0].count : 0;
