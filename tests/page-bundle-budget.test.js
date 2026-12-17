@@ -68,10 +68,11 @@ describe('Production page bundle resource budgets', function () {
   });
   // Total allowance: dev's 426000, plus 2,274 gzip bytes measured for the optional OIDC
   // sign-in (app 328,862 -> 331,136 on Node 22.24.0, slice F over slice E). The OIDC
-  // client itself is the lazy bundle.oidc.js above and counts toward no page.
-  it('keeps the total for visiting every application page within 428274 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 428274,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428274');
+  // client itself is the lazy bundle.oidc.js above and counts toward no page. The
+  // multitenant layers add 357 more (app 331,136 -> 331,493 on Node 22.24.0, over slice F).
+  it('keeps the total for visiting every application page within 428631 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 428631,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428631');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
