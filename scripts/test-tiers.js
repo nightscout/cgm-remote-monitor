@@ -19,8 +19,9 @@
 //
 // `isolated` runs each selected test file in its own mocha process against its
 // own MongoDB database, created from the server in NS_TEST_MONGO_ADMIN_URI (or
-// CUSTOMCONNSTR_mongo) and dropped afterwards, --jobs files at a time, and
-// writes a JSON summary of the per-file results.
+// CUSTOMCONNSTR_mongo) and dropped afterwards (in place of the tier's safety
+// check and clean-up files), --jobs files at a time, and writes a JSON summary of
+// the per-file results.
 // TEST_SHUFFLE_SEED=<integer> runs each tier's files in a seeded random order
 // (its first and last files stay in place); the seed is printed for replay.
 
@@ -197,11 +198,16 @@ async function isolatedDatabases (label) {
 
 function isolatedMocha (name, file, ci, executionJson, databaseEnv) {
   const tier = MAP.tiers[name];
-  const first = tier.first || [], last = tier.last || [];
   const args = ['--fail-zero', '--reporter', './scripts/execution-reporter.js', '--timeout', String(tier.timeout)];
   (tier.require || []).forEach(r => args.push('--require', r));
   if (tier.exit) args.push('--exit');
-  args.push(...first.concat([file]).filter((value, index, list) => list.indexOf(value) === index).concat(last.filter(f => f !== file)).map(f => './' + f));
+  // The tier's support files are not run here. Each boots a server inside a
+  // 10 s hook: the safety check (`first`) to confirm a shared database is a
+  // small test database, the clean-up (`last`) to wipe it. This runner creates
+  // the file's own empty nightscout_test_* database and drops it afterwards
+  // (isolatedDatabases), which answers both; under --jobs those boots on a new
+  // database could outlast their hooks and fail a file whose own tests passed.
+  args.push('./' + file);
   let env = { ...process.env };
   if (tier.env) {
     const parseEnv = require('../bin/with-env');

@@ -196,15 +196,15 @@ describe('Non-vacuous test lanes', function () {
 });
 
 describe('Isolated test-file commands', function () {
-  it('keeps tier wrappers but leaves concurrency to the outer runner', function () {
+  it('runs the file alone on its own database (no safety check or clean-up) and leaves concurrency to the outer runner', function () {
     const execution = path.join(require('node:os').tmpdir(), 'execution.json');
     const [program, args, env] = tiers.isolatedMocha('integration', 'tests/api.test.js', true, execution, {
       CUSTOMCONNSTR_mongo: 'mongodb://127.0.0.1/nightscout_test_unique'
     });
     assert.equal(program, process.execPath);
-    assert.ok(args.includes('./tests/00_production-safety.test.js'));
+    assert.ok(!args.includes('./tests/00_production-safety.test.js'));
     assert.ok(args.includes('./tests/api.test.js'));
-    assert.ok(args.includes('./tests/XX_clean.test.js'));
+    assert.ok(!args.includes('./tests/XX_clean.test.js'));
     assert.ok(!args.includes('--parallel'));
     assert.equal(env.CUSTOMCONNSTR_mongo, 'mongodb://127.0.0.1/nightscout_test_unique');
     assert.equal(env.NS_TEST_EXECUTION_JSON, execution);
