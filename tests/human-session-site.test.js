@@ -391,3 +391,27 @@ describe('optional OIDC on a single site: transports, mixing and refusals', func
     await request(site.app).get(ack).set('Authorization', 'Bearer ' + viewer).expect(401);
   });
 });
+
+describe('optional OIDC on a single site: boot error wording', function () {
+  this.timeout(30000);
+
+  it('an unknown role in the identity list is named on the page without its value, which goes to the server log', function (done) {
+    const role = 'synthetic-unknown-role-' + randomBytes(4).toString('hex');
+    const pem = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
+    const error = console.error, lines = [];
+    console.error = (...args) => { lines.push(args.join(' ')); };
+    bootSite('careportal oidc', { OIDC_ISSUER: 'https://identity.synthetic.invalid', OIDC_CLIENT_ID: 'nightscout-synthetic',
+      OIDC_CLIENT_SECRET: 'synthetic-client-secret', OIDC_ORIGIN: ORIGIN, OIDC_COOKIE_KEY: randomBytes(32).toString('base64'),
+      OIDC_ACCESS_SIGNING_KEY: pem, OIDC_IDENTITIES: 'sub:someone-1=' + role }, (env, ctx) => {
+      console.error = error;
+      (async () => {
+        const errors = (ctx.bootErrors || []).filter(entry => entry.desc === 'Unable to setup optional OIDC');
+        assert.equal(errors.length, 1, JSON.stringify(ctx.bootErrors));
+        assert.match(errors[0].err, /unknown role/);
+        assert.equal(JSON.stringify(ctx.bootErrors).includes(role), false);
+        assert.ok(lines.some(line => line.includes(role)), 'the server log names the role');
+        await wipe(ctx);
+      })().then(() => done(), done);
+    });
+  });
+});
