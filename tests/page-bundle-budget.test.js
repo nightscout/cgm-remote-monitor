@@ -58,9 +58,13 @@ describe('Production page bundle resource budgets', function () {
       assert.ok(actual <= limits[entry], entry + ': ' + actual + ' gzip bytes exceeds ' + limits[entry]);
     });
   }
+  // One named exception: bundle.oidc.js, the optional OIDC sign-in client. Only
+  // a page that advertises OIDC loads it (lib/client/index.js), so a site
+  // without OIDC never downloads it and it counts toward no page or total.
+  const lazyChunks = ['bundle.oidc.js'];
   it('does not emit additional JavaScript chunks outside these budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
-    assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
+    assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').concat(lazyChunks).sort());
   });
   it('keeps the total for visiting every application page within 426000 gzip bytes', function () {
     assert.ok(measurements.allApplicationGzipBytes <= 426000,

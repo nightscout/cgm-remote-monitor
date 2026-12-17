@@ -327,12 +327,15 @@ describe('existing browser consumes optional human sessions (hermetic DOM/source
     function start (advertised) {
       const status = [];
       const page = { headers: () => ({}), hashauth: {}, loadLanguage () {} };
-      page.humanSession = createHuman({ client: page, advertised,
-        request: async options => { requests.push(options); return { status: 404 }; }, navigate () {} });
+      // lib/client/index.js creates the session client (its own chunk) only on an
+      // advertised page; loadHumanSession stands in for that chunk load.
+      page.humanSession = advertised ? createHuman({ client: page, advertised,
+        request: async options => { requests.push(options); return { status: 404 }; }, navigate () {} }) : null;
       const $ = () => ({ html () {}, show () {} });
       $.ajax = options => { status.push(options.url.split('?')[0]); return { done () { return this; }, fail () { return this; } }; };
       const init = vm.runInNewContext('(' + source.slice(node.start, node.end) + ')', { $, client: page,
         require: () => () => ({ queryParms: () => ({}) }), Storages: { localStorage: { get: () => null } },
+        humanAdvertised: advertised, loadHumanSession: () => Promise.resolve(page.humanSession),
         window: { setTimeout () {} }, console: { log () {} } });
       page.init = init; init(() => {});
       return status;
