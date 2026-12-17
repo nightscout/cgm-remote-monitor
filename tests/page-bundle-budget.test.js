@@ -53,7 +53,8 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Treatment notes search adds 151 gzip bytes (74,184 to 74,335).
 // Excluding days by treatment adds 521 gzip bytes (74,335 to 74,856).
 // Selected Loop limits and overrides add 447 gzip bytes (74,856 to 75,303).
-const limits = {app: 349000, reports: 75315, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Per-day on-board series add 166 gzip bytes (75,303 to 75,469).
+const limits = {app: 349000, reports: 75481, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;

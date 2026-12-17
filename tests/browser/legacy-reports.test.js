@@ -319,6 +319,34 @@ describe('legacy reports in a real browser', function () {
     });
   });
 
+  it('draws uploaded and calculated on-board values on different days without filling device gaps', async function () {
+    await withReports(async page => {
+      await page.locator('#daytoday').click();
+      await page.locator('#rp_to').fill('2015-08-09');
+      await page.locator('#rp_optionsiob').check();
+      await page.locator('#rp_optionscob').check();
+      await page.evaluate(() => {
+        const plugin = window.Nightscout.report_plugins('daytoday'), report = plugin.report;
+        plugin.report = function (data, days, opts) {
+          const time = Date.parse('2015-08-08T00:00Z');
+          data.devicestatus = [0, 60].map((minute, i) => ({mills: time + minute * 60000,
+            loop: {iob: {iob: -0.3}, cob: {cob: i * 10}}}));
+          data.treatments = [{eventType: 'Meal Bolus', mills: Date.parse('2015-08-09T10:00Z'), carbs: 20, insulin: 2}];
+          return report.call(this, data, days, opts);
+        };
+      });
+      await show(page);
+      for (const key of ['iob', 'cob']) {
+        const uploaded = page.locator('#daytodaychart-2015-08-08 .daily-' + key + ' path');
+        assert.equal(await uploaded.count(), 2);
+        assert.equal(await uploaded.first().evaluate(node => node.__data__[0].value), key === 'iob' ? -0.3 : 0);
+        const calculated = page.locator('#daytodaychart-2015-08-09 .daily-' + key);
+        assert.match(await calculated.locator('title').textContent(), /estimated/);
+        assert.ok(await calculated.locator('path').first().evaluate(node => node.__data__.some(p => p.value > 0)));
+      }
+    });
+  });
+
   it('shows Loop limits and presets only for the selected profile record as text', async function () {
     await withReports(async page => {
       await show(page);
