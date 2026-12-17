@@ -57,6 +57,9 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Prediction key adds 55 gzip bytes (75,469 to 75,524).
 // Independent IOB axis and series keys add 68 gzip bytes (75,524 to 75,592).
 // Exercise and duration captions add 221 gzip bytes (75,592 to 75,813).
+// The multitenant series (#8989..#8994 with #8990) adds 2,854 app gzip bytes over
+// dev 2ade5575c (328,826 -> 331,680; combined 424,870 -> 427,724 on Node 22.23.4).
+// Only the total moves, by that measured cost, keeping dev's 1,130-byte margin.
 const limits = {app: 349000, reports: 75825, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
@@ -76,9 +79,9 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').concat(lazyChunks).sort());
   });
-  it('keeps the total for visiting every application page within 426000 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 426000,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426000');
+  it('keeps the total for visiting every application page within 428854 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 428854,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428854');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
