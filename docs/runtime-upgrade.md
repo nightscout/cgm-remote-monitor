@@ -49,6 +49,14 @@ policy to decide whether to use forwarded values. With `TRUST_PROXY=false`,
 it uses the direct connection. Check a live dashboard update and reconnect
 each external viewer before deploying widely.
 
+Some proxies replace the host with an internal or regional name and send
+no X-Forwarded-Host. On HTTPS pages the browser itself reports a request
+to the page's own site in `Sec-Fetch-Site`, and Nightscout accepts it, so
+the dashboard keeps working on these sites without extra settings. Pass
+that header through unchanged and never set it on behalf of a browser.
+Browsers do not send it on plain-HTTP pages or in some older releases;
+there Nightscout needs the public host and scheme, as described above.
+
 ### API v3 settings and followers
 
 On new and upgraded sites, `GET /api/v3/settings/{identifier}` now requires

@@ -191,10 +191,10 @@ describe('legacy reports in a real browser', function () {
       for (const id of ['rp_optionsraw', 'rp_optionsiob', 'rp_optionscob', 'rp_enableeventtype', 'rp_enablenotes', 'rp_optionsopenaps']) await page.locator('#' + id).check();
       await page.locator('#rp_enablefood').check(); await page.locator('#rp_enablefood').uncheck();
       await page.addStyleTag({url: origin + '/css/modern-reports.css'});
-      for (const theme of ['default', 'modern']) {
+      for (const theme of ['2014', 'immersive']) {
         await page.evaluate(theme => {
           window.Nightscout.client.settings.theme = theme;
-          document.documentElement.classList.toggle('modern-ui', theme === 'modern');
+          document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
           document.body.classList.add('report-page');
         }, theme);
         for (const scale of ['rp_log', 'rp_linear']) {
@@ -221,7 +221,7 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await page.locator('.daily-tooltip-glucose strong').textContent(), glucose + ' mg/dL');
           assert.equal(await svg.locator('.daytoday-glucose-focus').isVisible(), true);
           assert.ok((await page.locator('.daily-tooltip-basal').textContent()).includes('U/h'));
-          if (theme === 'modern') {
+          if (theme === 'immersive') {
             assert.ok(await page.locator('.daily-basal-axis').count());
             assert.ok(await page.locator('.daily-treatment-carbs').count());
             assert.ok(await page.locator('.daily-treatment-bolus').count());
@@ -320,7 +320,7 @@ describe('legacy reports in a real browser', function () {
     });
   });
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     it('switches and remembers independent report chart styles in ' + theme, async function () {
       await withReports(async page => {
         await page.addStyleTag({url: origin + '/css/modern-reports.css'});
@@ -328,7 +328,7 @@ describe('legacy reports in a real browser', function () {
           await page.evaluate(theme => {
             const client = window.Nightscout.client;
             client.settings.theme = theme;
-            document.documentElement.classList.toggle('modern-ui', theme === 'modern');
+            document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
             document.body.classList.add('report-page');
             const start = client.sbx.data.profile.parseInTimezone('2015-08-08').valueOf();
             const records = [60, 120, 120, 240].map((value, i) => ({
@@ -436,7 +436,7 @@ describe('legacy reports in a real browser', function () {
     });
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     it('explains Calibrations, matches either date order and fits narrow screens in ' + theme, async function () {
       await withReports(async page => {
         await page.addStyleTag({url: origin + '/css/modern-reports.css'});
@@ -444,7 +444,7 @@ describe('legacy reports in a real browser', function () {
         await page.evaluate(theme => {
           const client = window.Nightscout.client;
           client.settings.theme = theme;
-          document.documentElement.classList.toggle('modern-ui', theme === 'modern');
+          document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
           document.body.classList.add('report-page');
           const start = Date.parse('2015-08-08T10:00:00Z');
           const meter = (minutes, y) => ({mills: start + minutes * 60000, y, device: 'synthetic'});
@@ -516,7 +516,7 @@ describe('legacy reports in a real browser', function () {
     });
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     it('opens hourly basal adjustments directly and preserves them across tab and range changes in ' + theme, async function () {
       const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
       const previous = responses.get(key);
@@ -529,7 +529,7 @@ describe('legacy reports in a real browser', function () {
           await page.addStyleTag({url: origin + '/css/modern-reports.css'});
           await page.evaluate(theme => {
             window.Nightscout.client.settings.theme = theme;
-            document.documentElement.classList.toggle('modern-ui', theme === 'modern');
+            document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
             document.body.classList.add('report-page');
             document.getElementById('rp_optionsbasal').checked = false;
           }, theme);
@@ -575,7 +575,7 @@ describe('legacy reports in a real browser', function () {
     });
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     for (const [units, label, stored, glucose, displayed] of [
       ['mmol', 'mmol/L', 'mg/dL', 107, '5.9'], ['mg/dl', 'mg/dL', 'mmol/L', 5.67, '102']
     ]) {
@@ -595,11 +595,11 @@ describe('legacy reports in a real browser', function () {
             await page.locator('#treatments').click(); await show(page);
             const row = id => page.locator('tr.border_bottom').filter({has: page.locator('.editTreatment[data*="' + id + '"]')});
             const reading = row('exact-reading');
-            const column = theme === 'modern' ? 2 : 3;
+            const column = theme === 'immersive' ? 2 : 3;
             const confirm = page.waitForEvent('dialog').then(async dialog => {
               const message = dialog.message(); await dialog.dismiss(); return message;
             });
-            if (theme === 'modern') await reading.locator('summary').click();
+            if (theme === 'immersive') await reading.locator('summary').click();
             await reading.locator('.deleteTreatment').click();
             assert.ok((await confirm).includes(displayed + ' ' + label));
             assert.equal((await reading.locator('td').nth(column).textContent()).split(' ')[0], displayed);

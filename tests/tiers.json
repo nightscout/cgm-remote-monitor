@@ -548,7 +548,8 @@
         "tests/legacy-move-comparator.test.js",
         "tests/authorization.resolve-no-address.test.js",
         "tests/pushover-log-redaction.test.js",
-        "tests/request-shapes.test.js"
+        "tests/request-shapes.test.js",
+        "tests/reading-dots.test.js"
       ],
       "env": true,
       "require": [
@@ -566,9 +567,12 @@
         "tests/boluscalc.quickpick.test.js",
         "tests/calibrations-report.test.js",
         "tests/client.alarm-no-reading.test.js",
+        "tests/client.mbg-marker.test.js",
+        "tests/client.bg-check-marker.test.js",
         "tests/client.alarm-snooze.test.js",
         "tests/client.renderer.tooltip-units.test.js",
         "tests/clock-token-link.test.js",
+        "tests/display-settings.test.js",
         "tests/editor-navigation.test.js",
         "tests/food-editor-touch-scroll.test.js",
         "tests/glucosedistribution.test.js",

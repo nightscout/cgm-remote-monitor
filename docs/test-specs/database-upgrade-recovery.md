@@ -41,10 +41,10 @@ Both actual Node floors, 22.23.2 and 24.20.0, passed locally against the built/p
 Each run removed its six owned containers and three owned volumes afterward.
 The source hashes and runtime are recorded separately from measurements. Metadata distinguishes the committed lock from the post-prune lock; pruning can omit the optional development js-yaml peer record without changing the submitted manifest.
 
-The existing Node 24/MongoDB 8 hosted job repeats the rehearsal after building
-and pruning Nightscout, then uploads `database-upgrade-recovery`. This also
-checks that the worker uses production dependencies and surviving assets.
-Current-head hosted evidence must pass before integrating this child PR.
+CI does not run the rehearsal: Nightscout performs no database migration, and
+the test matrix already runs the application on both ends of the supported
+range. Run it by hand, as below, when the supported MongoDB range changes or a
+change alters the indexes or document shapes Nightscout writes.
 
 ## Scope and reproduction
 
@@ -68,5 +68,5 @@ The maintainer owns deployment and real-account/device validation after the
 automated modernization work, as recorded in the main plan. No manual gate is
 marked passed and no deployment data is changed.
 
-Rollback of this child removes only the rehearsal, CI step and documentation;
+Rollback of this child removes only the rehearsal and documentation;
 there is no Nightscout schema or production configuration migration.

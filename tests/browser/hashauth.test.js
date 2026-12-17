@@ -216,7 +216,7 @@ describe('Treatment permissions on the dashboard', function () {
   const {getBrowser} = require('./hooks');
   const {createPageFixture, hash} = require('../fixtures/page-startup/server');
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     it('shows scoped actions and refreshes the grants once on renewal in ' + theme, async function () {
       const fixture = await createPageFixture({theme, enable: 'careportal'});
       const context = await getBrowser().newContext({serviceWorkers: 'block'});

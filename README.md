@@ -365,7 +365,10 @@ For contributors: `npm run headless-test-server` (`scripts/headless-test-server.
   * `NIGHT_MODE` (`off`) - possible values `on` or `off`
   * `SHOW_RAWBG` (`never`) - possible values `always`, `never` or `noise`
   * `CUSTOM_TITLE` (`Nightscout`) - Title for the main view
-  * `THEME` (`modern`) - possible values `modern`, `default`, `colors`, or `colorblindfriendly`. Modern is the default responsive dark dashboard, with refined data pills and a connected glucose trace with dashed forecasts. The other themes use the classic layout (`default` is labelled Classic in Settings). An explicit `THEME` setting and saved browser preferences are preserved; a saved browser theme takes precedence over the server setting. Select Modern in Settings or reset browser preferences to use the server default. See [Modern dashboard](docs/modern-dashboard.md).
+  * `THEME` (`immersive`) - `immersive` (the responsive page; every glucose reading coloured by its range), `reserved` (the same page with grey readings; colour appears only when attention is needed: an active alarm, a warning or urgent value or pill, a stale-data warning) or `2014` (the original Classic page, with grey readings and dots). Values from earlier releases still work: `default`, `colors` and `modern` select `immersive`; `colorblindfriendly` selects `immersive` with `PALETTE=blue-orange`; `classic` selects `2014`. Alarms are the same under every theme. See [Display settings](docs/modern-dashboard.md#display-settings).
+  * `PALETTE` (`standard`) - `standard` (green, yellow, red), `blue-orange` (Okabe–Ito sky blue, orange, vermilion; easier to tell apart with red-green colour blindness), `high-contrast` (for low vision: light green, bright yellow, light red, each at least 7:1 against the dark background) or `teal-violet` (teal, violet, red; easier to tell apart with blue-yellow colour blindness). Applies under every theme and in reports. Urgent readings on the chart get a ring under every palette.
+  * `READINGS` (`dots`) - how readings are drawn on the immersive and reserved pages: `dots`, `line` (a line through every reading) or `both`. The `2014` page always draws dots.
+  * A display choice saved in a browser's Settings takes precedence over these server settings.
   * `ALARM_TIMEAGO_WARN` (`on`) - possible values `on` or `off`
   * `ALARM_TIMEAGO_WARN_MINS` (`15`) - minutes since the last reading to trigger a warning
   * `ALARM_TIMEAGO_URGENT` (`on`) - possible values `on` or `off`
@@ -718,8 +721,8 @@ for configuration, changed behavior and validation before upgrading.
 ##### `pump` (Pump Monitoring)
   Generic Pump Monitoring for OpenAPS, MiniMed Connect, RileyLink, t:slim, with more on the way
   * Requires `DEVICESTATUS_ADVANCED="true"` to be set
-  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable notifications for Pump battery and reservoir.
-  * `PUMP_WARN_ON_SUSPEND` (`false`) - Set to `true` to get an alarm when the pump is suspended.
+  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable pump alerts for low battery, low reservoir and stale pump data.
+  * `PUMP_WARN_ON_SUSPEND` (`false`) - With `PUMP_ENABLE_ALERTS=true`, set this to `true` to also warn when the pump reports a suspension. Battery and reservoir readings are optional for this warning.
   * `PUMP_FIELDS` (`reservoir battery`) - The fields to display by default.  Any of the following fields: `reservoir`, `battery`, `clock`, `status`, and `device`
   * `PUMP_RETRO_FIELDS` (`reservoir battery clock`) - The fields to display in retro mode. Any of the above fields.
   * `PUMP_WARN_CLOCK` (`30`) - The number of minutes ago that needs to be exceed before an alert is triggered.

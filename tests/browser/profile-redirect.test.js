@@ -42,7 +42,7 @@ describe('missing basal profile on the dashboard', function () {
     }
   }
 
-  for (const theme of ['default', 'modern']) {
+  for (const theme of ['2014', 'immersive']) {
     it('keeps live readings visible without an editor link for a viewer in ' + theme, async function () {
       await dashboard(theme, ['*:*:read', 'api:treatments:create'], async (page, notice, fixture) => {
         for (const [width, height] of [[390, 844], [844, 390], [768, 1024], [1366, 768]]) {
