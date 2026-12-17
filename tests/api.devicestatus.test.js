@@ -1,5 +1,6 @@
 'use strict';
 
+require('should');
 var request = require('supertest');
 var language = require('../lib/language')();
 
