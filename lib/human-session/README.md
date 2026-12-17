@@ -305,13 +305,22 @@ consumer. Data permissions remain the current subject roles and existing default
 role policy; they never create management membership.
 
 The service role needs SELECT on the four human tables and existing current
-authority tables, INSERT/UPDATE on `human_sessions`, and INSERT on
-`human_access_tokens`/`human_logout_events`. It must not own tables, bypass RLS,
-write identity mappings or current grants, or DELETE/TRUNCATE them. Startup checks
-table and column privileges and forced RLS. Session-row `FOR UPDATE` serializes
-renewal, idle activity and logout. Tokens/events and session changes commit in
-the same transaction with synchronous commit. Protected management mutations
-retain the consuming service's policy/grant fence.
+authority tables, INSERT/UPDATE on `human_sessions`, INSERT on
+`human_access_tokens`/`human_logout_events`, and EXECUTE on
+`human_session_expire()`. It must not own tables, bypass RLS, write identity
+mappings or current grants, or DELETE/TRUNCATE them itself: its one removal is
+that function, which deletes, for the bound tenant only and by the database
+clock, sessions past their idle or absolute limit with their tokens, expired
+tokens, and provider logout events past their 300 s acceptance window (at most
+64 of each per call). Each sign-in, renewal and provider logout calls it.
+A read (authentication) takes no row lock and writes nothing; renewal, idle
+activity and logout are conditional updates of the session's current row
+(`WHERE active`), so a logout committed meanwhile makes them refuse. Data
+sessions last at most 30 days and end after 7 days without a renewal
+(`engine.js` `LIMITS`); a sign-in beyond a person's 32 live sessions ends the
+oldest. Tokens/events and session changes commit in the same transaction with
+synchronous commit. Protected management mutations retain the consuming
+service's policy/grant fence.
 
 ## Verification scope
 

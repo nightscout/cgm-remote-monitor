@@ -173,13 +173,21 @@ describe('human-session lifecycle (source doubles, actual engine and aggregate C
     await assert.rejects(f.engine.renew({ tenant, token: issued.token, identity: f.proof() }), { code: 'HUMAN_SESSION_REFUSED' });
   });
 
-  it('data sessions have no management idle or absolute limit', async function () {
+  // Replaces "data sessions have no management idle or absolute limit", retired
+  // by slice F ruling 3 (data sessions: idle 7 days, absolute 30 days).
+  it('a data session ends 7 days after its last renewal and 30 days after sign-in', async function () {
     const f = fixture(), issued = await f.login('data');
+    assert.equal(issued.session.idleExpiresAt, 1000 + 7 * 86400);
+    assert.equal(issued.session.absoluteExpiresAt, 1000 + 30 * 86400);
     f.setTime(100000);
     const renewed = await f.engine.renew({ tenant, token: issued.token, identity: f.proof() });
-    const current = await f.engine.authenticate({ tenant, token: renewed.token, purpose: 'data', activity: true });
-    assert.equal(current.session.idleExpiresAt, null);
-    assert.equal(current.session.absoluteExpiresAt, null);
+    assert.equal(renewed.session.idleExpiresAt, 100000 + 7 * 86400);
+    assert.equal(renewed.session.absoluteExpiresAt, 1000 + 30 * 86400);
+    // Renewal accepts an expired access token, so only the idle limit refuses it.
+    f.setTime(100000 + 7 * 86400);
+    await assert.rejects(f.engine.renew({ tenant, token: renewed.token, identity: f.proof() }), { code: 'HUMAN_SESSION_REFUSED' });
+    f.setTime(100000 + 7 * 86400 - 1);
+    assert.equal((await f.engine.renew({ tenant, token: renewed.token, identity: f.proof() })).session.id, issued.session.id);
   });
 
   it('renewal binds verified provider identity and preserves concurrent token validity', async function () {

@@ -10,6 +10,7 @@ REVOKE ALL ON FUNCTION nightscout.ensure_storage_tenant_key() FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.entries_lean_iso_ms(ms bigint) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.storage_label(label_kind text, wanted_key integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.entries_lean_labels_valid(integer, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION nightscout.human_session_expire() FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.intern_storage_label(label_kind text, label_value text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.management_session_authority(target_tenant uuid, target_subject text, target_consumer text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION nightscout.storage_tenant_key() FROM PUBLIC;
@@ -89,6 +90,8 @@ GRANT SELECT ON nightscout.human_identities TO nightscout_api;
 GRANT SELECT, INSERT, UPDATE ON nightscout.human_sessions TO nightscout_api;
 GRANT SELECT, INSERT ON nightscout.human_access_tokens TO nightscout_api;
 GRANT SELECT, INSERT ON nightscout.human_logout_events TO nightscout_api;
+-- Expired human rows of the bound tenant only (sessions with their tokens, tokens, logout events past 300 s).
+GRANT EXECUTE ON FUNCTION nightscout.human_session_expire() TO nightscout_api;
 
 -- nightscout_realtime
 GRANT EXECUTE ON FUNCTION nightscout.tenant_lifecycle_backend_birth() TO nightscout_realtime;
@@ -194,6 +197,8 @@ GRANT SELECT ON nightscout.human_identities TO nightscout_tenant_admin;
 GRANT SELECT, INSERT, UPDATE ON nightscout.human_sessions TO nightscout_tenant_admin;
 GRANT SELECT, INSERT ON nightscout.human_access_tokens TO nightscout_tenant_admin;
 GRANT SELECT, INSERT ON nightscout.human_logout_events TO nightscout_tenant_admin;
+-- Expired human rows of the bound tenant only (sessions with their tokens, tokens, logout events past 300 s).
+GRANT EXECUTE ON FUNCTION nightscout.human_session_expire() TO nightscout_tenant_admin;
 -- Owner activity (pause/resume, when configured): lib/tenant-activity/postgres.js.
 GRANT SELECT, UPDATE (version, paused) ON nightscout.tenant_activity TO nightscout_tenant_admin;
 GRANT INSERT ON nightscout.tenant_activity_audit TO nightscout_tenant_admin;

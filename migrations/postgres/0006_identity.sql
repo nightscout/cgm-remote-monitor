@@ -208,14 +208,14 @@ CREATE TABLE nightscout.human_sessions (
     provider_session text,
     authenticated_at bigint NOT NULL,
     created_at bigint NOT NULL,
-    absolute_expires_at bigint,
-    idle_expires_at bigint,
+    absolute_expires_at bigint NOT NULL,
+    idle_expires_at bigint NOT NULL,
     active boolean NOT NULL,
     authority_generation integer NOT NULL,
     credential_generation integer NOT NULL,
     CONSTRAINT human_sessions_authority_generation_check CHECK ((authority_generation > 0)),
     CONSTRAINT human_sessions_check CHECK ((created_at >= authenticated_at)),
-    CONSTRAINT human_sessions_check1 CHECK ((((purpose = 'data'::text) AND (absolute_expires_at IS NULL) AND (idle_expires_at IS NULL)) OR ((purpose = 'management'::text) AND (absolute_expires_at > created_at) AND (absolute_expires_at <= (created_at + 43200)) AND (idle_expires_at > created_at) AND (idle_expires_at <= absolute_expires_at)))),
+    CONSTRAINT human_sessions_check1 CHECK (((absolute_expires_at > created_at) AND (absolute_expires_at <= (created_at + (CASE purpose WHEN 'data'::text THEN 2592000 ELSE 43200 END))) AND (idle_expires_at > created_at) AND (idle_expires_at <= absolute_expires_at))),
     CONSTRAINT human_sessions_credential_generation_check CHECK ((credential_generation > 0)),
     CONSTRAINT human_sessions_purpose_check CHECK ((purpose = ANY (ARRAY['data'::text, 'management'::text]))),
     CONSTRAINT human_sessions_pkey PRIMARY KEY (tenant_id, session_id),
@@ -243,6 +243,27 @@ CREATE TABLE nightscout.human_logout_events (
     CONSTRAINT human_logout_events_pkey PRIMARY KEY (tenant_id, issuer, event_id)
 );
 ALTER TABLE ONLY nightscout.human_logout_events FORCE ROW LEVEL SECURITY;
+
+-- Removal of expired human rows of the bound tenant, the only removal the service role may make (C3(6)):
+-- sessions past their idle or absolute limit with all their tokens, expired tokens, and provider logout events
+-- past their 300 s acceptance window. Called by lib/human-session/postgres.js on each sign-in, renewal and
+-- provider logout; at most 64 rows of each kind per call, by the database clock.
+CREATE FUNCTION nightscout.human_session_expire() RETURNS integer
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'nightscout', 'pg_catalog'
+    AS $$
+  WITH bound AS (SELECT nullif(current_setting('app.current_tenant_id',true),'')::uuid AS tenant,
+      floor(extract(epoch FROM clock_timestamp()))::bigint AS at),
+    ended AS (SELECT s.tenant_id,s.session_id FROM human_sessions s, bound b
+      WHERE s.tenant_id=b.tenant AND (s.idle_expires_at<=b.at OR s.absolute_expires_at<=b.at) LIMIT 64),
+    tokens AS (DELETE FROM human_access_tokens t USING bound b WHERE t.tenant_id=b.tenant AND
+      (t.token_hash IN (SELECT x.token_hash FROM human_access_tokens x WHERE x.tenant_id=b.tenant AND x.expires_at<=b.at LIMIT 64)
+       OR t.session_id IN (SELECT e.session_id FROM ended e)) RETURNING 1),
+    sessions AS (DELETE FROM human_sessions s USING ended e WHERE s.tenant_id=e.tenant_id AND s.session_id=e.session_id RETURNING 1),
+    events AS (DELETE FROM human_logout_events v USING bound b WHERE v.tenant_id=b.tenant AND (v.issuer,v.event_id) IN
+      (SELECT x.issuer,x.event_id FROM human_logout_events x WHERE x.tenant_id=b.tenant AND x.issued_at<=b.at-300 LIMIT 64) RETURNING 1)
+  SELECT ((SELECT count(*) FROM tokens)+(SELECT count(*) FROM sessions)+(SELECT count(*) FROM events))::integer
+$$;
 
 CREATE TABLE nightscout.legacy_credential_config (
     tenant_id uuid NOT NULL,
