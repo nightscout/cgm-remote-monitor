@@ -27,7 +27,8 @@ const PRECACHE_LIST = [
     '/css/ui-darkness/images/ui-icons_cccccc_256x240.png',
     '/css/ui-darkness/images/ui-bg_inset-soft_25_000000_1x100.png',
     '/css/ui-darkness/images/ui-bg_gloss-wave_25_333333_500x100.png',
-    '/css/main.css',
+    // A new dashboard must bypass the previous worker's cached palette.
+    '/css/main.css?v=' + encodeURIComponent(CACHE),
     bundleURL('app'),
     bundleURL('clock'),
     '/socket.io/socket.io.js',

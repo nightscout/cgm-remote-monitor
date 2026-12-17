@@ -180,6 +180,145 @@ describe('legacy reports in a real browser', function () {
     console.log('Report idle after', Date.now() - started, 'ms');
   }
 
+  for (const theme of ['2014', 'immersive']) {
+    it('shows scheduled profile targets separately from report thresholds in ' + theme, async function () {
+      const entries = queryKey('/api/v1/entries.json?find[date][$gte]=1438992000000&find[date][$lt]=1439078400000&count=10000');
+      const original = responses.get(entries);
+      responses.set(entries, [14, 10].map(hour => {
+        const date = Date.UTC(2015, 7, 8, hour);
+        return {date, dateString: new Date(date).toISOString(), sgv: 130, type: 'sgv', direction: 'Flat'};
+      }));
+      const previous = reportProfile;
+      reportProfile = structuredClone(previous);
+      Object.assign(reportProfile.store.Default, {units: 'mg/dL', target_low: [{time: '00:00', value: 90}],
+        target_high: [{time: '00:00', value: 108}, {time: '12:00', value: 126}]});
+      try {
+        await withReports(async page => {
+          await page.locator('#rp_to').fill('2015-08-08');
+          await page.locator('#daytoday').click();
+          const mmol = theme === 'immersive';
+          await page.evaluate(theme => {
+            Object.assign(window.Nightscout.client.settings, {theme, units: theme === 'immersive' ? 'mmol' : 'mg/dl'});
+          }, theme);
+          const target = page.locator('#rp_profileTargets');
+          assert.equal(await target.isChecked(), false);
+          await target.check();
+          await page.locator('#rp_log').check();
+          await page.locator('#rp_targetlow').fill(mmol ? '4.4' : '80');
+          await page.locator('#rp_targethigh').fill(mmol ? '9.4' : '170');
+          await show(page);
+          const svg = page.locator('.daily-chart-svg').first();
+          const ticks = await svg.locator('.y.axis .tick text').allTextContents();
+          assert.ok(ticks.includes(mmol ? '4.4' : '80') && ticks.includes(mmol ? '9.4' : '170'));
+          const point = svg.locator('.daytoday-glucose-sample').first();
+          await point.hover();
+          const isMorning = await point.evaluate(el => new Date(el.__data__.date).getUTCHours() < 12);
+          const expected = mmol ? (isMorning ? '5–6 mmol/L' : '5–7 mmol/L') : (isMorning ? '90–108 mg/dL' : '90–126 mg/dL');
+          assert.equal(await page.locator('.daily-tooltip-profile strong').textContent({timeout: 2500}), expected);
+          assert.ok(await svg.locator('.daily-profile-target').count());
+          await target.uncheck();
+          await show(page);
+          assert.equal(await svg.locator('.daily-profile-target').count(), 0);
+        });
+      } finally {
+        responses.set(entries, original);
+        reportProfile = previous;
+      }
+    });
+
+    it('shows only selected historical Loop values on Day to Day glucose points in ' + theme, async function () {
+      const entries = queryKey('/api/v1/entries.json?find[date][$gte]=1438992000000&find[date][$lt]=1439078400000&count=10000');
+      const statuses = queryKey('/api/v1/devicestatus.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=10000');
+      const oldEntries = responses.get(entries);
+      const oldStatuses = responses.get(statuses);
+      const time = hour => '2015-08-08T' + hour + ':00.000Z';
+      responses.set(entries, ['13:00', '12:30', '12:00', '11:30'].map(stamp => ({
+        date: Date.parse(time(stamp)), dateString: time(stamp), sgv: 130, type: 'sgv', direction: 'Flat'
+      })));
+      responses.set(statuses, [
+        {created_at: time('13:00'), loop: {timestamp: time('12:45'), iob: {iob: -0.35}, cob: {cob: 16, timestamp: time('12:44')}}},
+        {created_at: time('12:01'), loop: {iob: {iob: 9}, cob: {cob: 90}}},
+        {created_at: time('12:00'), loop: {iob: {iob: ' '}, cob: {cob: null}}},
+        {created_at: time('12:00'), pump: {iob: {iob: 8}}},
+        {created_at: time('11:59'), loop: {iob: {iob: '1.25', timestamp: time('11:57')}, cob: {cob: 0}}},
+        {created_at: time('11:30'), loop: {iob: {iob: 0}, cob: {cob: 23, timestamp: time('11:29')}}}
+      ]);
+      try {
+        await withReports(async page => {
+          await page.locator('#rp_to').fill('2015-08-08');
+          await page.locator('#daytoday').click();
+          await page.addStyleTag({url: origin + '/css/modern-reports.css'});
+          const iob = page.locator('#rp_optionsiob'), cob = page.locator('#rp_optionscob');
+          await iob.check();
+          await cob.check();
+          const tooltip = page.locator('.daytoday-reading-tooltip');
+          async function hover(hour) {
+            const samples = page.locator('.daytoday-glucose-sample');
+            const times = await samples.evaluateAll(nodes => nodes.map(node => +node.__data__.date));
+            const index = times.indexOf(Date.parse(time(hour)));
+            assert.notEqual(index, -1, 'missing reading at ' + hour);
+            await samples.nth(index).hover();
+            return tooltip.locator('.daily-tooltip-iob strong, .daily-tooltip-cob strong').allTextContents();
+          }
+          await page.evaluate(theme => {
+            window.Nightscout.client.settings.theme = theme;
+            document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
+            document.body.classList.add('report-page');
+            window.Nightscout.client.settings.units = theme === 'immersive' ? 'mmol' : 'mg/dl';
+          }, theme);
+          await show(page);
+          const count = requests.length;
+          assert.deepEqual(await hover('12:00'), ['1.25 U', '0 g']);
+          assert.match(await tooltip.locator('.daily-tooltip-iob small').textContent(), /Loop.*11:57/);
+          assert.match(await tooltip.locator('.daily-tooltip-cob small').textContent(), /Loop.*11:59/);
+          if (process.env.NIGHTSCOUT_LOOP_SCREENSHOTS) {
+            await tooltip.screenshot({path: process.env.NIGHTSCOUT_LOOP_SCREENSHOTS + '/' + theme + '.png'});
+          }
+          assert.deepEqual(await hover('11:30'), ['0 U', '23 g']);
+          assert.deepEqual(await hover('12:30'), [], 'no stale values across a gap');
+          assert.deepEqual(await hover('13:00'), ['-0.35 U'], 'a 15-minute-old IOB qualifies, a 16-minute-old COB does not');
+          assert.equal(requests.length, count, 'hover uses only already loaded data');
+          await cob.uncheck();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), ['1.25 U']);
+          await iob.uncheck();
+          await cob.check();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), ['0 g']);
+          await cob.uncheck();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), []);
+        });
+      } finally {
+        responses.set(entries, oldEntries);
+        if (oldStatuses) responses.set(statuses, oldStatuses);
+        else responses.delete(statuses);
+      }
+    });
+  }
+
+  it('selects profile-local days and complete weeks separately from rolling ranges', async function () {
+    await withReports(async page => {
+      await page.clock.setFixedTime(new Date('2025-03-11T03:00:00Z'));
+      await page.evaluate(() => {
+        window.Nightscout.client.sbx.data.profile.loadData([{defaultProfile: 'Home', startDate: '2020-01-01',
+          store: {Home: {timezone: 'America/Los_Angeles'}}}]);
+      });
+      for (const [selector, from, to] of [
+        ['[days="1"]:not([data-ago])', '2025-03-10', '2025-03-10'],
+        ['[data-ago="1"]', '2025-03-09', '2025-03-09'],
+        ['[data-ago="2"]', '2025-03-08', '2025-03-08'],
+        ['[data-weeks="1"]', '2025-03-03', '2025-03-09'],
+        ['[data-weeks="2"]', '2025-02-24', '2025-03-02'],
+        ['[days="7"]:not([data-weeks])', '2025-03-04', '2025-03-10']
+      ]) {
+        await page.locator('a.presetdates' + selector).click();
+        assert.equal(await page.locator('#rp_from').inputValue(), from);
+        assert.equal(await page.locator('#rp_to').inputValue(), to);
+      }
+    });
+  });
+
   it('should produce some html', async function () {
     this.timeout(90000);
     await withReports(async page => {
@@ -562,6 +701,8 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await scroll.evaluate(node => node.scrollWidth > node.clientWidth), true);
           await scroll.focus(); await page.keyboard.press('ArrowRight');
           await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft > 0);
+          await page.keyboard.press('ArrowLeft');
+          await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft === 0);
           if (process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS) {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-phone.png'});
           }

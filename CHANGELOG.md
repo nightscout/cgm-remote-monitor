@@ -6,6 +6,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Added
 
+- **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
+- **Day to Day** can overlay scheduled profile targets and show them alongside historical Loop IOB and COB on hover. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
+
 - **Multi-instance alarm snoozes** can now be shared through MongoDB. Set
   `ALARM_SNOOZE_SHARING=on` on each process serving the same site. The default
   stays local. See [setup and checks](docs/upgrade-to-v16.md#share-snoozes-across-server-processes).
