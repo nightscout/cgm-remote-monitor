@@ -7,18 +7,28 @@
 // file, scripts/test-select.js groups the files it selects by it, and
 // `check` keeps the map, the test files and the source they cover in step.
 //
-//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [files...]
+//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [--grep <text>] [files... | -]
+//   node scripts/test-tiers.js isolated <tier[,tier...]> --summary <file> [--jobs N] [--ci] [files...]
 //   node scripts/test-tiers.js list [tier]
 //   node scripts/test-tiers.js check
 //
-// `run` with no files runs the whole tier. --ci uses tests/ci.test.env;
-// otherwise TEST_ENV_FILE, then ./my.test.env, then tests/ci.test.env.
+// `run` with no files runs the whole tier; `-` reads the file list from stdin
+// (`test-select.js affected | test-tiers.js run integration -`). --ci uses
+// tests/ci.test.env; otherwise TEST_ENV_FILE, then ./my.test.env, then
+// tests/ci.test.env. --grep passes a test-title filter to mocha.
+//
+// `isolated` runs each selected test file in its own mocha process against its
+// own MongoDB database, created from the server in NS_TEST_MONGO_ADMIN_URI (or
+// CUSTOMCONNSTR_mongo) and dropped afterwards (in place of the tier's safety
+// check and clean-up files), --jobs files at a time, and writes a JSON summary of
+// the per-file results.
 // TEST_SHUFFLE_SEED=<integer> runs each tier's files in a seeded random order
 // (its first and last files stay in place); the seed is printed for replay.
 
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
 const MAP = JSON.parse(fs.readFileSync(path.join(ROOT, 'tests/tiers.json'), 'utf8'));
@@ -124,7 +134,7 @@ function withEnv (file, args) {
   return [bin('env-cmd'), ['-f', file, bin('mocha')].concat(args)];
 }
 
-function command (name, files, ci, seed) {
+function command (name, files, ci, seed, grep) {
   const tier = MAP.tiers[name];
   // A tier's first and last files run around any subset of it; they may
   // belong to another tier (the database safety check and clean-up).
@@ -136,9 +146,134 @@ function command (name, files, ci, seed) {
   (tier.require || []).forEach(r => args.push('--require', r));
   if (tier.exit) args.push('--exit');
   if (tier.parallel) args.push('--parallel', '--jobs', String(tier.parallel));
+  if (grep) args.push('--grep', grep);
   const ordered = first.concat(body, last).map(f => './' + f);
   if (tier.env) return withEnv(envFile(ci), args.concat(ordered));
   return [bin('mocha'), args.concat(ordered)];
+}
+
+function isolatedConfig (argv) {
+  const options = { jobs: 2, summary: null, files: [] };
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--jobs') options.jobs = Number(argv[++i]);
+    else if (argv[i] === '--summary') options.summary = argv[++i];
+    else options.files.push(argv[i]);
+  }
+  if (!Number.isInteger(options.jobs) || options.jobs < 1 || options.jobs > 32) throw new Error('--jobs must be an integer from 1 to 32');
+  if (!options.summary) throw new Error('--summary is required');
+  return options;
+}
+
+function databaseUrl (source, name) {
+  const url = new URL(source);
+  url.pathname = '/' + name;
+  return url.toString();
+}
+
+async function isolatedDatabases (label) {
+  const mongoAdmin = process.env.NS_TEST_MONGO_ADMIN_URI || process.env.CUSTOMCONNSTR_mongo;
+  if (!mongoAdmin) {
+    throw new Error('isolated mode needs NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo) pointing at a MongoDB server you own');
+  }
+  const suffix = crypto.createHash('sha256').update(label + process.pid + crypto.randomBytes(8).toString('hex')).digest('hex').slice(0, 16);
+  const mongoName = 'nightscout_test_' + suffix;
+  const { MongoClient } = require('mongodb');
+  const mongo = new MongoClient(mongoAdmin);
+  await mongo.connect();
+  const cleanup = async () => {
+    const errors = [];
+    try { await mongo.db(mongoName).dropDatabase(); } catch (error) { errors.push('MongoDB: ' + error.message); }
+    try { await mongo.close(); } catch (error) { errors.push('MongoDB close: ' + error.message); }
+    return errors;
+  };
+  return {
+    env: {
+      NS_TEST_MONGO_ADMIN_URI: databaseUrl(mongoAdmin, mongoName),
+      CUSTOMCONNSTR_mongo: databaseUrl(mongoAdmin, mongoName),
+      MONGODB_URI: databaseUrl(mongoAdmin, mongoName)
+    },
+    cleanup
+  };
+}
+
+function isolatedMocha (name, file, ci, executionJson, databaseEnv) {
+  const tier = MAP.tiers[name];
+  const args = ['--fail-zero', '--reporter', './scripts/execution-reporter.js', '--timeout', String(tier.timeout)];
+  (tier.require || []).forEach(r => args.push('--require', r));
+  if (tier.exit) args.push('--exit');
+  // The tier's support files are not run here. Each boots a server inside a
+  // 10 s hook: the safety check (`first`) to confirm a shared database is a
+  // small test database, the clean-up (`last`) to wipe it. This runner creates
+  // the file's own empty nightscout_test_* database and drops it afterwards
+  // (isolatedDatabases), which answers both; under --jobs those boots on a new
+  // database could outlast their hooks and fail a file whose own tests passed.
+  args.push('./' + file);
+  let env = { ...process.env };
+  if (tier.env) {
+    const parseEnv = require('../bin/with-env');
+    env = { ...env, ...parseEnv(fs.readFileSync(path.resolve(ROOT, envFile(ci)), 'utf8')) };
+  }
+  Object.assign(env, databaseEnv, { NS_TEST_EXECUTION_JSON: executionJson, NS_TEST_ISOLATED_FILE: file });
+  return [process.execPath, [path.join(ROOT, 'node_modules/mocha/bin/mocha.js'), ...args], env];
+}
+
+function spawnResult (executable, args, env, log) {
+  return new Promise(resolve => {
+    const output = fs.openSync(log, 'w');
+    const child = spawn(executable, args, { cwd: ROOT, env, stdio: ['ignore', output, output] });
+    child.once('error', error => { fs.closeSync(output); resolve({ status: 1, error: error.message }); });
+    child.once('exit', (code, signal) => { fs.closeSync(output); resolve({ status: code === 0 ? 0 : (code || 1), signal }); });
+  });
+}
+
+async function isolated (names, requested, ci, options) {
+  if (!validateTiers(names)) return 2;
+  const all = listTestFiles();
+  const support = new Set(names.flatMap(name => [].concat(MAP.tiers[name].first || [], MAP.tiers[name].last || [])));
+  const files = (requested.length ? requested : all.filter(file => names.includes(tierOf(file))))
+    .map(f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/'));
+  const problems = [];
+  files.forEach(file => {
+    if (!all.includes(file)) problems.push('unknown test file: ' + file);
+    else if (!names.includes(tierOf(file))) problems.push(file + ' does not belong to a requested tier');
+    else if (requested.length && support.has(file)) problems.push(file + ' is tier support and runs around each selected test file');
+  });
+  if (problems.length) { problems.forEach(p => console.error('# ' + p)); return 2; }
+  const units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  if (!units.length) { console.error('# isolated mode selected no test files'); return 2; }
+  const summaryPath = path.resolve(options.summary);
+  const outputDir = summaryPath + '.files';
+  fs.mkdirSync(outputDir, { recursive: true });
+  const results = new Array(units.length);
+  let cursor = 0;
+  async function worker () {
+    while (cursor < units.length) {
+      const index = cursor++, file = units[index], tier = tierOf(file);
+      const executionJson = path.join(outputDir, index + '.json'), log = path.join(outputDir, index + '.log');
+      const started = new Date().toISOString();
+      let databases, run = { status: 1 }, cleanupErrors = [];
+      try {
+        databases = await isolatedDatabases(file);
+        const cmd = isolatedMocha(tier, file, ci, executionJson, databases.env);
+        run = await spawnResult(cmd[0], cmd[1], cmd[2], log);
+      } catch (error) { run.error = error.message; }
+      finally { if (databases) cleanupErrors = await databases.cleanup(); }
+      let measured = {};
+      try { measured = JSON.parse(fs.readFileSync(executionJson, 'utf8')); } catch (_) {}
+      results[index] = { file, tier, status: run.status ? 'fail' : 'pass', exitCode: run.status, signal: run.signal,
+        passes: measured.passes || 0, failures: measured.failures || 0, pending: measured.pending || 0,
+        failingTests: measured.failingTests || [], supportFailures: measured.supportFailures || [], executionFailures: measured.executionFailures || 0,
+        error: run.error, cleanupErrors, startedAt: started, finishedAt: new Date().toISOString(), log };
+      console.error('# isolated ' + (index + 1) + '/' + units.length + ' ' + file + ': ' + results[index].status);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(options.jobs, units.length) }, worker));
+  const totals = results.reduce((out, row) => { out.files++; out[row.status]++; out.passes += row.passes; out.failures += row.failures; out.pending += row.pending; return out; }, { files: 0, pass: 0, fail: 0, passes: 0, failures: 0, pending: 0 });
+  fs.mkdirSync(path.dirname(summaryPath), { recursive: true });
+  fs.writeFileSync(summaryPath, JSON.stringify({ version: 1, sourceCommit: spawnSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).stdout.trim(),
+    supportFilesExcludedFromCounts: [...support], totals, files: results }, null, 2) + '\n');
+  console.error('# isolated summary ' + summaryPath + ': ' + JSON.stringify(totals));
+  return totals.fail ? 1 : 0;
 }
 
 // Share tier-name validation with the selection CLI before it samples files.
@@ -154,7 +289,7 @@ function validateTiers (names) {
 
 // Runs each named tier in map order; with files, only those files (plus the
 // tier's first and last files). Returns the first non-zero exit status.
-function run (names, files, ci) {
+function run (names, files, ci, grep) {
   if (!validateTiers(names)) return 2;
   let seed, all;
   try {
@@ -188,7 +323,7 @@ function run (names, files, ci) {
   TIER_NAMES.filter(name => names.includes(name)).forEach(name => {
     const members = (files ? files : all).filter(f => tierOf(f) === name);
     if (!members.length) return;
-    const cmd = command(name, members, ci, seed);
+    const cmd = command(name, members, ci, seed, grep);
     console.error('# ' + name + ': ' + members.length + ' test files' +
       (seed === undefined ? '' : ', shuffled; replay with TEST_SHUFFLE_SEED=' + seed));
     const result = spawnSync(cmd[0], cmd[1], { cwd: ROOT, stdio: 'inherit' });
@@ -258,7 +393,23 @@ function check () {
   return problems.length ? 1 : 0;
 }
 
-module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run };
+module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run,
+  isolatedConfig, databaseUrl, isolatedMocha };
+
+function parseRun (argv) {
+  const options = { ci: false, grep: null, rest: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === '--ci') options.ci = true;
+    else if (arg === '--grep') {
+      if (i + 1 >= argv.length) throw new Error('--grep needs a value');
+      options.grep = argv[++i];
+    } else options.rest.push(arg);
+  }
+  return options;
+}
+
+const relative = f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/');
 
 if (require.main === module) {
   const argv = process.argv.slice(2);
@@ -266,15 +417,27 @@ if (require.main === module) {
   const ci = argv.includes('--ci');
   const rest = argv.filter(a => a !== '--ci');
   if (cmd === 'run' && rest.length) {
-    const files = rest.length > 1 ? rest.slice(1).map(f => path.relative(ROOT, path.resolve(f)).split(path.sep).join('/')) : null;
-    process.exit(run(rest[0].split(','), files, ci));
+    let options;
+    try { options = parseRun(argv); } catch (error) { console.error('# ' + error.message); process.exit(2); }
+    const [tierList, ...given] = options.rest;
+    if (!tierList) { console.error('# run needs a tier'); process.exit(2); }
+    const listed = given.length === 1 && given[0] === '-'
+      ? fs.readFileSync(0, 'utf8').split('\n').map(f => f.trim()).filter(Boolean)
+      : given;
+    if (given.length === 1 && given[0] === '-' && !listed.length) { console.error('# the file list on stdin is empty; nothing to run'); process.exit(2); }
+    const files = listed.length ? listed.map(relative) : null;
+    process.exit(run(tierList.split(','), files, options.ci, options.grep));
+  } else if (cmd === 'isolated' && rest.length) {
+    let options;
+    try { options = isolatedConfig(rest.slice(1)); } catch (error) { console.error('# ' + error.message); process.exit(2); }
+    isolated(rest[0].split(','), options.files, ci, options).then(status => { process.exitCode = status; }, error => { console.error('# ' + error.message); process.exitCode = 2; });
   } else if (cmd === 'list') {
     if (rest.length && !validateTiers([rest[0]])) process.exit(2);
     listTestFiles().filter(f => !rest[0] || tierOf(f) === rest[0]).forEach(f => console.log(f));
   } else if (cmd === 'check') {
     process.exit(check());
   } else {
-    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [files...] | list [tier] | check');
+    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [--grep text] [files... | -] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
     process.exit(2);
   }
 }

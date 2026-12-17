@@ -195,6 +195,30 @@ describe('Non-vacuous test lanes', function () {
   });
 });
 
+describe('Isolated test-file commands', function () {
+  it('runs the file alone on its own database (no safety check or clean-up) and leaves concurrency to the outer runner', function () {
+    const execution = path.join(require('node:os').tmpdir(), 'execution.json');
+    const [program, args, env] = tiers.isolatedMocha('integration', 'tests/api.test.js', true, execution, {
+      CUSTOMCONNSTR_mongo: 'mongodb://127.0.0.1/nightscout_test_unique'
+    });
+    assert.equal(program, process.execPath);
+    assert.ok(!args.includes('./tests/00_production-safety.test.js'));
+    assert.ok(args.includes('./tests/api.test.js'));
+    assert.ok(!args.includes('./tests/XX_clean.test.js'));
+    assert.ok(!args.includes('--parallel'));
+    assert.equal(env.CUSTOMCONNSTR_mongo, 'mongodb://127.0.0.1/nightscout_test_unique');
+    assert.equal(env.NS_TEST_EXECUTION_JSON, execution);
+    assert.equal(env.NS_TEST_ISOLATED_FILE, 'tests/api.test.js');
+  });
+
+  it('replaces only the database path in the injected service URL', function () {
+    assert.equal(tiers.databaseUrl('mongodb://operator:secret@127.0.0.1:27017/admin?tls=false', 'nightscout_test_a'),
+      'mongodb://operator:secret@127.0.0.1:27017/nightscout_test_a?tls=false');
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '0', '--summary', 'out.json']), /--jobs/);
+    assert.throws(() => tiers.isolatedConfig(['--jobs', '2']), /--summary/);
+  });
+});
+
 
 describe('Executed test-file accounting', function () {
   this.timeout(15000);
@@ -231,5 +255,20 @@ describe('Executed test-file accounting', function () {
     const reporter = new Reporter(runner, {files});
     files.forEach(file => runner.emit('pass', {file, title: 'helper', slow: () => 1000, duration: 0}));
     reporter.done(0, failures => assert(failures > 0));
+  });
+});
+
+describe('Title filter and stdin list in test-tiers', function () {
+  this.timeout(30000);
+  const root = path.resolve(__dirname, '..');
+  const cli = (args, input) => spawnSync(process.execPath, [path.join(root, 'scripts', 'test-tiers.js'), ...args], {cwd: root, encoding: 'utf8', input, timeout: 25000});
+
+  it('refuses an empty stdin list', function () {
+    const empty = cli(['run', 'unit', '-'], '');
+    assert.equal(empty.status, 2);
+    assert.match(empty.stderr, /file list on stdin is empty/);
+  });
+  it('passes --grep to mocha in a tier run', function () {
+    assert(tiers.command('unit', ['tests/bus.test.js'], true, undefined, '@shape').slice(1)[0].join(' ').includes('--grep @shape'));
   });
 });

@@ -348,6 +348,12 @@ autonomy for your data:
     * Activity JSON has a separate 50 MiB limit. This setting does not affect form submissions, callbacks or API v3.
   * `DE_NORMALIZE_DATES`(`true`) - The Nightscout REST API normalizes all entered dates to UTC zone. Some Nightscout clients have broken date deserialization logic and expect to received back dates in zoned formats. Setting this variable to `true` causes the REST API to serialize dates sent to Nightscout in zoned format back to zoned format when served to clients over REST.
 
+### Hosted readiness checks
+
+Point an HTTPS readiness probe at `GET /api/health`. No token is needed. A successful boot and a successful MongoDB ping return HTTP 200 with `{"status":"ok"}`. A boot error, missing storage or failed database check returns HTTP 503 with `{"status":"unhealthy"}`. The usual HTTP-to-HTTPS redirect still applies, so use the final URL and require 200.
+
+Each listener shares concurrent checks and reuses the result for one second. The ping has a one-second timeout. This checks storage availability only. It does not verify recent glucose uploads or alarm delivery. Existing status endpoints and the CLI health check are unchanged.
+
 ### Multitenant roles (`nightscout multitenant`)
 
 A site runs `nightscout single` (what `npm start`, `node lib/server/server.js` and the Docker image run). `nightscout multitenant <role>[,<role>...]` names the distinct PostgreSQL/RLS multitenant deployment, where each role (`api`, `evaluator`, `realtime`, `vcpool`, `tenant-admin`, `admin`) runs on its own and every tenant has its own settings and credentials. A multitenant Nightscout is not built yet, so every role exits with status 64 and says it is not yet available. The single-tenant API v3 headless server is for tests and development, not a supported deployment profile.
