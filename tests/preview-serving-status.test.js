@@ -13,7 +13,9 @@ function clientGate (status) {
   let retried = false, proceeded = false;
   const $ = () => ({ html () {}, show () {} }); $.ajax = () => ({ done (fn) { fn(status); return this; }, fail () {} });
   const client = { headers: () => ({}), hashauth: {}, loadLanguage: () => { proceeded = true; } };
-  const init = vm.runInNewContext('(' + source.slice(assignment.start, assignment.end) + ')', { $, client,
+  // humanAdvertised: the module-level flag init reads since the OIDC chunk port
+  // (slice F 47c6495d8); false is a page that does not advertise OIDC.
+  const init = vm.runInNewContext('(' + source.slice(assignment.start, assignment.end) + ')', { $, client, humanAdvertised: false,
     require: name => { assert.equal(name, './browser-utils'); return () => ({ queryParms: () => ({}) }); },
     Storages: { localStorage: { get: () => null } }, window: { setTimeout: (fn, ms) => { assert.equal(ms, 5000); retried = true; } }, console: { log () {} } });
   init(() => {}); return { retried, proceeded };
