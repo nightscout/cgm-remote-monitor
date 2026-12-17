@@ -169,6 +169,38 @@ describe('human current authority on consumed socket factories (no listeners)', 
     assert.equal(socket.sent.filter(event => event.name === 'alarm').length, 1);
   });
 
+  it('delivers alarms to a human socket in emission order and logs an alarm withheld after logout', async function () {
+    const io = fakeIO();
+    const alarm = new (require('../lib/api3/alarmSocket'))({}, env, ctx);
+    alarm.init(io);
+    const socket = new Socket(headers);
+    io.of('/alarm').connect(socket);
+    await new Promise((resolve, reject) => { socket.receive('subscribe', {}, resolve).catch(reject); });
+    // The first event's session check answers last.
+    const authenticate = ctx.humanSessions.authenticate, delays = [30, 0, 10, 0];
+    ctx.humanSessions.authenticate = async input => {
+      const delay = delays.shift() ?? 0;
+      await new Promise(resolve => setTimeout(resolve, delay));
+      return authenticate(input);
+    };
+    for (const notify of [{ level: 2, title: 'urgent' }, { clear: true, title: 'clear' }, { level: 2, title: 'urgent' }, { clear: true, title: 'clear' }]) {
+      alarm.emitNotification({ ...notify, message: 'synthetic' });
+    }
+    const until = async predicate => { for (let i = 0; i < 200 && !predicate(); i++) await new Promise(resolve => setTimeout(resolve, 5)); };
+    const alarms = () => socket.sent.filter(event => /alarm$/.test(event.name)).map(event => event.name);
+    await until(() => alarms().length === 4);
+    assert.deepEqual(alarms(), ['urgent_alarm', 'clear_alarm', 'urgent_alarm', 'clear_alarm']);
+    await single.engine.logout({ tenant: 'single', token });
+    const warn = console.warn, lines = [];
+    console.warn = (...args) => { lines.push(args.join(' ')); };
+    try {
+      alarm.emitNotification({ level: 2, title: 'urgent', message: 'synthetic' });
+      await until(() => lines.some(line => line.includes(socket.id)));
+    } finally { console.warn = warn; }
+    assert(lines.some(line => line.includes('withheld') && line.includes(socket.id)), 'withheld alarm logged with the socket id');
+    assert.deepEqual(alarms(), ['urgent_alarm', 'clear_alarm', 'urgent_alarm', 'clear_alarm']);
+  });
+
   it('consumes human data token in multitenant current authority after trusted tenant admission', async function () {
     let admitted = true, legacy = 0;
     const multi = streamAuthority({ tenant }), multiToken = (await multi.login()).token;

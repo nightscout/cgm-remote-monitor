@@ -306,6 +306,28 @@ describe('realtime tenant roster (actual protocol with state-visit instrument)',
     } finally { f.close(); }
   });
 
+  it('alarms reach a socket in hand-off order although a later rights check answers first, and a withheld alarm is logged', async function () {
+    const f = lab();
+    const warn = console.warn, lines = [];
+    try {
+      const socket = await f.primed('/alarm');
+      let release; f.ctl.authorityWait = new Promise(resolve => { release = resolve; });
+      const first = f.protocol.alarm({ tenant: A, notification: { level: 2, title: 'synthetic urgent' } });
+      await sleep(0);
+      f.ctl.authorityWait = null;
+      const second = f.protocol.alarm({ tenant: A, notification: { clear: true, title: 'synthetic clear' } });
+      await sleep(10);
+      release(); await Promise.all([first, second]);
+      assert.deepEqual(socket.sent.filter(row => /alarm$/.test(row.event)).map(row => row.event), ['urgent_alarm', 'clear_alarm']);
+      console.warn = (...args) => { lines.push(args.join(' ')); };
+      f.ctl.api = 'noread';
+      await f.protocol.alarm({ tenant: A, notification: { level: 1 } });
+      assert(socket.disconnected);
+      assert.equal(lines.length, 1);
+      assert.match(lines[0], new RegExp('alarm withheld from socket ' + socket.id + ' ' + CAUSES.ALARM_READ_LOST));
+    } finally { console.warn = warn; f.close(); }
+  });
+
   it('RT_INDEX_PARTIAL_PRIME: a failed subscription join removes only that state', async function () {
     const instrument = indexedProtocol(), f = lab({ factory: instrument.factory });
     try {
