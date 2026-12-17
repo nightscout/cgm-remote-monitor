@@ -61,11 +61,12 @@ for (const kind of ['uds', 'http']) {
         const late = await settle(transport.client(f.address, heldService).hold({ request: REQUEST }));
         assert.ok(late.error, 'INTERNAL_SHUTDOWN_REFUSES_NEW_CALLS');
         await new Promise(resolve => setTimeout(resolve, 150));
+        const released = Date.now();
         f.release.resolve();
         const result = await call;
         assert.equal(result.error, undefined, 'INTERNAL_SHUTDOWN_HELD_CALL_ANSWERED: ' + (result.error && result.error.message));
         assert.equal(result.value.request, REQUEST);
-        assert.ok(result.at - started >= 150, 'the response came after the release, not before');
+        assert.ok(result.at >= released, 'the response came after the release, not before');
         const closed = await closing;
         assert.equal(closed.error, undefined);
         assert.ok(closed.at - started < 3000, 'close resolves once the last call answered, before the deadline');
