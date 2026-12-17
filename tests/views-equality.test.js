@@ -141,18 +141,22 @@ describe('ST-VIEWS equality: resident ddata vs bounded queries', function () {
     return Promise.resolve(VIEWS[name].compute(self.env, self.ctx, ddata, now));
   }
 
-  const now = Date.now();
-  const fixtures = Object.keys(SCENARIOS).map(name => ({ label: 'scenario ' + name, build: () => SCENARIOS[name](now) }));
+  const fixtures = Object.keys(SCENARIOS).map(name => ({ label: 'scenario ' + name, build: now => SCENARIOS[name](now) }));
   corpusNames(process.env.VIEWS_CORPUS_DIR).forEach(function (name, i) {
-    fixtures.push({ label: 'corpus #' + (i + 1), build: () => loadCorpus(process.env.VIEWS_CORPUS_DIR, name, now) });
+    fixtures.push({ label: 'corpus #' + (i + 1), build: now => loadCorpus(process.env.VIEWS_CORPUS_DIR, name, now) });
   });
 
   fixtures.forEach(function (fixture) {
     describe(fixture.label, function () {
       const state = {};
+      let now;
 
       before(function (done) {
-        const fx = fixture.build();
+        // Mocha can register this file minutes before running it. The oldest
+        // in-window temp basal is only five minutes from cache expiry. Anchor
+        // both arms to the same fresh instant when seeding each scenario.
+        now = Date.now();
+        const fx = fixture.build(now);
         state.info = { diaHours: diaHours(fx.profile), devicestatusMs: require('../lib/data/views').bounds.devicestatusLookback(self.env) };
         seed(fx, function (err) {
           if (err) return done(err);
@@ -284,6 +288,7 @@ describe('ST-VIEWS equality: resident ddata vs bounded queries', function () {
   // resident state is filled first (its loader, its cache), so there is
   // something to touch.
   describe('lib/data/views keeps to its own state', function () {
+    let now;
     const createViews = require('../lib/data/views');
     // what a view must not read or write: the resident data and everything
     // that holds or acts on it
@@ -309,6 +314,7 @@ describe('ST-VIEWS equality: resident ddata vs bounded queries', function () {
     }
 
     before(function (done) {
+      now = Date.now();
       seed(SCENARIOS.steady(now), function (err) {
         if (err) return done(err);
         // the server's own load; its plugin pass is not run, so a `scaled` or
