@@ -302,6 +302,12 @@ label {
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > span { color: #60768e; font-size: 12px; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric strong { color: #243b55; font-size: 13px; font-weight: 650; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-metric > small { grid-column: 1 / -1; color: #7a8ba0; font-size: 10px; }
+/* The IOB and COB curves can cross a reading. Keep the reading as the hover target. */
+#daytodaycharts polyline { pointer-events: none; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob { grid-template-columns: auto 1fr auto; align-items: baseline; padding: 3px 0; }
+.tooltip.daytoday-reading-tooltip .daily-tooltip-iob small,
+.tooltip.daytoday-reading-tooltip .daily-tooltip-cob small { grid-column: 2; grid-row: 1; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-basal strong { color: #215d9c; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-treatments { min-height: 56px; margin-top: 5px; padding-top: 9px; border-top: 1px solid #e4ebf3; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-heading { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 5px; color: #526984; font-size: 11px; font-weight: 600; }
