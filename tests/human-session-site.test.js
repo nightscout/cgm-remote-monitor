@@ -273,6 +273,38 @@ describe('optional OIDC on a single site: concurrency, delivery and lifetime', f
     for (const socket of sockets) socket.close();
   });
 
+  it('delivers events to a human socket in emission order', async function () {
+    const sockets = await subscribed(4, await site.tokenFor('carer-1'));
+    const seen = sockets.map(socket => {
+      const events = [];
+      socket.on('urgent_alarm', () => events.push('urgent_alarm'));
+      socket.on('clear_alarm', () => events.push('clear_alarm'));
+      return events;
+    });
+    for (let round = 0; round < 20; round++) {
+      site.ctx.alarmSocket.emitNotification({ level: 2, title: 'synthetic urgent', message: 'synthetic' });
+      site.ctx.alarmSocket.emitNotification({ clear: true, title: 'synthetic clear' });
+    }
+    await until(() => seen.every(events => events.length === 40));
+    for (const events of seen) {
+      assert.deepEqual(events, Array.from({ length: 40 }, (_, index) => index % 2 ? 'clear_alarm' : 'urgent_alarm'));
+    }
+    for (const socket of sockets) socket.close();
+  });
+
+  it('logs an event withheld from a human socket whose session ended', async function () {
+    const token = await site.tokenFor('carer-1');
+    const [socket] = await subscribed(1, token);
+    await request(site.app).post('/api/v2/oidc/logout').set('Authorization', 'Bearer ' + token).send({}).expect(200);
+    const warn = console.warn, lines = [];
+    console.warn = (...args) => { lines.push(args.join(' ')); };
+    try {
+      site.ctx.alarmSocket.emitNotification({ level: 2, title: 'synthetic urgent', message: 'synthetic' });
+      await until(() => lines.some(line => line.includes(socket.id)), 3000);
+    } finally { console.warn = warn; }
+    socket.close();
+  });
+
   it('a data session has an idle and an absolute limit, and expired sessions are removed by an expiry index', async function () {
     const token = await site.tokenFor('alice-1');
     const reply = await request(site.app).get('/api/v2/oidc/session').set('Authorization', 'Bearer ' + token).expect(200);

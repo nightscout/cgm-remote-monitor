@@ -155,6 +155,7 @@
         "tests/human-session-client.test.js",
         "tests/human-session-http.test.js",
         "tests/human-session-provider.test.js",
+        "tests/human-session-socket.test.js",
         "tests/tenant-write-clock.test.js"
       ],
       "env": true,
