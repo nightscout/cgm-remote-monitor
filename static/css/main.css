@@ -436,11 +436,11 @@ a, a:visited, a:link {
 }
 
 .alarming.urgent .bgButton {
-  background-color: var(--ns-urgent);
+  background-color: var(--ns-urgent, red);
 }
 
 .alarming.warning .bgButton {
-  background-color: var(--ns-warning);
+  background-color: var(--ns-warning, yellow);
 }
 
 .alarming .bgButton:active {
@@ -899,9 +899,7 @@ a, a:visited, a:link {
    (WCAG 2.2 1.4.1): a ring around the reading, in the reading's own colour
    (grey under Reserved and 2014). lib/client/renderer.js. */
 .urgent-cue {
-  fill: none;
   stroke-width: 1.5;
-  pointer-events: none;
 }
 
 html.palette-high-contrast .urgent-cue {

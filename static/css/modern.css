@@ -226,10 +226,11 @@ html.palette-high-contrast.modern-ui .modern-dashboard .pill.warn:not(.direction
 .modern-ui .modern-dashboard .pill.delta:has(> em:empty) { display: none; }
 .modern-ui .modern-dashboard .pill.hidden { display: none !important; }
 .modern-ui .modern-dashboard .pill.rawbg { vertical-align: middle; font-size: 14px; }
-/* Retain alarm emphasis and stale-reading strike-through from the classic UI. */
+/* Keep black text legible even before the shared palette has loaded. */
+.modern-ui .alarming .modern-glucose-unit { color: inherit; }
 .modern-ui .alarming .bgButton { border-color: #e5e9ef; color: #000; }
-.modern-ui .alarming.urgent .bgButton { background: var(--ns-urgent); }
-.modern-ui .alarming.warning .bgButton { background: var(--ns-warning); }
+.modern-ui .alarming.urgent .bgButton { background: var(--ns-urgent, red); }
+.modern-ui .alarming.warning .bgButton { background: var(--ns-warning, yellow); }
 .modern-ui .alarming-timeago .timeago.pill.warn { border: 2px solid var(--ns-warning); }
 .modern-ui .alarming-timeago .timeago.pill.urgent { border: 2px solid var(--ns-urgent); }
 .modern-ui .alarming-timeago .timeago.pill label { background: none; }
@@ -326,6 +327,8 @@ html.palette-high-contrast.modern-ui .modern-dashboard .pill.warn:not(.direction
 .modern-ui #viewMenu { grid-area: range; top: 100%; left: 0; right: auto; max-width: calc(100vw - 24px); font-size: 16px; }
 .modern-ui #viewMenu li { white-space: normal; }
 .modern-ui #silenceBtn { grid-area: glucose; top: 100%; right: 0; max-width: calc(100vw - 24px); }
+/* Keep clicks on the snooze link. An inline list item can cover its flex child. */
+.modern-ui #silenceBtn li { display: block; }
 .modern-ui #silenceBtn a { box-sizing: border-box; min-height: 44px; padding: 10px 12px; font-size: 18px; white-space: normal; }
 .modern-ui #drawer,
 .modern-ui #treatmentDrawer,

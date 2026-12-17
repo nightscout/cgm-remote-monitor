@@ -449,7 +449,10 @@ describe('urgent reading cue', function () {
         client.renderer.addFocusCircles();
         const cues = Array.from(env.document.querySelectorAll('circle.urgent-cue'));
         assert.strictEqual(cues.length, 2);
-        cues.forEach(cue => assert.strictEqual(cue.getAttribute('stroke'), urgent, 'the ring adds no colour the reading does not have'));
+        cues.forEach(cue => {
+          assert.strictEqual(cue.getAttribute('stroke'), urgent, 'the ring adds no colour the reading does not have');
+          assert.strictEqual(cue.getAttribute('fill'), 'none', 'the reading stays visible before styles load');
+        });
       });
     });
   });
