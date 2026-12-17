@@ -180,6 +180,78 @@ describe('legacy reports in a real browser', function () {
     console.log('Report idle after', Date.now() - started, 'ms');
   }
 
+  for (const theme of ['2014', 'immersive']) {
+    it('shows only selected historical Loop values on Day to Day glucose points in ' + theme, async function () {
+      const entries = queryKey('/api/v1/entries.json?find[date][$gte]=1438992000000&find[date][$lt]=1439078400000&count=10000');
+      const statuses = queryKey('/api/v1/devicestatus.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=10000');
+      const oldEntries = responses.get(entries);
+      const oldStatuses = responses.get(statuses);
+      const time = hour => '2015-08-08T' + hour + ':00.000Z';
+      responses.set(entries, ['13:00', '12:30', '12:00', '11:30'].map(stamp => ({
+        date: Date.parse(time(stamp)), dateString: time(stamp), sgv: 130, type: 'sgv', direction: 'Flat'
+      })));
+      responses.set(statuses, [
+        {created_at: time('13:00'), loop: {timestamp: time('12:45'), iob: {iob: -0.35}, cob: {cob: 16, timestamp: time('12:44')}}},
+        {created_at: time('12:01'), loop: {iob: {iob: 9}, cob: {cob: 90}}},
+        {created_at: time('12:00'), loop: {iob: {iob: ' '}, cob: {cob: null}}},
+        {created_at: time('12:00'), pump: {iob: {iob: 8}}},
+        {created_at: time('11:59'), loop: {iob: {iob: '1.25', timestamp: time('11:57')}, cob: {cob: 0}}},
+        {created_at: time('11:30'), loop: {iob: {iob: 0}, cob: {cob: 23, timestamp: time('11:29')}}}
+      ]);
+      try {
+        await withReports(async page => {
+          await page.locator('#rp_to').fill('2015-08-08');
+          await page.locator('#daytoday').click();
+          await page.addStyleTag({url: origin + '/css/modern-reports.css'});
+          const iob = page.locator('#rp_optionsiob'), cob = page.locator('#rp_optionscob');
+          await iob.check();
+          await cob.check();
+          const tooltip = page.locator('.daytoday-reading-tooltip');
+          async function hover(hour) {
+            const samples = page.locator('.daytoday-glucose-sample');
+            const times = await samples.evaluateAll(nodes => nodes.map(node => +node.__data__.date));
+            const index = times.indexOf(Date.parse(time(hour)));
+            assert.notEqual(index, -1, 'missing reading at ' + hour);
+            await samples.nth(index).hover();
+            return tooltip.locator('.daily-tooltip-iob strong, .daily-tooltip-cob strong').allTextContents();
+          }
+          await page.evaluate(theme => {
+            window.Nightscout.client.settings.theme = theme;
+            document.documentElement.classList.toggle('modern-ui', theme === 'immersive');
+            document.body.classList.add('report-page');
+            window.Nightscout.client.settings.units = theme === 'immersive' ? 'mmol' : 'mg/dl';
+          }, theme);
+          await show(page);
+          const count = requests.length;
+          assert.deepEqual(await hover('12:00'), ['1.25 U', '0 g']);
+          assert.match(await tooltip.locator('.daily-tooltip-iob small').textContent(), /Loop.*11:57/);
+          assert.match(await tooltip.locator('.daily-tooltip-cob small').textContent(), /Loop.*11:59/);
+          if (process.env.NIGHTSCOUT_LOOP_SCREENSHOTS) {
+            await tooltip.screenshot({path: process.env.NIGHTSCOUT_LOOP_SCREENSHOTS + '/' + theme + '.png'});
+          }
+          assert.deepEqual(await hover('11:30'), ['0 U', '23 g']);
+          assert.deepEqual(await hover('12:30'), [], 'no stale values across a gap');
+          assert.deepEqual(await hover('13:00'), ['-0.35 U'], 'a 15-minute-old IOB qualifies, a 16-minute-old COB does not');
+          assert.equal(requests.length, count, 'hover uses only already loaded data');
+          await cob.uncheck();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), ['1.25 U']);
+          await iob.uncheck();
+          await cob.check();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), ['0 g']);
+          await cob.uncheck();
+          await show(page);
+          assert.deepEqual(await hover('12:00'), []);
+        });
+      } finally {
+        responses.set(entries, oldEntries);
+        if (oldStatuses) responses.set(statuses, oldStatuses);
+        else responses.delete(statuses);
+      }
+    });
+  }
+
   it('should produce some html', async function () {
     this.timeout(90000);
     await withReports(async page => {
