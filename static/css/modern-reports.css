@@ -190,6 +190,7 @@
 .modern-ui .report-page .daily-chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin-top: 10px; padding-top: 10px; border-top: 1px solid #edf1f6; color: #657c97; font-size: 11px; }
 .modern-ui .report-page .daily-chart-legend span { display: inline-flex; align-items: center; gap: 8px; }
 .modern-ui .report-page .daily-chart-legend span::before { content: ''; display: inline-block; width: 22px; height: 3px; border-radius: 3px; background: #009b73; }
+.modern-ui .report-page .daily-chart-legend .daily-legend-profile::before { height: 8px; border: 1px solid #007f80; background: #c6e6e6; }
 .modern-ui .report-page .daily-chart-legend .daily-legend-target::before { height: 10px; border: 1px solid #d3eee1; background: #e8f7ef; }
 .modern-ui .report-page .daily-chart-legend .daily-legend-basal::before { height: 2px; background: #347de1; }
 .modern-ui .report-page .daily-chart-legend :is(.daily-legend-bolus, .daily-legend-carbs)::before { width: 8px; height: 8px; border-radius: 50%; background: #347de1; }
@@ -250,7 +251,7 @@
 .modern-ui .report-page #treatments-report .treatments-period { grid-column: 1; grid-row: 2; color: #71859d; font-size: 13px; }
 .modern-ui .report-page #treatments-report .filterbar { grid-column: 2; grid-row: 1 / 3; display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: 8px 12px; margin: 0; font-size: 12px; }
 .modern-ui .report-page #treatments-report .filterbar label { margin: 0; color: #60758f; font-size: 11px; }
-.modern-ui .report-page #treatments-report .filterbar select { min-height: 36px; max-width: 100%; margin: 0; padding: 7px 28px 7px 10px; border: 1px solid #c7d5e6; border-radius: 7px; background: #fff; font-size: 12px; }
+.modern-ui .report-page #treatments-report .filterbar :is(select, input) { min-height: 36px; max-width: 100%; margin: 0; padding: 7px 28px 7px 10px; border: 1px solid #c7d5e6; border-radius: 7px; background: #fff; font-size: 12px; }
 .modern-ui .report-page #treatments-report .recordcount { padding-left: 12px; border-left: 1px solid #dae4ef; color: #60758f; white-space: nowrap; }
 .modern-ui .report-page .treatment-table-wrap { grid-column: 1 / -1; margin-top: 12px; max-height: 72vh; overflow: auto; border: 1px solid #dce5ef; border-radius: 9px; scrollbar-width: thin; }
 .modern-ui .report-page #treatments-report .treatments-table { width: 100%; min-width: 1080px; border-collapse: separate; border-spacing: 0; table-layout: fixed; font-size: 13px; }

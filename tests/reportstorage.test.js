@@ -3,6 +3,7 @@ const defaultValues = {
     insulin: true,
     carbs: true,
     basal: true,
+    profileTargets: false,
     notes: false,
     food: true,
     raw: false,
