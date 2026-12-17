@@ -479,6 +479,20 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
       try {
         for (const [i, tenant] of lab.tenants.entries()) await seed(tenant, 'e' + i, Math.floor(Date.now() / MIN) * MIN - 10 * MIN);
         const evaluator = await lab.startEvaluator({ sweepMs: 500, concurrency: 2 });
+        // The seed's raw rows carry no window notes, so their mark is unbounded. A mark
+        // starts afresh only when a write finds everything observed completed
+        // (lib/writer-driven/window-mark.js), so one ordinary write after the first
+        // cycles settle bounds the marks before the race, whatever the runner's speed.
+        const settled = async () => {
+          const until = Date.now() + 60000;
+          let rows;
+          do { await sleep(50); rows = await lab.outputs(); } while (Date.now() < until && !rows.every(row => row.pending === null));
+          assert.ok(rows.every(row => row.pending === null), 'the first cycles completed');
+        };
+        await settled();
+        for (const [n, tenant] of lab.tenants.entries()) await insert(tenant, 'entries', sgv('race-start-' + n, 100, Date.now() - 2000 + n));
+        await settled();
+        const before = lab.replay.residentStats();
         const expected = new Map();
         for (let i = 0; i < 40; i++) {
           for (const [n, tenant] of lab.tenants.entries()) {
@@ -497,10 +511,11 @@ optInSuite(process.env.NS_RESIDENT_WINDOW_TEST === '1' && !!process.env.NS_TEST_
         for (const row of rows) { assert.equal(row.pending, null, 'nothing pending'); assert.ok(Number(row.last) >= expected.get(row.tenant), 'the newest reading reached durable output'); }
         const stats = lab.replay.residentStats();
         assert.deepEqual(evaluator.stats.errors, []);
-        assert.ok(stats.tail >= 20, 'tail reads: ' + JSON.stringify(stats));
+        // From bounded marks, every racing write is bounded (inserts, backdated inserts, deletes): no cycle reads in full.
+        assert.equal(stats.full, before.full, 'no full read during the race: ' + JSON.stringify({ before, stats }));
+        assert.ok(stats.tail > before.tail, 'the racing writes reached output through tail reads');
         assert.ok(stats.checks >= stats.tail, 'every tail read was checked');
         assert.equal(stats.differences, 0, 'no resident differed from its snapshot\'s full read');
-        assert.deepEqual(Object.keys(stats.reasons).filter(reason => !['no-resident', 'unbounded-change'].includes(reason)), [], JSON.stringify(stats.reasons));
         // B2 (round-5 rulings): the scheduler's earliest due, kept in memory from what the store wrote,
         // is the durable min(work_due_at) of the enabled rows (the real store and SQL, after racing completions).
         const durableMin = (await lab.admin.query('SELECT min(work_due_at)::text AS due FROM ' + lab.workTable + ' WHERE consumer=$1 AND work_version=2 AND work_enabled AND work_due_at IS NOT NULL', [lab.COMPLETED])).rows[0].due;
