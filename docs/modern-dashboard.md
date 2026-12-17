@@ -100,6 +100,8 @@ Care Portal retains event-specific field visibility and treatment validation. It
 
 ## Reports
 
+In **Day to Day**, select **IOB**, **COB** or both and press **Show**. Hover over a glucose reading to see the insulin on board (U) and carbs on board (g) reported by Loop. Each value shows its own measurement time. The tooltip uses the most recent value at or before the selected time, up to 15 minutes earlier. A reported zero appears as zero. If a value is missing or older, its row is omitted. These rows use Loop history only, even when Nightscout can draw an estimated curve from treatments.
+
 Reports use the modern page header and toolbar navigation, compact single-row report-type controls (scrollable on narrower screens), collapsible labelled filters, date shortcuts and matching authentication/treatment dialogs. Enter or Space selects a focused report type. Existing report selection, date ranges, food/note/event filters, target settings, scales and stored options remain in use. Wide charts and tables scroll within the selected report, keeping the page usable on phones.
 
 Charts and heatmaps retain their existing series colours and calculations on a light analysis canvas. Print styling removes navigation and filter controls while retaining the selected report. The report bundle and theme styles use startup-versioned URLs, as the editors do.
