@@ -381,12 +381,13 @@ describe('display settings', function () {
       });
     });
 
-    it('leaves no fixed alarm colour in the alarm rules', function () {
+    it('uses palette colours for alarms, allowing only the standard missing-variable fallbacks', function () {
       const main = fs.readFileSync(path.join(__dirname, '../static/css/main.css'), 'utf8');
       const modern = fs.readFileSync(path.join(__dirname, '../static/css/modern.css'), 'utf8');
       const rules = (main + modern).split('}').filter(rule => /(alarming|\.urgent|\.warning|\.inrange|\.warn\b)/.test(rule.split('{')[0]));
       rules.forEach(rule => {
-        assert.ok(!/:\s*[^;]*\b(red|yellow|#4cff00|#ff5353|#ff6565|#ffff00)\b/i.test(rule.split('{')[1] || ''), rule.trim());
+        const declarations = (rule.split('{')[1] || '').replace(/var\(--ns-(?:urgent, red|warning, yellow)\)/g, '');
+        assert.ok(!/:\s*[^;]*\b(red|yellow|#4cff00|#ff5353|#ff6565|#ffff00)\b/i.test(declarations), rule.trim());
       });
     });
   });

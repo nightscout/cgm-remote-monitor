@@ -55,6 +55,63 @@ function shouldHaveSameOriginFrameProtection (res) {
   res.headers['content-security-policy'].should.containEql("frame-ancestors 'self'");
 }
 
+describe('public readiness probe', function () {
+  it('returns a minimal 503 before the boot error page, after the HTTPS redirect', async function () {
+    const app = securityApp();
+    await request(app).get('/api/health').expect(307);
+    await request(app).get('/api/health').set('x-forwarded-proto', 'https')
+      .expect('Cache-Control', 'no-store').expect(503, {status: 'unhealthy'});
+  });
+
+  it('shares unfinished pings and refreshes after expiry', async function () {
+    const store = {};
+    let time = 0;
+    const check = require('../lib/server/readiness')({store}, () => time);
+    let calls = 0;
+    let finish;
+    store.db = {command: () => new Promise(resolve => { calls++; finish = resolve; })};
+    const response = {set () { return this; }, status (code) { this.code = code; return this; }, json () {}};
+    const first = check({}, response);
+    const second = check({}, response);
+    await Promise.resolve();
+    calls.should.equal(1);
+    finish({ok: 1});
+    await Promise.all([first, second]);
+    response.code.should.equal(200);
+    store.db.command = async () => ({ok: 0});
+    time += 1000;
+    await check({}, response);
+    response.code.should.equal(503);
+  });
+
+  it('checks the current database and never returns connection details', async function () {
+    const app = require('express')();
+    const ctx = {store: {}};
+    app.get('/api/health', require('../lib/server/readiness')(ctx));
+    const check = code => request(app).get('/api/health').expect('Cache-Control', 'no-store')
+      .expect(code, {status: code === 200 ? 'ok' : 'unhealthy'});
+    await check(503);
+    ctx.store.db = {command: async () => { throw new Error('private db details'); }};
+    await check(503);
+    ctx.store.db = {command: () => ({ok: 0})};
+    await check(503);
+    let calls = 0;
+    ctx.store.db = {command: async (payload, options) => {
+      payload.should.eql({ping: 1});
+      options.timeoutMS.should.equal(1000);
+      calls++;
+      return {ok: 1, secret: 'private db details'};
+    }};
+    await Promise.all([check(200), check(200), check(200)]);
+    calls.should.equal(1);
+    ctx.bootErrors = [{err: 'private'}];
+    await check(503);
+    ctx.bootErrors = [];
+    ctx.store.db = null;
+    await check(503);
+  });
+});
+
 describe('server security headers', function () {
   for (const options of [
     {}, {secureHstsHeader: false}, {insecureUseHttp: true},

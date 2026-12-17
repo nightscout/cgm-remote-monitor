@@ -385,6 +385,23 @@ describe('Loopalyzer report glucose chart', function () {
       });
     }
 
+    it('uses the measurement day, retains midnight zero and estimates only missing days', function () {
+      const midnight = moment.tz(DAY, TIMEZONE);
+      const meal = moment.tz(NEXT_DAY + 'T12:00', TIMEZONE);
+      const charts = renderAllCharts({
+        allstatsrecords: [glucoseAt(midnight, 123), glucoseAt(meal, 110)], treatments: [mealAt(meal)],
+        devicestatus: [{device: 'loop://test', mills: +midnight + 120000, loop: {
+          iob: {iob: -0.25, timestamp: midnight.toISOString()}, cob: {cob: 0, timestamp: midnight.toISOString()}
+        }}, {device: 'loop://test', mills: +meal, loop: {iob: {}, cob: {cob: null}}}]
+      }, [DAY, NEXT_DAY], false);
+      const iob = values(charts, '#loopalyzer-iob', 'iobs');
+      const cob = values(charts, '#loopalyzer-cob', 'cobs');
+      assert.equal(iob[144][1], 2);
+      assert.ok(cob[145][1] > 0 && cob[145][1] <= 30);
+      assert.ok(iob[0][1] < 0);
+      assert.equal(cob[0][1], 0);
+    });
+
     it('keeps skipped clock times empty even when uploaded values interpolate across the jump', function () {
       const day = '2026-03-29';
       const times = ['01:50:00', '03:10:00'].map(time => moment.tz(day + 'T' + time, TIMEZONE));
