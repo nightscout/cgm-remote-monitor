@@ -1918,6 +1918,66 @@
         }
       }
     },
+    "/health": {
+      "servers": [
+        {
+          "url": "/api"
+        }
+      ],
+      "get": {
+        "summary": "Server and database readiness",
+        "description": "GET `/api/health` needs no credentials. A healthy response means that startup\nsucceeded and MongoDB answered a ping. Checks are shared for one second.\nThis probe does not check glucose freshness or alarm delivery.\n",
+        "operationId": "getReadiness",
+        "security": [],
+        "tags": [
+          "Status"
+        ],
+        "responses": {
+          "200": {
+            "description": "Ready to serve requests.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "ok"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Startup or storage unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "unhealthy"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/versions": {
       "servers": [
         {
