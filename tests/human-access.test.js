@@ -1,10 +1,11 @@
 'use strict';
 const assert = require('node:assert/strict');
 const { createHumanAccess } = require('../lib/human-session/access');
+const token = require('../lib/authorization/access-token');
 const fixture = require('./fixtures/human-access-issuer');
 
 describe('asymmetric human access and closed verification profiles', function () {
-  const tenant = 'single';
+  const tenant = '11111111-1111-4111-8111-111111111111';
   let clock, source;
   beforeEach(() => { clock = 1000; source = fixture({ tenant, now: () => clock }); });
   const input = (binding = tenant, overrides = {}) => ({ tenant: binding, subject: 'local_subject', session: 'human_session',
@@ -36,14 +37,18 @@ describe('asymmetric human access and closed verification profiles', function ()
     assert.equal(source.access.accepts(providerHeader + '.' + parts[1] + '.' + parts[2]), false);
   });
 
-  it('binds tokens to the single-site profile: no other binding verifies, no other binding is configurable', async function () {
-    const issued = await source.access.issue(input());
-    assert.equal(source.access.verify({ tenant, token: issued }).tid, 'single');
-    assert.throws(() => source.access.verify({ tenant: 'another-binding', token: issued }), { code: 'HUMAN_SESSION_REFUSED' });
-    await assert.rejects(source.access.issue(input('another-binding')), { code: 'HUMAN_SESSION_UNAVAILABLE' });
+  it('keeps multitenant/default verification UUID strict and the private single profile constant', async function () {
+    const single = fixture({ tenant: 'single', now: () => clock });
+    const issued = await single.access.issue(input('single'));
+    assert.equal(single.access.verify({ tenant: 'single', token: issued }).tid, 'single');
+    assert.throws(() => single.access.verify({ tenant, token: issued }), { code: 'HUMAN_SESSION_REFUSED' });
+    const key = single.keys.find(value => value.purpose === 'management');
+    const ordinary = token.createVerifier({ issuer: single.issuer, audience: single.audiences.management,
+      purpose: 'management', maxLifetimeSeconds: 600, now: () => clock,
+      resolveKey: () => ({ ...key, issuer: single.issuer }) });
+    assert.throws(() => ordinary(issued, 'single'), { code: 'TOKEN_FORMAT' });
+    assert.throws(() => source.access.verify({ tenant: 'single', token: issued }), { code: 'HUMAN_SESSION_REFUSED' });
     assert.throws(() => fixture({ tenant: 'arbitrary-auth-scope' }), TypeError);
-    assert.throws(() => createHumanAccess({ issuer: source.issuer, audiences: source.audiences,
-      keys: source.keys.map(key => ({ ...key, tenant: '11111111-1111-4111-8111-111111111111' })) }), TypeError);
   });
 
   it('allows expired signed lookup only through the closed lookup profile, never access authentication', async function () {
@@ -51,6 +56,10 @@ describe('asymmetric human access and closed verification profiles', function ()
     assert.throws(() => source.access.verify({ tenant, token: issued }), { code: 'HUMAN_SESSION_REFUSED' });
     const claims = source.access.verify({ tenant, token: issued, allowExpiredLookup: true });
     assert.equal(claims.lookupOnly, true); assert.equal(claims.exp, 1600);
+    let snapshots = 0;
+    const auth = token.createAuthentication({ verifyToken: () => claims, snapshot: async () => { snapshots++; return {}; } });
+    await assert.rejects(auth({ tenant, token: issued }), { code: 'TOKEN_CLAIMS' });
+    assert.equal(snapshots, 0);
   });
 
   it('verifies existing access without calling the private signing provider during its outage', async function () {
