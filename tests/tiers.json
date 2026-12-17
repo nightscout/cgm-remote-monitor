@@ -147,6 +147,14 @@
         "tests/pushover-log-redaction.test.js",
         "tests/request-shapes.test.js",
         "tests/reading-dots.test.js",
+        "tests/access-signature-proof.test.js",
+        "tests/human-access-config.test.js",
+        "tests/human-access.test.js",
+        "tests/human-access-vault.test.js",
+        "tests/human-access-vault-native-guard.test.js",
+        "tests/human-session-http.test.js",
+        "tests/human-session-lifecycle.test.js",
+        "tests/human-session-provider.test.js",
         "tests/tenant-write-clock.test.js"
       ],
       "env": true,
@@ -295,7 +303,8 @@
         "tests/headless-test-server.test.js",
         "tests/authorization.non-string-credential.test.js",
         "tests/socket-authority.revocation.test.js",
-        "tests/authorization-exchange-contract.test.js"
+        "tests/authorization-exchange-contract.test.js",
+        "tests/human-session-provision.test.js"
       ],
       "env": true,
       "require": [
