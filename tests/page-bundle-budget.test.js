@@ -78,13 +78,14 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').concat(lazyChunks).sort());
   });
-  // Total allowance: slice E's 426206, plus 2,242 gzip bytes measured for the optional OIDC
-  // sign-in (total 426,142 -> 428,384 on Node 22.24.0, slice F over slice E). The OIDC
-  // client itself is the lazy bundle.oidc.js above and counts toward no page. The
-  // multitenant layers add 375 more (total 428,384 -> 428,759 on Node 22.24.0, over slice F).
-  it('keeps the total for visiting every application page within 428823 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 428823,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428823');
+  // Total allowance: slice E's 426206, plus 1,637 gzip bytes measured for the optional OIDC
+  // sign-in (total 426,142 -> 427,779 on Node 22.24.0, slice F over slice E): the chunk
+  // loader, the startup probe and two device-dialog extension points. The OIDC client and
+  // its dialog branches are the lazy bundle.oidc.js above and count toward no page. The
+  // multitenant layers add 398 more (total 427,779 -> 428,177 on Node 22.24.0, over slice F).
+  it('keeps the total for visiting every application page within 428241 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 428241,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428241');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {

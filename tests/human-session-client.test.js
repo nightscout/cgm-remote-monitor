@@ -25,7 +25,7 @@ function authentication (client, window, stored) {
   const module = { exports: {} };
   const $ = require('jquery')(window);
   $.ajax = () => { throw new Error('Unexpected legacy authentication AJAX'); };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/hashauth.js'), 'utf8'), {
+  const sandbox = (module) => ({
     module, window, document: window.document, TextEncoder, Uint8Array, URL, console,
     require (name) {
       if (name === './storage') return { localStorage: {
@@ -35,9 +35,17 @@ function authentication (client, window, stored) {
       if (name === '../display-settings') return require('../lib/display-settings');
       throw new Error('Unexpected hashauth dependency');
     }
-  }, { filename: 'hashauth.js' });
+  });
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/hashauth.js'), 'utf8'),
+    sandbox(module), { filename: 'hashauth.js' });
   const auth = module.exports.init(client, $);
   client.hashauth = auth;
+  // The page installs the OIDC branches from the lazy chunk (lib/client/index.js
+  // loadHumanSession); install the same module here.
+  const ui = { exports: {} };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../lib/client/human-session-hashauth.js'), 'utf8'),
+    sandbox(ui), { filename: 'human-session-hashauth.js' });
+  ui.exports(auth, client, $);
   return { auth, $ };
 }
 
