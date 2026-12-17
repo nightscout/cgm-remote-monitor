@@ -10,7 +10,7 @@
    "editMode": true,
    "showRawbg": "never",
    "customTitle": "Nightscout",
-   "theme": "modern",
+   "theme": "immersive",
    "alarmUrgentHigh": true,
    "alarmUrgentHighMins": [
     30,

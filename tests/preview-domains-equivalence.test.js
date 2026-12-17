@@ -12,8 +12,8 @@
 // (tests/fixtures/preview-domains-equivalence.golden.json). The four golden rows
 // for tenants with settings in a static tenant list were removed with that
 // list: a configuration naming tenants is refused (decision tenant-registry).
-// The unset display theme follows the adopted shipping Modern default
-// (bfe46155b), and the environment carries predictionsMaxSize 288, the
+// The unset display theme follows the single-site default (immersive since
+// dev #8986; earlier the Modern default, bfe46155b), and the environment carries predictionsMaxSize 288, the
 // single-site default cap (tests/predictions-max-size-parity.test.js).
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
