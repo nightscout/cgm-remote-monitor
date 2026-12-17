@@ -10,6 +10,24 @@ describe('IOB', function() {
 
   var iob = require('../lib/plugins/iob')(ctx);
 
+  it('only appends reported OpenAPS activity when opted in, including zero', function () {
+    let value;
+    const iobData = {display: 1, source: 'OpenAPS', activity: 0.0136};
+    const sbx = {properties: {iob: iobData}, roundInsulinForDisplayFormat: n => n,
+      pluginBase: {updatePillText (plugin, options) { value = options.value; }}};
+    iob.updateVisualisation(sbx);
+    value.should.equal('1U');
+    sbx.extendedSettings = {showActivity: true};
+    iob.updateVisualisation(sbx);
+    value.should.equal('1U Activity 0.0136 U/min');
+    iobData.activity = 0;
+    iob.updateVisualisation(sbx);
+    value.should.equal('1U Activity 0 U/min');
+    delete iobData.source;
+    iob.updateVisualisation(sbx);
+    value.should.equal('1U');
+  });
+
   it('should handle virtAsst requests', function (done) {
 
     var sbx = {

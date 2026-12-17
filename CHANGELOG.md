@@ -6,6 +6,7 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Added
 
+- **Dashboard settings** can show scheduled basal alongside a temporary rate, reported OpenAPS insulin activity, and fields from the latest OpenAPS suggestion. These options default to off.
 - **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
 - **Day to Day** can overlay scheduled profile targets and show them alongside historical Loop IOB and COB on hover. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
 
@@ -23,6 +24,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
   using the loaded report data. Printed reports use the selected chart style.
 
 ### Changed
+
+- **Clock views** use the newest reading in a group for the value, direction and age. Late polls cannot replace newer results.
+- **Pump** shows Unknown when an Insulet status omits the reservoir amount. Explicit uploader messages such as 50+ U and numeric refills still display.
 
 - **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
   The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
