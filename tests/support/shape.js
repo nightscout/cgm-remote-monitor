@@ -17,6 +17,9 @@
 //   days-of-history  5 uninterrupted days of a CGM uploader: a reading and a
 //                    battery-only status every 5 minutes, a meal bolus and a
 //                    correction bolus a day (10 treatments), one profile
+//   looping-history  5 uninterrupted days of a Loop site: Loop statuses
+//                    (compact), about 233 treatments a day (temp basals,
+//                    boluses, carbs, overrides, site changes), two profiles
 //
 //   const shape = require('./support/shape');
 //   const docs = shape.materialize('recent-gap');         // shifted copies
