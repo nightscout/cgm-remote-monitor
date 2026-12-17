@@ -55,6 +55,28 @@ describe('basalprofile', function ( ) {
 
   var profile = require('../lib/profilefunctions')([profileData], helper.ctx);
 
+  it('shows the scheduled rate only when enabled and a temp is active', function () {
+    let value;
+    const ctx = {settings: {}, language, pluginBase: { updatePillText (plugin, options) { value = options.value; } }};
+    const time = Date.parse('2015-06-21T00:00:00Z');
+    const sbx = sandbox.clientInit(ctx, time, {});
+    sbx.data.profile = profile;
+    basal.setProperties(sbx);
+    sbx.extendedSettings = {showScheduled: true};
+    basal.updateVisualisation(sbx);
+    value.should.equal('0.175U');
+    const prop = sbx.properties.basal;
+    prop.current = {...prop.current};
+    prop.current.treatment = {mills: time, absolute: 0, duration: 30};
+    prop.current.totalbasal = 0;
+    prop.display = 'T: 0.000U';
+    basal.updateVisualisation(sbx);
+    value.should.equal('T: 0.000U (0.175 U/h)');
+    sbx.extendedSettings = {};
+    basal.updateVisualisation(sbx);
+    value.should.equal('T: 0.000U');
+  });
+
   it('update basal profile pill', function (done) {
     var data = {};
 
