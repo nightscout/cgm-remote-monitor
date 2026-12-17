@@ -81,6 +81,31 @@ describe('explicit realtime preview source contracts', function () {
     assert.equal(protocolFactory.origin({ headers: { host: 'a.test:123', origin: 'http://b.test:123' }, socket: {} }), false);
     assert.equal(protocolFactory.origin({ headers: { host: 'a.test', origin: 'https://a.test' }, socket: {} }), false);
   });
+  // Ruling 2026-12-17: dev's lib/server/socket-origin.js with the deployment's
+  // TRUST_PROXY peers. Behind an operator chain Host is the internal name;
+  // the public origin comes from a trusted peer's X-Forwarded-Host/-Proto or
+  // from the browser's own Sec-Fetch-Site report.
+  it('checks a browser Origin as a single site does, with the TRUST_PROXY peers', function () {
+    const source = { TRUST_PROXY: '10.0.0.5' };
+    const check = (headers, remoteAddress = '10.0.0.5') => protocolFactory.origin({ headers: { host: 't-0001.internal', ...headers },
+      socket: { remoteAddress } }, source);
+    const forwarded = { 'x-forwarded-host': 'one.example.test', 'x-forwarded-proto': 'https' };
+    assert.equal(check({ origin: 'https://one.example.test', ...forwarded }), true, 'trusted peer: forwarded public origin');
+    assert.equal(check({ origin: 'https://one.example.test', ...forwarded }, '10.0.0.9'), false, 'untrusted peer: forwarded headers ignored');
+    assert.equal(check({ origin: 'https://two.example.test', ...forwarded }), false, 'another public origin');
+    assert.equal(check({ origin: 'https://one.example.test' }), false, 'Host rewritten, no forwarded headers, no fetch metadata');
+    assert.equal(check({ origin: 'https://one.example.test', 'sec-fetch-site': 'same-origin' }), true, 'the browser reports same-origin');
+    assert.equal(check({ origin: 'https://one.example.test', 'sec-fetch-site': 'same-site' }), false);
+    assert.equal(check({ origin: 'https://one.example.test', 'sec-fetch-site': 'cross-site' }), false);
+    assert.equal(check({}), true, 'no Origin: a native client');
+    assert.equal(check({ 'sec-fetch-site': 'same-origin' }), true, 'same-origin polling without Origin');
+    assert.equal(check({ 'sec-fetch-site': 'cross-site' }), false, 'a browser on another site sends no Origin');
+    assert.equal(check({ 'sec-fetch-site': 'same-site' }), false);
+    assert.equal(protocolFactory.origin({ headers: { host: 'one.example.test', origin: 'https://one.example.test' },
+      socket: { remoteAddress: '10.0.0.9', encrypted: true } }, source), true, 'direct TLS, no proxy');
+    assert.equal(protocolFactory.origin({ headers: { host: 't-0001.internal', origin: 'https://one.example.test', ...forwarded },
+      socket: { remoteAddress: '10.0.0.5' } }, { TRUST_PROXY: 'false' }), false, 'TRUST_PROXY=false trusts no peer');
+  });
   it('keeps current root/opaque/JWT/carriers scoped and never promotes storage accessToken into root', async function () {
     let allowed = true, enabled = true; const inputs = [];
     const auth = authorityFactory.create({ admission: { allows: async () => enabled }, verifierContext: tenant => ({ tenant }),

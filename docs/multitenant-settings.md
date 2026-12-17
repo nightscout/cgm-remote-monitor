@@ -37,6 +37,7 @@ are keyed by them.
 | `NS_VAULT_ALLOW_INSECURE_LOOPBACK` | same | `false` | `true` admits `http://` to a loopback Vault (tests, labs) |
 | `NS_TENANT_RESOLUTION` | api, tenant-admin | `direct-alias` | `canonical-internal` resolves tenants behind a trusted proxy |
 | `NS_TRUSTED_PEERS` | api, tenant-admin | none | comma list of proxy IP addresses, required for `canonical-internal` |
+| `TRUST_PROXY` | realtime | unset | the single-site setting with the single-site rules (`lib/server/client-ip.js`): realtime's browser origin check (`lib/server/socket-origin.js`) takes `X-Forwarded-Host`/`-Proto` as the public origin only from a peer it trusts; unset keeps the single-site compatibility default (every peer trusted), `false` trusts none. Forwarded headers never select the tenant |
 | `NS_REGISTRY_REFRESH_MS` | all | `2000` | tenant registry refresh |
 | `NS_REGISTRY_MAX_TENANTS` | all | `10000` | registry working-set bound |
 | `NS_OWNER_CATALOGUE` | api, tenant-admin, admin | `*` | comma list: the owner and root permission ceiling |
