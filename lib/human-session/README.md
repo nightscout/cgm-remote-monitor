@@ -215,20 +215,25 @@ fields. `management: true` adds the management purpose. At most 64 entries.
 
 ## Single MongoDB adapter
 
-The adapter uses `createMongoStore({collection,tenant,consumer,roles})` with
+The adapter uses `createMongoStore({collection,sessions,tenant,consumer,roles})` with
 one operator-provisioned **single-site human-authority aggregate**, separate from
 clinical storage's unchanged `SINGLE_TENANT` scope. The private authentication
 binding is not a clinical tenant identifier. One document owns current accepted
-signing-key state, human bindings and sessions; accepted-key state is never
-copied into each principal. A binding names a local authorization subject by
+signing-key state, human bindings and the provider logout events of the last
+300 s; accepted-key state is never copied into each principal. Each session is
+its own document in `<prefix>human_sessions` (slice F `e3de110c1`), found by
+the hash of a presented token and removed by a TTL index on its expiry
+(`prepareSessions`), so unrelated sessions never contend and a read writes
+nothing. Renewal replaces only its session under that session's revision; a
+person's oldest live session gives way at 32. A binding names a local authorization subject by
 its `_id`; `roles.forSubject` (`subject-roles.js`) reads that subject's roles
 and the role definitions (stored roles over shipped defaults) at every
 operation, so the subject's current roles apply, as the PostgreSQL adapter's
 join does. A missing subject grants nothing. The role read is outside the
-document CAS: a role edit racing one operation applies from the next. No PostgreSQL or multi-document MongoDB transaction
+session CAS: a role edit racing one operation applies from the next. No PostgreSQL or multi-document MongoDB transaction
 is required. Synthetic provisioning shape:
 
-The single serving collection is `human_authority` under the existing
+The serving collections are `human_authority` and `human_sessions` under the existing
 `MONGO_AUTHENTICATION_COLLECTIONS_PREFIX` (default `auth_`). Its document ID is
 `authorityId('single')`; start creates it if absent; the identity list and a local signing key are applied to it at start, and an operator may provision further bindings and keys privately.
 
@@ -249,7 +254,6 @@ The single serving collection is `human_authority` under the existing
     credentialGeneration: 1,
     purposes: ['data']
   }],
-  sessions: [],
   logoutEvents: []
 }
 ```
@@ -359,7 +363,9 @@ updates between a renewal/read and its CAS. It drops only the owned collection
 and closes its independent clients. The engines run in one Node process and use distinct MongoClient pools; this is not a separate-process claim. Optional `HUMAN_SESSION_NATIVE_ENGINE` and
 `HUMAN_SESSION_NATIVE_STORE` load physically mutated scratch modules for semantic
 controls. These are instrument hooks, not production switches. Parse and lint
-checks do not imply an actual MongoDB run.
+checks do not imply an actual MongoDB run. The instrument predates the per-session store
+(`e3de110c1`): it passes no `sessions` collection and needs that before its next
+reserved run.
 
 
 `tests/human-access-vault-native.js` is a separately reserved, finite Vault

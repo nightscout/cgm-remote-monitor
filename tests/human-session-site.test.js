@@ -3,7 +3,7 @@
 // Optional OIDC sign-in on a single site, through the actual boot
 // (lib/server/bootevent.js), the actual server app and the actual sockets,
 // against the MongoDB test database: the human HTTP boundary and socket
-// delivery rules of slice F (488b8f9c6, 9cd48759b, 17af05bd2) as the pile's
+// delivery rules of slice F (488b8f9c6, 9cd48759b, 17af05bd2, e3de110c1) as the pile's
 // shared code serves them. The identity provider is the in-process synthetic
 // fixture (tests/fixtures/human-oidc-provider.js); no request leaves the
 // process. Identities and keys are synthetic and generated per run.
@@ -132,11 +132,8 @@ describe('optional OIDC on a single site: socket delivery', function () {
     return sockets;
   }
 
-  // One socket: the pile's single-site MongoDB session store answers
-  // HUMAN_SESSION_UNAVAILABLE to parallel reads of one session from several
-  // sockets (slice F's store, e3de110c1, is not in the pile).
   it('delivers events to a human socket in emission order', async function () {
-    const sockets = await subscribed(1, await site.tokenFor('carer-1'));
+    const sockets = await subscribed(4, await site.tokenFor('carer-1'));
     const seen = sockets.map(socket => {
       const events = [];
       socket.on('urgent_alarm', () => events.push('urgent_alarm'));
@@ -249,5 +246,84 @@ describe('optional OIDC on a single site: boot error wording', function () {
         await wipe(ctx);
       })().then(() => done(), done);
     });
+  });
+});
+
+// Behaviour of the human path under load, over time and at its edges: each
+// block names the rule it measures.
+describe('optional OIDC on a single site: concurrency, delivery and lifetime', function () {
+  this.timeout(60000);
+  const site = withSite();
+  const authority = () => site.ctx.store.collection(PREFIX + 'human_authority');
+  const sessions = () => site.ctx.store.collection(PREFIX + 'human_sessions');
+  const snapshot = async () => ({ authority: await authority().findOne({}),
+    sessions: await sessions().find({}).sort({ _id: 1 }).toArray() });
+  const until = (predicate, ms = 10000) => new Promise((resolve, reject) => {
+    const started = Date.now();
+    const poll = () => predicate() ? resolve() : Date.now() - started > ms ? reject(new Error('timed out')) : setTimeout(poll, 20);
+    poll();
+  });
+  async function subscribed (count, token) {
+    const sockets = await Promise.all(Array.from({ length: count }, () => site.open('/alarm')));
+    for (const socket of sockets) {
+      const reply = await site.call(socket, 'subscribe', { humanToken: token });
+      assert.equal(reply.success, true, JSON.stringify(reply));
+    }
+    return sockets;
+  }
+
+  it('serves 32 parallel reads on one session, by bearer and by cookie, and a read writes nothing', async function () {
+    const token = await site.tokenFor('viewer-1');
+    const cookie = await site.cookieFor('viewer-1');
+    const before = await snapshot();
+    const bearer = await Promise.all(Array.from({ length: 32 }, () =>
+      request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token)));
+    assert.deepEqual(bearer.map(reply => reply.status), Array(32).fill(200));
+    const browser = await Promise.all(Array.from({ length: 32 }, () =>
+      request(site.app).get('/api/v2/oidc/session').set('Cookie', cookie)));
+    assert.deepEqual(browser.map(reply => reply.status), Array(32).fill(200));
+    assert.deepEqual(await snapshot(), before);
+  });
+
+  it('delivers one alarm to each of 16 sockets of one human session', async function () {
+    const sockets = await subscribed(16, await site.tokenFor('carer-1'));
+    const received = sockets.map(socket => new Promise(resolve => socket.once('urgent_alarm', () => resolve(true))));
+    site.ctx.alarmSocket.emitNotification({ level: 2, title: 'synthetic urgent', message: 'synthetic' });
+    const outcome = await Promise.all(received.map(promise => Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(false), 3000))])));
+    assert.deepEqual(outcome, Array(16).fill(true));
+    for (const socket of sockets) socket.close();
+  });
+
+  it('a data session has an idle and an absolute limit, and expired sessions are removed by an expiry index', async function () {
+    const token = await site.tokenFor('alice-1');
+    const reply = await request(site.app).get('/api/v2/oidc/session').set('Authorization', 'Bearer ' + token).expect(200);
+    const now = Math.floor(Date.now() / 1000);
+    assert.ok(Math.abs(reply.body.session.idleExpiresAt - (now + 7 * 86400)) < 60, JSON.stringify(reply.body.session));
+    assert.ok(Math.abs(reply.body.session.absoluteExpiresAt - (now + 30 * 86400)) < 60, JSON.stringify(reply.body.session));
+    const indexes = await sessions().indexes();
+    assert.ok(indexes.some(index => index.expireAfterSeconds === 0 && Object.keys(index.key).join() === 'expireAt'), JSON.stringify(indexes));
+  });
+
+  it('signing in 40 times as one person always succeeds; the oldest sessions of that person give way', async function () {
+    for (let i = 0; i < 40; i++) {
+      const done = await site.signIn('alice-1');
+      assert.equal(done.status, 200, 'sign-in ' + (i + 1) + ': ' + JSON.stringify(done.body));
+    }
+    const stored = await sessions().countDocuments({ providerSubject: 'alice-1', active: true });
+    assert.ok(stored <= 32, String(stored));
+  });
+
+  it('provider logout keeps working after more than 1024 logout events', async function () {
+    this.timeout(120000);
+    const token = await site.tokenFor('viewer-1', { providerSession: 'synthetic-live-provider-session' });
+    for (let i = 0; i < 1030; i++) {
+      const event = await site.provider.logoutToken({ sid: 'synthetic-unrelated-' + i });
+      const reply = await request(site.app).post('/api/v2/oidc/backchannel-logout').type('form').send({ logout_token: event });
+      assert.equal(reply.status, 200, 'event ' + (i + 1) + ': ' + JSON.stringify(reply.body));
+    }
+    await request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(200);
+    const live = await site.provider.logoutToken({ sid: 'synthetic-live-provider-session' });
+    await request(site.app).post('/api/v2/oidc/backchannel-logout').type('form').send({ logout_token: live }).expect(200);
+    await request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(401);
   });
 });
