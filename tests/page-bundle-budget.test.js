@@ -59,6 +59,10 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Exercise and duration captions add 221 gzip bytes (75,592 to 75,813).
 // Week and month comparisons add 514 bytes net (75,813 to 76,327 with Node
 // 26.15.0) after avoiding two transpilation helpers. Keep the total unchanged.
+// Careportal and Bolus Wizard number cleaning before a save (so the server's
+// clinical field rules accept what the form sends) adds 244 gzip bytes to app
+// (329,385 to 329,629; total 425,943 to 426,187 with Node 24.22.1). The total
+// moves by that measured cost plus a 13-byte margin; page limits are unchanged.
 const limits = {app: 349000, reports: 76339, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
@@ -74,11 +78,10 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
   });
-  // Total allowance: dev's 426000, plus 206 gzip bytes measured for slices D and E over
-  // dev (total 425,936 -> 426,142 on Node 22.24.0, dev eb2d71b72).
-  it('keeps the total for visiting every application page within 426206 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 426206,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426206');
+  // Slice E adds 205 gzip bytes over slice D (total 426,187 -> 426,392 on Node 22.24.0).
+  it('keeps the total for visiting every application page within 426405 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 426405,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426405');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
