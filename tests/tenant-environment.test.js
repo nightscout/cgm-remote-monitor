@@ -61,7 +61,18 @@ describe('tenant environment', function () {
       timeFormat: { value: 12, source: 'code' } };
     const layered = environment.fromDocument({ THEME: 'modern', TIME_FORMAT: '24' }, effective);
     assert.equal(layered.settings.customTitle, 'Owner title');
-    assert.equal(layered.settings.theme, 'modern');
+    assert.equal(layered.settings.theme, 'immersive', 'THEME=modern resolves as on a single site');
     assert.equal(layered.settings.timeFormat, 24);
+  });
+
+  it('resolves display settings as a single site: the document as the environment, an owner theme as IMPORT_CONFIG', function () {
+    const shown = env => env.settings.filteredSettings(env.settings);
+    const fromEnvironment = environment.fromDocument({ THEME: 'colorblindfriendly', READINGS: 'line' });
+    assert.deepEqual(['theme', 'palette', 'readings'].map(key => shown(fromEnvironment)[key]), ['immersive', 'blue-orange', 'line']);
+    assert.deepEqual(['theme', 'palette', 'readings'].map(key => shown(environment.fromDocument({}))[key]), ['immersive', 'standard', 'dots']);
+    const owner = environment.fromDocument({ PALETTE: 'high-contrast' }, { theme: { value: 'classic', source: 'owner' } });
+    assert.deepEqual(['theme', 'palette'].map(key => owner.settings[key]), ['2014', 'high-contrast']);
+    const alias = environment.fromDocument({}, { theme: { value: 'colorblindfriendly', source: 'owner' } });
+    assert.deepEqual(['theme', 'palette'].map(key => alias.settings[key]), ['immersive', 'blue-orange']);
   });
 });
