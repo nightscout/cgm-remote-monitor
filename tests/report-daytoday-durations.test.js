@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('assert/strict');
-const moment = require('moment');
+const moment = require('moment-timezone');
 const createSecureDOM = require('./fixtures/secure-jsdom').createSecureDOM;
 const domGlobals = require('./fixtures/dom-globals');
 
@@ -22,6 +22,48 @@ function xAt (day, hours) {
 function event (eventType, day, hours, minutes, fields) {
   return Object.assign({ eventType: eventType, mills: START[day] + hours * HOUR, duration: minutes }, fields);
 }
+
+describe('scheduled profile targets', function () {
+  const targets = require('../lib/report/profile-targets');
+  const noon = START[DAY1] + 12 * HOUR;
+  const row = (value, time = '00:00') => ({time, value});
+  function ranges (day, rows, switches = [], display = 'mg/dl') {
+    const model = require('../lib/profilefunctions')(rows, {moment});
+    model.updateTreatments(switches, [], []);
+    return targets(model, day, +day.clone().add(1, 'day'), display);
+  }
+
+  it('keeps changes to each limit, switch expiry and the original units across records', function () {
+    const base = {timezone: 'UTC', units: 'mg/dL', target_low: [row(90), row(99, '11:07')], target_high: [row(108)]};
+    const alt = {...base, target_low: [row(120)], target_high: [row(120)]};
+    const record = {startDate: DAY1 + 'T01:00:00Z', defaultProfile: 'Base', store: {Base: base, Alt: alt}};
+    const later = {...record, startDate: new Date(noon + HOUR), store: {Base: {
+      timezone: 'UTC', units: 'mmol/L', target_low: [row(5)], target_high: [row(6.2)]
+    }}};
+    const result = ranges(moment.utc(DAY1), [later, record], [{profile: 'Alt', mills: noon, duration: 30}], 'mmol');
+    assert.deepEqual(result.map(b => [b.start, b.low, b.high]), [
+      [START[DAY1] + HOUR, 5, 6], [noon - 53 * 60000, 5.5, 6], [noon, 6.7, 6.7],
+      [noon + HOUR / 2, 5.5, 6], [noon + HOUR, 5, 6.2]
+    ]);
+    assert.equal(result.at(-1).end, START[DAY2]);
+  });
+
+  it('respects repeated wall times in the historical timezone', function () {
+    const day = moment.tz('2025-11-02', 'America/New_York');
+    const record = {startDate: DAY1, units: 'mmol', timezone: 'America/New_York',
+      target_low: [row(5), row(6, '01:30')], target_high: [row(7)]};
+    const result = ranges(day, [record]);
+    assert.deepEqual(result.map(b => [(b.start - day) / HOUR, b.low]), [[0, 90], [1.5, 108], [2, 90], [2.5, 108]]);
+    assert.equal(result.at(-1).end - day, 25 * HOUR);
+  });
+
+  it('does not guess unavailable, future or invalid targets', function () {
+    for (const fields of [{}, {units: 'unknown'}, {units: 'mg/dl', startDate: DAY2}, {units: 'mg/dl', target_high: []},
+      {units: 'mg/dl', target_low: [row(160)]}, {units: 'mg/dl', target_high: [row('110mg')]}]) {
+      assert.deepEqual(ranges(moment.utc(DAY1), [{startDate: DAY1, target_low: [row(90)], target_high: [row(110)], ...fields}]), []);
+    }
+  });
+});
 
 describe('day-to-day report: events with a duration', function () {
   let env;

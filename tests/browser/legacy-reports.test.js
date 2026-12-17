@@ -181,6 +181,51 @@ describe('legacy reports in a real browser', function () {
   }
 
   for (const theme of ['2014', 'immersive']) {
+    it('shows scheduled profile targets separately from report thresholds in ' + theme, async function () {
+      const entries = queryKey('/api/v1/entries.json?find[date][$gte]=1438992000000&find[date][$lt]=1439078400000&count=10000');
+      const original = responses.get(entries);
+      responses.set(entries, [14, 10].map(hour => {
+        const date = Date.UTC(2015, 7, 8, hour);
+        return {date, dateString: new Date(date).toISOString(), sgv: 130, type: 'sgv', direction: 'Flat'};
+      }));
+      const previous = reportProfile;
+      reportProfile = structuredClone(previous);
+      Object.assign(reportProfile.store.Default, {units: 'mg/dL', target_low: [{time: '00:00', value: 90}],
+        target_high: [{time: '00:00', value: 108}, {time: '12:00', value: 126}]});
+      try {
+        await withReports(async page => {
+          await page.locator('#rp_to').fill('2015-08-08');
+          await page.locator('#daytoday').click();
+          const mmol = theme === 'immersive';
+          await page.evaluate(theme => {
+            Object.assign(window.Nightscout.client.settings, {theme, units: theme === 'immersive' ? 'mmol' : 'mg/dl'});
+          }, theme);
+          const target = page.locator('#rp_profileTargets');
+          assert.equal(await target.isChecked(), false);
+          await target.check();
+          await page.locator('#rp_log').check();
+          await page.locator('#rp_targetlow').fill(mmol ? '4.4' : '80');
+          await page.locator('#rp_targethigh').fill(mmol ? '9.4' : '170');
+          await show(page);
+          const svg = page.locator('.daily-chart-svg').first();
+          const ticks = await svg.locator('.y.axis .tick text').allTextContents();
+          assert.ok(ticks.includes(mmol ? '4.4' : '80') && ticks.includes(mmol ? '9.4' : '170'));
+          const point = svg.locator('.daytoday-glucose-sample').first();
+          await point.hover();
+          const isMorning = await point.evaluate(el => new Date(el.__data__.date).getUTCHours() < 12);
+          const expected = mmol ? (isMorning ? '5–6 mmol/L' : '5–7 mmol/L') : (isMorning ? '90–108 mg/dL' : '90–126 mg/dL');
+          assert.equal(await page.locator('.daily-tooltip-profile strong').textContent({timeout: 2500}), expected);
+          assert.ok(await svg.locator('.daily-profile-target').count());
+          await target.uncheck();
+          await show(page);
+          assert.equal(await svg.locator('.daily-profile-target').count(), 0);
+        });
+      } finally {
+        responses.set(entries, original);
+        reportProfile = previous;
+      }
+    });
+
     it('shows only selected historical Loop values on Day to Day glucose points in ' + theme, async function () {
       const entries = queryKey('/api/v1/entries.json?find[date][$gte]=1438992000000&find[date][$lt]=1439078400000&count=10000');
       const statuses = queryKey('/api/v1/devicestatus.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=10000');
@@ -251,6 +296,28 @@ describe('legacy reports in a real browser', function () {
       }
     });
   }
+
+  it('selects profile-local days and complete weeks separately from rolling ranges', async function () {
+    await withReports(async page => {
+      await page.clock.setFixedTime(new Date('2025-03-11T03:00:00Z'));
+      await page.evaluate(() => {
+        window.Nightscout.client.sbx.data.profile.loadData([{defaultProfile: 'Home', startDate: '2020-01-01',
+          store: {Home: {timezone: 'America/Los_Angeles'}}}]);
+      });
+      for (const [selector, from, to] of [
+        ['[days="1"]:not([data-ago])', '2025-03-10', '2025-03-10'],
+        ['[data-ago="1"]', '2025-03-09', '2025-03-09'],
+        ['[data-ago="2"]', '2025-03-08', '2025-03-08'],
+        ['[data-weeks="1"]', '2025-03-03', '2025-03-09'],
+        ['[data-weeks="2"]', '2025-02-24', '2025-03-02'],
+        ['[days="7"]:not([data-weeks])', '2025-03-04', '2025-03-10']
+      ]) {
+        await page.locator('a.presetdates' + selector).click();
+        assert.equal(await page.locator('#rp_from').inputValue(), from);
+        assert.equal(await page.locator('#rp_to').inputValue(), to);
+      }
+    });
+  });
 
   it('should produce some html', async function () {
     this.timeout(90000);
@@ -634,6 +701,8 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await scroll.evaluate(node => node.scrollWidth > node.clientWidth), true);
           await scroll.focus(); await page.keyboard.press('ArrowRight');
           await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft > 0);
+          await page.keyboard.press('ArrowLeft');
+          await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft === 0);
           if (process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS) {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-phone.png'});
           }
