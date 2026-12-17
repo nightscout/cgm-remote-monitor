@@ -45,66 +45,87 @@ function bootSite (enable, settings, done) {
 }
 
 async function wipe (ctx) {
-  for (const name of ['human_authority', 'subjects', 'roles']) await ctx.store.collection(PREFIX + name).deleteMany({});
+  for (const name of ['human_authority', 'human_sessions', 'subjects', 'roles']) await ctx.store.collection(PREFIX + name).deleteMany({});
 }
 
-describe('optional OIDC sign-in on a single site (ENABLE=oidc, actual boot)', function () {
-  this.timeout(30000);
-  const self = this;
-  let fetch;
+const IDENTITIES = 'sub:alice-1=careportal+readable,sub:viewer-1=readable,sub:carer-1=admin';
 
+// Boots one ENABLE=oidc site for a describe block, with the synthetic provider,
+// the server app, the sockets and a recording alarm ACK. Returns the helpers
+// the tests use; `site.*` is filled in by the before hook.
+function withSite (identities = IDENTITIES) {
+  const site = {};
+  let fetch;
   before(function (done) {
     providerFixture({ redirectUri: ORIGIN + '/api/v2/oidc/callback' }).then(provider => {
-      self.provider = provider;
+      site.provider = provider;
       fetch = globalThis.fetch;
       globalThis.fetch = provider.fetch;
       const pem = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
       bootSite('careportal api oidc', { OIDC_ISSUER: provider.issuer, OIDC_CLIENT_ID: provider.clientId,
         OIDC_CLIENT_SECRET: provider.clientSecret, OIDC_ORIGIN: ORIGIN, OIDC_COOKIE_KEY: randomBytes(32).toString('base64'),
-        OIDC_ACCESS_SIGNING_KEY: pem, OIDC_IDENTITIES: 'sub:alice-1=careportal+readable,sub:viewer-1=readable,sub:carer-1=admin' }, (env, ctx) => {
-        self.env = env;
-        self.ctx = ctx;
-        self.acked = [];
-        self.app = require('../lib/server/app')(env, ctx);
-        ctx.notifications.ackFromClient = async (level, group, silenceTime) => { self.acked.push({ level, group, silenceTime }); return true; };
-        self.server = http.createServer(self.app);
-        require('../lib/server/websocket')(env, ctx, self.server);
-        self.server.listen(0, '127.0.0.1', () => { self.port = self.server.address().port; done(); });
+        OIDC_ACCESS_SIGNING_KEY: pem, OIDC_IDENTITIES: identities }, (env, ctx, hash) => {
+        site.env = env;
+        site.ctx = ctx;
+        site.hash = hash;
+        site.acked = [];
+        site.app = require('../lib/server/app')(env, ctx);
+        ctx.notifications.ackFromClient = async (level, group, silenceTime) => { site.acked.push({ level, group, silenceTime }); return true; };
+        site.server = http.createServer(site.app);
+        require('../lib/server/websocket')(env, ctx, site.server);
+        site.server.listen(0, '127.0.0.1', () => { site.port = site.server.address().port; done(); });
       });
     }, done);
   });
   after(async function () {
     globalThis.fetch = fetch;
-    for (const socket of self.sockets || []) socket.close();
-    if (self.server) await new Promise(resolve => self.server.close(resolve));
-    if (self.ctx) {
-      await wipe(self.ctx);
-      await self.ctx.store.collection('treatments').deleteMany({ enteredBy: 'oidc-site-test' });
+    for (const socket of site.sockets || []) socket.close();
+    if (site.server) await new Promise(resolve => site.server.close(resolve));
+    if (site.ctx) {
+      await wipe(site.ctx);
+      await site.ctx.store.collection('treatments').deleteMany({ enteredBy: 'oidc-site-test' });
     }
   });
 
-  const cookie = (response, name) => (response.headers['set-cookie'] || []).map(value => value.split(';')[0])
+  site.cookie = (response, name) => (response.headers['set-cookie'] || []).map(value => value.split(';')[0])
     .find(value => value.startsWith(name) && !value.endsWith('='));
-
   // The browser's code flow, through the mounted routes; bearer transport
-  // returns the access token in the callback's JSON body.
-  async function signIn (subject) {
-    const start = await request(self.app).post('/api/v2/oidc/login').set('Origin', ORIGIN).send({ transport: 'bearer' }).expect(200);
-    const callback = new URL(self.provider.authorize(start.body.location, { subject }));
-    return request(self.app).get(callback.pathname + callback.search).set('Cookie', cookie(start, '__Host-ns-oidc-flow-'));
-  }
-  async function tokenFor (subject) {
-    const done = await signIn(subject);
+  // returns the access token in the callback's JSON body, cookie transport
+  // sets the session cookie on the callback's redirect.
+  site.signIn = async (subject, { transport = 'bearer', providerSession } = {}) => {
+    const start = await request(site.app).post('/api/v2/oidc/login').set('Origin', ORIGIN).send({ transport }).expect(200);
+    const callback = new URL(site.provider.authorize(start.body.location, { subject, ...(providerSession ? { providerSession } : {}) }));
+    return request(site.app).get(callback.pathname + callback.search).set('Cookie', site.cookie(start, '__Host-ns-oidc-flow-'));
+  };
+  site.tokenFor = async (subject, options) => {
+    const done = await site.signIn(subject, options);
     assert.equal(done.status, 200, JSON.stringify(done.body));
     assert.equal(typeof done.body.token, 'string');
     return done.body.token;
-  }
-  function open (path) {
-    const socket = io('http://127.0.0.1:' + self.port + path, { transports: ['websocket'], forceNew: true, reconnection: false });
-    (self.sockets = self.sockets || []).push(socket);
+  };
+  // The data cookie a browser holds after signing in.
+  site.cookieFor = async (subject, options = {}) => {
+    const done = await site.signIn(subject, { ...options, transport: 'cookie' });
+    assert.equal(done.status, 303, JSON.stringify(done.body));
+    const value = site.cookie(done, '__Host-ns-human-data=');
+    assert.equal(typeof value, 'string');
+    return value;
+  };
+  site.open = path => {
+    const socket = io('http://127.0.0.1:' + site.port + path, { transports: ['websocket'], forceNew: true, reconnection: false });
+    (site.sockets = site.sockets || []).push(socket);
     return new Promise((resolve, reject) => { socket.once('connect', () => resolve(socket)); socket.once('connect_error', reject); });
-  }
-  const call = (socket, event, ...args) => new Promise(resolve => socket.emit(event, ...args, resolve));
+  };
+  site.call = (socket, event, ...args) => new Promise(resolve => socket.emit(event, ...args, resolve));
+  return site;
+}
+
+describe('optional OIDC sign-in on a single site (ENABLE=oidc, actual boot)', function () {
+  this.timeout(30000);
+  const self = withSite();
+  const { tokenFor, signIn } = self;
+  const open = path => self.open(path);
+  const call = (...args) => self.call(...args);
 
   it('boots with the OIDC routes mounted and no boot error', function () {
     assert.equal(typeof self.ctx.humanSessions?.authenticate, 'function');
@@ -204,5 +225,84 @@ describe('optional OIDC on a single site: misconfigured and off', function () {
         await request(app).get('/api/v1/entries.json').set('api-secret', hash).expect(200);
       })().then(() => done(), done);
     });
+  });
+});
+
+// Behaviour of the human path under load, over time and at its edges: each
+// block names the rule it measures.
+describe('optional OIDC on a single site: concurrency, delivery and lifetime', function () {
+  this.timeout(60000);
+  const site = withSite();
+  const authority = () => site.ctx.store.collection(PREFIX + 'human_authority');
+  const sessions = () => site.ctx.store.collection(PREFIX + 'human_sessions');
+  const snapshot = async () => ({ authority: await authority().findOne({}),
+    sessions: await sessions().find({}).sort({ _id: 1 }).toArray() });
+  const until = (predicate, ms = 10000) => new Promise((resolve, reject) => {
+    const started = Date.now();
+    const poll = () => predicate() ? resolve() : Date.now() - started > ms ? reject(new Error('timed out')) : setTimeout(poll, 20);
+    poll();
+  });
+  async function subscribed (count, token) {
+    const sockets = await Promise.all(Array.from({ length: count }, () => site.open('/alarm')));
+    for (const socket of sockets) {
+      const reply = await site.call(socket, 'subscribe', { humanToken: token });
+      assert.equal(reply.success, true, JSON.stringify(reply));
+    }
+    return sockets;
+  }
+
+  it('serves 32 parallel reads on one session, by bearer and by cookie, and a read writes nothing', async function () {
+    const token = await site.tokenFor('viewer-1');
+    const cookie = await site.cookieFor('viewer-1');
+    const before = await snapshot();
+    const bearer = await Promise.all(Array.from({ length: 32 }, () =>
+      request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token)));
+    assert.deepEqual(bearer.map(reply => reply.status), Array(32).fill(200));
+    const browser = await Promise.all(Array.from({ length: 32 }, () =>
+      request(site.app).get('/api/v2/oidc/session').set('Cookie', cookie)));
+    assert.deepEqual(browser.map(reply => reply.status), Array(32).fill(200));
+    assert.deepEqual(await snapshot(), before);
+  });
+
+  it('delivers one alarm to each of 16 sockets of one human session', async function () {
+    const sockets = await subscribed(16, await site.tokenFor('carer-1'));
+    const received = sockets.map(socket => new Promise(resolve => socket.once('urgent_alarm', () => resolve(true))));
+    site.ctx.alarmSocket.emitNotification({ level: 2, title: 'synthetic urgent', message: 'synthetic' });
+    const outcome = await Promise.all(received.map(promise => Promise.race([promise, new Promise(resolve => setTimeout(() => resolve(false), 3000))])));
+    assert.deepEqual(outcome, Array(16).fill(true));
+    for (const socket of sockets) socket.close();
+  });
+
+  it('a data session has an idle and an absolute limit, and expired sessions are removed by an expiry index', async function () {
+    const token = await site.tokenFor('alice-1');
+    const reply = await request(site.app).get('/api/v2/oidc/session').set('Authorization', 'Bearer ' + token).expect(200);
+    const now = Math.floor(Date.now() / 1000);
+    assert.ok(Math.abs(reply.body.session.idleExpiresAt - (now + 7 * 86400)) < 60, JSON.stringify(reply.body.session));
+    assert.ok(Math.abs(reply.body.session.absoluteExpiresAt - (now + 30 * 86400)) < 60, JSON.stringify(reply.body.session));
+    const indexes = await sessions().indexes();
+    assert.ok(indexes.some(index => index.expireAfterSeconds === 0 && Object.keys(index.key).join() === 'expireAt'), JSON.stringify(indexes));
+  });
+
+  it('signing in 40 times as one person always succeeds; the oldest sessions of that person give way', async function () {
+    for (let i = 0; i < 40; i++) {
+      const done = await site.signIn('alice-1');
+      assert.equal(done.status, 200, 'sign-in ' + (i + 1) + ': ' + JSON.stringify(done.body));
+    }
+    const stored = await sessions().countDocuments({ providerSubject: 'alice-1', active: true });
+    assert.ok(stored <= 32, String(stored));
+  });
+
+  it('provider logout keeps working after more than 1024 logout events', async function () {
+    this.timeout(120000);
+    const token = await site.tokenFor('viewer-1', { providerSession: 'synthetic-live-provider-session' });
+    for (let i = 0; i < 1030; i++) {
+      const event = await site.provider.logoutToken({ sid: 'synthetic-unrelated-' + i });
+      const reply = await request(site.app).post('/api/v2/oidc/backchannel-logout').type('form').send({ logout_token: event });
+      assert.equal(reply.status, 200, 'event ' + (i + 1) + ': ' + JSON.stringify(reply.body));
+    }
+    await request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(200);
+    const live = await site.provider.logoutToken({ sid: 'synthetic-live-provider-session' });
+    await request(site.app).post('/api/v2/oidc/backchannel-logout').type('form').send({ logout_token: live }).expect(200);
+    await request(site.app).get('/api/v1/entries.json').set('Authorization', 'Bearer ' + token).expect(401);
   });
 });

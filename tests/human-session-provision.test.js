@@ -14,7 +14,7 @@ const request = require('supertest');
 const providerFixture = require('./fixtures/human-oidc-provider');
 const language = require('../lib/language')();
 const { createEngine } = require('../lib/human-session/engine');
-const { createMongoStore, authorityId, principalId, emailPrincipalId, MAX_FALLBACK_SESSIONS } = require('../lib/human-session/mongo');
+const { createMongoStore, prepareSessions, authorityId, principalId, emailPrincipalId, MAX_FALLBACK_SESSIONS } = require('../lib/human-session/mongo');
 const { provision, subjectFor } = require('../lib/human-session/provision');
 const { createSubjectRoles } = require('../lib/human-session/subject-roles');
 const { loadIdentityList } = require('../lib/human-session/identity-list');
@@ -45,13 +45,13 @@ describe('single-site OIDC identity list, fallback role and current subject role
 
   const collection = name => self.ctx.store.collection(PREFIX + name);
   beforeEach(async function () {
-    for (const name of ['human_authority', 'subjects', 'roles']) await collection(name).deleteMany({});
+    for (const name of ['human_authority', 'human_sessions', 'subjects', 'roles']) await collection(name).deleteMany({});
     await new Promise((resolve, reject) => self.ctx.authorization.storage.reload(error => error ? reject(error) : resolve()));
     clock = Math.floor(Date.now() / 1000);
     pem = ed25519();
   });
   after(async function () {
-    for (const name of ['human_authority', 'subjects', 'roles']) await collection(name).deleteMany({});
+    for (const name of ['human_authority', 'human_sessions', 'subjects', 'roles']) await collection(name).deleteMany({});
   });
 
   // Everything runtime.single composes for a site, minus provider discovery
@@ -64,7 +64,8 @@ describe('single-site OIDC identity list, fallback role and current subject role
     const result = await provision({ collection: collection('human_authority'), authorization: self.ctx.authorization.storage,
       entries: list.entries, fallbackRoles: list.fallbackRoles, localKeys: access.keyBindings.map(({ kid, purpose }) => ({ kid, purpose })) });
     const roles = createSubjectRoles({ subjects: collection('subjects'), roles: collection('roles'), fallbackRoles: [...list.fallbackRoles] });
-    const store = createMongoStore({ collection: collection('human_authority'), tenant: 'single', consumer: 'oidc', roles });
+    await prepareSessions(collection('human_sessions'));
+    const store = createMongoStore({ collection: collection('human_authority'), sessions: collection('human_sessions'), tenant: 'single', consumer: 'oidc', roles });
     const engine = createEngine({ store, access, now: () => clock });
     return { engine, access, list, result,
       login: (identity, purpose = 'data') => engine.login({ tenant: 'single', identity: { authenticatedAt: clock, ...identity }, purpose }),
@@ -123,8 +124,7 @@ describe('single-site OIDC identity list, fallback role and current subject role
     it('strangers hold a bounded share of sessions and cannot exhaust capacity for listed people', async function () {
       const s = await site({ identities: 'sub:alice-1=readable', fallback: 'readable' });
       for (let i = 0; i < MAX_FALLBACK_SESSIONS + 8; i++) await s.login({ issuer: ISSUER, subject: 'stranger-' + i });
-      const stored = await authority();
-      assert.equal(stored.sessions.filter(session => session.fallback === true).length, MAX_FALLBACK_SESSIONS);
+      assert.equal(await collection('human_sessions').countDocuments({ fallback: true }), MAX_FALLBACK_SESSIONS);
       assert.equal((await s.login({ issuer: ISSUER, subject: 'alice-1' })).session.purpose, 'data');
     });
   });
