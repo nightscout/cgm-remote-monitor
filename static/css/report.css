@@ -281,6 +281,11 @@ label {
 /* Daily chart typography, framing and print-safe colours. */
 #daytoday-placeholder {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
 #daytodaycharts text, #daytodaycharts svg text {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
+#daytodaycharts .daily-chart-legend span { margin-right: 12px; }
+#rp_optionspredicted + span::before, #daytodaycharts .daily-legend-prediction::before {
+  content: ""; display: inline-block; width: 18px; height: 3px; margin-right: 5px;
+  vertical-align: middle; background: #8e5fd0;
+}
 #daytodaycharts .axis text {  fill: #607d8b;  stroke: none;}
 #daytodaycharts .axis path.domain, #daytodaycharts .axis line {  stroke: #cfd8dc;  stroke-width: 1;  shape-rendering: crispEdges;}
 #daytodaycharts .high-line { stroke: #a4b4c4; pointer-events: none; }

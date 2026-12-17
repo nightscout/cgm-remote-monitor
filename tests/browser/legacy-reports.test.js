@@ -237,11 +237,11 @@ describe('legacy reports in a real browser', function () {
       })));
       responses.set(statuses, [
         {created_at: time('13:00'), loop: {timestamp: time('12:45'), iob: {iob: -0.35}, cob: {cob: 16, timestamp: time('12:44')}}},
-        {created_at: time('12:01'), loop: {iob: {iob: 9}, cob: {cob: 90}}},
+        {created_at: time('12:01'), loop: {iob: {iob: 9}, cob: {cob: 90}, predicted: {startDate: time('12:01'), values: [156, 168]}}},
         {created_at: time('12:00'), loop: {iob: {iob: ' '}, cob: {cob: null}}},
         {created_at: time('12:00'), pump: {iob: {iob: 8}}},
         {created_at: time('11:59'), loop: {iob: {iob: '1.25', timestamp: time('11:57')}, cob: {cob: 0}}},
-        {created_at: time('11:30'), loop: {iob: {iob: 0}, cob: {cob: 23, timestamp: time('11:29')}}}
+        {created_at: time('11:30'), loop: {iob: {iob: 0}, cob: {cob: 23, timestamp: time('11:29')}, predicted: {startDate: time('11:30'), values: [121, 126]}}}
       ]);
       try {
         await withReports(async page => {
@@ -251,6 +251,7 @@ describe('legacy reports in a real browser', function () {
           const iob = page.locator('#rp_optionsiob'), cob = page.locator('#rp_optionscob');
           await iob.check();
           await cob.check();
+          await page.locator('#rp_optionspredicted').check();
           const tooltip = page.locator('.daytoday-reading-tooltip');
           async function hover(hour) {
             const samples = page.locator('.daytoday-glucose-sample');
@@ -267,6 +268,11 @@ describe('legacy reports in a real browser', function () {
             window.Nightscout.client.settings.units = theme === 'immersive' ? 'mmol' : 'mg/dl';
           }, theme);
           await show(page);
+          const prediction = page.locator('#daytodaycharts circle[fill="#8E5FD0"]').first();
+          assert.deepEqual(await prediction.evaluate(el => [getComputedStyle(el).fill, getComputedStyle(el).opacity]), ['rgb(142, 95, 208)', '1']);
+          for (const key of ['#rp_optionspredicted + span', '#daytodaycharts .daily-legend-prediction']) {
+            assert.equal(await page.locator(key).evaluate(el => getComputedStyle(el, '::before').backgroundColor), 'rgb(142, 95, 208)');
+          }
           const count = requests.length;
           assert.deepEqual(await hover('12:00'), ['1.25 U', '0 g']);
           assert.match(await tooltip.locator('.daily-tooltip-iob small').textContent(), /Loop.*11:57/);
