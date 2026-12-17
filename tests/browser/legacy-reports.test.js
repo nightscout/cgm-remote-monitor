@@ -268,6 +268,16 @@ describe('legacy reports in a real browser', function () {
             window.Nightscout.client.settings.units = theme === 'immersive' ? 'mmol' : 'mg/dl';
           }, theme);
           await show(page);
+          const axis = page.locator('.daily-iob-axis');
+          assert.match(await axis.textContent(), /IOB \(U\)/);
+          const ticks = await axis.locator('.tick').evaluateAll(nodes => nodes.map(tick => tick.__data__));
+          assert.ok(ticks.includes(0) && ticks.some(tick => tick < 0) && ticks.some(tick => tick >= 9));
+          for (const key of ['iob', 'cob']) {
+            const colour = await page.locator('.daily-' + key).evaluate(el => getComputedStyle(el).stroke);
+            for (const selector of ['#rp_options' + key + ' + span', '#daytodaycharts .daily-legend-' + key]) {
+              assert.equal(await page.locator(selector).evaluate(el => getComputedStyle(el, '::before').backgroundColor), colour);
+            }
+          }
           const prediction = page.locator('#daytodaycharts circle[fill="#8E5FD0"]').first();
           assert.deepEqual(await prediction.evaluate(el => [getComputedStyle(el).fill, getComputedStyle(el).opacity]), ['rgb(142, 95, 208)', '1']);
           for (const key of ['#rp_optionspredicted + span', '#daytodaycharts .daily-legend-prediction']) {
@@ -287,10 +297,12 @@ describe('legacy reports in a real browser', function () {
           await cob.uncheck();
           await show(page);
           assert.deepEqual(await hover('12:00'), ['1.25 U']);
+          assert.equal(await page.locator('#daytodaycharts .daily-legend-cob').count(), 0);
           await iob.uncheck();
           await cob.check();
           await show(page);
           assert.deepEqual(await hover('12:00'), ['0 g']);
+          assert.equal(await axis.count(), 0);
           await cob.uncheck();
           await show(page);
           assert.deepEqual(await hover('12:00'), []);

@@ -55,7 +55,8 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Selected Loop limits and overrides add 447 gzip bytes (74,856 to 75,303).
 // Per-day on-board series add 166 gzip bytes (75,303 to 75,469).
 // Prediction key adds 55 gzip bytes (75,469 to 75,524).
-const limits = {app: 349000, reports: 75536, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Independent IOB axis and series keys add 68 gzip bytes (75,524 to 75,592).
+const limits = {app: 349000, reports: 75604, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
