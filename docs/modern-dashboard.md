@@ -104,6 +104,16 @@ In **Day to Day**, turn on **Profile targets** and press **Show** to compare the
 
 In **Day to Day**, select **IOB**, **COB** or both and press **Show**. Hover over a glucose reading to see the insulin on board (U) and carbs on board (g) reported by Loop. Each value shows its own measurement time. The tooltip uses the most recent value at or before the selected time, up to 15 minutes earlier. A reported zero appears as zero. If a value is missing or older, its row is omitted. These rows use Loop history only, even when Nightscout can draw an estimated curve from treatments.
 
+On the Day to Day chart, purple marks predictions, blue marks IOB and orange marks COB. The right-hand scale shows IOB in units, including negative values. Select **View all treatments** to see temporary target values and other duration events. Exercise labels sit below their bars on both linear and logarithmic charts.
+
+Day to Day and Loopalyzer check each day separately for IOB and COB. If one is missing for the whole day, the report can show a labelled estimate from available treatments and profile data. A gap in a device curve does not trigger an estimate. Loopalyzer includes uploaded zeroes in its average and continues to average active values for treatment estimates.
+
+In **Profiles**, select a database record to see the Loop limits and override presets uploaded with it. Values use the stored profile units. These are saved settings, not a record of when a preset was active.
+
+Use **Exclude days with event type** to omit whole days containing a selected event, or **Exclude date** to remove a specific day. These filters combine with the inclusion filters. Dates use the profile timezone. Events belong to the day they start. Treatments from the preceding day still provide context for the next day. Clear the exclusions and press **Show** to restore the full selection.
+
+In **Treatments**, type into **Notes contain** to search individual rows within the selected days. The search matches literal text, ignores case and works alongside **Event Type**. Clearing the search restores the other rows. The filters above the report tabs select whole days.
+
 Report date shortcuts use the profile timezone. **Yesterday** and **2 days ago** select individual days. **Previous week** and **2 weeks ago** select complete Monday–Sunday weeks. **Last week** keeps its rolling seven days ending today.
 
 Reports use the modern page header and toolbar navigation, compact single-row report-type controls (scrollable on narrower screens), collapsible labelled filters, date shortcuts and matching authentication/treatment dialogs. Enter or Space selects a focused report type. Existing report selection, date ranges, food/note/event filters, target settings, scales and stored options remain in use. Wide charts and tables scroll within the selected report, keeping the page usable on phones.
