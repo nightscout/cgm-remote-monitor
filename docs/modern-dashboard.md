@@ -104,6 +104,8 @@ In **Day to Day**, turn on **Profile targets** and press **Show** to compare the
 
 In **Day to Day**, select **IOB**, **COB** or both and press **Show**. Hover over a glucose reading to see the insulin on board (U) and carbs on board (g) reported by Loop. Each value shows its own measurement time. The tooltip uses the most recent value at or before the selected time, up to 15 minutes earlier. A reported zero appears as zero. If a value is missing or older, its row is omitted. These rows use Loop history only, even when Nightscout can draw an estimated curve from treatments.
 
+Use **Exclude days with event type** to omit whole days containing a selected event, or **Exclude date** to remove a specific day. These filters combine with the inclusion filters. Dates use the profile timezone. Events belong to the day they start. Treatments from the preceding day still provide context for the next day. Clear the exclusions and press **Show** to restore the full selection.
+
 In **Treatments**, type into **Notes contain** to search individual rows within the selected days. The search matches literal text, ignores case and works alongside **Event Type**. Clearing the search restores the other rows. The filters above the report tabs select whole days.
 
 Report date shortcuts use the profile timezone. **Yesterday** and **2 days ago** select individual days. **Previous week** and **2 weeks ago** select complete Monday–Sunday weeks. **Last week** keeps its rolling seven days ending today.

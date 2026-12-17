@@ -319,6 +319,47 @@ describe('legacy reports in a real browser', function () {
     });
   });
 
+  it('excludes complete days from charts and report totals and restores cached days', async function () {
+    const key = queryKey('/api/v1/treatments.json?find[eventType]=Exercise&find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-11T00:00:00.000Z&count=10000');
+    responses.set(key, [{created_at: '2015-08-09T00:00:00.000Z'}, {created_at: '2015-08-09T23:59:59.999Z'}]);
+    try {
+      await withReports(async page => {
+        await page.locator('#daytoday').click();
+        await page.locator('#rp_to').fill('2015-08-10');
+        await page.evaluate(() => {
+          const plugin = window.Nightscout.report_plugins('daytoday'), report = plugin.report;
+          plugin.report = function (data, days, opts) {
+            window.reportCounts = [data.alldays, data.allstatsrecords.length];
+            return report.call(this, data, days, opts);
+          };
+        });
+        const counts = () => page.evaluate(() => window.reportCounts);
+        await show(page);
+        const all = await counts();
+        assert.equal(all[0], 3);
+        await page.locator('#rp_exclude').selectOption('Exercise');
+        await page.locator('#rp_excludedate').fill('2015-08-10');
+        await show(page);
+        const filtered = await counts();
+        assert.equal(filtered[0], 1);
+        assert.ok(filtered[1] > 0 && filtered[1] < all[1]);
+        assert.equal(await page.locator('#daytodaychart-2015-08-08').count(), 1);
+        assert.equal(await page.locator('#daytodaychart-2015-08-09').count(), 0);
+        await page.locator('#rp_enableexclude').uncheck();
+        await page.locator('#rp_excludedate').clear();
+        await show(page);
+        assert.deepEqual(await counts(), all);
+        // An incomplete response must never silently include an excluded day.
+        responses.set(key, [{created_at: 'invalid'}]);
+        await page.locator('#rp_enableexclude').check();
+        await page.locator('#rp_show').click();
+        await page.locator('#info').filter({hasText: 'Could not exclude events'}).waitFor();
+        assert.equal(await page.locator('#pluginchartplaceholders').isVisible(), false);
+        assert.equal(await page.locator('#rp_show').isVisible(), true);
+      });
+    } finally { responses.delete(key); }
+  });
+
   it('should produce some html', async function () {
     this.timeout(90000);
     await withReports(async page => {
