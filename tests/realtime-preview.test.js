@@ -106,6 +106,41 @@ describe('explicit realtime preview source contracts', function () {
     assert.equal(protocolFactory.origin({ headers: { host: 't-0001.internal', origin: 'https://one.example.test', ...forwarded },
       socket: { remoteAddress: '10.0.0.5' } }, { TRUST_PROXY: 'false' }), false, 'TRUST_PROXY=false trusts no peer');
   });
+  // Socket credential parity with a single site (measured on a single site,
+  // AUTH_DEFAULT_ROLES=denied, websocket.js/alarmSocket.js/storageSocket.js):
+  // a raw legacy access token is accepted as `secret` on / and /alarm and as
+  // `accessToken` on /alarm and /storage, and refused as `token` on / and
+  // `jwtToken` on /alarm, which carry only a signed token. Here the actual
+  // one-way verifiers (lib/secrets/legacy-verifiers.js) and the tenant data
+  // token codec answer for a synthetic tenant.
+  it('accepts a raw access token in the socket fields a single site accepts it in, and only those', async function () {
+    const crypto = require('node:crypto');
+    const verifiers = require('../lib/secrets/legacy-verifiers');
+    const rootSecret = 'synthetic-root-secret-parity', subject = { subjectId: 'reader-subject', tokenPrefix: 'reader' };
+    const prepared = verifiers.prepare(Buffer.from(rootSecret), [subject]);
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+    const keys = [{ kid: 'data-1', active: true, publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64') }];
+    const codec = require('../lib/tenant-authorization/legacy-data-token').create({ issuer: 'synthetic-issuer', audience: 'synthetic-audience' });
+    const secrets = verifiers.create({ verifyToken: codec.verify, read: async () => ({ rootVerifiers: prepared.rootVerifiers, rootVersion: 1, keys,
+      subjects: prepared.subjects.map(value => ({ ...value, credentialVersion: 1 })) }) });
+    const auth = authorityFactory.create({ admission: { allows: async () => true }, verifierContext: async tenant => ({ tenant }), secrets,
+      authority: { permissionSnapshot: async () => ({ allows: () => true }),
+        subjectAuthorizationSnapshot: async ({ principal }) => principal.subjectId === subject.subjectId ? { allows: permission => /^api:[a-z*]+:read$/.test(permission) } : null } });
+    const raw = verifiers.subjectToken(Buffer.from(rootSecret), subject);
+    const signed = codec.issue(A, { kind: 'subject', subjectId: subject.subjectId, credentialVersion: 1, rootVersion: 1 },
+      { kid: 'data-1', sign: bytes => crypto.sign(null, bytes, privateKey) }).token;
+    const accepted = async (namespace, credential) => {
+      try { return (await auth.verify({ tenant: A, namespace, credential })).permissions.read; } catch { return false; }
+    };
+    const rows = {};
+    for (const [namespace, field] of [['/', 'secret'], ['/', 'token'], ['/alarm', 'secret'], ['/alarm', 'jwtToken'], ['/alarm', 'accessToken'], ['/storage', 'accessToken']]) {
+      rows[namespace + ' ' + field] = [await accepted(namespace, { [field]: raw }), await accepted(namespace, { [field]: signed })];
+    }
+    // [raw access token, signed token]; a signed token in accessToken is the
+    // multitenant data token, which a single site does not issue.
+    assert.deepEqual(rows, { '/ secret': [true, false], '/ token': [false, true], '/alarm secret': [true, false],
+      '/alarm jwtToken': [false, true], '/alarm accessToken': [true, true], '/storage accessToken': [true, true] });
+  });
   it('keeps current root/opaque/JWT/carriers scoped and never promotes storage accessToken into root', async function () {
     let allowed = true, enabled = true; const inputs = [];
     const auth = authorityFactory.create({ admission: { allows: async () => enabled }, verifierContext: tenant => ({ tenant }),
