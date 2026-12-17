@@ -135,7 +135,14 @@ describe('stored-data browser output encoding in a real browser', function () {
       for (const value of ['10 g', '8 g', '0 %', '<svg onload="window.injected=true">Profile</svg>', '<img src=x onerror="window.injected=true">Notes']) assert.ok(text.includes(value), text);
       assert.equal(await page.locator('#treatments-report script, #treatments-report [onload], #treatments-report [onerror], #treatments-report img[src="x"]').count(), 0);
       assert.equal(await page.evaluate(() => JSON.stringify(window.sinkFixture.modernTreatments) === window.sinkFixture.originalTreatments), true);
+      const search = page.locator('#treatments-notes');
+      await search.fill('NoTeS');
+      assert.equal(await page.locator('tr.treatment-data-row').count(), 1);
+      assert.equal(await search.evaluate(node => node === document.activeElement), true);
       await page.locator('#treatments-eventtype').selectOption('Temp Basal');
+      assert.equal(await page.locator('tr.treatment-day-row').count(), 0);
+      assert.equal(await page.locator('.recordcount').textContent(), 'Showing 0 of 2 records');
+      await search.clear();
       assert.equal(await page.locator('tr.treatment-data-row').count(), 1);
       assert.equal(await page.locator('.recordcount').textContent(), 'Showing 1 of 2 records');
     });
@@ -148,7 +155,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         window.Nightscout.client = client; $('body').append(plugin.html(client));
         const data = {'2025-01-01': {treatments: [
           {_id: 'exercise-1', created_at: '2025-01-01T01:00:00.000Z', eventType: 'Exercise'},
-          {_id: 'exercise-2', created_at: '2025-01-01T02:00:00.000Z', eventType: 'Exercise'},
+          {_id: 'exercise-2', notes: 'Walk [A&amp;B]', created_at: '2025-01-01T02:00:00.000Z', eventType: 'Exercise'},
           {_id: 'untyped', created_at: '2025-01-01T03:00:00.000Z'}
         ]}, '2025-01-02': {treatments: [{_id: 'note', created_at: '2025-01-02T01:00:00.000Z', eventType: 'Note &amp; More'}]}};
         window.sinkFixture.data = data;
@@ -163,6 +170,14 @@ describe('stored-data browser output encoding in a real browser', function () {
       await page.locator('#treatments-eventtype').selectOption('Exercise');
       assert.equal(await rows(), 2); assert.deepEqual(await headings(), ['2025-01-01']);
       assert.equal(await page.locator('#treatments-report .recordcount').textContent(), 'Showing 2 of 4 records');
+      const search = page.locator('#treatments-notes');
+      await search.fill('[a&b]');
+      assert.equal(await rows(), 1);
+      assert.deepEqual(await headings(), ['2025-01-01']);
+      await search.fill('.*');
+      assert.equal(await rows(), 0);
+      assert.deepEqual(await headings(), []);
+      await search.clear();
       await page.locator('#treatments-eventtype').selectOption({label: '(none) (1)'});
       assert.equal(await rows(), 1); assert.deepEqual(await headings(), ['2025-01-01']);
       await page.locator('#treatments-eventtype').selectOption('Exercise');
