@@ -52,7 +52,8 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Profile-local shortcuts and hourly keyboard scrolling add 226 bytes (73,958 to 74,184).
 // Treatment notes search adds 151 gzip bytes (74,184 to 74,335).
 // Excluding days by treatment adds 521 gzip bytes (74,335 to 74,856).
-const limits = {app: 349000, reports: 74868, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Selected Loop limits and overrides add 447 gzip bytes (74,856 to 75,303).
+const limits = {app: 349000, reports: 75315, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;

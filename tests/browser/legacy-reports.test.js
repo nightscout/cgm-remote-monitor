@@ -319,6 +319,33 @@ describe('legacy reports in a real browser', function () {
     });
   });
 
+  it('shows Loop limits and presets only for the selected profile record as text', async function () {
+    await withReports(async page => {
+      await show(page);
+      await page.locator('#profiles').click();
+      await page.evaluate(record => {
+        const plugin = window.Nightscout.report_plugins('profiles');
+        const plain = {...record, loopSettings: undefined};
+        record.units = record.store[record.defaultProfile].units = 'mmol/L';
+        record.loopSettings = {minimumBGGuard: 3.6, maximumBasalRatePerHour: 15, overridePresets: [
+          {name: '<img src=x>Football', symbol: '⚽', duration: 9000, insulinNeedsScaleFactor: 0.6, targetRange: [6, 7.5]},
+          {name: 'Home', duration: 0, insulinNeedsScaleFactor: 1.2}, null, {name: 'Missing', targetRange: [1]}]};
+        plugin.report({profiles: [record, plain, {...plain, loopSettings: {overridePresets: 'bad'}}]});
+      }, require('../fixtures/captured/loop/profile.json')[0]);
+      const table = page.locator('#profiles-chart .loop-settings');
+      const text = await table.textContent();
+      for (const value of ['3.6 mmol/L', '15 U/h', '⚽ <img src=x>Football', '150 min', '60%', '6–7.5 mmol/L', 'Indefinite', '120%']) {
+        assert.ok(text.includes(value), value + ' in ' + text);
+      }
+      assert.doesNotMatch(text, /undefined|NaN/);
+      assert.equal(await table.locator('img').count(), 0);
+      for (const i of ['1', '2']) {
+        await page.locator('#profiles-databaserecords').selectOption(i);
+        assert.equal(await table.count(), 0);
+      }
+    });
+  });
+
   it('excludes complete days from charts and report totals and restores cached days', async function () {
     const key = queryKey('/api/v1/treatments.json?find[eventType]=Exercise&find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-11T00:00:00.000Z&count=10000');
     responses.set(key, [{created_at: '2015-08-09T00:00:00.000Z'}, {created_at: '2015-08-09T23:59:59.999Z'}]);
