@@ -45,7 +45,8 @@ Failed attempts wait the explicit operator retry delay. A new actual attempt
 registers its dispatch deadline in a separate consumed COMMIT.
 
 `retry(tenant)` reads a bounded page of durable pending/uncertain work and expired
-attempt deadlines. Each attempt has a new token. A completion updates only its
+attempt deadlines, oldest evaluation first and, within one evaluation, in the
+order its requests were emitted (`ordinal`, C2(8)). Each attempt has a new token. A completion updates only its
 current token; expired, superseded and closed callbacks cannot publish acceptance.
 A timeout/ambiguous failure leaves uncertain work eligible for the same-ID retry.
 A process that stops with attempting work leaves the durable deadline for the

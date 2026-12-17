@@ -486,4 +486,53 @@ it('retention keeps a finished request that a current producer effect names at a
   assert.deepEqual(kept.rows.map(row => [row.request_id, row.state]), [[kept.clear, 'accepted']], 'NOTIFICATION_RETENTION_KEEPS_REFERENCED (the alarm request is retired)');
   assert.deepEqual(kept.heads.map(head => head.request_id), [kept.clear]);
 });
+
+// C2(8) as amended 2026-12-16: a retry delivers one evaluation's requests in
+// the order they were emitted. One evaluation that turns an urgent high into an
+// urgent low emits the "Alarm replaced" clear and then the low alarm (the single
+// site's order, lib/notifications.js emitNotification). Both requests share the
+// evaluation's created_at, so only their ordinal orders them; the first attempt
+// is refused (both uncertain) and the retry must deliver the clear first.
+// Repeated so that an order left to the random request ids fails every run.
+it('a retry delivers one evaluation\'s clear and the alarm replacing it in emission order', async function () {
+  const makeProducer = require('../lib/tenant-notifications/producer');
+  const makeNotifier = require('../lib/tenant-notifications/component');
+  const { contentDigest } = require('../lib/server/serve/evaluator-runtime');
+  const levels = require('../lib/levels');
+  const env = require('../lib/server/tenant-app/environment')({ settings: { enable: ['simplealarms'] } });
+  const view = require('../lib/data/views')(env, { language: require('../lib/language')(), levels, moment: require('moment-timezone') });
+  const orders = [];
+  for (let trial = 0; trial < 12; trial++) {
+    await lab.reset();
+    const consumer = 'order-realtime'; let at = lab.now, source, refuse = false, revision = 0;
+    const clinical = mgdl => {
+      const ddata = require('../lib/data/ddata')(); ddata.lastUpdated = at;
+      ddata.sgvs = [{ _id: 'synthetic-' + mgdl, mgdl, mills: at - 1000, type: 'sgv', direction: 'Flat' }];
+      const result = { tenant: lab.A, ...view.evaluateCycle({ now: at, ddata }) };
+      source = { tenant: lab.A, identity: 'order-config', runtimeId: 'order-runtime', outputRevision: ++revision, inputCheckpoint: revision, eligible: true, contentDigest: contentDigest(result), result };
+    };
+    const delivered = [];
+    const producer = makeProducer({ store: lab.store, reader: { read: async () => [] }, current: () => source,
+      currentConfig: async () => ({ tenant: lab.A, identity: source.identity }), isCurrent: async () => true,
+      consumer, now: () => at, maxRows: 10, maxBytes: 65536, maxPayloadBytes: 10000 });
+    const notifier = makeNotifier({ store: lab.store, adapter: { id: consumer, send (row, callback) {
+      if (refuse) return callback(new Error('synthetic refusal'));
+      delivered.push(row.notification.clear === true ? 'clear' : row.notification.title); callback(null, { accepted: true });
+    } }, selectCycle: producer.select, isCurrent: async () => true, allows: async () => true, now: () => at, requireIntentOrigin: true,
+    maxRows: 10, maxPayloadBytes: 10000, maxInflight: 1, attemptTimeoutMs: 1000, retryDelayMs: 1 });
+    const pass = async () => { await producer.select(lab.A); return notifier.retry(lab.A); };
+    try {
+      clinical(300); await pass();
+      assert.deepEqual(delivered, ['Urgent HIGH'], 'urgent high delivered');
+      at += 1000; clinical(50); refuse = true;
+      const refused = await pass();
+      assert.deepEqual(refused.results.map(row => row.state), ['uncertain', 'uncertain'], 'both requests of the evaluation are left for retry');
+      at += 1000; refuse = false; delivered.length = 0;
+      await notifier.retry(lab.A);
+      orders.push(delivered.join(','));
+    } finally { producer.close(); await notifier.close(); }
+  }
+  lab.trace('retry-emission-order', { orders });
+  assert.deepEqual(orders, Array(12).fill('clear,Urgent LOW'), 'NOTIFICATION_RETRY_EMISSION_ORDER');
+});
 });

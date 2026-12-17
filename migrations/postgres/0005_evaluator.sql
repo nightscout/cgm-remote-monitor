@@ -41,6 +41,8 @@ CREATE TABLE nightscout.tenant_consumer_checkpoint (
 WITH (fillfactor='60');
 ALTER TABLE ONLY nightscout.tenant_consumer_checkpoint FORCE ROW LEVEL SECURITY;
 
+-- ordinal: the request's place among its evaluation's emissions (one
+-- evaluation's requests share created_at); retries deliver them in that order (C2(8)).
 CREATE TABLE nightscout.tenant_notification_requests (
     tenant_id uuid NOT NULL,
     request_id uuid NOT NULL,
@@ -56,7 +58,9 @@ CREATE TABLE nightscout.tenant_notification_requests (
     attempt_token uuid,
     attempt_until bigint,
     accepted_at bigint,
+    ordinal integer DEFAULT 0 NOT NULL,
     CONSTRAINT tenant_notification_requests_attempt_check CHECK ((attempt >= 0)),
+    CONSTRAINT tenant_notification_requests_ordinal_check CHECK ((ordinal >= 0)),
     CONSTRAINT tenant_notification_requests_state_check CHECK ((state = ANY (ARRAY['pending'::text, 'attempting'::text, 'uncertain'::text, 'accepted'::text, 'cancelled'::text]))),
     CONSTRAINT tenant_notification_requests_pkey PRIMARY KEY (tenant_id, request_id)
 );
