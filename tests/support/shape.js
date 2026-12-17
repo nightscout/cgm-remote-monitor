@@ -11,9 +11,12 @@
 // (synthetic, seeded); each file's `render` field is its command. This
 // module only reads and shifts them. Shapes in tests/fixtures/shapes:
 //   empty            a site with no data
-//   recent-gap       3 days of readings, treatments and statuses with a
-//                    6-hour hole that ended 1 hour before the load
-//   days-of-history  5 days of an uninterrupted CGM-only site
+//   recent-gap       3 days of a CGM uploader's readings, treatments and
+//                    statuses with a 6-hour hole that ended 1 hour before
+//                    the load
+//   days-of-history  5 uninterrupted days of a CGM uploader: a reading and a
+//                    battery-only status every 5 minutes, a meal bolus and a
+//                    correction bolus a day (10 treatments), one profile
 //
 //   const shape = require('./support/shape');
 //   const docs = shape.materialize('recent-gap');         // shifted copies
