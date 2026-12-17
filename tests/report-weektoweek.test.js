@@ -204,6 +204,17 @@ describe('week-to-week report', function () {
     assert.ok(env.document.querySelector('.daily-chart-header'));
   });
 
+  it('keeps selected days separate across an empty week and a repeated local hour', function () {
+    render(['2025-10-26', '2025-10-05'], {timezone: 'Europe/London'}, {
+      '2025-10-26': {treatments: [{insulin: '1.5', relative: '2'}], dailyCarbs: 25}
+    });
+    const rows = Array.from(env.document.querySelectorAll('.wtw-comparison tr'), row => Array.from(row.cells, cell => cell.textContent));
+    assert.equal(rows.length, 4);
+    assert.deepEqual(rows[1].slice(0, 6), ['2025-10', '2', '28.0 / 14.0', '24.5 / 12.3', '3.5 / 1.8', '25.0 / 12.5']);
+    assert.equal(rows[2][3], '12.5 / 12.5');
+    assert.equal(rows[3][3], '12.0 / 12.0');
+  });
+
   it('withholds unknown profile totals and future insulin while keeping recorded carbs', function () {
     for (const [day, options] of [['2025-01-01', {profiles: []}], ['2099-01-01', {}]]) {
       render([day], options, {[day]: {dailyCarbs: 30}});
