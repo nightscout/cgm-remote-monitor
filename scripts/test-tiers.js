@@ -188,33 +188,38 @@ function databaseUrl (source, name) {
 async function isolatedDatabases (label) {
   const postgresAdmin = process.env.NS_TEST_POSTGRES_ADMIN_URI;
   const mongoAdmin = process.env.NS_TEST_MONGO_ADMIN_URI || process.env.CUSTOMCONNSTR_mongo;
-  if (!postgresAdmin || !mongoAdmin) {
-    throw new Error('isolated mode needs injected NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo)');
+  if (!mongoAdmin) {
+    throw new Error('isolated mode needs injected NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo); PostgreSQL is optional, and without NS_TEST_POSTGRES_ADMIN_URI the files that need it are not run');
   }
   const suffix = crypto.createHash('sha256').update(label + process.pid + crypto.randomBytes(8).toString('hex')).digest('hex').slice(0, 16);
   const pgName = 'nightscout_test_' + suffix;
   const mongoName = 'nightscout_test_' + suffix;
-  const { Client } = require('pg');
   const { MongoClient } = require('mongodb');
-  const pg = new Client({ connectionString: postgresAdmin });
   const mongo = new MongoClient(mongoAdmin);
-  await pg.connect();
-  try { await pg.query('CREATE DATABASE "' + pgName + '"'); } finally { await pg.end(); }
+  if (postgresAdmin) {
+    const { Client } = require('pg');
+    const pg = new Client({ connectionString: postgresAdmin });
+    await pg.connect();
+    try { await pg.query('CREATE DATABASE "' + pgName + '"'); } finally { await pg.end(); }
+  }
   const cleanup = async () => {
     const errors = [];
     try { await mongo.db(mongoName).dropDatabase(); } catch (error) { errors.push('MongoDB: ' + error.message); }
     try { await mongo.close(); } catch (error) { errors.push('MongoDB close: ' + error.message); }
-    const admin = new Client({ connectionString: postgresAdmin });
-    try {
-      await admin.connect();
-      await admin.query('DROP DATABASE IF EXISTS "' + pgName + '" WITH (FORCE)');
-    } catch (error) { errors.push('PostgreSQL: ' + error.message); } finally { try { await admin.end(); } catch (_) {} }
+    if (postgresAdmin) {
+      const { Client } = require('pg');
+      const admin = new Client({ connectionString: postgresAdmin });
+      try {
+        await admin.connect();
+        await admin.query('DROP DATABASE IF EXISTS "' + pgName + '" WITH (FORCE)');
+      } catch (error) { errors.push('PostgreSQL: ' + error.message); } finally { try { await admin.end(); } catch (_) {} }
+    }
     return errors;
   };
   try { await mongo.connect(); } catch (error) { await cleanup(); throw error; }
   return {
     env: {
-      NS_TEST_POSTGRES_ADMIN_URI: databaseUrl(postgresAdmin, pgName),
+      ...(postgresAdmin ? { NS_TEST_POSTGRES_ADMIN_URI: databaseUrl(postgresAdmin, pgName) } : {}),
       NS_TEST_MONGO_ADMIN_URI: databaseUrl(mongoAdmin, mongoName),
       CUSTOMCONNSTR_mongo: databaseUrl(mongoAdmin, mongoName),
       MONGODB_URI: databaseUrl(mongoAdmin, mongoName)
@@ -261,7 +266,16 @@ async function isolated (names, requested, ci, options) {
     else if (requested.length && support.has(file)) problems.push(file + ' is tier support and runs around each selected test file');
   });
   if (problems.length) { problems.forEach(p => console.error('# ' + p)); return 2; }
-  const units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  let units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  // Without a PostgreSQL server a single-site contributor needs only MongoDB: the
+  // files tests/tiers.json `needs` lists as using PostgreSQL are left out, as
+  // `run` leaves out every `needs` file unless --needs asks for it.
+  if (!process.env.NS_TEST_POSTGRES_ADMIN_URI) {
+    const withPostgres = new Set(needsRows().filter(row => row.shared.concat(row.own).includes('postgres')).map(row => row.file));
+    const left = units.filter(file => withPostgres.has(file));
+    if (left.length) console.error('# isolated: NS_TEST_POSTGRES_ADMIN_URI not set; ' + left.length + ' file(s) that need PostgreSQL not run');
+    units = units.filter(file => !withPostgres.has(file));
+  }
   if (!units.length) { console.error('# isolated mode selected no test files'); return 2; }
   const summaryPath = path.resolve(options.summary);
   const outputDir = summaryPath + '.files';
