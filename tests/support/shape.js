@@ -7,8 +7,8 @@
 // load and the data never ages in the repository. The shift is the one the
 // multitenant fixture restore applies (kubernetes/fixture-files/shift.cjs).
 //
-// The files are rendered by the harness generator, looping_history_v2.py
-// (synthetic, seeded); each file's `render` field is its command. This
+// The files are rendered by tools/render-test-shape.py (synthetic, seeded,
+// standard-library Python); each file's `render` field is its command. This
 // module only reads and shifts them. Shapes in tests/fixtures/shapes:
 //   empty            a site with no data
 //   recent-gap       3 days of a CGM uploader's readings, treatments and
