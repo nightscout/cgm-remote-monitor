@@ -290,7 +290,7 @@ describe('clock client in a real browser', function () {
           await page.clock.runFor(minutes * 60 * 1000);
           await page.waitForFunction(() => window.$.active === 0);
         };
-        await run({state, advance});
+        await run({state, advance, page});
       });
     }
 
@@ -310,6 +310,51 @@ describe('clock client in a real browser', function () {
         });
       });
     }
+
+    it('uses the newest measurement for value, direction and age regardless of bucket order', async function () {
+      await withClock('cy13-sg40-ag6-ar15', true, async ({state, advance, page}) => {
+        const newer = {mgdl: 133, scaled: 133, mills: T0 + 60000, direction: 'SingleUp'};
+        properties.bgnow.sgvs.push(newer);
+        await advance(1);
+        assert.equal((await state()).sg, '133');
+        assert.equal((await state()).ag, 'Just now');
+        assert.match(await page.locator('#inner .ar img').getAttribute('src'), /SingleUp/);
+        properties.bgnow.sgvs.reverse();
+        await advance(1);
+        assert.equal((await state()).sg, '133');
+        assert.equal((await state()).ag, '1 minute ago');
+        properties = {};
+        await advance(1);
+        assert.equal(await page.locator('#errorMessage').textContent(), '-?-');
+        properties = {bgnow: {sgvs: [newer]}};
+        await advance(1);
+        assert.equal(await page.locator('#inner').isVisible(), true);
+      });
+    });
+
+    it('does not let older polls replace newer readings or clear a newer refusal', async function () {
+      await withClock('clock-color', true, async ({page}) => {
+        const observed = await page.evaluate(() => {
+          const client = window.Nightscout.client;
+          const requests = [];
+          const original = window.$.ajax;
+          window.$.ajax = (url, options) => requests.push(options);
+          try {
+            for (let i = 0; i < 4; i++) client.query();
+            const data = value => ({bgnow: {sgvs: [{mgdl: value, scaled: value, mills: Date.now()}]}});
+            requests[1].success(data(132));
+            requests[0].success(data(100));
+            const visible = window.$('#inner .sg').text();
+            requests[3].error({status: 401});
+            requests[2].success(data(115));
+            return [visible, window.$('#inner').is(':visible'), requests[0].headers['Cache-Control']];
+          } finally {
+            window.$.ajax = original;
+          }
+        });
+        assert.deepEqual(observed, ['132', false, 'no-cache']);
+      });
+    });
 
     it('keeps the age text moving on a face that always shows it', async function () {
       await withClock('cy13-sg40-ag6-tm10', true, async ({state, advance}) => {
