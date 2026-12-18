@@ -10,7 +10,9 @@ module.exports = function (d3, window, units, layout) {
       units: units || 'mg/dl', showForecast: '', theme: (layout && layout.theme) || '2014',
       thresholds: {bgLow: 55, bgTargetBottom: 80, bgTargetTop: 180, bgHigh: 260}},
     dataExtent: () => [new Date(now - 12 * hour), new Date(now)],
-    ticks: () => [80, 180], translate: value => value, formatTime: () => '12:00',
+    ticks: () => [80, 180], translate: (value, options) => options && options.params
+      ? options.params.reduce((text, param, i) => text.replace('%' + (i + 1), param), value) : value,
+    formatTime: () => '12:00',
     utils: {scaleMgdl: value => units === 'mmol' ? value / 18 : value,
       toRoundedStr: value => String(value)},
     sbx: {scaleEntry: entry => units === 'mmol' ? entry.mgdl / 18 : entry.mgdl,

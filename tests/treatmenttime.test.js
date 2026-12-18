@@ -3,6 +3,7 @@
 require('should');
 
 var treatmentTime = require('../lib/client/treatmenttime');
+var clinicalFields = require('../lib/server/clinical-fields');
 
 var OLD = Date.parse('2026-01-02T10:00:00.000Z');
 var NEW = new Date('2026-01-02T11:30:00.000Z');
@@ -84,6 +85,103 @@ describe('treatmenttime: moving a treatment from the chart', function () {
       t.mills.should.equal(OLD);
       t.insulin.should.equal(2.5);
       (t.date instanceof Date).should.equal(true);
+    });
+  });
+
+  describe('splitRecord on a record an older version stored with number fields as text', function () {
+
+    // What the server's socket dbAdd checks first (lib/server/socket-write-handlers.js).
+    function socketProblems (doc) {
+      return clinicalFields.normalize(JSON.parse(JSON.stringify(doc)), 'treatments');
+    }
+
+    it('writes the new record with numbers the server stores (protein ".5", enteredinsulin "1e1")', function () {
+      var t = pageTreatment({ protein: '.5', fat: '7', enteredinsulin: '1e1', notes: 'lunch' });
+      socketProblems(Object.assign({}, t, { mills: undefined, date: undefined })).should.not.eql([]);
+      var copy = treatmentTime.splitRecord(t, 'carbs', NEW);
+      copy.insulin.should.equal(2.5);
+      copy.protein.should.equal(0.5);
+      copy.fat.should.equal(7);
+      copy.enteredinsulin.should.equal(10);
+      copy.notes.should.equal('lunch');
+      socketProblems(copy).should.eql([]);
+    });
+
+    it('leaves a field that holds no number on the original only', function () {
+      var t = pageTreatment({ protein: 'abc' });
+      var copy = treatmentTime.splitRecord(t, 'insulin', NEW);
+      copy.should.not.have.property('protein');
+      copy.carbs.should.equal(25);
+      socketProblems(copy).should.eql([]);
+      t.protein.should.equal('abc');
+    });
+
+    it('gives no new record when the amount being moved holds no number, so nothing is taken off the original', function () {
+      (treatmentTime.splitRecord(pageTreatment({ insulin: 'abc' }), 'carbs', NEW) === null).should.equal(true);
+      (treatmentTime.splitRecord(pageTreatment({ carbs: '2 0' }), 'insulin', NEW) === null).should.equal(true);
+      // The half that stays behind does not matter.
+      treatmentTime.splitRecord(pageTreatment({ carbs: 'abc' }), 'carbs', NEW).insulin.should.equal(2.5);
+    });
+  });
+
+  describe('retryWrite (taking the amount off the original, or removing the new record again)', function () {
+    // Replies in turn; the last one repeats. `wait` runs the retry at once.
+    function run (replies) {
+      var sent = 0;
+      var outcome;
+      function send (name, data, done) { done(replies[Math.min(sent++, replies.length - 1)]); }
+      treatmentTime.retryWrite(send, 'dbUpdateUnset', {}, function () { outcome = Array.from(arguments); }, function (next) { next(); });
+      return { sent: sent, outcome: outcome };
+    }
+
+    it('stops at the first success', function () {
+      run([{ result: 'success' }]).should.eql({ sent: 1, outcome: [null] });
+      run([{ result: 'no reply' }, { result: 'success' }]).should.eql({ sent: 2, outcome: [null] });
+    });
+
+    it('gives up after three attempts, saying whether any of them may have been written', function () {
+      run([{ result: 'Not permitted' }]).should.eql({ sent: 3, outcome: ['Not permitted', false] });
+      run([[{ refused: { message: 'record is read-only' } }]]).should.eql({ sent: 3, outcome: ['record is read-only', false] });
+      run([{ result: 'Unable to process update' }, { result: 'Not permitted' }]).should.eql({ sent: 3, outcome: ['Not permitted', true] });
+      run([{ result: 'no reply' }]).should.eql({ sent: 3, outcome: ['no reply', true] });
+    });
+  });
+
+  describe('unwritten (a failure the server made before writing)', function () {
+    it('refusals before the write, nothing stored and a match to the original wrote nothing', function () {
+      [{ result: 'Not permitted' }, { result: 'Not authorized' }, { result: 'Invalid data' }, { result: 'Missing or invalid _id' },
+        { result: 'Wrong collection' }, [{ refused: { message: 'x' } }], [], [{ _id: '65a000000000000000000001' }]]
+        .forEach(function (reply) { treatmentTime.unwritten(reply).should.equal(true, JSON.stringify(reply)); });
+    });
+
+    it('an unconfirmed write, an unknown answer and no reply may have been written', function () {
+      [{ result: 'Unable to process update' }, { result: 'Unable to process removal' }, [{ failed: { message: 'x' } }],
+        { result: 'no reply' }, undefined, 'ok']
+        .forEach(function (reply) { treatmentTime.unwritten(reply).should.equal(false, JSON.stringify(reply)); });
+    });
+  });
+
+  describe('writeFailure (the socket replies a split waits for)', function () {
+    var original = pageTreatment();
+
+    it('a stored new record and a successful update are not failures', function () {
+      (treatmentTime.writeFailure([{ _id: '65a000000000000000000002', insulin: 2.5 }], original) === null).should.equal(true);
+      (treatmentTime.writeFailure({ result: 'success' }) === null).should.equal(true);
+    });
+
+    it('a refused, unconfirmed, unauthorized or empty reply is a failure, with the server\'s reason', function () {
+      treatmentTime.writeFailure([{ insulin: '.5', refused: { status: 400, message: 'record: insulin must be a finite decimal number' } }], original)
+        .should.equal('record: insulin must be a finite decimal number');
+      treatmentTime.writeFailure([{ failed: { status: 500, message: 'Treatment write could not be confirmed' } }], original)
+        .should.equal('Treatment write could not be confirmed');
+      treatmentTime.writeFailure({ result: 'Not permitted' }, original).should.equal('Not permitted');
+      treatmentTime.writeFailure([], original).should.equal('no record stored');
+      treatmentTime.writeFailure(undefined, original).should.equal('no record stored');
+      treatmentTime.writeFailure('ok', original).should.equal('no record stored');
+    });
+
+    it('a dbAdd answered with the original record (matched to it) stored no new record', function () {
+      treatmentTime.writeFailure([Object.assign({}, original)], original).should.equal('matched the original record');
     });
   });
 

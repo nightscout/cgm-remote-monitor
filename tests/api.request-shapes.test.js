@@ -61,11 +61,18 @@ describe('API request shapes', function () {
     await get('/api/v1/profiles?sort=startDate').expect(200);
   });
 
+  // The outcome, not the wording: 400, a message that names the field, and
+  // nothing stored. Which check refuses first decides the exact text.
   it('refuses an entry or treatment whose dedup field is not a string', async function () {
-    const entry = await send('post', '/api/v1/entries/', [{ type: { $ne: null }, sgv: 100, date: Date.UTC(2019, 0, 1) }]).expect(400);
-    assert.equal(entry.body.message, 'Entry type must be a string');
+    const date = Date.UTC(2019, 0, 1);
+    const entriesAt = () => get('/api/v1/entries.json?find[date]=' + date + '&count=100').expect(200);
+    const treatmentsAt = () => get('/api/v1/treatments.json?find[created_at]=' + created + '&count=100').expect(200);
+    const before = [(await entriesAt()).body.length, (await treatmentsAt()).body.length];
+    const entry = await send('post', '/api/v1/entries/', [{ type: { $ne: null }, sgv: 100, date: date }]).expect(400);
+    assert.match(entry.body.message, /\btype\b/);
     const treatment = await send('post', '/api/v1/treatments/', [{ eventType: { $ne: null }, created_at: created }]).expect(400);
-    assert.equal(treatment.body.message, 'Treatment eventType must be a string');
+    assert.match(treatment.body.message, /\beventType\b/);
+    assert.deepEqual([(await entriesAt()).body.length, (await treatmentsAt()).body.length], before);
   });
 
   it('refuses an array where PUT takes one record', async function () {
