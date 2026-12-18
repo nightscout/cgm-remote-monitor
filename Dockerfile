@@ -41,7 +41,9 @@ COPY --chown=node:node views/ ./views/
 COPY --chown=node:node translations/ ./translations/
 COPY --chown=node:node server.js ./
 COPY --chown=node:node bin/nightscout.js ./bin/
-COPY --chown=node:node scripts/diagnose-data.js scripts/treatment-history.js ./scripts/
+# seal-devicestatus.js: the multitenant device-status seal job, which the
+# deployment runs on a schedule as `node scripts/seal-devicestatus.js`.
+COPY --chown=node:node scripts/diagnose-data.js scripts/treatment-history.js scripts/seal-devicestatus.js ./scripts/
 COPY --chown=node:node --from=builder /opt/app/node_modules ./node_modules
 
 # `nightscout <command>` from `docker exec`, e.g. `nightscout version`.

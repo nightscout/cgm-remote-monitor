@@ -461,7 +461,7 @@ jobs:
           # serving role's schema check read it at run time. Realtime is the role
           # with the fewest settings; the logins are in the baseline's group roles.
           # Then the edge processes (ui, socket-edge) on the registry login with one
-          # synthetic tenant.
+          # synthetic tenant, and the device-status seal job by its path.
           PG_URL='postgres://postgres:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable'
           login() { echo "postgres://$1:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable"; }
           docker network create ns-smoke-net
@@ -479,6 +479,8 @@ jobs:
           docker exec ns-smoke-pg psql -U postgres -d nightscout -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE smoke_rt LOGIN PASSWORD 'smokepw' IN ROLE nightscout_realtime" \
             -c "CREATE ROLE smoke_ui LOGIN PASSWORD 'smokepw' IN ROLE nightscout_ui" \
+            -c "CREATE ROLE smoke_seal LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_operator" \
+            -c "CREATE ROLE smoke_seal_owner LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_owner" \
             -c "INSERT INTO nightscout.tenant_registry(tenant_id,state,signing_version) VALUES ('5e0c0e00-0000-4000-8000-000000000001','active',1)" \
             -c "INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES ('smoke.example.test','5e0c0e00-0000-4000-8000-000000000001','alias')"
           docker run --detach --name ns-smoke-role --network ns-smoke-net \
@@ -522,6 +524,10 @@ jobs:
           EDGE=$(status ns-smoke-edge 1343 smoke.example.test '/socket.io/?EIO=4&transport=polling')
           DIRECT=$(status ns-smoke-role 1337 smoke.example.test '/socket.io/?EIO=4&transport=polling')
           echo "socket-edge $EDGE, realtime $DIRECT"; test "$EDGE" = "$DIRECT" && test "$EDGE" != 421 && test "$EDGE" != 0
+          # The device-status seal job, as the deployment bindings run it by path.
+          docker run --rm --network ns-smoke-net \
+            -e NS_DEVICESTATUS_SEAL_URI="$(login smoke_seal)" -e NS_DEVICESTATUS_SEAL_OWNER_URI="$(login smoke_seal_owner)" \
+            "$IMAGE" node scripts/seal-devicestatus.js
 
 
   # Image publishing. Three events publish, and nothing else does:
