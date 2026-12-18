@@ -145,6 +145,10 @@ module.exports = {
     path: path.resolve(projectRoot, './node_modules/.cache/_ns_cache/public'),
     publicPath,
     filename: 'js/bundle.[name].js',
+    // The one lazily loaded chunk, bundle.oidc.js (the optional OIDC sign-in
+    // client), is requested by the app bundle's runtime rather than a page
+    // script tag; its content hash in the query replaces the page cachebuster.
+    chunkFilename: 'js/bundle.[name].js?v=[contenthash]',
     // Preserve the 32-character image names previously emitted by file-loader.
     hashDigestLength: 32,
     sourceMapFilename: 'js/bundle.[name].js.map',
