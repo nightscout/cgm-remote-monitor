@@ -94,20 +94,13 @@ disconnect, reconnect and verify another update.
 ### Check sign-ins behind a proxy
 
 No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
-across clients behind one proxy can add up to 250 ms to another sign-in. Replicas
-sharing the same MongoDB database and authentication collection prefix share this
-short delay. Check uploader retries and viewer reconnections on each replica. Use
-the [proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
-verify client addresses. Configure an ingress limit for a strict per-client rate
-limit: Nightscout cannot verify the client address while `TRUST_PROXY` is unset.
-After failures from distinct apparent clients and credentials activate the
-shared window, Nightscout limits that network peer to 300 sign-in attempts per
-minute across replicas. Excess attempts receive HTTP 429 and `Retry-After: 60`.
-An existing signed session alone is exempt. If several sites use one database,
-give each its own `MONGO_AUTHENTICATION_COLLECTIONS_PREFIX` as before.
-The API v2 token exchange also has an unconditional limit of 600 requests per
-minute per transport peer on each process. A client that receives HTTP 429
-should wait for `Retry-After` before retrying the exchange.
+across clients behind one proxy can add up to 250 ms to another sign-in.
+Check uploader retries and viewer reconnections. Use the
+[proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
+verify client addresses, and configure any rate limit at the ingress:
+Nightscout cannot verify the client address while `TRUST_PROXY` is unset.
+The API v2 token exchange now counts a wrong access token as a failed sign-in,
+with the same delays.
 
 Older clients may still send `?secret=` or `?token=` in a URL. These requests
 remain supported in v16, but the credential can appear in browser history,

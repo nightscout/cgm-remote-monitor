@@ -104,19 +104,13 @@ What that costs depends on the address:
   short wait can apply to sign-ins sharing the same network peer after failures
   across multiple clients and credentials. This wait is capped at 250 ms or
   `AUTH_FAIL_DELAY`, whichever is shorter. It overlaps the original delay.
-  A single stale uploader does not activate it by itself. Replicas using the
-  same MongoDB database and authentication collection prefix share this short
-  wait; if the database is unavailable, each replica retains its local wait.
-  After this window activates, the same network peer has a shared limit of 300
-  sign-in attempts per minute. Excess attempts return HTTP 429 with
-  `Retry-After: 60`; a signed session presented alone remains exempt.
-  Anonymous requests and an existing signed session presented alone skip the
-  extra wait. Normal expiry, permission and revocation checks still apply.
+  A single stale uploader does not activate it by itself. Anonymous requests
+  and an existing signed session presented alone skip the extra wait. Normal
+  expiry, permission and revocation checks still apply.
 
-The original address and credential counters are local to each process.
-Parallel requests can resume together. Use a rate limit at the ingress for a
-strict per-client limit across replicas: without a configured trust boundary,
-Nightscout cannot verify the client address reported by forwarded headers.
+The counters are local to each process. Parallel requests can resume together.
+Use a rate limit at the ingress for a strict per-client or site-wide limit.
+Nightscout runs as one process per site; replicas of one site are not supported.
 Nightscout logs a startup warning when trust is unset or every hop is trusted.
 
 ## Deployment guidance
