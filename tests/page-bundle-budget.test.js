@@ -72,6 +72,10 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // at least 50 gzip bytes, rounded up to the next 100, so small changes in later
 // slices need no new allowance and gzip's non-additive sizes do not fail it:
 // reports 76,402 -> 76,500, total 426,672 -> 426,800.
+// Move insulin / Move carbs retrying the second write and undoing the new
+// record add 317 gzip bytes to app (330,014 to 330,331; total 426,672 to
+// 426,989 with Node 22.24.0). By the room rule the total moves to 427,100;
+// the page limits are unchanged.
 const limits = {app: 349000, reports: 76500, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
@@ -95,10 +99,11 @@ describe('Production page bundle resource budgets', function () {
   // sign-in (total 426,881 -> 428,570 on Node 22.24.0, slice F over slice E): the chunk
   // loader, the startup probe and two device-dialog extension points. The OIDC client and
   // its dialog branches are the lazy bundle.oidc.js above and count toward no page.
-  // Limit 428,700 by the room rule above.
-  it('keeps the total for visiting every application page within 428700 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 428700,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 428700');
+  // With D's Move insulin / Move carbs retry and undo: E 427,201, F 428,900 (+1,699).
+  // Limit 429,000 by the room rule above.
+  it('keeps the total for visiting every application page within 429000 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 429000,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 429000');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
