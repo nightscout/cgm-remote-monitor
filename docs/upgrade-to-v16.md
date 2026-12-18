@@ -20,7 +20,7 @@ For source installs, select the runtime before running `npm ci --include=dev`. T
 
 For a load balancer or Kubernetes readiness probe, request `GET /api/health` at the final HTTPS address. No token is needed. Require HTTP 200 and `{"status":"ok"}`. Check the probe against the running instance and allow for startup time. A redirect alone does not establish readiness.
 
-A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Avoid restarting every replica in response to a database outage. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
+A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Restarting Nightscout does not fix a database outage; restore database access first. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
 
 If a log collector shows colour escape codes, check for `FORCE_COLOR` first. An explicit setting takes precedence. Remove it and set `NO_COLOR=1` or `NODE_DISABLE_COLORS=1` for plain Nightscout log prefixes.
 
