@@ -29,7 +29,10 @@ describe('alarmStorage against MongoDB', function mongoStorage () {
     safety.preflightCheck();
     client = await MongoClient.connect(env.storageURI);
     const database = client.db();
-    await safety.checkProductionSafety({store: {db: database}}, env);
+    // No entry-count check here: this file writes only its own uniquely named
+    // collection and drops it; the tier's first file checks the shared database
+    // once. Mid-suite, the check refused whenever a file shuffled ahead of it
+    // left more than 100 entries.
     db = database;
     collectionName = 'alarmsnooze_test_' + process.pid + '_' + Date.now();
     var ctx = { store: { collection: function collection (name) { return db.collection(name); } } };
