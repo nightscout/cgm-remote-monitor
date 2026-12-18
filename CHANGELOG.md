@@ -6,12 +6,15 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Added
 
+- **Dashboard navigation** supports horizontal scrolling and Shift+wheel over the lower chart to move the visible time window. Vertical scrolling still moves the page.
+- **Display settings** let you choose a theme, one of four palettes and how readings are drawn. Immersive and Reserved support dots, a line or both. The original 2014 layout uses dots.
+- **Hosted readiness** checks can use [GET /api/health](docs/upgrade-to-v16.md#check-hosted-readiness) without a token. The response contains only a status. It checks startup and database access.
 - **Dashboard settings** can show scheduled basal alongside a temporary rate, reported OpenAPS insulin activity, and fields from the latest OpenAPS suggestion. These options default to off.
 - **Day to Day** now labels exercise and temporary targets, matches the prediction key to the chart and shows a right-hand IOB scale. Day to Day and Loopalyzer check for uploaded IOB and COB separately each day and identify treatment estimates.
 - **Reports** can exclude days by event type or date. Treatments can filter individual notes, and Profiles shows uploaded Loop limits and override presets.
 - **Week to Week** shows weekly insulin and nutrition cards. Expand the comparison table for totals and daily averages by week and calendar month, using only selected days.
 - **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
-- **Day to Day** can overlay scheduled profile targets and show them alongside historical Loop IOB and COB on hover. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
+- **Day to Day** can overlay scheduled profile targets. Hover over a glucose reading to see the scheduled range and timestamped Loop IOB and COB when available. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
 
 - **Multi-instance alarm snoozes** can now be shared through MongoDB. Set
   `ALARM_SNOOZE_SHARING=on` on each process serving the same site. The default
@@ -41,10 +44,8 @@ All notable changes to cgm-remote-monitor are documented in this file.
 - **Node.js runtime:** Upgrade to Node 22.24.0+, 24.24.0+ or 26.15.0+
   on the respective supported lines before installing v16. Docker and nvm
   now use Node 24.24.0. See the [runtime upgrade guide](docs/runtime-upgrade.md).
-- **Default theme:** Use Modern for new browser views when no theme is configured,
-  including new deployments from the application templates. Preserve explicit
-  server settings and saved browser preferences. Keep the previous `default`
-  theme available as Classic in Settings.
+- **Theme migration** maps `default`, `modern`, `colors` and an unset theme to Immersive. To keep Classic, select `2014` or `classic`. The default reading style is dots. See the [display upgrade checklist](docs/upgrade-to-v16.md#verify-the-dashboard-and-reports).
+- **Server log prefixes** respect terminal colour support, `NO_COLOR`, `NODE_DISABLE_COLORS` and explicit `FORCE_COLOR` settings. Redirected logs normally contain plain prefixes.
 - **API v1 upload limits** default to 50 MiB per JSON request for entries,
   treatments, device status, profiles or food. Review
   `UPLOAD_BODY_LIMIT` and any smaller proxy limit. Status requests now share
@@ -72,6 +73,8 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
+- **Cached dashboard assets** use a build-specific stylesheet URL. Urgent rings no longer obscure readings and the glucose value, arrow and units remain legible during an alarm. Snooze controls remain clickable on responsive layouts.
+- **URL handling** avoids the Node.js `DEP0169` warning when negotiating API formats, importing settings and sending webhooks.
 - **Dashboard live updates** keep working behind proxies that replace the
   public hostname, including proxies that send no X-Forwarded-Host. On
   HTTPS, Nightscout accepts what the browser reports as a request to its
@@ -130,6 +133,11 @@ All notable changes to cgm-remote-monitor are documented in this file.
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.
   Reading highlights and OpenAPS tooltips remain available on hover.
+
+### Testing and builds
+
+- The test runner supports per-file database isolation, filtered runs and reusable site fixtures. Shuffled runs isolate connection settings, clean up batch data and start historical fixtures when their scenario runs. The initial database safety check remains in place.
+- CI pulls MongoDB service images from the public ECR mirror and retries transient rehearsal pulls. Release tags promote the matching tested development image.
 
 ## [15.0.9] - 2026-10-21
 
