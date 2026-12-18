@@ -91,6 +91,14 @@ If the proxy terminates TLS or rewrites the host, check the
 On each viewer, verify a new reading arrives without refreshing, then
 disconnect, reconnect and verify another update.
 
+### Check sign-ins behind a proxy
+
+No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
+across clients behind one proxy can add up to 250 ms to another sign-in.
+Check uploader retries and viewer reconnections on each replica. Use the
+[proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
+verify client addresses and enforce site-wide limits at the ingress.
+
 ### Check custom reports and queries
 
 Review [count and slice permissions](runtime-upgrade.md#count-and-slice-storage-permissions) and [profile batch validation](runtime-upgrade.md#api-v1-profile-uploads). Replay saved searches and uploader queries against the test site. Compare the returned records with 15.0.9, including the first and last records of each day. Nightscout screens API v1 `$regex` and `/pattern/flags` filters and API v3 `$re` filters by default.

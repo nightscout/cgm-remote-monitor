@@ -73,33 +73,25 @@ describe('Authentication failure throttling', function () {
     third.should.be.aboveOrEqual(THROTTLED);
   });
 
-  // THE GAP THIS RELEASE LEAVES OPEN, PINNED SO NOBODY READS THE OTHERS AS A
-  // CLAIM THAT BRUTE FORCE IS SOLVED.
-  //
-  // Vary the credential AND the reported address together and NOTHING throttles:
-  // the credential key is fresh on every guess by definition, and the address
-  // key is fresh too because on a default deployment the address is read from
-  // request headers the caller controls. Closing it needs a proxy trust boundary
-  // so the address becomes one the caller cannot choose. Until then this test
-  // asserts the weakness rather than pretending it is absent -- if it starts
-  // failing, the trust boundary has arrived and this test should become the
-  // positive assertion it replaced.
-  //
-  // bf2/auth-hardening: the trust boundary has arrived as TRUST_PROXY, but it is
-  // OFF BY DEFAULT (the maintainer's compatibility rule), so with TRUST_PROXY
-  // unset -- as it is in this describe -- the gap is still there and this test
-  // still asserts it, unchanged. The positive assertion is in "... with
-  // TRUST_PROXY configured" below.
-  it('does NOT yet throttle a guess that varies both the secret and the address', async function () {
+  it('holds concurrent sign-ins briefly after failures across clients on one peer', async function () {
     await resetThrottle();
 
     const first = await timeRequest(wrongSecret('guess-1', '203.0.113.1'));
     const second = await timeRequest(wrongSecret('guess-2', '203.0.113.2'));
-    const third = await timeRequest(wrongSecret('guess-3', '203.0.113.3'));
+    const signed = self.env.enclave.signJWT({ accessToken: 'removed-subject' });
+    const [failed, valid, mixed] = await Promise.all([
+      timeRequest(req => wrongSecret('guess-3', '203.0.113.3')(req).expect(401)),
+      timeRequest(req => req.set('api-secret', API_SECRET).set('X-Forwarded-For', '203.0.113.4').expect(200)),
+      timeRequest(req => bearer(signed, '203.0.113.5')(req).set('api-secret', API_SECRET).expect(200))
+    ]);
 
     first.should.be.below(THROTTLED);
     second.should.be.below(THROTTLED);
-    third.should.be.below(THROTTLED);
+    failed.should.be.aboveOrEqual(THROTTLED);
+    valid.should.be.aboveOrEqual(THROTTLED);
+    mixed.should.be.aboveOrEqual(THROTTLED);
+    // A signature alone cannot restore a removed subject's permissions.
+    await bearer(signed, '203.0.113.6')(request(self.app).get('/api/v1/entries.json')).expect(401);
   });
 
   // An expired JWT is a routine refresh, not a wrong credential (#8900).
@@ -292,6 +284,63 @@ describe('Authentication failure delay list', function () {
     should(list.shouldDelayRequest(keys)).equal(false);
   });
 
+  function attempt (list, client, secret, peer = 'ingress') {
+    const data = { ip: client, api_secret: secret, peer };
+    return list.peerAttempt(data, list.keysFor(data));
+  }
+
+  it('tracks peer failures independently of success, other peers and other processes', function () {
+    const list = build(5000);
+    const first = attempt(list, 'client-a', 'retired-a');
+    JSON.stringify(first).should.not.match(/client-a|retired-a|ingress/);
+    list.recordPeerFailure(first);
+    const second = attempt(list, 'client-b', 'retired-b');
+    second.waitUntil.should.equal(0);
+    const start = Date.now();
+    list.recordPeerFailure(second);
+    list.requestSucceeded(list.keysFor({ ip: 'client-c', api_secret: 'valid' }));
+    const until = attempt(list, 'client-c', 'valid').waitUntil;
+    until.should.be.within(start + 250, Date.now() + 250);
+    attempt(list, 'client-c', 'valid', 'elsewhere').waitUntil.should.equal(0);
+    attempt(build(5000), 'client-c', 'valid').waitUntil.should.equal(0);
+    // More failures can renew the window, never add queued time.
+    for (let i = 0; i < 20; i++) list.recordPeerFailure(second);
+    attempt(list, 'client-c', 'valid').waitUntil.should.be.belowOrEqual(Date.now() + 250);
+  });
+
+  it('respects shorter delays, expiry and the existing counters for a single uploader', function () {
+    const list = build(100);
+    const realNow = Date.now;
+    let now = 10000;
+    try {
+      Date.now = () => now;
+      list.recordPeerFailure(attempt(list, 'a', 'old'));
+      list.recordPeerFailure(attempt(list, 'b', 'old'));
+      list.recordPeerFailure(attempt(list, 'b', 'changed'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(0);
+      now += 101;
+      list.recordPeerFailure(attempt(list, 'a', 'old'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(0);
+      list.recordPeerFailure(attempt(list, 'b', 'changed'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(now + 100);
+      now += 101;
+      list.recordPeerFailure(attempt(list, 'c', 'new'));
+      attempt(list, 'd', 'another').waitUntil.should.equal(0);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it('skips peer tracking without a credential, peer, enabled delay or compatibility policy', function () {
+    const list = build(5000);
+    should(attempt(list, 'a', null)).equal(null);
+    should(attempt(list, 'a', 'old', null)).equal(null);
+    should(attempt(build(0), 'a', 'old')).equal(null);
+    for (const trustProxy of ['false', 'true', '1', '192.0.2.0/24']) {
+      should(attempt(delaylist({ trustProxy }), 'a', 'old')).equal(null);
+    }
+  });
+
   it('keeps throttling an address that floods the list with distinct credentials', function () {
     const list = build(1000);
     const addressKeys = list.keysFor({ ip: '10.0.0.1', api_secret: 'first-guess' });
@@ -308,9 +357,7 @@ describe('Authentication failure delay list', function () {
   });
 });
 
-// bf2/auth-hardening. The same attack as the gap test above, against a server
-// that has been told which proxy to trust. Each describe boots its own server,
-// because TRUST_PROXY is read once at startup.
+// Each explicit policy gets a separate server because trust is read at startup.
 function bootThrottledServer (self, trustProxy) {
   return function boot (done) {
     const api = require('../lib/api/');
@@ -493,14 +540,13 @@ describe('Throttle boot message', function () {
   const path = require('node:path');
   const envSource = fs.readFileSync(path.join(__dirname, '../lib/server/env.js'), 'utf8');
 
-  it('with TRUST_PROXY unset, warns and does not claim protection against guessing', function () {
+  it('warns that the shared delay cannot enforce per-client limits with TRUST_PROXY unset', function () {
     for (const unset of [undefined, '', '  ']) {
       const message = delaylist.bootMessage({ trustProxy: unset });
       should(message).be.a.String();
       message.should.containEql('TRUST_PROXY');
-      message.should.containEql('does NOT protect against guessing');
-      // Nothing else in the message may say the delay protects anything.
-      message.replace('does NOT protect against guessing', '').should.not.match(/protect/i);
+      message.should.containEql('short shared delay');
+      message.should.containEql('cannot enforce a per-client limit');
     }
   });
 
