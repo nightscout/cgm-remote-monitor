@@ -47,4 +47,20 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('legacy move load: generation ad
     const has = async (table, column, privilege) => (await admin.query('SELECT has_column_privilege($1,$2,$3,$4) AS ok', [role, 'nightscout.' + table, column, privilege])).rows[0].ok;
     for (const column of ['deletion_request_id', 'paused_before_deletion']) assert.equal(await has('tenant_activity', column, 'UPDATE'), false, column);
   });
+
+  // Enroll takes no activity state (maintainer 2026-12-18; 0010_migration_activity_read_only.sql):
+  // status reads the tenant's activity, nothing in migration writes it or its audit.
+  it('LMGN_ACTIVITY_READ_ONLY: the migration role reads tenant_activity and writes neither it nor its audit', async function () {
+    const role = db.roleOf(login);
+    const table = async (name, privilege) => (await admin.query('SELECT has_table_privilege($1,$2,$3) AS ok', [role, 'nightscout.' + name, privilege])).rows[0].ok;
+    const column = async (name, col, privilege) => (await admin.query('SELECT has_column_privilege($1,$2,$3,$4) AS ok', [role, 'nightscout.' + name, col, privilege])).rows[0].ok;
+    assert.equal(await table('tenant_activity', 'SELECT'), true);
+    for (const privilege of ['INSERT', 'UPDATE', 'DELETE']) assert.equal(await table('tenant_activity', privilege), false, privilege);
+    for (const col of ['version', 'paused', 'suspended']) assert.equal(await column('tenant_activity', col, 'UPDATE'), false, col);
+    for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) assert.equal(await table('tenant_activity_audit', privilege), false, 'audit ' + privilege);
+    // The reader store the controller composes reads as this login.
+    await admin.query('INSERT INTO nightscout.tenant_activity(tenant_id,version,paused,suspended) VALUES($1,1,false,false) ON CONFLICT DO NOTHING', [tenant]);
+    const reader = await require('../lib/tenant-activity/postgres').create({ connectionString: login, capability: 'reader' });
+    try { assert.equal((await reader.read(tenant)).state, 'active'); } finally { await reader.close(); }
+  });
 });
