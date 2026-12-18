@@ -253,7 +253,7 @@ async function create (ctx) {
     const dataCredentials = req('./lib/secrets/legacy-verifiers').create({ read: legacy.readVerification,
       verifyToken: codec.verify, usesConnection: legacy.usesConnection });
     const exchange = req('./lib/server/tenant-app/local-exchange')({ credentials: dataCredentials, authority,
-      verifierContext, store: legacy, codec, signing, audit: persistence.audit });
+      verifierContext, store: legacy, codec, signing });
     const environment = req('./lib/server/tenant-app/environment');
     const bindings = new Map(config.tenants.map(tenant => [tenant, verifierContext(tenant)]));
     const domains = await req('./lib/server/serve/preview-domains')({

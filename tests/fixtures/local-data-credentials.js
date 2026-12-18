@@ -61,9 +61,9 @@ function memory ({ realm = REALM, now, signing = signer() } = {}) {
         rootVersion: current.rootVersion }, signing.key(tenant, 'data', VERSION)).token;
     },
     store: { async signingKey (tenant) { const k = (await read(tenant)).keys[0]; return { kid: k.kid, publicKey: k.publicKey }; } },
-    exchange ({ authority, verifierContext, audit = async () => {}, now: clock }) {
+    exchange ({ authority, verifierContext, now: clock }) {
       return require('../../lib/server/tenant-app/local-exchange')({ credentials: verifier, authority, verifierContext,
-        store: this.store, codec, signing, audit, ...(clock ? { now: clock } : {}) });
+        store: this.store, codec, signing, ...(clock ? { now: clock } : {}) });
     }
   };
 }
@@ -93,9 +93,9 @@ function postgres ({ legacy, realm = REALM, now, signing }) {
   const verifier = legacyVerifiers.create({ read: legacy.readVerification, verifyToken: codec.verify, usesConnection: legacy.usesConnection });
   return {
     verifier, codec, signing,
-    exchange ({ authority, verifierContext, audit = async () => {}, now: clock }) {
+    exchange ({ authority, verifierContext, now: clock }) {
       return require('../../lib/server/tenant-app/local-exchange')({ credentials: verifier, authority, verifierContext,
-        store: legacy, codec, signing, audit, ...(clock ? { now: clock } : {}) });
+        store: legacy, codec, signing, ...(clock ? { now: clock } : {}) });
     },
     async jwt (tenant, subjectId) {
       const current = await legacy.readVerification(tenant), subject = current.subjects.find(s => s.subjectId === subjectId);

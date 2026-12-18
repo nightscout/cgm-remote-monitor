@@ -20,7 +20,6 @@ const { encodeDocument } = require('../lib/storage/postgres-identity');
 const connect = require('../lib/storage/postgres-connection');
 const authorityFor = require('../lib/tenant-authorization/postgres');
 const legacyFor = require('../lib/secrets/legacy-postgres');
-const { createPostgresSecrets } = require('../lib/secrets/postgres');
 const { createVaultTransit } = require('../lib/secrets/vault-transit');
 const Collection = require('../lib/api3/generic/collection');
 const MongoCollection = require('../lib/api3/storage/mongoCollection');
@@ -108,7 +107,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
   const providers = new Map(), apps = {}, mongoStores = {}, collections = {}, oracleJWT = {};
   const settingsFlags = {};
   const tokens = [], events = [];
-  let mode, db, admin, connection, authority, legacy, persistence, exchange, verifier, mongo, vaultOwned, address, appURI;
+  let mode, db, admin, connection, authority, legacy, exchange, verifier, mongo, vaultOwned, address, appURI;
   const signing = localCredentials.signer();
   const docker = args => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30000 }).trim();
   const identity = tenant => ({ tenant, principal: 'verifier', consumer: 'api' });
@@ -182,10 +181,9 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
       await localCredentials.seed(admin, { tenant, root: roots[i],
         subjects: [{ subjectId: SUBJECT, tokenPrefix: 'sameviewer' }], signing });
     }
-    persistence = await createPostgresSecrets({ connectionString: appURI });
     const local = localCredentials.postgres({ legacy, signing });
     verifier = local.verifier;
-    exchange = local.exchange({ authority, verifierContext: identity, audit: persistence.audit });
+    exchange = local.exchange({ authority, verifierContext: identity });
     mongo = new MongoClient(process.env.CUSTOMCONNSTR_mongo);
     await mongo.connect();
     for (const backend of ['pg', 'mongo']) {
@@ -299,7 +297,7 @@ optInSuite(enabled, 'NS_REST_CONTEXT_HTTP_TEST=1 with disposable PG/Mongo/Docker
 
   after(async function () {
     if (mongo) { for (const db of Object.values(mongoStores)) await db.dropDatabase(); await mongo.close(); }
-    for (const service of [authority, legacy, persistence]) if (service) await service.close();
+    for (const service of [authority, legacy]) if (service) await service.close();
     if (connection) await connection.end();
     if (db) await db.close();
     if (vaultOwned) docker(['rm', '-f', '-v', vaultName]);
