@@ -455,40 +455,80 @@ jobs:
           done
           exit 1
 
-      - name: Validate migrations and a multitenant role in the image
+      - name: Validate migrations and the multitenant serving roles in the image
         run: |
           # The image must carry migrations/postgres: `nightscout migrate` and a
           # serving role's schema check read it at run time. Realtime is the role
           # with the fewest settings; the logins are in the baseline's group roles.
+          # Then the edge processes (ui, socket-edge) on the registry login with one
+          # synthetic tenant, and the device-status seal job by its path.
           PG_URL='postgres://postgres:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable'
+          login() { echo "postgres://$1:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable"; }
           docker network create ns-smoke-net
           docker run --detach --name ns-smoke-pg --network ns-smoke-net \
             -e POSTGRES_PASSWORD=smokepw -e POSTGRES_DB=nightscout public.ecr.aws/docker/library/postgres:16
-          trap 'docker logs ns-smoke-role || true; docker rm -f ns-smoke-role ns-smoke-pg; docker network rm ns-smoke-net' EXIT
+          SMOKE_DIR=$(mktemp -d)
+          trap 'for c in ns-smoke-role ns-smoke-ui ns-smoke-edge; do docker logs $c || true; done; docker rm -f ns-smoke-role ns-smoke-ui ns-smoke-edge ns-smoke-pg; docker network rm ns-smoke-net; rm -rf "$SMOKE_DIR"' EXIT
+          # Over TCP: the image's first-start server listens on the socket only, then restarts.
           for attempt in {1..60}; do
-            docker exec ns-smoke-pg pg_isready -U postgres -d nightscout && break
+            docker exec ns-smoke-pg pg_isready -h 127.0.0.1 -U postgres -d nightscout && break
             sleep 1
           done
-          docker exec ns-smoke-pg pg_isready -U postgres -d nightscout
+          docker exec ns-smoke-pg pg_isready -h 127.0.0.1 -U postgres -d nightscout
           docker run --rm --network ns-smoke-net -e OPERATOR_PG="$PG_URL" "$IMAGE" \
             nightscout migrate up --backend postgres --connection-env OPERATOR_PG --direct
           docker exec ns-smoke-pg psql -U postgres -d nightscout -v ON_ERROR_STOP=1 \
             -c "CREATE ROLE smoke_rt LOGIN PASSWORD 'smokepw' IN ROLE nightscout_realtime" \
-            -c "CREATE ROLE smoke_ui LOGIN PASSWORD 'smokepw' IN ROLE nightscout_ui"
+            -c "CREATE ROLE smoke_ui LOGIN PASSWORD 'smokepw' IN ROLE nightscout_ui" \
+            -c "CREATE ROLE smoke_seal LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_operator" \
+            -c "CREATE ROLE smoke_seal_owner LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_owner" \
+            -c "INSERT INTO nightscout.tenant_registry(tenant_id,state,signing_version) VALUES ('5e0c0e00-0000-4000-8000-000000000001','active',1)" \
+            -c "INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES ('smoke.example.test','5e0c0e00-0000-4000-8000-000000000001','alias')"
           docker run --detach --name ns-smoke-role --network ns-smoke-net \
             -e TRUST_PROXY=false \
-            -e NS_REALTIME_PG='postgres://smoke_rt:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable' \
-            -e NS_DISPLAY_PG='postgres://smoke_ui:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable' \
+            -e NS_REALTIME_PG="$(login smoke_rt)" \
+            -e NS_DISPLAY_PG="$(login smoke_ui)" \
             -e NS_SERVE_INTERNAL_HOST=127.0.0.1 -e NS_SERVE_INTERNAL_PORT=7002 \
             -e NS_API_INTERNAL_URL=http://127.0.0.1:7001 \
             -e REALTIME_HOSTNAME=0.0.0.0 -e REALTIME_PORT=1337 \
             "$IMAGE" nightscout multitenant realtime
-          for attempt in {1..60}; do
-            if docker exec ns-smoke-role nightscout healthcheck --endpoint ready; then exit 0; fi
-            test "$(docker inspect -f '{{.State.Running}}' ns-smoke-role)" = true || { echo 'role exited'; exit 1; }
-            sleep 1
-          done
-          exit 1
+          ready() { # container, command...
+            local name=$1; shift
+            for attempt in {1..60}; do
+              if docker exec "$name" "$@"; then return 0; fi
+              test "$(docker inspect -f '{{.State.Running}}' "$name")" = true || { echo "$name exited"; return 1; }
+              sleep 1
+            done
+            return 1
+          }
+          ready ns-smoke-role nightscout healthcheck --endpoint ready
+          # One status for GET <path> with Host <host> on 127.0.0.1:<port>, from inside a container.
+          status() { docker exec "$1" node -e 'require("http").get({host:"127.0.0.1",port:+process.argv[1],path:process.argv[3],headers:{host:process.argv[2]}},r=>{console.log(r.statusCode);r.resume()}).on("error",()=>console.log(0))' "$2" "$3" "$4"; }
+          printf '{"version":2,"registry":{"connectionEnv":"NS_UI_PG"},"theme":"default"}' > "$SMOKE_DIR/ui.json"
+          chmod 755 "$SMOKE_DIR"; chmod 644 "$SMOKE_DIR/ui.json"
+          docker run --detach --name ns-smoke-ui --network ns-smoke-net -v "$SMOKE_DIR:/run/ns-ui:ro" \
+            -e UI_PUBLIC_CONFIG=/run/ns-ui/ui.json -e NS_UI_PG="$(login smoke_ui)" -e TRUST_PROXY=false \
+            "$IMAGE" nightscout multitenant ui
+          ready ns-smoke-ui node -e 'fetch("http://127.0.0.1:1340/healthz").then(r=>{if(!r.ok)process.exit(1)},()=>process.exit(1))'
+          test "$(status ns-smoke-ui 1340 smoke.example.test /)" = 200
+          test "$(status ns-smoke-ui 1340 smoke.example.test /bundle/js/bundle.app.js)" = 200
+          test "$(status ns-smoke-ui 1340 unknown.example.test /)" = 421
+          RULE=$(docker run --rm "$IMAGE" node -p 'require("/opt/app/lib/pool-membership/slice").RULE')
+          docker run --detach --name ns-smoke-edge --network ns-smoke-net -v "$SMOKE_DIR:/run/ns-ui:ro" \
+            -e UI_PUBLIC_CONFIG=/run/ns-ui/ui.json -e NS_UI_PG="$(login smoke_ui)" -e TRUST_PROXY=false \
+            -e NS_REALTIME_STATIC_COUNT=1 \
+            -e NS_REALTIME_STATIC_ROUTE_MAP="{\"version\":1,\"rule\":\"$RULE\",\"count\":1,\"upstreams\":[\"http://ns-smoke-role:1337/\"]}" \
+            "$IMAGE" nightscout multitenant socket-edge
+          ready ns-smoke-edge node -e 'fetch("http://127.0.0.1:1343/healthz").then(r=>{if(!r.ok)process.exit(1)},()=>process.exit(1))'
+          test "$(status ns-smoke-edge 1343 unknown.example.test '/socket.io/?EIO=4&transport=polling')" = 421
+          # The registered host is routed to realtime: the edge answers what realtime answers directly.
+          EDGE=$(status ns-smoke-edge 1343 smoke.example.test '/socket.io/?EIO=4&transport=polling')
+          DIRECT=$(status ns-smoke-role 1337 smoke.example.test '/socket.io/?EIO=4&transport=polling')
+          echo "socket-edge $EDGE, realtime $DIRECT"; test "$EDGE" = "$DIRECT" && test "$EDGE" != 421 && test "$EDGE" != 0
+          # The device-status seal job, as the deployment bindings run it by path.
+          docker run --rm --network ns-smoke-net \
+            -e NS_DEVICESTATUS_SEAL_URI="$(login smoke_seal)" -e NS_DEVICESTATUS_SEAL_OWNER_URI="$(login smoke_seal_owner)" \
+            "$IMAGE" node scripts/seal-devicestatus.js
 
 
   # Image publishing. Three events publish, and nothing else does:

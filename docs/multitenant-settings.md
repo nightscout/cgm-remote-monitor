@@ -43,7 +43,8 @@ are keyed by them.
 | `NS_VCPOOL_ALLOW_HOSTS` | vcpool | none (required) | comma list of source host names |
 | `NS_VCPOOL_ALLOW_INSECURE_HTTP` | vcpool | `false` | admit `http://` sources |
 | `NS_MIGRATION_MULTITENANT_URL` | admin with `NS_MIGRATION_PG` | none (required) | the multitenant api service origin the comparator, the catch-up and the follower-lag signal read (with the tenant's public `Host`) |
-| `NS_MIGRATION_LOADER`, `NS_MIGRATION_COMPARATOR` | same | none | the loader and comparator commands, space-separated; unset, `load` and `compare` answer `MIGRATION_TOOL_UNCONFIGURED` |
+| `NS_MIGRATION_LOADER` | same | `nightscout load` as the migration login | the loader command, space-separated; unset, `load` and `repair` run this image's `nightscout load` with its target the `NS_MIGRATION_PG` connection and the evaluator's pending row (C6(3)); a command set here runs with the environment unchanged |
+| `NS_MIGRATION_COMPARATOR` | same | none | the comparator command, space-separated; unset, `compare` answers `MIGRATION_TOOL_UNCONFIGURED` |
 | `NS_MIGRATION_OUTPUT_DIR` | same | `/tmp/nightscout-migration` | where the tools write, one directory per tenant and run |
 | `NS_MIGRATION_CREDENTIALS_DIR` | same | `<NS_SECRETS_DIR>/migration` | one file per tenant id holding the legacy site's root secret (credential carry, the tenant connector's source, the catch-up) |
 | `NS_MIGRATION_SETTINGS_DIR` | same | `<NS_SECRETS_DIR>/migration-settings` | one file per tenant id holding the legacy site's environment, `<id>.json` (an object of strings or a ConfigMap with `data`) or `<id>.env` (`NAME=value` lines); `enroll` applies its clinical part, `delivery-on` its delivery part, `delivery-off` removes the delivery part |
@@ -61,6 +62,27 @@ Settings that existed before and keep their meaning and defaults: listeners
 `NS_EVALUATOR_RETRY_MS`, now 1 to 30000 ms so the failure backoff stays inside the
 clinical deadline; a larger value is refused), realtime and evaluator slices (lane S), vcpool egress
 (`MULTITENANT_VCPOOL_EGRESS_PROXY`) and the opt-in diagnostics.
+
+## Edge processes: ui and socket-edge
+
+`nightscout multitenant ui` and `nightscout multitenant socket-edge` each run alone in
+their process (named with another role, the command exits 64). They read the tenant
+registry through the lookup functions only, as a login in `nightscout_ui`
+(`lib/server/serve/ui-registry.js`), and keep the settings they had in nightscout-deploy.
+
+| setting | role | default | meaning |
+|---|---|---|---|
+| `UI_PUBLIC_CONFIG` | ui, socket-edge | none (required) | a JSON file: `{"version":2,"registry":{"connectionEnv":"<NAME>"},"theme":"default"\|"modern"}` (optional `maxTenants`, `refreshMs`, `maxInflight`). Version 2 is the only version: any other refuses start (`UI_STARTUP_REFUSED: UI_REGISTRY_CONFIG_INVALID`, exit 78) |
+| the secret `connectionEnv` names | ui, socket-edge | none (required with version 2) | the registry login's connection string, read as every secret is ([Secrets](#secrets)): the variable, its `_FILE`, or `<NS_SECRETS_DIR>/<name in lower case>` |
+| `TRUST_PROXY` | ui, socket-edge | none (required with version 2) | the edge peers, as every role |
+| `UI_PORT`, `UI_HOSTNAME` | ui | `1340`, `0.0.0.0` | the ui listener; `GET /healthz` answers `ok` |
+| `NS_REALTIME_STATIC_ROUTE_MAP` | socket-edge | none (required) | `{"version":1,"rule":"<slice rule>","count":K,"upstreams":["http://<slice i>:<port>/", ...]}`, one realtime origin per slice in ordinal order (`lib/server/serve/realtime-route-map.js`) |
+| `NS_REALTIME_STATIC_COUNT` | socket-edge | none (required) | K; must equal the map's count |
+
+socket-edge listens on `0.0.0.0:1343` and answers `GET /healthz`. A refused start:
+ui prints `UI_STARTUP_REFUSED: <code>` and exits 78; socket-edge prints
+`Socket edge unavailable` and exits 1. The ui serves the browser bundle built into the
+image (`node_modules/.cache/_ns_cache/public`) and refuses to start without it.
 
 ## Metrics
 

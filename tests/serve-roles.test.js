@@ -13,7 +13,8 @@ const assert = require('node:assert/strict');
 const serve = require('../lib/server/serve');
 const { ROLES, FIELDS, STORAGE, describeComposition, RoleTableError } = require('../lib/server/serve/roles');
 
-const NAMES = ['api', 'evaluator', 'realtime', 'vcpool', 'tenant-admin', 'admin'];
+const NAMES = ['api', 'evaluator', 'realtime', 'vcpool', 'tenant-admin', 'admin', 'ui', 'socket-edge'];
+const STANDALONE = ['ui', 'socket-edge'];
 const TYPED = ['listener', 'storage', 'feed', 'egress'];
 
 // A copy whose entries can be edited without touching the table.
@@ -31,7 +32,7 @@ function refused (fn, expected) {
 
 describe('multitenant role table fields (D23 entry condition 4)', function () {
 
-  it('lists the six roles in the order the command lists them', function () {
+  it('lists the eight roles in the order the command lists them', function () {
     assert.deepEqual(Object.keys(ROLES), NAMES);
     assert.deepEqual(Object.keys(FIELDS), TYPED);
     assert.deepEqual(STORAGE, ['write', 'read', 'none']);
@@ -42,8 +43,10 @@ describe('multitenant role table fields (D23 entry condition 4)', function () {
       for (const field of TYPED) assert.ok(Object.prototype.hasOwnProperty.call(role, field), name + ' lacks ' + field);
       for (const field of ['listener', 'feed', 'egress']) assert.equal(typeof role[field], 'boolean', name + '.' + field);
       assert.ok(STORAGE.includes(role.storage), name + '.storage is ' + JSON.stringify(role.storage));
-      // The listener flag agrees with the plane and prefix a listener is bound by.
-      assert.equal(role.listener, typeof role.plane === 'string' && typeof role.prefix === 'string', name + '.listener');
+      // The listener flag agrees with the plane and prefix a listener is bound by
+      // (a standalone edge process with a fixed port: plane and port).
+      const named = typeof role.prefix === 'string' || (role.standalone === true && Number.isInteger(role.port));
+      assert.equal(role.listener, typeof role.plane === 'string' && named, name + '.listener');
     }
   });
 
@@ -103,8 +106,8 @@ describe('describeComposition', function () {
   it('reads the whole table from the fields', function () {
     assert.deepEqual(describeComposition(NAMES), {
       writers: ['api', 'tenant-admin', 'admin']
-      , readers: ['evaluator', 'realtime', 'vcpool']
-      , listeners: ['api', 'realtime', 'tenant-admin', 'admin']
+      , readers: ['evaluator', 'realtime', 'vcpool', 'ui', 'socket-edge']
+      , listeners: ['api', 'realtime', 'tenant-admin', 'admin', 'ui', 'socket-edge']
       , feedConsumers: ['evaluator', 'realtime']
       , egress: ['evaluator', 'vcpool']
     });
@@ -148,7 +151,20 @@ describe('current product role selection', function () {
 
   it('accepts explicitly configured api, headless tenant-admin, admin operator and vcpool connector previews', function () {
     assert.deepEqual(serve.parseRoles(['api']), ['api']);
-    assert.deepEqual(NAMES.filter(name => ROLES[name].multitenant === true), ['api', 'evaluator', 'realtime', 'vcpool', 'tenant-admin', 'admin']);
+    assert.deepEqual(NAMES.filter(name => ROLES[name].multitenant === true), NAMES);
+  });
+
+  it('ui and socket-edge are standalone edge processes: readers with a consumer listener, never booted by serve.start', async function () {
+    assert.deepEqual(NAMES.filter(name => ROLES[name].standalone === true), STANDALONE);
+    for (const name of STANDALONE) {
+      assert.deepEqual(serve.parseRoles([name]), [name]);
+      assert.equal(ROLES[name].plane, 'consumer'); assert.equal(ROLES[name].storage, 'read');
+      assert.equal(typeof ROLES[name].start().main, 'function', name);
+      await assert.rejects(serve.start([name], {}, undefined, {}), /runs alone in its process/);
+    }
+    assert.equal(ROLES.ui.prefix, 'UI'); assert.equal(ROLES.ui.defaultPort, 1340);
+    assert.equal(ROLES['socket-edge'].port, 1343);
+    assert.deepEqual(describeComposition(['ui']).readers, ['ui']);
   });
 
   it('recognizes explicit realtime without changing its reader-only role contract', function () {
@@ -159,7 +175,7 @@ describe('current product role selection', function () {
 
   it('still refuses an unknown role, listing the roles', function () {
     assert.throws(() => serve.parseRoles(['bogus']), err => err instanceof serve.RoleError
-      && err.message === 'unknown role: bogus; the roles are api, evaluator, realtime, vcpool, tenant-admin, admin');
+      && err.message === 'unknown role: bogus; the roles are api, evaluator, realtime, vcpool, tenant-admin, admin, ui, socket-edge');
   });
 });
 
