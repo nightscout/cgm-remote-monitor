@@ -8,6 +8,15 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 - **Dashboard navigation** supports horizontal scrolling and Shift+wheel over the lower chart to move the visible time window. Vertical scrolling still moves the page.
 - **Display settings** let you choose a theme, one of four palettes and how readings are drawn. Immersive and Reserved support dots, a line or both. The original 2014 layout uses dots.
+- **`TRUST_PROXY=private`** trusts proxies on loopback, private, link-local and
+  carrier-grade NAT addresses, without counting hops. A caller on the public
+  internet cannot choose its address; every host on those networks can.
+  **`TRUST_PROXY_CLIENT_HEADER`** names one header your platform sets to the
+  client address (for example `do-connecting-ip` or `Fly-Client-IP`). Nightscout
+  reads it only from a trusted proxy, and setting it with `TRUST_PROXY` unset
+  means `private`. Both are opt-in; unset behaves as before, and logs once when
+  `private` would resolve a different address. See the
+  [proxy guide](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment).
 - **Hosted readiness** checks can use [GET /api/health](docs/upgrade-to-v16.md#check-hosted-readiness) without a token. The response contains only a status. It checks startup and database access.
 - **Dashboard settings** can show scheduled basal alongside a temporary rate, reported OpenAPS insulin activity, and fields from the latest OpenAPS suggestion. These options default to off.
 - **Day to Day** now labels exercise and temporary targets, matches the prediction key to the chart and shows a right-hand IOB scale. Day to Day and Loopalyzer check for uploaded IOB and COB separately each day and identify treatment estimates.
@@ -31,8 +40,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
   cannot verify client addresses. After repeated failures from different
   clients through one proxy, other sign-ins through it wait up to 250 ms. This
   slows guessing one request at a time but not concurrent requests, and it is
-  not a per-client limit. Set `TRUST_PROXY` for your proxy chain
-  ([which value](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment))
+  not a per-client limit. Set `TRUST_PROXY` for your proxy chain (`private`
+  behind proxies on a private network;
+  [which value](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment))
   and limit sign-in attempts at the ingress. Existing proxy settings continue
   to work. See the [upgrade check](docs/upgrade-to-v16.md#check-sign-ins-behind-a-proxy).
 - **Clock views** use the newest reading in a group for the value, direction and age. Late polls cannot replace newer results.

@@ -106,6 +106,14 @@ shared wait slows only requests sent one at a time. For real protection, set
 confirm it with the one-request check in that guide, and limit sign-in
 attempts at the ingress. A long `API_SECRET` remains the main defence against
 guessing.
+
+If your proxies connect from a private network (a Docker or home-server proxy,
+most cloud load balancers), `TRUST_PROXY=private` works without counting hops.
+Every host on that network is then trusted. If your platform's proxy connects
+from a public address, list its addresses, or set `TRUST_PROXY_CLIENT_HEADER` to
+the header it writes the client address into. Use the header only after
+checking that a copy sent by a client is replaced. With `TRUST_PROXY` unset,
+Nightscout logs once when `private` would resolve a different address.
 The API v2 token exchange now counts a wrong access token as a failed sign-in,
 with the same delays.
 
