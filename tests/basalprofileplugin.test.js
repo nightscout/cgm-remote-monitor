@@ -133,4 +133,23 @@ describe('basalprofile', function ( ) {
     }, [], sbx);
   });
 
+
+  it('withholds a rate in the pill, tooltip and both voice responses while interrupted', function () {
+    const time = new Date('2015-06-21T00:00:00Z');
+    let pill;
+    const sbx = sandbox.clientInit({settings: {}, language, pluginBase: {
+      updatePillText: (plugin, options) => { pill = options; }
+    }}, time, {});
+    sbx.data.profile = profile;
+    sbx.data.treatments = [{mills: +time, eventType: 'Note',
+      tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}}];
+    basal.setProperties(sbx);
+    basal.updateVisualisation(sbx);
+    pill.value.should.equal('No data available');
+    pill.info[0].value.should.equal(pill.value);
+    const unknown = language.translate('virtAsstUnknown');
+    basal.virtAsst.intentHandlers[0].intentHandler((title, text) => text.should.equal(unknown), [], sbx);
+    basal.virtAsst.rollupHandlers[0].rollupHandler([], sbx, (err, result) => result.results.should.equal(unknown));
+    profile.getTempBasal(time).totalbasal.should.equal(0.175);
+  });
 });
