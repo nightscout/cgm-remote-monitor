@@ -105,6 +105,7 @@ describe('clinical field write contract', function ( ) {
     const put = await v1('put', 'treatments', treatment);
     assert.equal(put.status, 200, JSON.stringify(put.body));
     assert.equal(put.body.created_at, canonical);
+    assert.equal(put.headers.deprecation, 'true');
     assert.equal((await stored('treatments', treatment.wc))[0].created_at, canonical);
   });
 
@@ -113,6 +114,7 @@ describe('clinical field write contract', function ( ) {
     const post = await v1('post', 'activity', activity);
     assert.equal(post.status, 200, JSON.stringify(post.body));
     assert.equal(post.body[0].created_at, canonical);
+    assert.equal(post.headers.deprecation, 'true');
     const [row] = await stored('activity', activity.wc);
     assert.equal(row.created_at, canonical);
     assert.equal(row.utcOffset, 210);
@@ -146,9 +148,12 @@ describe('clinical field write contract', function ( ) {
     self.instance.env.v1LocalizedTimestampDigits = false;
     for (const [method, name] of [['put', 'treatments'], ['post', 'activity']]) {
       const doc = record(name, { created_at: persianUtc });
-      assert.equal((await v1(method, name, doc)).status, 400);
+      const refused = await v1(method, name, doc);
+      assert.equal(refused.status, 400);
+      assert.equal(refused.headers.deprecation, undefined);
       assert.deepEqual(await stored(name, doc.wc), []);
-      await v1(method, name, { ...doc, created_at: canonical }).expect(200);
+      const ascii = await v1(method, name, { ...doc, created_at: canonical }).expect(200);
+      assert.equal(ascii.headers.deprecation, undefined);
       assert.equal((await stored(name, doc.wc))[0].created_at, canonical);
     }
   });
