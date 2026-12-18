@@ -43,7 +43,8 @@ are keyed by them.
 | `NS_VCPOOL_ALLOW_HOSTS` | vcpool | none (required) | comma list of source host names |
 | `NS_VCPOOL_ALLOW_INSECURE_HTTP` | vcpool | `false` | admit `http://` sources |
 | `NS_MIGRATION_MULTITENANT_URL` | admin with `NS_MIGRATION_PG` | none (required) | the multitenant api service origin the comparator, the catch-up and the follower-lag signal read (with the tenant's public `Host`) |
-| `NS_MIGRATION_LOADER`, `NS_MIGRATION_COMPARATOR` | same | none | the loader and comparator commands, space-separated; unset, `load` and `compare` answer `MIGRATION_TOOL_UNCONFIGURED` |
+| `NS_MIGRATION_LOADER` | same | `nightscout load` as the migration login | the loader command, space-separated; unset, `load` and `repair` run this image's `nightscout load` with its target the `NS_MIGRATION_PG` connection and the evaluator's pending row (C6(3)); a command set here runs with the environment unchanged |
+| `NS_MIGRATION_COMPARATOR` | same | none | the comparator command, space-separated; unset, `compare` answers `MIGRATION_TOOL_UNCONFIGURED` |
 | `NS_MIGRATION_OUTPUT_DIR` | same | `/tmp/nightscout-migration` | where the tools write, one directory per tenant and run |
 | `NS_MIGRATION_CREDENTIALS_DIR` | same | `<NS_SECRETS_DIR>/migration` | one file per tenant id holding the legacy site's root secret (credential carry, the tenant connector's source, the catch-up) |
 | `NS_MIGRATION_SETTINGS_DIR` | same | `<NS_SECRETS_DIR>/migration-settings` | one file per tenant id holding the legacy site's environment, `<id>.json` (an object of strings or a ConfigMap with `data`) or `<id>.env` (`NAME=value` lines); `enroll` applies its clinical part, `delivery-on` its delivery part, `delivery-off` removes the delivery part |

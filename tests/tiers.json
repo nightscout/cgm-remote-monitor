@@ -163,6 +163,7 @@
         "tests/legacy-move-controller.test.js",
         "tests/legacy-move-runbook.test.js",
         "tests/legacy-move-adapters.test.js",
+        "tests/legacy-move-loader-default.test.js",
         "tests/pentagon-data.test.js",
         "tests/alexa-template.test.js",
         "tests/alarmStorage.test.js",
