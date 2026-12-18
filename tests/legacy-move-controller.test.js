@@ -49,8 +49,8 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     // The activity port reads only: a controller composed without a writer is accepted.
     const controller = controllerOf.create({ store, ...lab.ports(p), activity: { read: p.mt.activity.read }, settings: lab.SETTINGS, now: p.clock.now,
       tools: require('../lib/legacy-move/tools').create({ loader: p.tools.loader, comparator: p.tools.comparator, catchup: p.tools.catchup, credentialsDir: p.tools.dir, outputDir: p.tools.dir + '/out', timeoutMs: 20000 }) });
-    // An `activity` field is ignored, as enroll ignores any other unknown field.
-    const enrolled = await controller.apply('enroll', tenant, { hostname: 'e.example.test', legacyUpstream: 'http://legacy-e.example.test', activity: 'suspended' });
+    // An `activity` field is refused by name (LMK_ENROLL_NO_ACTIVITY); enroll without it succeeds.
+    const enrolled = await controller.apply('enroll', tenant, { hostname: 'e.example.test', legacyUpstream: 'http://legacy-e.example.test' });
     assert.equal(enrolled.ok, true, JSON.stringify(enrolled));
     assert.deepEqual(enrolled.checked.map(row => row.name).filter(name => /activity/.test(name)), [], 'no activity row in the enroll receipt');
     assert.equal((await p.mt.activity.read(tenant)).state, 'active');
@@ -167,6 +167,15 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal((await controller.apply('enroll', tenant, { hostname: 'a.example.test', legacyUpstream: 'http://legacy.example.test' })).ok, true);
     assert.match((await codes('load', tenant)).join(), /MIGRATION_SOURCE_REQUIRED/);
     assert.match((await codes('load', tenant, { source: 'rest:a', window: 'yesterday' })).join(), /MIGRATION_INPUT_INVALID "window"/);
+  });
+
+  it('LMK_ENROLL_NO_ACTIVITY: enroll refuses an activity field by name and enrolls nothing', async function () {
+    const store = record.memory(), controller = build(store, p), tenant = randomUUID();
+    const refused = await controller.apply('enroll', tenant, { hostname: 'a.example.test', legacyUpstream: 'http://legacy.example.test', activity: 'suspended' });
+    assert.equal(refused.ok, false);
+    assert.ok(refused.checked.some(row => row.name === 'MIGRATION_INPUT_INVALID' && /^activity/.test(row.detail)));
+    assert.equal(await store.get(tenant), null);
+    assert.equal((await store.list()).length, 0);
   });
 
   it('LMK_STATUS_DURING_LOAD: status answers from the committed record while a cohort load runs; a changing verb still waits (RED CONTROL)', async function () {
