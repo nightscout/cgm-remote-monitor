@@ -93,12 +93,19 @@ disconnect, reconnect and verify another update.
 
 ### Check sign-ins behind a proxy
 
-No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
-across clients behind one proxy can add up to 250 ms to another sign-in.
-Check uploader retries and viewer reconnections. Use the
-[proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
-verify client addresses, and configure any rate limit at the ingress:
-Nightscout cannot verify the client address while `TRUST_PROXY` is unset.
+No new setting is required to keep working. With `TRUST_PROXY` unset,
+repeated sign-in failures across clients behind one proxy can add up to 250 ms
+to another sign-in. Check uploader retries and viewer reconnections.
+
+That wait does not protect a site on its own. With `TRUST_PROXY` unset,
+Nightscout reads client addresses from headers any caller can set, so the
+per-address delay does not hold back a caller who changes them, and the short
+shared wait slows only requests sent one at a time. For real protection, set
+`TRUST_PROXY` for your proxy chain
+([which value for which platform](proposals/trusted-proxy-migration.md#which-setting-for-which-deployment)),
+confirm it with the one-request check in that guide, and limit sign-in
+attempts at the ingress. A long `API_SECRET` remains the main defence against
+guessing.
 The API v2 token exchange now counts a wrong access token as a failed sign-in,
 with the same delays.
 
