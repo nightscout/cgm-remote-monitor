@@ -221,7 +221,9 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
     const name = ms => 'devicestatus_rows_' + iso(ms).slice(0, 10).replace(/-/g, '');
     const attached = () => admin.query('SELECT relname FROM pg_inherits i JOIN pg_class c ON c.oid=i.inhrelid WHERE i.inhparent=to_regclass($1)',
       [ns + '.devicestatus_rows']).then(r => new Set(r.rows.map(x => x.relname)));
-    await withOwner(owner => job.ensurePartitions(owner, {}));
+    // The run's moment is the day the expectations are named from (`today`, fixed
+    // at load), not Date.now(): a suite that crosses UTC midnight keeps one day.
+    await withOwner(owner => job.ensurePartitions(owner, { now: today }));
     for (let d = 0; d <= job.AHEAD_DAYS; d++) assert((await attached()).has(name(today + d * DAY)), 'day +' + d);
     // An open write on the DEFAULT partition blocks the attach of a new day.
     const blocker = new Client({ connectionString: db.url }); await blocker.connect();
@@ -230,14 +232,14 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('device-status tenant days', fun
       await blocker.query('BEGIN');
       await blocker.query('LOCK TABLE ' + ns + '.devicestatus_rows_default IN ROW EXCLUSIVE MODE');
       const started = Date.now();
-      const busy = await withOwner(owner => job.ensurePartitions(owner, { aheadDays: ahead }));
+      const busy = await withOwner(owner => job.ensurePartitions(owner, { now: today, aheadDays: ahead }));
       assert.deepEqual(busy.pending, [iso(today + ahead * DAY).slice(0, 10)]);
       assert.equal(busy.timeouts, 3);
       assert(Date.now() - started < 3 * job.LOCK_TIMEOUT_MS + 3000, 'bounded by the lock timeout per attempt');
       assert(!(await attached()).has(name(today + ahead * DAY)));
     } finally { await blocker.query('ROLLBACK'); }
     // The next run attaches the child it built.
-    const next = await withOwner(owner => job.ensurePartitions(owner, { aheadDays: ahead }));
+    const next = await withOwner(owner => job.ensurePartitions(owner, { now: today, aheadDays: ahead }));
     assert.deepEqual(next.created, [iso(today + ahead * DAY).slice(0, 10)]);
     assert((await attached()).has(name(today + ahead * DAY)));
     // A drop that cannot get its lock is busy, and dropped by the next run.
