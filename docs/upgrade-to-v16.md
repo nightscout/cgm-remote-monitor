@@ -125,7 +125,7 @@ Inspect your reverse proxy and hosting provider's request limits as well as Nigh
 
 Check the [README](../README.md) for your build. `UPLOAD_BODY_LIMIT` sets one limit for API v1 entries, treatments, device status, profile and food. All five default to 50 MiB per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
 
-API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56) on each Nightscout process. Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
+API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56). Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
 
 ### Check incremental history
 
