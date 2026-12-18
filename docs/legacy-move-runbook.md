@@ -22,7 +22,7 @@ Every receipt ends with a `signals` row, and `status` returns the same signals a
 | `comparison` | the last comparison, its verdict and age | the last comparison was red |
 | `load` | the last load: when, the values the loader refused, and what failed | the last load was partial or failed |
 | `follower lag` (status only, while follow is on) | the newest entry on each side and the difference | never; read the number |
-| `multitenant activity` (status only) | active, paused or suspended; migration never changes it | the activity state cannot be read |
+| `multitenant activity` (status only) | active, paused or suspended; migration never sets or changes it | the activity state cannot be read |
 | `last step` (status only) | the last step run on the tenant and whether its receipt was ok | never; read it |
 | `running` (status only, while a step runs) | the step running on the tenant in this admin process, and since when | never; read it |
 
@@ -58,8 +58,9 @@ request: a single site's status settings carry `authDefaultRoles`, a multitenant
 ## Shadow
 
 1. Enroll: provision the tenant with the site's root secret, import its roles and subjects (and the
-   tenant's connector subject, which connectors write as), carry its activity state and clinical
-   settings.
+   tenant's connector subject, which connectors write as) and apply its clinical settings. The
+   tenant starts active, as any newly provisioned tenant does; enroll carries no activity state
+   from the legacy site and ignores an `activity` field.
 
    ```sh
    curl -sS -X POST "$ADMIN/v1/migration/tenants/$TENANT/enroll" -H 'content-type: application/json' \

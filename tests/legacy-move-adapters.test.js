@@ -179,6 +179,8 @@ describe('legacy move adapters and configuration', function () {
     assert.deepEqual(value.migration.catchup, []);
     // LM-K2: the clean period, drain and rollback window served only the removed ordering guards.
     for (const key of ['cleanPeriodSeconds', 'drainSeconds', 'rollbackWindowHours']) assert.equal(Object.hasOwn(value.migration, key), false, key);
+    // Enroll takes no activity state (maintainer 2026-12-18): the operator actor served only the removed carry.
+    assert.equal(Object.hasOwn(value.migration, 'operator'), false);
     const parsed = require('../lib/server/serve/admin-config').parse(value, source);
     assert.equal(parsed.migration.adminUrl, 'http://127.0.0.1:9443');
     assert.equal(parsed.migration.settingsDir, '/run/ns-config/migration-settings');
@@ -186,6 +188,7 @@ describe('legacy move adapters and configuration', function () {
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, settingsDir: 'relative' } }, source));
     assert.match(parsed.migration.activity.pending.table, /tenant_consumer_checkpoint/);
     assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, cleanPeriodSeconds: 0 } }, source));
+    assert.throws(() => require('../lib/server/serve/admin-config').parse({ ...value, migration: { ...value.migration, operator: { principal: 'p', consumer: 'c' } } }, source));
     assert.throws(() => settings.configuration('admin', { ...source, NS_MIGRATION_MULTITENANT_URL: '' }), /NS_MIGRATION_MULTITENANT_URL/);
   });
 });

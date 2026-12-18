@@ -163,7 +163,7 @@ describe('legacy move runbook (LM-K2 gate: the runbook, step by step, against fa
     await run('Retire');
     assert.ok(p.legacy.removed.has(tenant), 'legacy removed');
     assert.equal(await served(), 'multitenant');
-    assert.deepEqual(p.mt.of(tenant).activity, ['active'], 'activity written once, at enroll');
+    assert.equal((await p.mt.activity.read(tenant)).state, 'active', 'activity unchanged');
   });
 
   it('LMK2_SKIPPED_STEP: the flip without "legacy inactive" fails the runbook\'s last check and leaves "delivery on both sides" (RED CONTROL)', async function () {

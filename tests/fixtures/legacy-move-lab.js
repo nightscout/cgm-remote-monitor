@@ -26,7 +26,7 @@ function multitenant () {
   const tenants = new Map();
   const of = tenant => {
     if (!tenants.has(tenant)) tenants.set(tenant, { paused: false, suspended: false, connector: false, clinical: null, delivery: null,
-      stored: 0, outputs: 0, sends: 0, activity: [], generation: 1, digests: [] });
+      stored: 0, outputs: 0, sends: 0, generation: 1, digests: [] });
     return tenants.get(tenant);
   };
   const state = row => policy.stateOf(row);
@@ -41,15 +41,13 @@ function multitenant () {
         return { generation: String(row.generation), state: 'activated' };
       }
     },
+    // The controller's activity port reads only (maintainer 2026-12-18: enroll takes
+    // no activity state). `operator` is the operator's own control, outside migration.
     activity: {
-      // Every activity write is logged: migration may write it once, at enroll.
-      async carry (tenant, target) {
-        const row = of(tenant);
-        row.activity.push(target);
-        row.suspended = target === 'suspended'; row.paused = target === 'paused';
-        return state(row);
-      },
       async read (tenant) { return { state: state(of(tenant)) }; }
+    },
+    operator: {
+      suspend (tenant) { of(tenant).suspended = true; }
     },
     settings: {
       async applyClinical (tenant, source) { of(tenant).clinical = source; return 'applied'; },
@@ -151,7 +149,7 @@ function ports (lab) {
 // sequences enforced is reported as signals instead. Red controls: a shadow
 // tenant has no delivery settings and sends nothing; "delivery on both sides"
 // shows in status; retire refuses while the hostname is routed to legacy; no
-// step after enroll writes activity state. `drive` reaches the controller
+// step changes activity state. `drive` reaches the controller
 // directly or over HTTP: { one(verb, tenant, input), many(verb, body), routes(), restart() }.
 async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf }) {
   const assert = require('node:assert/strict');
@@ -177,13 +175,13 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
   const activeOf = async tenant => (await drive.routes()).routes.find(item => item.tenant === tenant).active;
   const flipSteps = ['compare', 'route-multitenant', 'legacy-inactive', 'delivery-on', 'follow-off'];
 
-  // enroll: credentials carried, activity carried, clinical settings, record written; repeated is a no-op.
+  // enroll: credentials carried, clinical settings, record written; repeated is a no-op.
   const generation0 = (await drive.routes()).generation;
   for (const tenant of tenants) ok(await drive.one('enroll', tenant, { hostname: host(tenant), legacyUpstream: legacyUrl(tenant), cohort, source: 'mongodb-tenant:' + tenant.slice(0, 8) }), null, 'enrolled');
   ok(await drive.one('enroll', A, { hostname: host(A), legacyUpstream: legacyUrl(A), cohort, source: 'mongodb-tenant:' + A.slice(0, 8) }), 'enrolled', 'enrolled');
   refused(await drive.one('enroll', A, { hostname: host(A), legacyUpstream: 'http://other.example.test', cohort }), 'MIGRATION_ENROLL_CONFLICT');
   for (const tenant of tenants) {
-    assert.equal((await mt.activity.read(tenant)).state, 'active', 'the legacy state (default active) is carried over');
+    assert.equal((await mt.activity.read(tenant)).state, 'active', 'every enrolled tenant starts active');
     assert.deepEqual(mt.of(tenant).clinical, { legacy: legacyUrl(tenant), hostname: host(tenant) }, 'clinical settings at enroll');
     assert.equal(mt.of(tenant).delivery, null, 'no delivery settings at enroll');
     assert.equal((await drive.one('status', tenant)).ok, true, 'an enrolled tenant raises no signal');
@@ -288,8 +286,8 @@ async function scenario ({ drive: raw, lab, tenants, cohort = 'wave1', legacyOf 
     assert.equal(retired.checked.find(item => item.name === 'legacy').detail, 'removed');
   }
 
-  // No step after enroll writes activity state.
-  for (const tenant of tenants) assert.deepEqual(mt.of(tenant).activity, ['active'], 'activity written once, at enroll');
+  // No step changes activity state.
+  for (const tenant of tenants) assert.equal((await mt.activity.read(tenant)).state, 'active', 'activity unchanged');
   const compare = tools.journal().find(item => item.tool === 'compare').args;
   for (const flag of ['--tenant', '--legacy', '--multitenant', '--host', '--window', '--out']) assert.ok(compare.includes(flag), flag);
   const catchup = tools.journal().find(item => item.tool === 'catchup').args;

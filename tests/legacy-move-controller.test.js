@@ -41,18 +41,37 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal(p.credentials.calls.length, 3, 'credentials carried once per tenant');
   });
 
-  it('LMK_ACTIVITY_UNCHANGED: a suspended legacy site through every step stays suspended (RED CONTROL)', async function () {
+  // Enroll takes no activity state (maintainer 2026-12-18, alignment decisions-in-force
+  // switchover-duplicate-not-missing, amendment): every enrolled tenant starts active, as any
+  // provisioned tenant does, and the operator suspends a stopped site before routing to it.
+  it('LMK_ENROLL_ACTIVE: enroll leaves the tenant active, carries no activity and needs no activity writer (RED CONTROL)', async function () {
+    const store = record.memory(), tenant = randomUUID();
+    // The activity port reads only: a controller composed without a writer is accepted.
+    const controller = controllerOf.create({ store, ...lab.ports(p), activity: { read: p.mt.activity.read }, settings: lab.SETTINGS, now: p.clock.now,
+      tools: require('../lib/legacy-move/tools').create({ loader: p.tools.loader, comparator: p.tools.comparator, catchup: p.tools.catchup, credentialsDir: p.tools.dir, outputDir: p.tools.dir + '/out', timeoutMs: 20000 }) });
+    // An `activity` field is ignored, as enroll ignores any other unknown field.
+    const enrolled = await controller.apply('enroll', tenant, { hostname: 'e.example.test', legacyUpstream: 'http://legacy-e.example.test', activity: 'suspended' });
+    assert.equal(enrolled.ok, true, JSON.stringify(enrolled));
+    assert.deepEqual(enrolled.checked.map(row => row.name).filter(name => /activity/.test(name)), [], 'no activity row in the enroll receipt');
+    assert.equal((await p.mt.activity.read(tenant)).state, 'active');
+    assert.equal((await controller.apply('status', tenant)).checked.find(row => row.name === 'multitenant activity').detail, 'active');
+    // The CLI refuses --activity as it refuses any unknown argument.
+    assert.throws(() => require('../lib/cli/commands/admin-migrate').parse('enroll', ['--id', tenant, '--hostname', 'e.example.test',
+      '--legacy-upstream', 'http://legacy-e.example.test', '--activity', 'suspended']), /unknown argument "--activity"/);
+  });
+
+  it('LMK_ACTIVITY_UNCHANGED: a tenant the operator suspended stays suspended through every step', async function () {
     const store = record.memory(), controller = build(store, p), tenant = randomUUID();
-    const steps = [['enroll', { hostname: 's.example.test', legacyUpstream: 'http://legacy-s.example.test', source: 'rest:s', activity: 'suspended' }], ['load'], ['follow-on'], ['compare'],
+    const steps = [['enroll', { hostname: 's.example.test', legacyUpstream: 'http://legacy-s.example.test', source: 'rest:s' }], ['load'], ['follow-on'], ['compare'],
       ['route-multitenant'], ['legacy-inactive'], ['delivery-on'], ['follow-off'], ['retire']];
     for (const [verb, input] of steps) {
       const result = await controller.apply(verb, tenant, input);
       assert.equal(result.ok, true, verb + ' ' + JSON.stringify(result));
+      // The operator's step, after enroll and before the route (operations runbook).
+      if (verb === 'enroll') p.mt.operator.suspend(tenant);
       assert.equal((await p.mt.activity.read(tenant)).state, 'suspended', 'after ' + verb);
     }
     assert.equal((await controller.apply('status', tenant)).checked.find(row => row.name === 'multitenant activity').detail, 'suspended');
-    assert.deepEqual(p.mt.of(tenant).activity, ['suspended'], 'written once, at enroll');
-    assert.equal((await controller.apply('enroll', randomUUID(), { hostname: 'q.example.test', legacyUpstream: 'http://legacy-q.example.test', activity: 'frozen' })).ok, false);
   });
 
   it('LMK_SIGNALS: a skipped step shows in status; the bundled guards are gone', async function () {
@@ -112,7 +131,7 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
 
-  it('LMK_ENROLL_CREDENTIALS: a refused credential carry records nothing and writes no activity or settings; a re-run enrolls', async function () {
+  it('LMK_ENROLL_CREDENTIALS: a refused credential carry records nothing and applies no settings; a re-run enrolls', async function () {
     const store = record.memory(), controller = build(store, p), tenant = randomUUID();
     p.credentials.refuse.add(tenant);
     const input = { hostname: 'site-x.example.test', legacyUpstream: 'http://legacy-x.example.test' };
@@ -120,7 +139,6 @@ describe('legacy move controller (LMOVE-CONTROLLER gate, memory record)', functi
     assert.equal(refused.ok, false);
     assert.ok(refused.checked.some(row => row.name === 'MIGRATION_CREDENTIALS_REFUSED'));
     assert.equal(await store.get(tenant), null);
-    assert.deepEqual(p.mt.of(tenant).activity, [], 'no activity written');
     assert.equal(p.mt.of(tenant).clinical, null, 'no settings applied');
     p.credentials.refuse.delete(tenant);
     assert.equal((await controller.apply('enroll', tenant, input)).after, 'enrolled');

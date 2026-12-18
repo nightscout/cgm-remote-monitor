@@ -155,6 +155,6 @@ optInSuite(enabled, 'NS_TEST_POSTGRES_ADMIN_URI and NS_TEST_MONGO_ADMIN_URI')('l
     await section('Retire');
     assert.ok(p.legacy.removed.has(tenant), 'legacy removed');
     assert.deepEqual(await windowRow(), { phase: 'active', generation: '2' }, 'only the load moved the generation');
-    assert.deepEqual(p.mt.of(tenant).activity, ['active'], 'activity written once, at enroll');
+    assert.equal((await p.mt.activity.read(tenant)).state, 'active', 'activity unchanged');
   });
 });

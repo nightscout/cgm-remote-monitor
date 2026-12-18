@@ -54,8 +54,8 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('legacy move load: generation ad
     assert.deepEqual(audit, [{ state: 'activated', generation: '2' }]);
     assert.equal((await controller.apply('load', tenant, { window: '2026-11-01T00:00:00Z/2026-11-02T00:00:00Z' })).ok, true);
     assert.deepEqual(await windowRow(), { phase: 'active', generation: '3' });
-    // The business activity state is not the window: migration writes it only at enroll.
-    assert.deepEqual(p.mt.of(tenant).activity, ['active']);
+    // The business activity state is not the window, and migration never writes it.
+    assert.equal((await p.mt.activity.read(tenant)).state, 'active');
     assert.equal((await admin.query('SELECT count(*)::int AS n FROM nightscout.tenant_activity WHERE tenant_id=$1', [tenant])).rows[0].n, 0, 'no business activity row written');
   });
 });
