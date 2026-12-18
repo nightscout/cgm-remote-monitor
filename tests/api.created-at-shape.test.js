@@ -33,6 +33,7 @@ describe('clinical field write contract', function ( ) {
     const docs = {
       entries: { type: 'sgv', sgv: 120, date: t, dateString: iso(t), device: 'cashape' }
       , treatments: { eventType: 'Note', notes: 'synthetic', created_at: iso(t), enteredBy: 'cashape' }
+      , activity: { type: 'steps', steps: 10, created_at: iso(t) }
       , devicestatus: { device: 'cashape', created_at: iso(t), uploaderBattery: 50 }
       , profile: { defaultProfile: 'Default', startDate: iso(t), created_at: iso(t), store: { Default: { dia: 5 } } }
       , food: { type: 'food', name: 'synthetic', carbs: 10 }
@@ -59,6 +60,7 @@ describe('clinical field write contract', function ( ) {
       , ['create', 'update', 'read', 'delete', 'all'], self.instance.app);
     self.jwt = auth.jwt;
     self.bootMode = self.instance.env.writeValidation;
+    self.bootLocalizedDigits = self.instance.env.v1LocalizedTimestampDigits;
     self.socket = io(self.instance.baseUrl, { transports: ['websocket'], reconnection: false });
     await new Promise((resolve, reject) => {
       self.socket.on('connect', function ( ) {
@@ -74,11 +76,14 @@ describe('clinical field write contract', function ( ) {
   after(async ( ) => {
     setMode(self.bootMode);
     if (self.socket) self.socket.close();
-    await Promise.all(COLLECTIONS.map((name) => col(name).deleteMany({ wc: { $regex: '^' + TAG } })));
+    await Promise.all([...COLLECTIONS, 'activity'].map(name => col(name).deleteMany({ wc: { $regex: '^' + TAG } })));
     self.instance.ctx.bus.teardown();
   });
 
-  afterEach(( ) => setMode(self.bootMode));
+  afterEach(( ) => {
+    setMode(self.bootMode);
+    self.instance.env.v1LocalizedTimestampDigits = self.bootLocalizedDigits;
+  });
 
   for (const mode of ['off', 'log', 'reject']) {
     it('refuses malformed clinical fields with WRITE_VALIDATION=' + mode, async function () {
@@ -90,6 +95,63 @@ describe('clinical field write contract', function ( ) {
       assert.equal((await stored('entries', doc.wc)).length, 0);
     });
   }
+
+  const persianUtc = '۲۰۲۴-۱۲-۱۸T۰۹:۵۹:۰۵Z';
+  const arabicOffset = '٢٠٢٤-١٢-١٨T١٣:٢٩:٠٥+٠٣٣٠';
+  const canonical = '2024-12-18T09:59:05.000Z';
+
+  it('BF-275 stores a Persian-digit v1 treatment PUT timestamp', async function () {
+    const treatment = record('treatments', { created_at: persianUtc, sysTime: canonical });
+    const put = await v1('put', 'treatments', treatment);
+    assert.equal(put.status, 200, JSON.stringify(put.body));
+    assert.equal(put.body.created_at, canonical);
+    assert.equal((await stored('treatments', treatment.wc))[0].created_at, canonical);
+  });
+
+  it('BF-275 stores an Arabic-Indic v1 activity POST timestamp and its offset', async function () {
+    const activity = record('activity', { created_at: arabicOffset });
+    const post = await v1('post', 'activity', activity);
+    assert.equal(post.status, 200, JSON.stringify(post.body));
+    assert.equal(post.body[0].created_at, canonical);
+    const [row] = await stored('activity', activity.wc);
+    assert.equal(row.created_at, canonical);
+    assert.equal(row.utcOffset, 210);
+  });
+
+  it('BF-275 rejects missing or invalid offsets and keeps other fields and transports strict', async function () {
+    for (const [method, name, fields, badField] of [
+      ['put', 'treatments', { created_at: persianUtc.slice(0, -1) }, 'created_at'],
+      ['post', 'activity', { created_at: arabicOffset.replace('٠٣٣٠', '٢٥٣٠') }, 'created_at'],
+      ['put', 'treatments', { sysTime: persianUtc }, 'sysTime'],
+      ['put', 'treatments', { insulin: '۱.۵' }, 'insulin'],
+      ['post', 'devicestatus', { created_at: persianUtc }, 'created_at']
+    ]) {
+      const doc = record(name, fields);
+      const reply = await v1(method, name, doc);
+      assert.equal(reply.status, 400, JSON.stringify(reply.body));
+      assert.match(reply.body.message, new RegExp(badField + ' must be'));
+      assert.deepEqual(await stored(name, doc.wc), []);
+    }
+
+    const doc = record('treatments', { created_at: persianUtc, date: Date.parse(canonical) });
+    const v3 = await self.instance.post('/api/v3/treatments', self.jwt.all).send(doc);
+    assert.equal(v3.status, 400, JSON.stringify(v3.body));
+    assert.match(v3.body.message, /created_at must be/);
+    const socket = await emit('dbAdd', { collection: 'treatments', data: doc });
+    assert.deepEqual(socket, { result: 'Invalid data' });
+    assert.deepEqual(await stored('treatments', doc.wc), []);
+  });
+
+  it('BF-275 honors the opt-out on both v1 write paths and still accepts ASCII ISO timestamps', async function () {
+    self.instance.env.v1LocalizedTimestampDigits = false;
+    for (const [method, name] of [['put', 'treatments'], ['post', 'activity']]) {
+      const doc = record(name, { created_at: persianUtc });
+      assert.equal((await v1(method, name, doc)).status, 400);
+      assert.deepEqual(await stored(name, doc.wc), []);
+      await v1(method, name, { ...doc, created_at: canonical }).expect(200);
+      assert.equal((await stored(name, doc.wc))[0].created_at, canonical);
+    }
+  });
 
   it('refuses treatment syncIdentifier arrays before v1, v3 and socket writes', async function () {
     setMode('off');
