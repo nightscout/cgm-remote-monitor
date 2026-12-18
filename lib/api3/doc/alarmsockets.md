@@ -120,12 +120,6 @@ sends `ack_error` to the sender only. The dashboard keeps the local snooze and w
 devices may still sound. Automatic recovery from stale data stops the local alarm without
 requesting a shared snooze.
 
-With `ALARM_SNOOZE_SHARING=on`, the sender gets success for a shareable alarm
-after MongoDB acknowledges the write. An unconfirmed write gives the same
-`success: false` or sender-only `ack_error` feedback. The local snooze still
-applies. The equivalent HTTP endpoint returns 503 for an unconfirmed write.
-Other processes check for the snooze on their next alarm evaluation.
-
 ### Receiving events
 After the successful subscription the client can start listening to `announcement`, `alarm` , `urgent_alarm` and/or `clear_alarm` events of the socket.
 

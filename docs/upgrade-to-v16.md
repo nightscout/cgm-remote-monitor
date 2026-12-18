@@ -241,44 +241,6 @@ Use an isolated test site with synthetic data and notification delivery disabled
 3. Check the full snooze period, reconnect and expiry on each receiving device. If the condition persists, the alarm should sound again after expiry.
 4. If the site uses multiple server processes, test clients on different processes. By default, restarting or switching processes can bring the alarm back early, even when they use the same database.
 
-### Share snoozes across server processes
-
-Snoozes stay in memory by default. A single process needs no configuration change.
-To share manual snoozes across processes serving **one site**, upgrade every process
-to v16, synchronise their clocks and use the same alarm settings and MongoDB database.
-Set `ALARM_SNOOZE_SHARING=on` on each process. Use a dedicated
-`MONGO_ALARMSNOOZE_COLLECTION` per site if several sites use one database.
-Sites with renamed data collections or a custom authentication prefix must also
-choose a non-default snooze collection. Check startup logs for a disabled sharing
-warning or a failed expiry index. No existing data needs converting.
-
-1. On a test site, get the same urgent high alarm on two processes. Acknowledge on the first. The second should clear on its next evaluation. Reconnect to a newly started process and check that the snooze survives until its original expiry.
-2. Verify that a low still sounds during a high snooze, and vice versa. Check that an urgent snooze also covers a warning in that direction and a warning allows escalation.
-3. Let the snooze expire. With the same condition still present, check that every process can sound again.
-
-The process receiving the acknowledgement must have that alarm active. A request
-routed elsewhere can be refused. An evaluation already in progress can still
-sound, and a push already sent cannot be recalled. The default wait for MongoDB
-is 500 ms. A read failure leaves local alarm decisions in force. If a write is
-unconfirmed, the acknowledging process still snoozes locally and other processes
-may sound. See the [storage and failure behaviour](data-schemas/alarmsnooze-schema.md).
-
-**Pushover callbacks.** Only the process that sent an emergency notification
-can match its receipt. A callback routed to another process, or received after
-the sender restarts, returns HTTP 200 without snoozing the alarm. Sharing
-propagates a snooze only after the sender accepts the acknowledgement. Test
-callback routing with a test recipient before relying on this behaviour.
-
-**HTTP integrations.** A 503 from `GET /api/v1/notifications/ack` means the
-local timer started but MongoDB did not confirm the shared write in time.
-Other devices may still sound. Show a warning and check the current alarm
-before retrying. The local alarm may already be clear, so an immediate retry
-can return 400.
-
-To disable sharing, turn it off on all processes and restart them. This clears
-local timers. v15 ignores the extra collection. Re-enabling sharing before
-expiry can restore an earlier snooze.
-
 ## If you need to roll back
 
 Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.

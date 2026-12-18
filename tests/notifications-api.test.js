@@ -80,22 +80,6 @@ describe('Notifications API', function ( ) {
     notifications.getAlarmForTests(1).silenceTime.should.equal(30 * 60000);
   });
 
-  it('reports a local-only acknowledgement when the shared write fails', async function localOnly () {
-    const ctx = {
-      bus: new Stream(), levels, ddata: {lastUpdated: Date.now()},
-      authorization: {isPermitted: () => (req, res, next) => next()},
-      alarmStorage: {getSnoozes: async () => [], setSnooze: async () => { throw new Error('offline'); }}
-    };
-    const service = ctx.notifications = require('../lib/notifications')({settings: require('../lib/settings')()}, ctx);
-    const app = require('express')();
-    app.enable('api');
-    app.use('/', notificationsAPI(app, {}, ctx));
-    service.requestNotify({title: 'test', message: 'test', plugin: examplePlugin, level: 2, eventName: 'low'});
-    await service.process();
-    await request(app).get('/notifications/ack?level=2&eventName=low').expect(503);
-    await request(app).get('/notifications/ack?level=2&eventName=low').expect(400);
-  });
-
   it('applies the urgent event limit over HTTP independently of display flags', async function urgentLimits () {
     const settings = require('../lib/settings')();
     settings.alarmUrgentLow = false;

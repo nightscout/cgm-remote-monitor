@@ -16,10 +16,6 @@ All notable changes to cgm-remote-monitor are documented in this file.
 - **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
 - **Day to Day** can overlay scheduled profile targets. Hover over a glucose reading to see the scheduled range and timestamped Loop IOB and COB when available. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
 
-- **Multi-instance alarm snoozes** can now be shared through MongoDB. Set
-  `ALARM_SNOOZE_SHARING=on` on each process serving the same site. The default
-  stays local. See [setup and checks](docs/upgrade-to-v16.md#share-snoozes-across-server-processes).
-
 - **AAPSClient treatment history** now has an admin warning and a read-only
   check for groups larger than 500 records. Operators can
   [reissue affected treatments offline](docs/upgrade-to-v16.md#recover-missed-treatments-without-changing-aapsclient)
