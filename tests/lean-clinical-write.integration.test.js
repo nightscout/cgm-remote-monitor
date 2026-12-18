@@ -1,0 +1,356 @@
+'use strict';
+// covers: lib/storage/lean-clinical-write.js, lib/storage/postgres-entries-write.js
+
+const assert = require('node:assert/strict');
+const { ObjectId } = require('mongodb');
+const createWrite = require('../lib/storage/postgres-entries-write');
+const connect = require('../lib/storage/postgres-connection');
+const scope = require('../lib/storage/tenant-scope');
+const layout = require('../lib/storage/lean-clinical-layout');
+const { fromMongo } = require('../lib/storage/filter');
+const baseline = require('./support/postgres-baseline');
+const { optInSuite } = require('./support/opt-in');
+const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
+// record-identity-parity: lean rows are keyed by an ObjectId; a named synthetic record gets a stable one.
+const oid = name => new ObjectId(require('node:crypto').createHash('sha1').update(String(name)).digest('hex').slice(0, 24));
+const hex = name => oid(name).toHexString();
+const A = '11111111-1111-4111-8111-111111111111';
+const B = '22222222-2222-4222-8222-222222222222';
+optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('lean clinical mutations', function () {
+  this.timeout(30000);
+  const lean = domain => ({ domain });
+  // The entries and treatments SQL views are gone: a domain's documents are the layout's projection of its rows.
+  const rel = domain => '(' + layout.logicalProjection({ domain }) + ') AS ' + domain;
+  let lab, admin, conn, previousMode;
+  const write = domain => createWrite({ connection: conn, table: domain, lean: lean(domain), windowDomain: domain, naturalReplace: true });
+  const tx = (tenant, work) => scope.withTenant(tenant, () => conn.transaction(work));
+
+  before(async function () {
+    previousMode = scope.getTenancyMode();
+    scope.setTenancyMode('multi');
+    lab = await baseline.open();
+    admin = lab.admin;
+    for (const tenant of [A, B]) await admin.query('INSERT INTO nightscout.tenant_write_clock (tenant_id,last_stamp) VALUES($1,$2)', [tenant, Date.now()]);
+    conn = await connect({ connectionString: await lab.login('api'), max: 3 });
+  });
+  after(async function () {
+    if (conn) await conn.end();
+    if (lab) await lab.close();
+    scope.setTenancyMode(previousMode);
+  });
+  for (const domain of ['entries', 'treatments']) it('preserves scoped identity, rank and original extra precision across ' + domain + ' edits', async function () {
+    const port = write(domain);
+    const first = new ObjectId('123456789012345678901234'), second = new ObjectId('123456789012345678901235');
+    const doc = domain === 'entries' ? { date: 1000, type: 'sgv', device: 'synthetic', sgv: 123 } :
+      { created_at: '2020-01-01T00:00:00.000Z', eventType: 'Note', insulin: 0.125 };
+    // Treatments keep a resend rank; lean entries are identified by their ObjectId alone.
+    // record-identity-parity: the string twin of the same hex is a retired shape; the second row has its own ObjectId.
+    const [rank, physical] = domain === 'treatments' ? ['resend_order', 'resend_order'] : ['lean_object_id', 'object_id'];
+    const rows = tenant => tx(tenant, async () => (await conn.query('SELECT id_kind,doc,' + rank + ' AS rank FROM ' + rel(domain) + ' ORDER BY "_id"')).rows);
+    // resend-match-declared-typed-key: one entry per (date, type), so the second entry is a millisecond later.
+    const other = domain === 'entries' ? { ...doc, date: doc.date + 1 } : doc;
+    await tx(A, () => port.insertMany([{ ...doc, _id: first }, { ...other, _id: second }]));
+    await tx(B, () => port.insertOne({ ...doc, _id: first, marker: 'B' }));
+    const before = await rows(A);
+    assert.equal(before.length, 2);
+    assert.deepEqual(before.map(r => [r.id_kind, r.doc._id]), [['objectid', first.toHexString()], ['objectid', second.toHexString()]]);
+    // The same ObjectId is tenant B's row too: the admin reaches tenant A's row only.
+    const ownedByA = ' AND tenant=(SELECT tenant_key FROM nightscout.storage_tenant_keys WHERE tenant_id=$2)';
+    await admin.query('UPDATE nightscout.' + domain + '_rows SET extras=\'{"unseen":{"raw":9007199254740993.12345}}\'::jsonb WHERE ' + physical + '=$1' + ownedByA, [before[0].rank, A]);
+    const changed = await tx(A, () => port.updateMany(fromMongo({ _id: first }), { set: { note: 'edited' } }));
+    assert.equal(changed.modifiedCount, 1);
+    assert.equal((await admin.query('SELECT extras#>>\'{unseen,raw}\' AS n FROM nightscout.' + domain + '_rows WHERE ' + physical + '=$1' + ownedByA, [before[0].rank, A])).rows[0].n, '9007199254740993.12345');
+    await tx(A, () => port.replaceFiltered(fromMongo({ _id: second }), { ...other, _id: second, revision: 1 }));
+    const after = await rows(A);
+    assert.deepEqual(after.map(r => [r.doc._id, r.rank]), before.map(r => [r.doc._id, r.rank]));
+    assert.equal(after[1].doc.revision, 1);
+    assert.equal(after[0].doc.note, 'edited');
+    assert.equal((await tx(A, () => port.deleteMany(fromMongo({ _id: second })))).deletedCount, 1);
+    assert.deepEqual((await rows(A)).map(r => r.doc._id), [first.toHexString()]);
+    assert.equal((await rows(B))[0].doc.marker, 'B');
+  });
+  // record-identity-parity: the string/ObjectId twin cursor arm is retired (a lean _id is an ObjectId, so no typed twins exist).
+
+  it('returns the existing socket treatment winner and preserves its sibling', async function () {
+    const clock = require('../lib/storage/postgres-write-clock')(conn);
+    const socket = await require('../lib/server/tenant-socket-order-port')({
+      connection: clock, logical: 'treatments', lean: lean('treatments')
+    });
+    const input = { eventType: 'Note', created_at: '2026-11-06T00:00:00.000Z', carbs: 12 };
+    const sibling = { ...input, _id: oid('socket-early'), date: 1000, notes: 'original' };
+    const winner = { ...input, _id: oid('socket-late'), date: 2000, notes: 'winner' };
+    await tx(A, () => write('treatments').insertMany([sibling, winner]));
+    await tx(B, () => write('treatments').insertOne({ ...winner, notes: 'other tenant' }));
+    const { items } = await scope.withTenant(A, () => socket.write({ op: 'create', docs: [{ ...input }] }));
+    assert.equal(String(items[0].record._id), String(winner._id));
+    const stored = tenant => tx(tenant, async () => (await conn.query('SELECT doc FROM ' + rel('treatments') +
+      " WHERE doc->>'created_at'=$1 ORDER BY resend_order", [input.created_at])).rows.map(r => r.doc));
+    assert.deepEqual((await stored(A))[0], { ...sibling, _id: String(sibling._id) });
+    assert.equal((await stored(A)).length, 2);
+    assert.equal((await stored(B))[0].notes, 'other tenant');
+  });
+
+  // Rows of <domain>_rows a captured statement reads, from its executed plan
+  // (rolled back: the statements lock, update or delete).
+  const walk = node => [node, ...(node.Plans || []).flatMap(walk)];
+  async function examined (tenant, domain, statement) {
+    const rollback = new Error('examined rollback');
+    let plan;
+    await assert.rejects(tx(tenant, async () => {
+      plan = (await conn.query('EXPLAIN (ANALYZE, FORMAT JSON) ' + statement.text, statement.values)).rows[0]['QUERY PLAN'][0].Plan;
+      throw rollback;
+    }), error => error === rollback);
+    return walk(plan).filter(node => node['Relation Name'] === domain + '_rows')
+      .reduce((sum, node) => sum + node['Actual Loops'] * (node['Actual Rows'] + (node['Rows Removed by Filter'] || 0)), 0);
+  }
+  // The same statement with its seek made vacuous (`seek OR true`, its parameters
+  // still bound): the read the locked form made before it.
+  const unseeked = statement => {
+    const at = statement.text.indexOf('_rows r WHERE ') + '_rows r WHERE '.length;
+    const end = statement.text.indexOf(') AS row_source CROSS JOIN LATERAL', at);
+    assert(at > '_rows r WHERE '.length && end > at, 'the statement seeks its locked rows');
+    return { text: statement.text.slice(0, at) + '(' + statement.text.slice(at, end) + ') OR true' + statement.text.slice(end), values: statement.values };
+  };
+
+  // A tenant with N treatments (and another tenant beside it), and the locked
+  // write statements `work` sends, captured.
+  async function seededCapture (prefix, work) {
+    const N = 600, base = Date.UTC(2020, 0, 1);
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: new ObjectId(), eventType: 'Temp Basal', rate: 1,
+      created_at: new Date(base + i * 60000).toISOString(), syncIdentifier: prefix + i, ...(i % 2 ? { identifier: prefix + 'id-' + i } : {}) }));
+    await tx(A, () => write('treatments').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('treatments').insertMany(docs.slice(0, 50).map(d => ({ ...d, _id: new ObjectId() }))));
+    await admin.query('ANALYZE nightscout.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    conn.query = function (text, values) { if (typeof text === 'string' && text.includes('AS row_source')) seen.push({ text, values }); return query.apply(this, arguments); };
+    try { await work(docs); } finally { conn.query = query; }
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('treatments') + " WHERE doc->>'syncIdentifier' LIKE $1", [prefix + '%'])).rows.map(r => r.doc));
+    return { N, docs, seen, rows };
+  }
+
+  it('locks only the rows a re-sent treatment\'s fallback key names, however many the tenant holds', async function () {
+    this.timeout(60000);
+    const key = d => fromMongo({ created_at: d.created_at, eventType: d.eventType, syncIdentifier: d.syncIdentifier });
+    const { N, seen, rows } = await seededCapture('seek-', async docs => {
+      const { _id, ...resent } = docs[300]; void _id;
+      // A re-send matched by its fallback key (v1 POST, socket dbAdd), and one that names nothing.
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key(docs[300]), { ...resent, rate: 2 }))).matchedCount, 1);
+      assert.equal((await tx(A, () => write('treatments').replaceFiltered(key({ ...docs[302], syncIdentifier: 'absent' }), { rate: 3 }))).matchedCount, 0);
+    });
+    assert.equal(seen.length, 2);
+    for (const statement of seen) {
+      assert((await examined(A, 'treatments', statement)) <= 2, 'the locked read seeks');
+      // Control: without the seek the same statement reads every row the tenant holds.
+      assert((await examined(A, 'treatments', unseeked(statement))) >= N, 'the control reads the tenant');
+    }
+    assert.equal(rows.length, N);
+    assert.equal(rows.find(d => d.syncIdentifier === 'seek-300').rate, 2);
+    assert.equal(rows.filter(d => d.rate === 1).length, N - 1);
+  });
+
+  // C3(2), F50: a write by a range of the clinical time (v1 DELETE by date or
+  // created_at range) or by a list of dates (xDrip4iOS find[date][$in]) that
+  // is written unscoped (no resolved ids) locks the rows of its range only.
+  it('locks only the rows a clinical time range or date list names, however many the tenant holds', async function () {
+    this.timeout(60000);
+    const rollback = new Error('range rollback');
+    // The rows a filter's range holds may include other tests' rows of tenant A: the bound is the rows deleted.
+    const captured = async (domain, filter, least) => {
+      const seen = [];
+      let deleted;
+      const query = conn.query;
+      conn.query = function (text, values) { if (typeof text === 'string' && text.includes('AS row_source')) seen.push({ text, values }); return query.apply(this, arguments); };
+      try {
+        await assert.rejects(tx(A, async () => {
+          deleted = (await write(domain).deleteMany(fromMongo(filter))).deletedCount;
+          throw rollback;
+        }), error => error === rollback);
+      } finally { conn.query = query; }
+      assert.equal(seen.length, 1);
+      assert(deleted >= least && deleted < least + 10, domain + ' deleted ' + deleted);
+      return { ...seen[0], deleted };
+    };
+    const { N, docs } = await seededCapture('range-', async () => {});
+    const treatment = await captured('treatments', { created_at: { $gte: docs[300].created_at, $lte: docs[302].created_at } }, 3);
+    // A deleted row is counted by its index probe and the two lateral rebuilds (3 per row), whatever N is.
+    assert((await examined(A, 'treatments', treatment)) <= 3 * treatment.deleted, 'the created_at range seeks');
+    assert((await examined(A, 'treatments', unseeked(treatment))) >= N, 'the control reads the tenant');
+    // Entries: a year of their own, beside the other tests' rows.
+    const base = Date.UTC(2019, 0, 1);
+    const entries = Array.from({ length: N }, (_, i) => ({ _id: oid('range-entry-' + i), type: 'sgv', sgv: 100, date: base + i * 300000 }));
+    await tx(A, () => write('entries').insertMany(entries.map(d => ({ ...d }))));
+    await tx(B, () => write('entries').insertMany(entries.slice(0, 50).map((d, i) => ({ ...d, _id: oid('range-entry-b-' + i) }))));
+    await admin.query('ANALYZE nightscout.entries_rows');
+    const range = await captured('entries', { date: { $gte: entries[300].date, $lte: entries[302].date } }, 3);
+    const list = await captured('entries', { date: { $in: [entries[7].date, entries[400].date, base + 1] }, type: 'sgv' }, 2);
+    for (const statement of [range, list]) {
+      assert((await examined(A, 'entries', statement)) <= 3 * statement.deleted, 'the date range or list seeks');
+      assert((await examined(A, 'entries', unseeked(statement))) >= N, 'the control reads the tenant');
+    }
+  });
+
+  it('deletes by identifier or _id joining the locked rows on their physical key', async function () {
+    this.timeout(60000);
+    const rollback = new Error('delete rollback');
+    const drop = identifier => tx(A, async () => write('treatments').deleteEveryForm(identifier));
+    // v1 / v3 DELETE: every stored form of an identifier, and of a 24-hex _id; captured, then rolled back.
+    const targets = docs => ['drop-id-301', docs[304]._id.toHexString()];
+    const { N, docs, seen } = await seededCapture('drop-', async docs => {
+      for (const identifier of targets(docs)) {
+        await assert.rejects(tx(A, async () => {
+          assert.equal((await write('treatments').deleteEveryForm(identifier)).deleted, 1);
+          throw rollback;
+        }), error => error === rollback);
+      }
+    });
+    assert.equal(seen.length, 2);
+    const rebuilt = "e.object_id=decode(t.\"_id\",'hex')";
+    for (const statement of seen) {
+      assert(statement.text.includes('e.object_id=t.lean_object_id'), 'joined on the physical key');
+      assert((await examined(A, 'treatments', statement)) <= 4, 'the delete reads only the rows it removes');
+      // Control: a key rebuilt from text is not leakproof, so under row security it is no index condition.
+      const control = { text: statement.text.replace('e.object_id=t.lean_object_id', rebuilt), values: statement.values };
+      const read = await examined(A, 'treatments', control);
+      assert(read >= N, 'the control reads the tenant: ' + read);
+    }
+    for (const identifier of targets(docs)) assert.equal((await drop(identifier)).deleted, 1);
+    const rows = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('treatments') + " WHERE doc->>'syncIdentifier' LIKE 'drop-%'")).rows.map(r => r.doc));
+    assert.equal(rows.length, N - 2);
+    assert(!rows.some(d => d.identifier === 'drop-id-301' || d.syncIdentifier === 'drop-304'));
+  });
+
+  it('matches canonical sysTime and dateString equality to the stored text exactly, near date or explicit', async function () {
+    const { compileFilter, compileLeanSeek, Params } = require('../lib/storage/postgres-filter');
+    const ms = Date.UTC(2026, 10, 27, 10, 0, 0, 123), T = new Date(ms).toISOString(), iso = x => new Date(x).toISOString();
+    // The offset's reach: sysTime and dateString within one day of date (integer, CHECKed).
+    const edges = { sysTime: [-86400000, 86400000], dateString: [-86400000, 86400000] };
+    const shapesOf = field => { const [low, high] = edges[field]; return [
+      { date: ms }, { date: ms - high }, { date: ms - low },                // derived: offsets at the edges
+      { date: ms - high - 1 }, { date: ms - low + 1 },                      // explicit: one past each edge (entries-date-always-present: no dateless shape)
+      { date: ms, text: T.replace('Z', '+00:00') }, { date: ms + 1, text: iso(ms + 1) }, // other text, other instant
+      { date: 253402300800000 + 5, text: iso(253402300800000 + 5) }         // a derived text in a six-digit year
+    ]; };
+    for (const field of ['sysTime', 'dateString']) {
+      const shapes = shapesOf(field);
+      const ids = shapes.map((shape, i) => hex('time-' + field + '-' + i));
+      // One entry per (date, type): each shape has a type of its own.
+      const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv-' + field + '-' + i, sgv: 100 + i, date: shape.date, [field]: shape.text || T }));
+      await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      await tx(B, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+      const flags = await tx(A, async () => (await conn.query('SELECT (lean_flags & $1) <> 0 AS derived FROM ' + rel('entries') + " WHERE doc->>'_id' = ANY($2::text[]) ORDER BY array_position($2::text[], doc->>'_id')",
+        [field === 'sysTime' ? 2 : 1, ids])).rows.map(r => r.derived));
+      assert(flags.includes(true) && flags.includes(false), 'both stored forms are present');
+      for (const operand of [T, iso(ms + 1), iso(253402300800000 + 5)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ [field]: operand }), params, { leanDomain: 'entries' });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('entries') + ' WHERE ' + where, params.values)).rows.map(r => r.doc._id).sort());
+        const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('entries') + " WHERE doc->>'_id' = ANY($1::text[])", [ids])).rows.map(r => r.doc));
+        assert.deepEqual(matched, all.filter(d => d[field] === operand).map(d => d._id).sort(), field + ' = ' + operand);
+        // The seek a locked write adds keeps every match.
+        const seekParams = new Params();
+        const seek = compileLeanSeek(fromMongo({ [field]: operand }), seekParams, { leanDomain: 'entries' });
+        if (/^\d{4}-/.test(operand)) assert(seek, 'canonical text seeks');
+        if (seek) {
+          const sought = await tx(A, async () => (await conn.query('SELECT object_id FROM nightscout.entries_rows r WHERE ' + seek, seekParams.values)).rows.length);
+          assert(sought >= matched.length, 'the seek is a superset');
+        }
+      }
+      // The explicit arm is needed: rows stored as their own text match the canonical operand too.
+      assert(shapes.filter((s, i) => !flags[i] && !s.text).length >= 2);
+      // entries-date-always-present: the entries_explicit_sys_time partial index is gone; its plan arm is retired.
+    }
+  });
+
+  // id-kind-number-removed, record-identity-parity: the numeric-versus-string lean id arm is retired.
+
+  it('answers a dateString range as stored text compares, and bounds its derived arm by date', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    const base = Date.UTC(2022, 5, 1), day = 86400000, iso = x => new Date(x).toISOString();
+    const T = iso(base + 40 * day);
+    const shapes = [{ date: base + 40 * day }, { date: base + 40 * day - day }, { date: base + 40 * day + day },       // derived at the edges
+      { date: base + 40 * day - day - 1 }, { date: base + 40 * day + day + 1 },                                      // explicit: one past (entries-date-always-present: no dateless shape)
+      { date: base + 40 * day, text: T.replace('Z', '+00:00') }, { date: base + 10 * day }, { date: base + 90 * day }];
+    const ids = shapes.map((shape, i) => hex('range-' + i));
+    const docs = shapes.map((shape, i) => ({ _id: new ObjectId(ids[i]), type: 'sgv-range-' + i, sgv: 100 + i, date: shape.date,
+      dateString: shape.text || (i < 5 ? T : iso(shape.date)) }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await admin.query('ANALYZE nightscout.entries_rows');
+    const all = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('entries') + " WHERE doc->>'_id' = ANY($1::text[])", [ids])).rows.map(r => r.doc));
+    assert.deepEqual(all.map(d => [d._id, d.dateString]).sort(), docs.map(d => [String(d._id), d.dateString]).sort(), 'dateString reads back byte for byte, in and out of the bound');
+    for (const [op, test] of [['$gte', (a, b) => a >= b], ['$gt', (a, b) => a > b], ['$lte', (a, b) => a <= b], ['$lt', (a, b) => a < b]]) {
+      for (const operand of [T, iso(base + 41 * day), iso(base + 39 * day)]) {
+        const params = new Params();
+        const where = compileFilter(fromMongo({ dateString: { [op]: operand } }), params, { leanDomain: 'entries' });
+        const matched = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('entries') + ' WHERE ' + where + " AND doc->>'_id' = ANY($" + (params.values.length + 1) + '::text[])', [...params.values, ids])).rows.map(r => r.doc._id).sort());
+        // Maintainer 2026-11-28: the range reads the (tenant, date) window widened by one day and rechecks the text;
+        // an explicit text more than a day from its date is outside it (a recorded difference, no corpus writer).
+        const ms = Date.parse(operand), within = d => op.startsWith('$g') ? d.date >= ms - day : d.date <= ms + day;
+        assert.deepEqual(matched, all.filter(d => test(d.dateString, operand) && within(d)).map(d => d._id).sort(), 'dateString ' + op + ' ' + operand);
+      }
+    }
+    // The derived arm names the date window (the (tenant, date) index), not only the offset sum.
+    const params = new Params();
+    const where = compileFilter(fromMongo({ dateString: { $gte: T } }), params, { leanDomain: 'entries' });
+    assert(params.values.includes(base + 40 * day - day), 'the window bound is the operand less one day');
+    assert(/lean_date >= /.test(where), where);
+  });
+
+  it('reads a numeric date list by the date index and answers it as each equality does', async function () {
+    const { compileFilter, Params } = require('../lib/storage/postgres-filter');
+    // 3,000 rows: on ~600 the planner prefers a sequential scan to the wider (tenant, date, type) index.
+    const base = Date.UTC(2021, 0, 1), N = 3000;
+    const docs = Array.from({ length: N }, (_, i) => ({ _id: oid('date-in-' + i), type: 'sgv', sgv: 100, date: base + i * 300000 }));
+    await tx(A, () => write('entries').insertMany(docs.map(d => ({ ...d }))));
+    await tx(B, () => write('entries').insertMany(docs.slice(0, 20).map((d, i) => ({ ...d, _id: oid('date-in-' + i + '-b') }))));
+    await admin.query('ANALYZE nightscout.entries_rows');
+    // xDrip4iOS: DELETE /api/v1/entries.json?find[date][$in][]=..&find[date][$in][]=..&find[type]=sgv
+    const list = [base + 7 * 300000, base + 300 * 300000, base + 1, base + 300 * 300000 + 0.5];
+    const params = new Params();
+    const where = compileFilter(fromMongo({ date: { $in: list }, type: 'sgv' }), params, { leanDomain: 'entries' });
+    const statement = { text: 'SELECT doc FROM ' + rel('entries') + ' WHERE ' + where, values: params.values };
+    const found = await tx(A, async () => (await conn.query(statement.text, statement.values)).rows.map(r => r.doc._id).sort());
+    assert.deepEqual(found, [hex('date-in-300'), hex('date-in-7')].sort());
+    for (const value of list) {
+      const p = new Params();
+      const one = compileFilter(fromMongo({ date: value, type: 'sgv' }), p, { leanDomain: 'entries' });
+      const each = await tx(A, async () => (await conn.query('SELECT doc FROM ' + rel('entries') + ' WHERE ' + one, p.values)).rows.map(r => r.doc._id));
+      assert.deepEqual(each, found.filter(id => docs.find(d => String(d._id) === id).date === value), 'as the equality on ' + value);
+    }
+    const read = await examined(A, 'entries', statement);
+    assert(read <= 4, 'the list is read by the date index: ' + read);
+  });
+
+  it('answers lastModified from the typed column maxima, as the generic newest-first read does', async function () {
+    const base = Date.UTC(2021, 0, 1), N = 600;
+    const reader = domain => require('../lib/storage/postgres-entries-read')({ connection: conn, table: domain,
+      lean: { domain } });
+    const generic = (domain, field) => reader(domain).findFiltered(null, { sort: { [field]: -1 }, limit: 1, projection: { [field]: 1 }, options: { normalize: false } }).then(d => d[0]);
+    const C = '33333333-3333-4333-8333-333333333333';
+    await admin.query('INSERT INTO nightscout.tenant_write_clock (tenant_id,last_stamp) VALUES($1,$2) ON CONFLICT DO NOTHING', [C, Date.now()]);
+    // An empty tenant answers nothing; then a history.
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at']]) {
+      assert.equal(await scope.withTenant(C, () => conn.readOnlyTransaction(() => reader(domain).getLastModified(field))), undefined);
+    }
+    // entries-date-always-present: the dateless-entry arm (lastModified of rows without a date) is retired.
+    await tx(C, () => write('entries').insertMany(Array.from({ length: N }, (_, i) => ({ _id: oid('lm-e-' + i), type: 'sgv', sgv: 90, date: base + i * 300000, srvModified: base + ((i * 7919) % N) * 1000 }))));
+    await tx(C, () => write('treatments').insertMany(Array.from({ length: N }, (_, i) => ({ _id: oid('lm-t-' + i), eventType: 'Note', created_at: new Date(base + ((i * 7919) % N) * 600000).toISOString(), srvModified: base + i * 1000 }))));
+    await admin.query('ANALYZE nightscout.entries_rows, nightscout.treatments_rows');
+    const seen = [];
+    const query = conn.query;
+    for (const [domain, field] of [['entries', 'srvModified'], ['entries', 'date'], ['treatments', 'srvModified'], ['treatments', 'created_at'], ['entries', 'sgv']]) {
+      conn.query = function (text, values) { seen.push({ text, values }); return query.apply(this, arguments); };
+      let fast;
+      try { fast = await scope.withTenant(C, () => reader(domain).getLastModified(field)); } finally { conn.query = query; }
+      const slow = await scope.withTenant(C, () => generic(domain, field));
+      assert.deepEqual(fast[field], slow[field], domain + ' ' + field);
+      assert.notEqual(fast[field], undefined, domain + ' ' + field + ' has a value');
+    }
+    // Each typed maximum is an index read, not a pass over the tenant's rows.
+    for (const statement of seen.slice(0, 4)) {
+      const domain = statement.text.includes('treatments_rows') ? 'treatments' : 'entries';
+      const read = await examined(C, domain, statement);
+      assert(read <= 4, 'lastModified reads ' + read + ' rows: ' + statement.text.slice(0, 60));
+    }
+  });
+});

@@ -407,7 +407,7 @@ describe('human-session lifecycle (actual engine and MongoDB store)', function (
     const next = humanAccessFixture({ tenant, now: f.now }).keys.find(key => key.purpose === 'management');
     next.kid = 'human-management-v2';
     const keys = f.crypto.keys.map(key => ({ ...key, current: key.purpose !== 'management' })).concat(next);
-    const rotated = createHumanAccess({ issuer: f.crypto.issuer, audiences: f.crypto.audiences, keys, now: f.now });
+    const rotated = createHumanAccess({ issuer: f.crypto.issuer, audiences: f.crypto.audiences, keys, mode: 'single', now: f.now });
     const engine = createEngine({ store: f.storeFor(), access: rotated, now: f.now });
     await f.edit(document => { document.keys.push({ kid: next.kid, purpose: 'management', active: false }); });
     await assert.rejects(engine.renew({ tenant, token: issued.token, identity: f.proof() }), { code: 'HUMAN_AUTHORITY_REFUSED' });

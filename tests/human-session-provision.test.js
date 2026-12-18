@@ -18,7 +18,7 @@ const { createMongoStore, prepareSessions, authorityId, principalId, emailPrinci
 const { provision, subjectFor } = require('../lib/human-session/provision');
 const { createSubjectRoles } = require('../lib/human-session/subject-roles');
 const { loadIdentityList } = require('../lib/human-session/identity-list');
-const { loadHumanAccess } = require('../lib/human-session/access-config');
+const { loadHumanAccess, humanRouting } = require('../lib/human-session/access-config');
 const DEFAULTS = require('../lib/authorization/default-roles');
 
 const PREFIX = 'oidcprov_';
@@ -322,13 +322,16 @@ describe('single-site OIDC configuration sources', function () {
     assert.deepEqual(again.keyBindings.map(binding => binding.kid), kids, 'inline and file forms derive the same key IDs');
     const escaped = loadHumanAccess({ source: { OIDC_ACCESS_SIGNING_KEY: pem.trim().replace(/\n/g, '\\n'), OIDC_ORIGIN: ORIGIN }, mode: 'single', tenants: ['single'] });
     assert.deepEqual(escaped.keyBindings.map(binding => binding.kid), kids, 'an env value may carry literal \\n line breaks');
+    assert.equal(humanRouting({ ENABLE: 'oidc', OIDC_ACCESS_SIGNING_KEY: pem, OIDC_ORIGIN: ORIGIN })('not-a-token'), false);
   });
 
-  it('refuses a non-Ed25519 key without echoing it, and a local key beside an access file', function () {
+  it('refuses a non-Ed25519 key without echoing it, a local key in multitenant mode, and a local key beside an access file', function () {
     const rsa = generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ format: 'pem', type: 'pkcs8' });
     assert.throws(() => loadHumanAccess({ source: { OIDC_ACCESS_SIGNING_KEY: rsa, OIDC_ORIGIN: ORIGIN }, mode: 'single', tenants: ['single'] }),
       error => error.code === 'OIDC_CONFIGURATION_INVALID' && !error.message.includes('PRIVATE KEY') && !error.message.includes(rsa.slice(40, 80)));
     const pem = ed25519();
+    assert.throws(() => loadHumanAccess({ source: { OIDC_ACCESS_SIGNING_KEY: pem, OIDC_ORIGIN: ORIGIN }, mode: 'multi',
+      tenants: ['00000000-0000-4000-8000-000000000001'] }), /single-site only/);
     assert.throws(() => loadHumanAccess({ source: { OIDC_ACCESS_SIGNING_KEY: pem, OIDC_ORIGIN: ORIGIN, OIDC_ACCESS_CONFIG: '{}' }, mode: 'single', tenants: ['single'] }), /not both/);
     assert.throws(() => loadHumanAccess({ source: { OIDC_ACCESS_SIGNING_KEY: pem, OIDC_ACCESS_SIGNING_KEY_FILE: write('k.pem', pem), OIDC_ORIGIN: ORIGIN },
       mode: 'single', tenants: ['single'] }), /not both/);
@@ -338,6 +341,7 @@ describe('single-site OIDC configuration sources', function () {
     const file = write('access.json', '{}');
     assert.throws(() => loadHumanAccess({ source: { OIDC_ACCESS_CONFIG: '{}', OIDC_ACCESS_CONFIG_FILE: file }, mode: 'single', tenants: ['single'] }),
       error => error.code === 'OIDC_CONFIGURATION_INVALID' && /not both/.test(error.message));
+    assert.throws(() => humanRouting({ ENABLE: 'oidc', OIDC_ACCESS_CONFIG: file, OIDC_ACCESS_CONFIG_FILE: file }), /not both/);
   });
 
   it('reads the identity list inline, as CSV, TSV or JSON, and refuses ambiguity', function () {

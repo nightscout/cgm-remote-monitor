@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { randomBytes } = require('node:crypto');
 const fixture = require('./fixtures/human-access-issuer');
-const { loadHumanAccess } = require('../lib/human-session/access-config');
+const { loadHumanAccess, humanRouting } = require('../lib/human-session/access-config');
 
 describe('explicit private human access configuration', function () {
   let directory, filename, config, source, local;
@@ -23,6 +23,11 @@ describe('explicit private human access configuration', function () {
   });
   afterEach(() => fs.rmSync(directory, { recursive: true, force: true }));
   function write () { fs.writeFileSync(filename, JSON.stringify(config)); }
+
+  it('keeps default-off routing free of files, databases and signing-provider dependencies', function () {
+    assert.equal(humanRouting({})('arbitrary'), false);
+    assert.equal(humanRouting({ ENABLE: 'careportal', OIDC_ACCESS_CONFIG: '/not/a/file' })('arbitrary'), false);
+  });
 
   it('verifies provisioned public keys locally and refuses issuance while Vault is unavailable', async function () {
     write(); const fetch = globalThis.fetch; let calls = 0;

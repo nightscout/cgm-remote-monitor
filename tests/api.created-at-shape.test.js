@@ -122,7 +122,7 @@ describe('clinical field write contract', function ( ) {
     assert.deepEqual(await stored('treatments', bad.wc), []);
   });
 
-  it('refuses containers in every declared single-value field', function () {
+  it('refuses containers in every declared single-value field, including transfers', function () {
     const normalize = require('../lib/server/clinical-fields').normalize;
     for (const value of [undefined, null, false, 0, '', 'loop']) {
       assert.deepEqual(normalize({ syncIdentifier: value }, 'treatments'), []);
@@ -132,9 +132,14 @@ describe('clinical field write contract', function ( ) {
     for (const field of ['syncIdentifier', 'id', 'NSCLIENT_ID', 'uuid', 'isValid']) {
       refused(field, ['loop']);
       refused(field, { legacy: true });
+      refused(field, ['loop'], 'treatments', { transfer: true });
     }
     refused('syncIdentifier', ['loop'], 'entries');
     assert.deepEqual(normalize({ extension: { syncIdentifier: ['loop'] } }, 'treatments'), []);
+    for (const value of [0, false, 12]) {
+      assert.deepEqual(normalize({ identifier: value }, 'entries', { transfer: true }).map(p => p.message), ['identifier must be a string']);
+    }
+    for (const value of [null, '', '0', 'false']) assert.deepEqual(normalize({ identifier: value }, 'entries', { transfer: true }), []);
     assert.deepEqual(normalize({ syncIdentifier: null }, 'treatments', { patch: true }), []);
   });
 
