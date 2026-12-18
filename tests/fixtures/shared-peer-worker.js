@@ -9,7 +9,7 @@ async function main () {
   await client.connect();
   enclave.setApiKey('this is my long pass phrase');
   const env = {enclave, authentication_collections_prefix: 'auth_'
-    , settings: {authFailDelay: 150}};
+    , settings: {authFailDelay: 5000}};
   const list = delaylist(env, {store: {collection: name => client.db().collection(name)}});
 
   process.on('disconnect', () => { client.close().catch(() => {}); });
