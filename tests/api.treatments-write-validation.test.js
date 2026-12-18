@@ -187,9 +187,9 @@ describe('Treatment write validation (WRITE_VALIDATION)', function () {
     });
 
     it('API v3 refuses a target that is not a finite number with 400', async () => {
-      const doc = v3Target({ targetTop: '6', targetBottom: 5, units: 'mmol' });
+      const doc = v3Target({ targetTop: '6 mmol', targetBottom: 5, units: 'mmol' });
       const res = await self.instance.post(self.url, self.jwt.create).send(doc).expect(400);
-      res.body.message.should.match(/targetTop must be a number above zero/);
+      res.body.message.should.match(/targetTop must be a finite decimal number/);
     });
 
     it('API v3 stores a valid mmol/L target in mg/dL', async () => {
@@ -258,10 +258,11 @@ describe('Treatment write validation (WRITE_VALIDATION)', function () {
     it('API v3 does not let endmills hide an invalid submitted duration', async () => {
       const doc = v3Target({ targetTop: 100, targetBottom: 90, units: 'mg/dl' });
       await self.instance.post(self.url, self.jwt.create).send(doc).expect(201);
-      for (const duration of [-1, '0']) {
+      for (const duration of [-1, '0 minutes']) {
         const response = await self.instance.put(`${self.url}/${doc.identifier}`, self.jwt.update)
           .send({ ...doc, duration, endmills: doc.date + 3600000 }).expect(400);
-        response.body.message.should.match(/duration must be a number of zero or more/);
+        response.body.message.should.match(typeof duration === 'number'
+          ? /duration must be a number of zero or more/ : /duration must be a finite decimal number/);
         (await storedV3(doc.identifier)).duration.should.equal(60);
       }
     });

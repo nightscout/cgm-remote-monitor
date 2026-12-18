@@ -4,6 +4,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const {reporters} = require('mocha');
 const {isBackendPending} = require('../tests/support/backends');
+const {isOptInPending} = require('../tests/support/opt-in');
 const root = path.resolve(__dirname, '..');
 const support = new Set(['tests/00_production-safety.test.js', 'tests/XX_clean.test.js']);
 
@@ -25,11 +26,11 @@ class ExecutionReporter extends reporters.Spec {
       const failure = {name: test.fullTitle(), message: error && error.message};
       (selected(test) ? result.failingTests : result.supportFailures).push(failure);
     });
-    // A file the selected storage backend cannot run (NS_TEST_BACKEND) reports
-    // its tests pending, with the reason in the title; that is its outcome.
+    // Backend exclusions and disabled opt-in labs report registered tests as
+    // pending with their reason. Ordinary skipped tests still fail accounting.
     runner.on('pending', test => {
       if (selected(test)) result.pending++;
-      if (test.file && isBackendPending(test)) executed.add(path.resolve(test.file));
+      if (test.file && (isBackendPending(test) || isOptInPending(test))) executed.add(path.resolve(test.file));
     });
     this.done = (failures, done) => {
       let missing = 0, intended = 0;

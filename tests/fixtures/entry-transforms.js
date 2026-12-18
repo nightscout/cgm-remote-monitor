@@ -20,10 +20,10 @@ function fixture(rows = [], deNormalizeDates = true, implementation = path.resol
       batchSize: () => cursor, toArray: async () => []};
     return cursor;
   }};
-  const ctx = {store: {collection: () => collection}, bus: new EventEmitter(),
+  const ctx = require('./storage-ports')({store: {collection: () => collection}, bus: new EventEmitter(),
     purifier: {purifyObject: () => state.purifications++},
     ddata: {sgvs: [], processRawDataForRuntime: docs => docs}, cache: {entries: [], getData: () => []},
-    authorization: {isPermitted: () => (req, res, next) => next()}};
+    authorization: {isPermitted: () => (req, res, next) => next()}});
   ctx.entries = require(path.join(implementation, 'lib/server/entries'))(env, ctx);
   ctx.entries.list = (query, done) => done(null, structuredClone(rows));
   const app = express();

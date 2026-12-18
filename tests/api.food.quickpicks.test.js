@@ -78,9 +78,7 @@ describe('Food quickpicks API', function ( ) {
     }));
   });
 
-  it('stores what the transport gives it — the premise of this entry', function ( ) {
-    // Not an assertion about the fix; an assertion about WHY the fix is
-    // needed. If this ever stops holding, the filter below can be simplified.
+  it('stores numeric positions from either transport and keeps the legacy hidden spellings', function ( ) {
     return writeFormEncoded('type=quickpick&name=FormEncoded&carbs=5&hidden=false&position=1')
       .then(function ( ) {
         return writeJSON({ type: 'quickpick', name: 'JsonWritten', carbs: 5, hidden: false, position: 2 });
@@ -92,7 +90,7 @@ describe('Food quickpicks API', function ( ) {
         var byName = { };
         mine(res.body).forEach(function (r) { byName[r.name] = r; });
         byName.FormEncoded.hidden.should.equal('false');
-        byName.FormEncoded.position.should.equal('1');
+        byName.FormEncoded.position.should.equal(1);
         byName.JsonWritten.hidden.should.equal(false);
         byName.JsonWritten.position.should.equal(2);
       });

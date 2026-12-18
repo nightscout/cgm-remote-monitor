@@ -236,6 +236,66 @@ describe('careportal in a real browser', function () {
     });
   }
 
+  // The server stores declared number fields only as plain decimal text
+  // (lib/server/clinical-fields.js); the forms must not send anything else.
+  const clinicalFields = require('../../lib/server/clinical-fields');
+  function refusals(data) {
+    return clinicalFields.normalize(structuredClone(data), 'treatments', {api1: true}).map(p => p.message);
+  }
+  for (const testCase of [
+    {name: 'a Combo Bolus with a blank duration', eventType: 'Combo Bolus',
+      typed: {'#insulinGiven': '4', '#insulinSplitNow': '50', '#carbsGiven': '40'},
+      expected: {insulin: '2', enteredinsulin: '4', splitNow: '50', splitExt: '50'}, absent: ['relative', 'duration']},
+    {name: 'a Combo Bolus with a 0 duration', eventType: 'Combo Bolus',
+      typed: {'#insulinGiven': '4', '#insulinSplitNow': '50', '#duration': '0'},
+      expected: {insulin: '2', enteredinsulin: '4', duration: '0'}, absent: ['relative']},
+    {name: 'number inputs typed as .5 and 1e1', eventType: 'Meal Bolus',
+      typed: {'#insulinGiven': '.5', '#carbsGiven': '1e1'}, expected: {insulin: '0.5', carbs: '10'}},
+    {name: 'a Temp Basal percent typed as 20%', eventType: 'Temp Basal Start',
+      typed: {'#percent': '20%', '#duration': '30'}, expected: {percent: '20', duration: '30'}},
+    {name: 'a Temp Basal percent typed as +20', eventType: 'Temp Basal Start',
+      typed: {'#percent': '+20', '#duration': '30'}, expected: {percent: '20'}},
+    {name: 'a Temp Basal percent with a decimal comma', eventType: 'Temp Basal Start',
+      typed: {'#percent': '20,5', '#duration': '30'}, expected: {percent: '20.5'}},
+    {name: 'a tiny absolute Temp Basal', eventType: 'Temp Basal Start',
+      typed: {'#absolute': '0.0000001', '#duration': '30'}, expected: {absolute: '0.0000001'}}
+  ]) {
+    it('sends ' + testCase.name + ' in a form the server stores', async function () {
+      await withApp(async ({page, dialogs}) => {
+        await openCareportal(page);
+        await page.locator('#eventType').selectOption(testCase.eventType);
+        for (const [selector, text] of Object.entries(testCase.typed)) {
+          await page.locator(selector).fill('');
+          await page.locator(selector).pressSequentially(text);
+          await page.locator(selector).dispatchEvent('change');
+        }
+        await submit(page);
+        assert.deepEqual(dialogs.map(d => d.type), ['confirm'], JSON.stringify(dialogs));
+        const posts = requests.filter(r => r.path === '/api/v1/treatments/');
+        assert.equal(posts.length, 1);
+        const posted = posts[0].data;
+        assert.deepEqual(refusals(posted), [], JSON.stringify(posted));
+        for (const [field, value] of Object.entries(testCase.expected)) assert.equal(posted[field], value, field + ' in ' + JSON.stringify(posted));
+        for (const field of testCase.absent || []) assert.equal(posted[field], undefined, field + ' in ' + JSON.stringify(posted));
+      });
+    });
+  }
+
+  it('sends Bolus Wizard carbs typed as .5 in a form the server stores', async function () {
+    await withApp(async ({page, dialogs}) => {
+      await page.locator('#boluscalcDrawerToggle').click();
+      await page.locator('#bc_bg').fill('100');
+      await page.locator('#bc_carbs').fill('');
+      await page.locator('#bc_carbs').pressSequentially('.5');
+      await submit(page, '#boluscalcDrawer button');
+      assert.deepEqual(dialogs.map(d => d.type), ['confirm']);
+      const posts = requests.filter(r => r.path === '/api/v1/treatments/');
+      assert.equal(posts.length, 1);
+      assert.deepEqual(refusals(posts[0].data), [], JSON.stringify(posts[0].data));
+      assert.equal(posts[0].data.carbs, '0.5');
+    }, {profile: true});
+  });
+
   it('reopens the bolus food picker, rejects zero portions and retains independent selections twice', async function () {
     await withApp(async ({page}) => {
       await page.evaluate(() => {

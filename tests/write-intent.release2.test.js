@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { EventEmitter } = require('node:events');
@@ -29,7 +31,7 @@ const DAY = 24 * HOUR;
   const physical = 'wir2_' + randomUUID().replace(/-/g, '');
   let client, db, raw, bus, events;
 
-  const v1Ctx = ( ) => ({ store: { collection: name => db.collection(name), db, ensureIndexes: ( ) => { } }, bus });
+  const v1Ctx = ( ) => (withPorts({ store: { collection: name => db.collection(name), db, ensureIndexes: ( ) => { } }, bus }));
   function v1Storage (logical, source) {
     return new MongoCollection(v1Ctx(), { }, physical, logical, [ ], { source: source || 'v1/internal' });
   }

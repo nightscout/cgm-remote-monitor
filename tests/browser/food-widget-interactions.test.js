@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const qs = require('qs');
 const {withPage} = require('./fixture');
 const {createPageFixture, hash} = require('../fixtures/page-startup/server');
+const clinicalFields = require('../../lib/server/clinical-fields');
 
 describe('Food editor widget interactions', function () {
   for (const reload of [false, true]) {
@@ -89,4 +90,54 @@ describe('Food editor widget interactions', function () {
     } finally {await new Promise(resolve => fixture.io.close(resolve));}
   });
   }
+
+  it('keeps the previous portion when one is cleared, and shows a failed quick pick save', async function () {
+    const foodId = '000000000000000000000001', pickId = '000000000000000000000002';
+    const records = [
+      {_id: foodId, type: 'food', name: 'Owned oats', carbs: 10, portion: 25, unit: 'g', category: 'Owned', subcategory: '', gi: 2},
+      {_id: pickId, type: 'quickpick', name: 'Meal a', position: 0, foods: [], hidden: 'false', hideafteruse: 'true'}];
+    const fixture = await createPageFixture({apiData: {'/api/v1/food.json': records}});
+    const writes = [];
+    let status = 200;
+    try {
+      await withPage(fixture.origin, async ({page}) => {
+        await page.setViewportSize({width: 1800, height: 1200});
+        await page.addInitScript(value => localStorage.setItem('apisecrethash', value), hash);
+        await page.route(fixture.origin + '/api/v1/food/', async route => {
+          if (route.request().method() !== 'PUT') return route.fallback();
+          writes.push(qs.parse(route.request().postData()));
+          await route.fulfill({status, contentType: 'application/json', body: '{}'});
+        });
+        try {
+          await page.goto(fixture.origin + '/food');
+          await page.waitForFunction(() => document.querySelector('#fe_status').textContent === 'Database loaded');
+          await page.waitForFunction(() => window.Nightscout.client.hashauth.isAuthenticated());
+          const target = page.locator('.sortablequickpick[_id="' + pickId + '"]');
+          await page.locator('.draggablefood').dragTo(target);
+          const portions = target.locator('.fe_qpportions');
+          await portions.fill('2'); await portions.press('Tab');
+          await page.waitForFunction(id => document.querySelector('.sortablequickpick[_id="' + id + '"] legend').textContent.includes('Carbs: 20 g'), pickId);
+          await target.locator('.fe_qpportions').fill(''); await target.locator('.fe_qpportions').press('Tab');
+          assert.equal(await target.locator('.fe_qpportions').inputValue(), '2');
+          assert.ok((await target.locator('legend').textContent()).includes('Carbs: 20 g'));
+          await page.locator('#fe_quickpick_save').click();
+          await page.waitForFunction(() => window.$.active === 0);
+          assert.equal(writes.length, 1);
+          assert.equal(writes[0].carbs, '20');
+          assert.equal(writes[0].foods[0].portions, '2');
+          assert.deepEqual(clinicalFields.normalize(writes[0], 'food', {api1: true}), []);
+          status = 400;
+          await page.locator('#fe_quickpick_save').click();
+          await page.waitForFunction(() => window.$.active === 0);
+          await page.waitForFunction(() => document.querySelector('#fe_status').textContent === 'Error: Meal a');
+        } finally {
+          await page.evaluate(() => {
+            const client = window.Nightscout && window.Nightscout.client;
+            if (client && client.socket) client.socket.disconnect();
+            if (client && client.alarmSocket) client.alarmSocket.disconnect();
+          });
+        }
+      });
+    } finally {await new Promise(resolve => fixture.io.close(resolve));}
+  });
 });

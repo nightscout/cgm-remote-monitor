@@ -81,7 +81,8 @@ describe('NS_TEST_BACKEND, the test storage backend selection', function () {
     // here with the reason its child reaches no database.
     it('includes every file that hands a database setting to a child process', function () {
       const noDatabase = {
-        'tests/mongo-aws-compat.test.js': 'driver authentication against a stubbed connection'
+        'tests/legacy-move-settings.integration.test.js': 'a planted MONGO_CONNECTION on an .invalid host that the settings port reports as not carried; the child is the multitenant api role, which reaches no MongoDB'
+        , 'tests/mongo-aws-compat.test.js': 'driver authentication against a stubbed connection'
         , 'tests/nightscout-cli.test.js': 'a planted URI on an .invalid host, to check redaction'
         , 'tests/read-contract.test.js': 'collection-name settings only; the child connects to nothing'
         , 'tests/test-select.test.js': 'its children are the tier CLI listing and refusing files; the isolated-mode test only builds a command line'

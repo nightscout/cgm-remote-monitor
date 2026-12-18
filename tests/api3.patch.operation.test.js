@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 require('should');
 
 describe('API3 PATCH operation', function () {
@@ -44,7 +46,7 @@ describe('API3 PATCH operation', function () {
     security.authenticate = async () => ({ subject: { name: 'patch-user' } });
     security.demandPermission = async () => true;
 
-    const col = {
+    const col = withPorts.collection({
       colName: 'treatments',
       storage: {
         identifyingFilter: identifier => ({ identifier }),
@@ -62,7 +64,7 @@ describe('API3 PATCH operation', function () {
       autoPrune: () => {
         events.push({ name: 'auto-prune' });
       }
-    };
+    });
     const ctx = {
       purifier,
       bus: {

@@ -7,7 +7,7 @@
 // file, scripts/test-select.js groups the files it selects by it, and
 // `check` keeps the map, the test files and the source they cover in step.
 //
-//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [--grep <text>] [files... | -]
+//   node scripts/test-tiers.js run <tier[,tier...]> [--ci] [--grep <text>] [--needs <services>] [files... | -]
 //   node scripts/test-tiers.js isolated <tier[,tier...]> --summary <file> [--jobs N] [--ci] [files...]
 //   node scripts/test-tiers.js list [tier]
 //   node scripts/test-tiers.js check
@@ -18,10 +18,16 @@
 // tests/ci.test.env. --grep passes a test-title filter to mocha.
 //
 // `isolated` runs each selected test file in its own mocha process against its
-// own MongoDB database, created from the server in NS_TEST_MONGO_ADMIN_URI (or
-// CUSTOMCONNSTR_mongo) and dropped afterwards (in place of the tier's safety
-// check and clean-up files), --jobs files at a time, and writes a JSON summary of
-// the per-file results.
+// own MongoDB and PostgreSQL databases, created from the servers in
+// NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo) and NS_TEST_POSTGRES_ADMIN_URI
+// and dropped afterwards (in place of the tier's safety check and clean-up
+// files), --jobs files at a time, and writes a JSON summary of the per-file
+// results.
+//
+// --needs postgres,mongo,vault runs the opt-in suites of the named tiers
+// (`needs` in tests/tiers.json) against disposable services of those kinds:
+// see scripts/test-needs.js. It also takes --only <text> (path contains text,
+// repeatable), --list and --record <file>.
 // TEST_SHUFFLE_SEED=<integer> runs each tier's files in a seeded random order
 // (its first and last files stay in place); the seed is printed for replay.
 
@@ -48,6 +54,12 @@ function globToRegExp (glob) {
     }
   }
   return new RegExp('^' + re + '$');
+}
+
+// The opt-in suites: tests/tiers.json `needs`, file -> { flags, shared, own,
+// vaultEnv, gate, note }, in file order.
+function needsRows () {
+  return Object.entries(MAP.needs || {}).map(([file, row]) => ({ file, flags: {}, shared: [], own: [], ...row }));
 }
 
 const TEST_FILE = globToRegExp(MAP.testFiles);
@@ -152,6 +164,17 @@ function command (name, files, ci, seed, grep) {
   return [bin('mocha'), args.concat(ordered)];
 }
 
+// Mocha arguments for an opt-in run: the tier's settings without its first and
+// last files, which guard a database the operator owns.
+function optInArgs (name, files, grep) {
+  const tier = MAP.tiers[name];
+  const args = ['--fail-zero', '--reporter', './scripts/execution-reporter.js', '--timeout', String(tier.timeout)];
+  (tier.require || []).forEach(r => args.push('--require', r));
+  if (tier.exit) args.push('--exit');
+  if (grep) args.push('--grep', grep);
+  return args.concat(files.map(f => './' + f));
+}
+
 function isolatedConfig (argv) {
   const options = { jobs: 2, summary: null, files: [] };
   for (let i = 0; i < argv.length; i++) {
@@ -171,23 +194,40 @@ function databaseUrl (source, name) {
 }
 
 async function isolatedDatabases (label) {
+  const postgresAdmin = process.env.NS_TEST_POSTGRES_ADMIN_URI;
   const mongoAdmin = process.env.NS_TEST_MONGO_ADMIN_URI || process.env.CUSTOMCONNSTR_mongo;
   if (!mongoAdmin) {
-    throw new Error('isolated mode needs NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo) pointing at a MongoDB server you own');
+    throw new Error('isolated mode needs injected NS_TEST_MONGO_ADMIN_URI (or CUSTOMCONNSTR_mongo); PostgreSQL is optional, and without NS_TEST_POSTGRES_ADMIN_URI the files that need it are not run');
   }
   const suffix = crypto.createHash('sha256').update(label + process.pid + crypto.randomBytes(8).toString('hex')).digest('hex').slice(0, 16);
+  const pgName = 'nightscout_test_' + suffix;
   const mongoName = 'nightscout_test_' + suffix;
   const { MongoClient } = require('mongodb');
   const mongo = new MongoClient(mongoAdmin);
-  await mongo.connect();
+  if (postgresAdmin) {
+    const { Client } = require('pg');
+    const pg = new Client({ connectionString: postgresAdmin });
+    await pg.connect();
+    try { await pg.query('CREATE DATABASE "' + pgName + '"'); } finally { await pg.end(); }
+  }
   const cleanup = async () => {
     const errors = [];
     try { await mongo.db(mongoName).dropDatabase(); } catch (error) { errors.push('MongoDB: ' + error.message); }
     try { await mongo.close(); } catch (error) { errors.push('MongoDB close: ' + error.message); }
+    if (postgresAdmin) {
+      const { Client } = require('pg');
+      const admin = new Client({ connectionString: postgresAdmin });
+      try {
+        await admin.connect();
+        await admin.query('DROP DATABASE IF EXISTS "' + pgName + '" WITH (FORCE)');
+      } catch (error) { errors.push('PostgreSQL: ' + error.message); } finally { try { await admin.end(); } catch (_) {} }
+    }
     return errors;
   };
+  try { await mongo.connect(); } catch (error) { await cleanup(); throw error; }
   return {
     env: {
+      ...(postgresAdmin ? { NS_TEST_POSTGRES_ADMIN_URI: databaseUrl(postgresAdmin, pgName) } : {}),
       NS_TEST_MONGO_ADMIN_URI: databaseUrl(mongoAdmin, mongoName),
       CUSTOMCONNSTR_mongo: databaseUrl(mongoAdmin, mongoName),
       MONGODB_URI: databaseUrl(mongoAdmin, mongoName)
@@ -204,7 +244,7 @@ function isolatedMocha (name, file, ci, executionJson, databaseEnv) {
   // The tier's support files are not run here. Each boots a server inside a
   // 10 s hook: the safety check (`first`) to confirm a shared database is a
   // small test database, the clean-up (`last`) to wipe it. This runner creates
-  // the file's own empty nightscout_test_* database and drops it afterwards
+  // the file's own empty nightscout_test_* databases and drops them afterwards
   // (isolatedDatabases), which answers both; under --jobs those boots on a new
   // database could outlast their hooks and fail a file whose own tests passed.
   args.push('./' + file);
@@ -239,7 +279,16 @@ async function isolated (names, requested, ci, options) {
     else if (requested.length && support.has(file)) problems.push(file + ' is tier support and runs around each selected test file');
   });
   if (problems.length) { problems.forEach(p => console.error('# ' + p)); return 2; }
-  const units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  let units = files.filter(file => names.includes(tierOf(file)) && !support.has(file));
+  // Without a PostgreSQL server a single-site contributor needs only MongoDB: the
+  // files tests/tiers.json `needs` lists as using PostgreSQL are left out, as
+  // `run` leaves out every `needs` file unless --needs asks for it.
+  if (!process.env.NS_TEST_POSTGRES_ADMIN_URI) {
+    const withPostgres = new Set(needsRows().filter(row => row.shared.concat(row.own).includes('postgres')).map(row => row.file));
+    const left = units.filter(file => withPostgres.has(file));
+    if (left.length) console.error('# isolated: NS_TEST_POSTGRES_ADMIN_URI not set; ' + left.length + ' file(s) that need PostgreSQL not run');
+    units = units.filter(file => !withPostgres.has(file));
+  }
   if (!units.length) { console.error('# isolated mode selected no test files'); return 2; }
   const summaryPath = path.resolve(options.summary);
   const outputDir = summaryPath + '.files';
@@ -394,16 +443,23 @@ function check () {
 }
 
 module.exports = { MAP, TIER_NAMES, tierOf, tiersOf, listTestFiles, infraFiles, validateTiers, shuffle, command, run,
-  isolatedConfig, databaseUrl, isolatedMocha };
+  isolatedConfig, databaseUrl, isolatedMocha, needsRows, optInArgs };
+
+// Options that take a value; --ci and --list are switches.
+const VALUED = ['--grep', '--needs', '--only', '--record'];
 
 function parseRun (argv) {
-  const options = { ci: false, grep: null, rest: [] };
+  const options = { ci: false, list: false, grep: null, needs: null, only: [], record: null, rest: [] };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--ci') options.ci = true;
-    else if (arg === '--grep') {
-      if (i + 1 >= argv.length) throw new Error('--grep needs a value');
-      options.grep = argv[++i];
+    else if (arg === '--list') options.list = true;
+    else if (VALUED.includes(arg)) {
+      if (i + 1 >= argv.length) throw new Error(arg + ' needs a value');
+      const value = argv[++i];
+      if (arg === '--only') options.only.push(value);
+      else if (arg === '--needs') options.needs = new Set(value.split(',').filter(Boolean));
+      else options[arg.slice(2)] = arg === '--record' ? path.resolve(value) : value;
     } else options.rest.push(arg);
   }
   return options;
@@ -421,12 +477,19 @@ if (require.main === module) {
     try { options = parseRun(argv); } catch (error) { console.error('# ' + error.message); process.exit(2); }
     const [tierList, ...given] = options.rest;
     if (!tierList) { console.error('# run needs a tier'); process.exit(2); }
+    const names = tierList.split(',');
     const listed = given.length === 1 && given[0] === '-'
       ? fs.readFileSync(0, 'utf8').split('\n').map(f => f.trim()).filter(Boolean)
       : given;
     if (given.length === 1 && given[0] === '-' && !listed.length) { console.error('# the file list on stdin is empty; nothing to run'); process.exit(2); }
     const files = listed.length ? listed.map(relative) : null;
-    process.exit(run(tierList.split(','), files, options.ci, options.grep));
+    if (options.needs) {
+      if (!validateTiers(names)) process.exit(2);
+      require('./test-needs').runNeeds({ names, needs: options.needs, only: options.only, files, grep: options.grep,
+        list: options.list, record: options.record }).then(status => { process.exitCode = status; }, error => { console.error('# ' + error.stack); process.exitCode = 2; });
+    } else {
+      process.exit(run(names, files, options.ci, options.grep));
+    }
   } else if (cmd === 'isolated' && rest.length) {
     let options;
     try { options = isolatedConfig(rest.slice(1)); } catch (error) { console.error('# ' + error.message); process.exit(2); }
@@ -437,7 +500,7 @@ if (require.main === module) {
   } else if (cmd === 'check') {
     process.exit(check());
   } else {
-    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [--grep text] [files... | -] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
+    console.error('usage: test-tiers.js run <tier[,tier...]> [--ci] [--grep text] [--needs services [--only text] [--list] [--record file]] [files... | -] | isolated <tier[,tier...]> --summary FILE [--jobs N] [--ci] [files...] | list [tier] | check');
     process.exit(2);
   }
 }

@@ -72,6 +72,9 @@ describe('the tenant scope', function () {
         assert.throws(() => scope.requireTenant('entries.findFiltered'), function (err) {
           assert.match(err.message, /entries\.findFiltered/);
           assert.match(err.message, /no tenant bound/);
+          // Typed: a caller tells this refusal from a storage failure by its code.
+          assert.equal(err.code, 'TENANT_SCOPE_UNBOUND');
+          assert.equal(scope.UNBOUND, 'TENANT_SCOPE_UNBOUND');
           return true;
         });
       });

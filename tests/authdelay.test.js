@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const request = require('supertest');
 const should = require('should');
 const language = require('../lib/language')();
@@ -547,9 +549,9 @@ describe('Throttle key as the request path resolves it', function () {
         if (value === undefined) { delete process.env[name]; } else { process.env[name] = value; }
       }
     }
-    const authorization = require('../lib/authorization')(env, {
+    const authorization = require('../lib/authorization')(env, withPorts({
       store: { collection () { return {}; } }, language: { translate: text => text }
-    });
+    }));
     let observed;
     authorization.resolve = data => { observed = data; };
     const req = { socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': forwardedFor }, query: {}, header: () => undefined };
@@ -686,11 +688,11 @@ describe('Shared sign-in wait across permission checks in one HTTP request', fun
     env.settings.authDefaultRoles = 'denied';
     env.settings.authFailDelay = 150;
     env.enclave.setApiKey(PASSPHRASE);
-    const auth = require('../lib/authorization')(env, {
+    const auth = require('../lib/authorization')(env, withPorts({
       store: { collection () { return {}; } }
       , bus: new EventEmitter()
       , language: { translate: text => text }
-    });
+    }));
     const app = express();
     const key = API_SECRET;
     app.get('/upload', auth.isPermitted('api:entries:read'),

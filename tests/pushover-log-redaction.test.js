@@ -36,7 +36,7 @@ describe('pushover log redaction', function () {
     return { env, ctx, acked };
   }
 
-  it('does not log the receipt on store, ack, unknown ack or cancel', function (done) {
+  it('does not log the receipt on store, ack, unknown ack or cancel', async function receiptLogs () {
     const s = setup({
       PRIORITY_NORMAL: 0, PRIORITY_EMERGENCY: 2
       , send: (n, cb) => cb(null, JSON.stringify({ receipt: RECEIPT }))
@@ -44,15 +44,14 @@ describe('pushover log redaction', function () {
     });
     const pn = require('../lib/server/pushnotify')(s.env, s.ctx);
     pn.emitNotification({ title: 'Urgent', level: levels.URGENT, group: 'default', eventName: 'x', plugin: { name: 't' } });
-    pn.pushoverAck({ receipt: 'other-SECRET-receipt-zzz' }).should.equal(false);
+    (await pn.pushoverAck({ receipt: 'other-SECRET-receipt-zzz' })).should.equal(false);
     pn.emitNotification({ clear: true });
-    pn.pushoverAck({ receipt: RECEIPT });
+    await pn.pushoverAck({ receipt: RECEIPT });
     const text = logs.join('\n');
     text.should.not.containEql(RECEIPT);
     text.should.not.containEql('other-SECRET-receipt-zzz');
     text.should.containEql('storing pushover receipt');
     pn.close && pn.close();
-    done();
   });
 
   it('does not log the provider result or recipient key', function (done) {

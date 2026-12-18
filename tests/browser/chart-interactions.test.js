@@ -7,6 +7,19 @@ const http = require('node:http');
 const {once} = require('node:events');
 const {withPage, serveFontAsset} = require('./fixture');
 const {buildModules} = require('./modules');
+const clinicalFields = require('../../lib/server/clinical-fields');
+const writeValidation = require('../../lib/server/write-validation');
+
+// The socket's dbAdd of a treatment as the server answers it: the clinical
+// field rule first (lib/server/socket-write-handlers.js), refused in the
+// item's slot, else the record with a new _id.
+let added = 0;
+function serverDbAdd(payload) {
+  const doc = JSON.parse(JSON.stringify(payload.data));
+  const problems = clinicalFields.normalize(doc, payload.collection);
+  if (problems.length) return [JSON.parse(JSON.stringify(writeValidation.refusal(doc, problems, 'record')))];
+  return [Object.assign(doc, {_id: 'added-' + (++added)})];
+}
 
 describe('D3 chart interaction compatibility in a real browser', function () {
   let server, origin;
@@ -38,6 +51,7 @@ describe('D3 chart interaction compatibility in a real browser', function () {
 
   async function withChart(run, units = 'mg/dl', layout) {
     await withPage(origin, async ({page}) => {
+      await page.exposeFunction('serverDbAdd', serverDbAdd);
       await page.goto(origin);
       await page.addScriptTag({url: origin + '/bundle.js'});
       await page.addScriptTag({url: origin + '/modules.js'});
@@ -52,16 +66,29 @@ describe('D3 chart interaction compatibility in a real browser', function () {
           const p = point(x, y, space);
           target.dispatchEvent(new MouseEvent(type, {bubbles: true, cancelable: true, view: window, clientX: p.x, clientY: p.y, buttons}));
         }
-        function treatment(editMode) {
+        function treatment(editMode, stored) {
           client.editMode = editMode;
-          client.renderer.drawTreatment({_id: 'treatment-1', NSCLIENT_ID: 'old-id', eventType: 'Meal Bolus', mills: client.now - 3600000, mgdl: 100, carbs: 20, insulin: 2}, {scale: 2, showLabels: false, treatments: 1}, 10, {});
+          client.renderer.drawTreatment(Object.assign({_id: 'treatment-1', NSCLIENT_ID: 'old-id', eventType: 'Meal Bolus', mills: client.now - 3600000, mgdl: 100, carbs: 20, insulin: 2}, stored), {scale: 2, showLabels: false, treatments: 1}, 10, {});
           return client.chart.focus.select('.draggable-treatment').node();
         }
         function tooltip() {
           return {text: client.tooltip.text(), display: client.tooltip.style('display'), left: client.tooltip.style('left'), top: client.tooltip.style('top')};
         }
-        window.chartFixture = {client, d3, mouse, treatment, tooltip, emitted: []};
-        client.socket = {emit(name, payload, callback) {window.chartFixture.emitted.push([name, payload]); if (callback) callback('ok');}};
+        // Replies as the server's socket gives them, after a round trip. A
+        // reply of 'no reply' is an acknowledgement that never came: through
+        // socket.timeout(ms) the callback gets an error, as socket.io-client
+        // gives it on a timeout or a disconnect.
+        const fixture = window.chartFixture = {client, d3, mouse, treatment, tooltip, emitted: [], pending: 0,
+          reply: (name, payload) => name === 'dbAdd' ? window.serverDbAdd(payload) : {result: 'success'}};
+        const socket = client.socket = {emit(name, payload, callback) {
+          fixture.emitted.push([name, payload]);
+          if (!callback) return;
+          fixture.pending++;
+          Promise.resolve(fixture.reply(name, payload)).then(result => {fixture.pending--; callback(result);});
+        }, timeout() {
+          return {emit: (name, payload, callback) => socket.emit(name, payload, result =>
+            result === 'no reply' ? callback(new Error('operation has timed out')) : callback(null, result))};
+        }};
       }, {units, layout});
       const geometry = await page.evaluate(() => {
         const {client} = window.chartFixture;
@@ -430,10 +457,13 @@ describe('D3 chart interaction compatibility in a real browser', function () {
             }, {x, y});
             assert.equal(result.hidden, 'none');
             assert.ok(result.text.includes(operation));
-            assert.equal(result.drag, 0);
+            // The arrow goes once the server has answered.
+            await page.waitForFunction(() => window.chartFixture.pending === 0);
+            assert.equal(await page.evaluate(() => window.chartFixture.client.chart.drag.selectAll('.drag-droparea,.arrow').size()), 0);
             assert.equal(result.basals, '');
           }
           assert.deepEqual(dialogs, ['confirm', 'confirm']);
+          await page.waitForFunction(() => window.chartFixture.pending === 0);
           const {emitted, movedAt} = await page.evaluate(x => ({emitted: window.chartFixture.emitted, movedAt: window.chartFixture.client.chart.xScale.invert(x).toISOString()}), x);
           if (!confirmed) return assert.deepEqual(emitted, []);
           const split = operation === 'Move carbs' || operation === 'Move insulin';
@@ -443,7 +473,20 @@ describe('D3 chart interaction compatibility in a real browser', function () {
           const stale = {mills: 1, endmills: 1, mgdl: 1, scaled: 1};
           assert.equal(emitted.length, split || move ? 4 : 2);
           for (let index = 0; index < emitted.length; index += split || move ? 2 : 1) {
-            const [name, payload] = emitted[index];
+            if (split) {
+              // The new record is stored first; the original loses the moved
+              // amount only once the server has stored it.
+              assert.equal(emitted[index][0], 'dbAdd');
+              const data = emitted[index][1].data;
+              assert.equal(data.created_at, movedAt);
+              assert.equal(data._id, undefined);
+              assert.equal(data.NSCLIENT_ID, undefined);
+              assert.equal(data.carbs, operation === 'Move carbs' ? 20 : undefined);
+              assert.equal(data.insulin, operation === 'Move insulin' ? 2 : undefined);
+              // nothing the page derived at the old time is written to the new record
+              for (const field of ['mills', 'date', 'mgdl', 'scaled', 'endmills']) assert.equal(data[field], undefined, field);
+            }
+            const [name, payload] = emitted[split ? index + 1 : index];
             assert.equal(name, move ? 'dbUpdateUnset' : eventName);
             assert.equal(payload._id, 'treatment-1');
             assert.equal(payload.collection, 'treatments');
@@ -457,20 +500,148 @@ describe('D3 chart interaction compatibility in a real browser', function () {
             if (operation === 'Remove insulin') assert.deepEqual(payload.data, {insulin: 1});
             if (operation === 'Move carbs') assert.deepEqual(payload.data, {carbs: 1, ...stale});
             if (operation === 'Move insulin') assert.deepEqual(payload.data, {insulin: 1, ...stale});
-            if (split) {
-              assert.equal(emitted[index + 1][0], 'dbAdd');
-              const data = emitted[index + 1][1].data;
-              assert.equal(data.created_at, movedAt);
-              assert.equal(data._id, undefined);
-              assert.equal(data.NSCLIENT_ID, undefined);
-              assert.equal(data.carbs, operation === 'Move carbs' ? 20 : undefined);
-              assert.equal(data.insulin, operation === 'Move insulin' ? 2 : undefined);
-              // nothing the page derived at the old time is written to the new record
-              for (const field of ['mills', 'date', 'mgdl', 'scaled', 'endmills']) assert.equal(data[field], undefined, field);
-            }
           }
         });
       });
     }
   }
+
+  // Drag the treatment to Move insulin and accept every dialog; returns the
+  // dialogs' text and what the page sent once every reply has arrived.
+  // `until` is how many writes and dialogs to wait for (retries are spaced
+  // out, so no reply pending is not yet the end); it gives up after 10 s and
+  // returns what it has.
+  async function moveInsulin(page, stored, until = {}) {
+    const {emits = 1, dialogs: shown = 1} = until;
+    const dialogs = [];
+    page.on('dialog', async dialog => {dialogs.push(dialog.type() + ': ' + dialog.message()); await dialog.accept();});
+    await page.evaluate(stored => {
+      const {client, treatment, mouse} = window.chartFixture;
+      const node = treatment(true, stored), space = client.chart.focus.node();
+      mouse(node, 'mousedown', 600, 200, 1, space);
+      mouse(window, 'mousemove', 400, 380, 1, space);
+      mouse(window, 'mouseup', 400, 380, 0, space);
+    }, stored);
+    for (let waited = 0; waited < 10000; waited += 50) {
+      const {pending, sent} = await page.evaluate(() => ({pending: window.chartFixture.pending, sent: window.chartFixture.emitted.length}));
+      if (pending === 0 && sent >= emits && dialogs.length >= shown) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    // Anything sent late (an extra retry or write) is caught here.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return {dialogs, emitted: await page.evaluate(() => window.chartFixture.emitted)};
+  }
+
+  it('Move insulin on a record an older version stored with number text stores the new record, then takes the insulin off the original', async function () {
+    await withChart(async page => {
+      const {dialogs, emitted} = await moveInsulin(page, {protein: '.5', fat: '7', enteredinsulin: '1e1'});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset']);
+      const data = emitted[0][1].data;
+      assert.deepEqual([data.insulin, data.protein, data.fat, data.enteredinsulin, data.carbs], [2, 0.5, 7, 10, undefined]);
+      assert.deepEqual(clinicalFields.normalize(JSON.parse(JSON.stringify(data)), 'treatments'), []);
+      assert.equal(emitted[1][1]._id, 'treatment-1');
+      assert.deepEqual(emitted[1][1].data, {insulin: 1, mills: 1, endmills: 1, mgdl: 1, scaled: 1});
+      assert.equal(dialogs.length, 1);
+      assert.ok(dialogs[0].startsWith('confirm: '));
+    });
+  });
+
+  for (const [label, reply, reason] of [
+    ['refused by the server', null, 'record: dateString must be an ISO 8601 date string with an explicit UTC offset'],
+    ['not permitted', {result: 'Not permitted'}, 'Not permitted'],
+    ['answered with nothing stored', [], 'no record stored'],
+    ['matched to the original record', [{_id: 'treatment-1', eventType: 'Meal Bolus'}], 'matched the original record']
+  ]) {
+    it('Move insulin leaves the original unchanged and tells the user when the new record is ' + label, async function () {
+      await withChart(async page => {
+        if (reply) await page.evaluate(reply => {window.chartFixture.reply = () => reply;}, reply);
+        // Refused through the real rule: a stored time without a UTC offset,
+        // which the page does not rewrite.
+        const {dialogs, emitted} = await moveInsulin(page, reply ? {} : {dateString: '2026-01-02T10:00:00'});
+        assert.deepEqual(emitted.map(([name]) => name), ['dbAdd']);
+        assert.equal(dialogs.length, 2);
+        assert.equal(dialogs[1], 'alert: Saving record failed: ' + reason);
+      });
+    });
+  }
+  // The second write (taking the amount off the original) after the new
+  // record is stored. Each reply list is used in turn; the last one repeats.
+  function replies(page, lists) {
+    return page.evaluate(lists => {
+      const fixture = window.chartFixture, base = fixture.reply;
+      fixture.reply = (name, payload) => {
+        const list = lists[name];
+        return list ? (list.length > 1 ? list.shift() : list[0]) : base(name, payload);
+      };
+    }, lists);
+  }
+  const TWICE = 'insulin may now be on two treatments';
+
+  for (const [label, first] of [['fails', {result: 'Unable to process update'}], ['gets no reply', 'no reply'],
+    ['is refused', {result: 'Not permitted'}]]) {
+    it('Move insulin tries again when taking the insulin off the original ' + label + ', and stops once it is done', async function () {
+      await withChart(async page => {
+        await replies(page, {dbUpdateUnset: [first, {result: 'success'}]});
+        const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 3});
+        assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset']);
+        assert.deepEqual(emitted[2][1], emitted[1][1]);
+        assert.equal(emitted[2][1]._id, 'treatment-1');
+        assert.deepEqual(dialogs.map(text => text.split(':')[0]), ['confirm']);
+      });
+    });
+  }
+
+  it('Move insulin removes the new record and tells the user when the original keeps refusing the change', async function () {
+    await withChart(async page => {
+      await replies(page, {dbUpdateUnset: [{result: 'Not permitted'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 5, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset', 'dbRemove']);
+      assert.match(emitted[4][1]._id, /^added-/);
+      assert.equal(emitted[4][1].collection, 'treatments');
+      assert.deepEqual(dialogs.slice(1), ['alert: Saving record failed: Not permitted']);
+    });
+  });
+
+  it('Move insulin tells the user which two treatments to check when the new record cannot be removed either', async function () {
+    await withChart(async page => {
+      await replies(page, {dbUpdateUnset: [{result: 'Not permitted'}], dbRemove: [{result: 'Not permitted'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 7, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset', 'dbRemove', 'dbRemove', 'dbRemove']);
+      assert.equal(dialogs.length, 2);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: Not permitted. ' + TWICE + ', at '), dialogs[1]);
+      // The original's time and the new one, as the page shows times.
+      const times = await page.evaluate(([from, to]) => [new Date(from).toLocaleTimeString(), new Date(to).toLocaleTimeString()],
+        [await page.evaluate(() => window.chartFixture.client.now - 3600000), emitted[0][1].data.created_at]);
+      assert.ok(dialogs[1].endsWith(', at ' + times[0] + ' and ' + times[1] + ': remove it from one'), dialogs[1]);
+    });
+  });
+
+  it('Move insulin keeps the new record and tells the user when the server cannot say whether the original changed', async function () {
+    await withChart(async page => {
+      // The change may have been written; removing the new record could
+      // then lose the insulin.
+      await replies(page, {dbUpdateUnset: [{result: 'Unable to process update'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 4, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset']);
+      assert.equal(dialogs.length, 2);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: Unable to process update. ' + TWICE + ', at '), dialogs[1]);
+    });
+  });
+
+  it('Move insulin warns about two treatments when the new record gets no reply', async function () {
+    await withChart(async page => {
+      await replies(page, {dbAdd: ['no reply']});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 1, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd']);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: no reply. ' + TWICE + ', at '), dialogs[1]);
+    });
+  });
+
+  it('Move insulin on a record whose insulin holds no number writes nothing and tells the user', async function () {
+    await withChart(async page => {
+      const {dialogs, emitted} = await moveInsulin(page, {insulin: 'abc'}, {emits: 0, dialogs: 2});
+      assert.deepEqual(emitted, []);
+      assert.deepEqual(dialogs.slice(1), ['alert: Saving record failed: insulin holds no number']);
+    });
+  });
 });
