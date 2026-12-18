@@ -103,6 +103,38 @@ describe('pluginbase in a real browser', function () {
     });
   });
 
+  it('replaces stale device IOB with unavailable after a note and keeps a current zero', async function unavailableIob () {
+    await withPills(async function inspectPill (page) {
+      const result = await page.evaluate(function renderIob () {
+        const f = window.pillFixture;
+        const ctx = {moment: window.moment, language: {translate: key => key}};
+        const iob = window.NightscoutTestModules.iob(ctx);
+        const time = Date.now();
+        const note = {mills: time, eventType: 'Note'};
+        function status (minutesAgo, value) {
+          return {
+            mills: time
+            , openaps: {iob: {iob: value, time: new Date(time - minutesAgo * 60000).toISOString()}}
+          };
+        }
+        function render (treatments, deviceStatus) {
+          const value = iob.calcTotal(treatments, [deviceStatus], null, time);
+          iob.updateVisualisation({pluginBase: f.base, time, data: {}
+            , properties: {iob: value}, roundInsulinForDisplayFormat: String});
+          return f.major.find('.pill.iob em').text();
+        }
+        const current = render([], status(1, 1.25));
+        const pill = f.major.find('.pill.iob');
+        f.mouse(pill, 'mouseover');
+        const unavailable = render([note], status(31, 1.25));
+        const tooltipHidden = f.tooltipNode.css('display') === 'none';
+        const zero = render([note], status(0, 0));
+        return {current, unavailable, tooltipHidden, zero};
+      });
+      assert.deepEqual(result, {current: '1.25U', unavailable: '---U', tooltipHidden: true, zero: '0U'});
+    });
+  });
+
   it('clears stale COB, restores zero and refreshes the open source tooltip', async function () {
     await withPills(async page => {
       const result = await page.evaluate(() => {
