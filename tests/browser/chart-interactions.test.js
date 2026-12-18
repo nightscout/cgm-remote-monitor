@@ -74,14 +74,20 @@ describe('D3 chart interaction compatibility in a real browser', function () {
         function tooltip() {
           return {text: client.tooltip.text(), display: client.tooltip.style('display'), left: client.tooltip.style('left'), top: client.tooltip.style('top')};
         }
-        // Replies as the server's socket gives them, after a round trip.
+        // Replies as the server's socket gives them, after a round trip. A
+        // reply of 'no reply' is an acknowledgement that never came: through
+        // socket.timeout(ms) the callback gets an error, as socket.io-client
+        // gives it on a timeout or a disconnect.
         const fixture = window.chartFixture = {client, d3, mouse, treatment, tooltip, emitted: [], pending: 0,
           reply: (name, payload) => name === 'dbAdd' ? window.serverDbAdd(payload) : {result: 'success'}};
-        client.socket = {emit(name, payload, callback) {
+        const socket = client.socket = {emit(name, payload, callback) {
           fixture.emitted.push([name, payload]);
           if (!callback) return;
           fixture.pending++;
           Promise.resolve(fixture.reply(name, payload)).then(result => {fixture.pending--; callback(result);});
+        }, timeout() {
+          return {emit: (name, payload, callback) => socket.emit(name, payload, result =>
+            result === 'no reply' ? callback(new Error('operation has timed out')) : callback(null, result))};
         }};
       }, {units, layout});
       const geometry = await page.evaluate(() => {
@@ -502,7 +508,11 @@ describe('D3 chart interaction compatibility in a real browser', function () {
 
   // Drag the treatment to Move insulin and accept every dialog; returns the
   // dialogs' text and what the page sent once every reply has arrived.
-  async function moveInsulin(page, stored) {
+  // `until` is how many writes and dialogs to wait for (retries are spaced
+  // out, so no reply pending is not yet the end); it gives up after 10 s and
+  // returns what it has.
+  async function moveInsulin(page, stored, until = {}) {
+    const {emits = 1, dialogs: shown = 1} = until;
     const dialogs = [];
     page.on('dialog', async dialog => {dialogs.push(dialog.type() + ': ' + dialog.message()); await dialog.accept();});
     await page.evaluate(stored => {
@@ -512,7 +522,13 @@ describe('D3 chart interaction compatibility in a real browser', function () {
       mouse(window, 'mousemove', 400, 380, 1, space);
       mouse(window, 'mouseup', 400, 380, 0, space);
     }, stored);
-    await page.waitForFunction(() => window.chartFixture.pending === 0 && window.chartFixture.emitted.length > 0);
+    for (let waited = 0; waited < 10000; waited += 50) {
+      const {pending, sent} = await page.evaluate(() => ({pending: window.chartFixture.pending, sent: window.chartFixture.emitted.length}));
+      if (pending === 0 && sent >= emits && dialogs.length >= shown) break;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    // Anything sent late (an extra retry or write) is caught here.
+    await new Promise(resolve => setTimeout(resolve, 300));
     return {dialogs, emitted: await page.evaluate(() => window.chartFixture.emitted)};
   }
 
@@ -548,4 +564,84 @@ describe('D3 chart interaction compatibility in a real browser', function () {
       });
     });
   }
+  // The second write (taking the amount off the original) after the new
+  // record is stored. Each reply list is used in turn; the last one repeats.
+  function replies(page, lists) {
+    return page.evaluate(lists => {
+      const fixture = window.chartFixture, base = fixture.reply;
+      fixture.reply = (name, payload) => {
+        const list = lists[name];
+        return list ? (list.length > 1 ? list.shift() : list[0]) : base(name, payload);
+      };
+    }, lists);
+  }
+  const TWICE = 'insulin may now be on two treatments';
+
+  for (const [label, first] of [['fails', {result: 'Unable to process update'}], ['gets no reply', 'no reply'],
+    ['is refused', {result: 'Not permitted'}]]) {
+    it('Move insulin tries again when taking the insulin off the original ' + label + ', and stops once it is done', async function () {
+      await withChart(async page => {
+        await replies(page, {dbUpdateUnset: [first, {result: 'success'}]});
+        const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 3});
+        assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset']);
+        assert.deepEqual(emitted[2][1], emitted[1][1]);
+        assert.equal(emitted[2][1]._id, 'treatment-1');
+        assert.deepEqual(dialogs.map(text => text.split(':')[0]), ['confirm']);
+      });
+    });
+  }
+
+  it('Move insulin removes the new record and tells the user when the original keeps refusing the change', async function () {
+    await withChart(async page => {
+      await replies(page, {dbUpdateUnset: [{result: 'Not permitted'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 5, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset', 'dbRemove']);
+      assert.match(emitted[4][1]._id, /^added-/);
+      assert.equal(emitted[4][1].collection, 'treatments');
+      assert.deepEqual(dialogs.slice(1), ['alert: Saving record failed: Not permitted']);
+    });
+  });
+
+  it('Move insulin tells the user which two treatments to check when the new record cannot be removed either', async function () {
+    await withChart(async page => {
+      await replies(page, {dbUpdateUnset: [{result: 'Not permitted'}], dbRemove: [{result: 'Not permitted'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 7, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset', 'dbRemove', 'dbRemove', 'dbRemove']);
+      assert.equal(dialogs.length, 2);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: Not permitted. ' + TWICE + ', at '), dialogs[1]);
+      // The original's time and the new one, as the page shows times.
+      const times = await page.evaluate(([from, to]) => [new Date(from).toLocaleTimeString(), new Date(to).toLocaleTimeString()],
+        [await page.evaluate(() => window.chartFixture.client.now - 3600000), emitted[0][1].data.created_at]);
+      assert.ok(dialogs[1].endsWith(', at ' + times[0] + ' and ' + times[1] + ': remove it from one'), dialogs[1]);
+    });
+  });
+
+  it('Move insulin keeps the new record and tells the user when the server cannot say whether the original changed', async function () {
+    await withChart(async page => {
+      // The change may have been written; removing the new record could
+      // then lose the insulin.
+      await replies(page, {dbUpdateUnset: [{result: 'Unable to process update'}]});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 4, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd', 'dbUpdateUnset', 'dbUpdateUnset', 'dbUpdateUnset']);
+      assert.equal(dialogs.length, 2);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: Unable to process update. ' + TWICE + ', at '), dialogs[1]);
+    });
+  });
+
+  it('Move insulin warns about two treatments when the new record gets no reply', async function () {
+    await withChart(async page => {
+      await replies(page, {dbAdd: ['no reply']});
+      const {dialogs, emitted} = await moveInsulin(page, {}, {emits: 1, dialogs: 2});
+      assert.deepEqual(emitted.map(([name]) => name), ['dbAdd']);
+      assert.ok(dialogs[1].startsWith('alert: Saving record failed: no reply. ' + TWICE + ', at '), dialogs[1]);
+    });
+  });
+
+  it('Move insulin on a record whose insulin holds no number writes nothing and tells the user', async function () {
+    await withChart(async page => {
+      const {dialogs, emitted} = await moveInsulin(page, {insulin: 'abc'}, {emits: 0, dialogs: 2});
+      assert.deepEqual(emitted, []);
+      assert.deepEqual(dialogs.slice(1), ['alert: Saving record failed: insulin holds no number']);
+    });
+  });
 });
