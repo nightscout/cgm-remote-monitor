@@ -105,6 +105,9 @@ shared window, Nightscout limits that network peer to 300 sign-in attempts per
 minute across replicas. Excess attempts receive HTTP 429 and `Retry-After: 60`.
 An existing signed session alone is exempt. If several sites use one database,
 give each its own `MONGO_AUTHENTICATION_COLLECTIONS_PREFIX` as before.
+The API v2 token exchange also has an unconditional limit of 600 requests per
+minute per transport peer on each process. A client that receives HTTP 429
+should wait for `Retry-After` before retrying the exchange.
 
 Older clients may still send `?secret=` or `?token=` in a URL. These requests
 remain supported in v16, but the credential can appear in browser history,

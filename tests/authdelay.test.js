@@ -111,32 +111,39 @@ describe('Authentication failure throttling', function () {
   });
 
   it('shares failures between separate Node processes and concurrent replicas', async function () {
-    const {execFile} = require('node:child_process');
-    const {promisify} = require('node:util');
-    const run = promisify(execFile);
+    const {fork} = require('node:child_process');
+    const {once} = require('node:events');
     const worker = require('node:path').join(__dirname, 'fixtures/shared-peer-worker.js');
-    const peer = 'replica-peer-' + Date.now();
-    const call = async function call (action, address, credential) {
-      const {stdout} = await run(process.execPath, [worker, action, peer, address, credential]);
-      return JSON.parse(stdout.trim().split('\n').at(-1));
-    };
+    const children = [fork(worker, {stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
+      , fork(worker, {stdio: ['ignore', 'ignore', 'ignore', 'ipc']})];
+    const ready = children.map(child => once(child, 'message'));
+    async function send (child, action, peer, ip, secret) {
+      const reply = once(child, 'message');
+      child.send({action, peer, ip, secret});
+      const [result] = await reply;
+      if (result.error) throw new Error(result.error);
+      return result;
+    }
+    try {
+      for (const [message] of await Promise.all(ready)) {
+        if (message.error) throw new Error(message.error);
+      }
+      const peer = 'replica-peer-' + Date.now();
+      await send(children[0], 'fail', peer, 'forged-a', 'guess-a');
+      await send(children[1], 'fail', peer, 'forged-b', 'guess-b');
+      (await send(children[0], 'read', peer, 'forged-c', 'valid')).wait.should.be.above(0);
 
-    await call('fail', 'forged-a', 'guess-a');
-    await call('fail', 'forged-b', 'guess-b');
-    (await call('read', 'forged-c', 'valid')).wait.should.be.above(0);
-
-    const concurrentPeer = peer + '-concurrent';
-    const concurrent = async function concurrent (address, credential) {
-      const {stdout} = await run(process.execPath, [worker, 'fail', concurrentPeer, address, credential]);
-      return JSON.parse(stdout.trim().split('\n').at(-1));
-    };
-    await Promise.all([concurrent('forged-d', 'guess-d'), concurrent('forged-e', 'guess-e')]);
-    const {stdout} = await run(process.execPath, [worker, 'read', concurrentPeer, 'forged-f', 'valid']);
-    JSON.parse(stdout.trim().split('\n').at(-1)).wait.should.be.above(0);
+      const concurrentPeer = peer + '-concurrent';
+      await Promise.all([send(children[0], 'fail', concurrentPeer, 'forged-d', 'guess-d')
+        , send(children[1], 'fail', concurrentPeer, 'forged-e', 'guess-e')]);
+      (await send(children[0], 'read', concurrentPeer, 'forged-f', 'valid')).wait.should.be.above(0);
+    } finally {
+      children.forEach(child => child.kill());
+    }
   });
 
   it('enforces one database quota across replicas after mixed failures', async function () {
-    const peer = 'quota-peer-' + Date.now();
+    const peer = '127.0.0.42';
     const data = {peer, ip: 'forged-c', api_secret: API_SECRET};
     await self.ctx.authorization.resolve({peer, ip: 'forged-a', api_secret: 'quota-guess-a'});
     await self.ctx.authorization.resolve({peer, ip: 'forged-b', api_secret: 'quota-guess-b'});
@@ -152,7 +159,7 @@ describe('Authentication failure throttling', function () {
     results.some(result => result.throttled).should.equal(true);
     const saved = await collection.findOne({_id: id});
     saved.quotaUsed.should.equal(302);
-    const unaffected = await other.resolve({...data, peer: peer + '-other'});
+    const unaffected = await other.resolve({...data, peer: '127.0.0.43'});
     other.checkMultiple('api:entries:read', unaffected.shiros).should.equal(true);
 
     const limitedApp = require('express')();
@@ -166,7 +173,8 @@ describe('Authentication failure throttling', function () {
     response.headers['retry-after'].should.equal('60');
 
     limitedApp.set('API3_SECURITY_ENABLE', true);
-    limitedApp.get('/v3-limited', async function api3Auth (req, res) {
+    limitedApp.get('/v3-limited', require('express-rate-limit').rateLimit({windowMs: 60000, limit: 1000})
+      , async function api3Auth (req, res) {
       try {
         await require('../lib/api3/security').authenticate({app: limitedApp, ctx: self.ctx
           , env: self.env, req, res});
