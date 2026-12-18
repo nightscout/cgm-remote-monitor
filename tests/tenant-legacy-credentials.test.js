@@ -168,7 +168,8 @@ describe('tenant legacy credentials against shipping authentication', function (
     const current = await renameFirstSubject();
     assert.notEqual(current.accessTokenDigest, original.accessTokenDigest);
     for (const credential of [original.accessTokenDigest, original.accessTokenDigest.slice(0, 16)]) {
-      assert.equal(storage.findSubject(credential), null, 'old hash includes the old display prefix');
+      // Shipping findSubject answers no subject as undefined for a string since nightscout#9013.
+      assert.ok(!storage.findSubject(credential), 'old hash includes the old display prefix');
       assert.equal(await verify(context, { apiSecret: credential }), null);
     }
     for (const credential of [current.accessTokenDigest, current.accessTokenDigest.slice(0, 16)]) {
