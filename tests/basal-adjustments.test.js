@@ -143,4 +143,48 @@ describe('Chart-independent basal adjustments', function () {
     const result = adjustments.calculate(profile, DAY, moment);
     assert.deepEqual(result.positive, Array(24).fill(1));
   });
+
+  function marked (mills, state) {
+    return {mills, eventType: 'Note', basalDelivery: {version: 1, stream: 'pump', state}};
+  }
+
+  it('keeps unaffected hours across a 255-minute interruption but withholds daily totals', function () {
+    const at = START + 7 * HOUR + 24 * 60000 + 24000;
+    const model = adjustments.prepare(createProfile([record()], {moment}), {profiles: [record()],
+      treatments: [marked(at, 'interrupted'), marked(at + 255 * 60000, 'resumed')]}, moment);
+    const day = model.calculate(DAY);
+    assert.deepEqual(day.positive.slice(6, 13), [0, null, null, null, null, null, 0]);
+    assert.deepEqual(day.negative, day.positive);
+    for (const value of [day.base, day.positiveTotal, day.negativeTotal]) assert.ok(Number.isNaN(value));
+    close(model.calculate('2026-10-22').base, 24);
+  });
+
+  it('carries an interruption across midnight even with one second missing on each side', function () {
+    const profile = fixedProfile('UTC');
+    const index = require('../lib/basal-coverage')([marked(START - 1000, 'interrupted'), marked(START + 1000, 'resumed')]);
+    const day = date => adjustments.calculate(profile, date, moment, -Infinity, profile, index);
+    assert.equal(day('2026-10-20').positive[23], null);
+    assert.equal(day(DAY).positive[0], null);
+    assert.equal(day(DAY).positive[1], 1);
+  });
+
+  it('keeps a bounded 45-minute zero and counts it exactly once', function () {
+    const zero = {mills: START, eventType: 'Temp Basal', absolute: 0, duration: 45,
+      basalDelivery: {version: 1, state: 'observed', stream: 'pump'}};
+    const data = {profiles: [record()], tempbasalTreatments: [zero], treatments: [
+      marked(START, 'interrupted'), zero, marked(START + 45 * 60000, 'resumed')]};
+    const result = adjustments.prepare(createProfile([record()], {moment}), data, moment).calculate(DAY);
+    assert.equal(result.interrupted, false);
+    close(result.negativeTotal, -.75);
+    close(result.base + result.negativeTotal, 23.25);
+  });
+
+  it('invalidates a repeated DST bin if only its second occurrence is interrupted', function () {
+    const profile = fixedProfile('America/New_York');
+    const at = Date.parse('2026-11-01T06:11:00Z');
+    const index = require('../lib/basal-coverage')([marked(at, 'interrupted'), marked(at + 1000, 'resumed')]);
+    const result = adjustments.calculate(profile, '2026-11-01', moment, -Infinity, profile, index);
+    assert.deepEqual(result.positive.slice(0, 3), [1, null, 1]);
+    assert.ok(Number.isNaN(result.base));
+  });
 });

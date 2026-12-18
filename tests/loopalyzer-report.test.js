@@ -46,6 +46,21 @@ describe('Loopalyzer report glucose chart', function () {
     moment.tz.setDefault(previousZone);
   });
 
+  it('excludes an interrupted five-minute slot from the basal and delta curves', function () {
+    const report = require('../lib/report_plugins/loopalyzer')();
+    const calendar = {parseInTimezone: day => moment.utc(day)};
+    const model = {getTempBasal: () => ({basal: 1, tempbasal: 2})};
+    const marker = (mills, state) => ({eventType: 'Note', mills, basalDelivery: {version: 1, stream: 'x', state}});
+    const coverage = require('../lib/basal-coverage')([
+      marker(PLOT_START + 1000, 'interrupted'), marker(PLOT_START + 2000, 'resumed')
+    ]);
+    for (const sample of [report.getBasals, report.getTempBasalDeltas]) {
+      const values = report.avg(sample({}, [DAY], calendar, {profile: model, coverage}));
+      assert.ok(Number.isNaN(values[0][1]));
+      assert.equal(values[1][1], 1);
+    }
+  });
+
   function reading (day, offset, value) {
     return {
       displayTime: new Date(moment.tz(day, TIMEZONE).valueOf() + offset)

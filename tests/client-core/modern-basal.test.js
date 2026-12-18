@@ -73,4 +73,27 @@ describe('modern basal rendering', function () {
     assert.strictEqual(env.document.querySelector('.tempbasaltext').textContent, '0.00U');
     assert.strictEqual(env.document.querySelector('#modern-basal-fill'), null);
   });
+
+  ['2014', 'modern'].forEach(theme => {
+    it('splits the delivered path and fills but keeps the schedule in ' + theme, function () {
+      const client = render(theme, 'default');
+      const [start, end] = client.chart.createAdjustedRange().map(Number);
+      const at = Math.floor(start + (end - start) / 4);
+      const note = (mills, state) => ({eventType: 'Note', mills, basalDelivery: {version: 1, stream: 'a', state}});
+      client.sbx.data.treatments = [note(at, 'interrupted'), note(at + 1000, 'resumed')];
+      client.renderer.addBasals(client);
+      const path = name => env.document.querySelector('.' + name).getAttribute('d');
+      assert.equal(path('basalline').match(/M/g).length, 2);
+      assert.equal(path('basalarea').match(/M/g).length, 2);
+      assert.equal(path('notempline').match(/M/g).length, 1);
+      client.sbx.data.treatments = [note(start - 1, 'interrupted')];
+      client.renderer.addBasals(client);
+      assert.equal(path('basalline'), null);
+      assert.ok(path('notempline'));
+      assert.equal(env.document.querySelector('.tempbasaltext'), null);
+      client.sbx.data.treatments = [];
+      client.renderer.addBasals(client);
+      assert.equal(path('basalline').match(/M/g).length, 1);
+    });
+  });
 });

@@ -286,15 +286,22 @@ describe('day-to-day report: events with a duration', function () {
     assert.ok(env.document.querySelector('#daytodaycharts').textContent.includes('Not available'));
   });
 
-  it('labels unavailable insulin averages when profile history does not cover the selected days', function () {
+  it('includes only days with profile history in the stated denominator', function () {
     for (const theme of ['2014', 'immersive']) {
       for (const reportProfiles of [[], [{startDate: DAY2 + 'T00:00:00Z'}]]) {
         render([DAY1, DAY2], [], {theme, reportProfiles, insulindistribution: true});
         const report = env.document.querySelector('#daytodaycharts');
         assert.equal(report.querySelector('.daily-insulin-total').textContent, '—');
         assert.ok(!report.textContent.includes('NaN'), report.textContent);
-        assert.match(report.textContent, /TDD average:\s*—/);
-        assert.match(report.textContent, /Basal average:\s*—/);
+        if (reportProfiles.length) {
+          assert.match(report.textContent, /TDD average:\s*15\.6U/);
+          assert.match(report.textContent, /Basal average:\s*100%/);
+          assert.match(report.textContent, /1\/2 days/);
+        } else {
+          assert.match(report.textContent, /TDD average:\s*—/);
+          assert.match(report.textContent, /Basal average:\s*—/);
+          assert.match(report.textContent, /0\/2 days/);
+        }
         assert.match(report.textContent, /Carbs average:\s*0g/);
       }
     }
@@ -465,4 +472,21 @@ describe('day-to-day report: events with a duration', function () {
     assert.deepEqual(bands(DAY2), []);
     assert.equal(label(DAY2, 'Hidden note'), undefined);
   });
+
+  for (const basal of [true, false]) {
+    it('shows only complete days in insulin averages with the basal layer ' + basal, function () {
+      const marker = (hours, state) => event('Note', DAY1, hours, 0, {basalDelivery: {version: 1, stream: 'x', state}});
+      render([DAY1, DAY2], [marker(3, 'interrupted'), marker(4, 'resumed'), event('Bolus', DAY1, 5, 0, {insulin: 2})],
+        {basal, basalRate: 1, insulindistribution: true, notes: false});
+      const report = env.document.querySelector('#daytodaycharts');
+      assert.deepEqual(Array.from(report.querySelectorAll('.daily-insulin-total'), node => node.textContent), ['—', '24.0']);
+      assert.equal(report.querySelector('.daily-bolus-only').textContent, 'Bolus 2.0 U');
+      assert.match(report.textContent, /TDD average:\s*24\.0U/);
+      assert.match(report.textContent, /1\/2 days/);
+      if (basal) {
+        assert.equal(report.querySelector('.basalline').getAttribute('d').match(/M/g).length, 2);
+        assert.equal(report.querySelector('.notempline').getAttribute('d').match(/M/g).length, 1);
+      }
+    });
+  }
 });

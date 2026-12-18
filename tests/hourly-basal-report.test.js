@@ -79,4 +79,15 @@ describe('Hourly basal report without drawing Day to Day', function () {
     assert.equal(average.querySelector('.basal-added').textContent, '0.00 (0)');
     assert.equal(average.querySelector('.basal-net').textContent, '-0.50');
   });
+
+  it('leaves a gap only in the affected hour and exposes its denominator', function () {
+    const note = (mills, state) => ({eventType: 'Note', mills, basalDelivery: {stream: 'pump', version: 1, state}});
+    data.treatments = [note(START - 1000, 'interrupted'), note(START + 1000, 'resumed')];
+    render([DAY, NEXT]);
+    assert.equal(cells()[0].textContent, '—');
+    assert.equal(cells()[1].querySelector('.basal-net').textContent, '0.50');
+    const average = env.document.querySelector('.hourly-basal-average td');
+    assert.equal(average.title, '1/2 days');
+    assert.equal(average.querySelector('.basal-net').textContent, '0.00');
+  });
 });
