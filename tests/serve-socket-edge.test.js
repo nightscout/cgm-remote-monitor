@@ -37,7 +37,7 @@ it('canonical tenant routing follows current map; selectors and unknown hosts ne
   let forwarded;
   const servers = ['one','two'].map(label => http.createServer((req, res) => { calls++; forwarded = [req.headers['x-forwarded-host'], req.headers['x-forwarded-proto']]; res.end(label + ':' + req.headers.host); }));
   const origins = await Promise.all(servers.map(listen));
-  const reader = ui.create({ settings: { maxTenants: 2, refreshMs: 250, maxInflight: 8, theme: 'default' },
+  const reader = ui.create({ settings: { maxTenants: 2, refreshMs: 250, maxInflight: 8 },
     store: { revision: async () => '1', entry: async () => { throw new Error('No tenant attributes'); }, lookup: async host => ({ 'one.example.test': a, 'two.example.test': b })[host] ? { tenant: ({ 'one.example.test': a, 'two.example.test': b })[host], state: 'active', kind: 'alias' } : null }, resolverFactory });
   await reader.start();
   const routes = new Map([[a, origins[0]], [b, origins[1]]]);
@@ -322,7 +322,7 @@ it('a slice that is not ready: socket-edge answers 503 with a Retry-After within
     const hosts = new Map([['one.example.test', initial[0]], ['two.example.test', initial[1]]]);
     let revision = 1;
     const reader = require('../lib/server/serve/ui-registry').create({
-      settings: { maxTenants: 4, refreshMs: 250, maxInflight: 8, theme: 'default' },
+      settings: { maxTenants: 4, refreshMs: 250, maxInflight: 8 },
       store: { revision: async () => String(revision),
         entry: async () => { throw new Error('The routing fixture only admits host lookup'); },
         lookup: async host => hosts.has(host) ? { tenant: hosts.get(host), state: 'active', kind: 'alias' } : null },

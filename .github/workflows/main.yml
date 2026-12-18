@@ -483,7 +483,9 @@ jobs:
             -c "CREATE ROLE smoke_seal LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_operator" \
             -c "CREATE ROLE smoke_seal_owner LOGIN PASSWORD 'smokepw' IN ROLE nightscout_seal_owner" \
             -c "INSERT INTO nightscout.tenant_registry(tenant_id,state,signing_version) VALUES ('5e0c0e00-0000-4000-8000-000000000001','active',1)" \
-            -c "INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES ('smoke.example.test','5e0c0e00-0000-4000-8000-000000000001','alias')"
+            -c "INSERT INTO nightscout.tenant_registry_hosts(host,tenant_id,kind) VALUES ('smoke.example.test','5e0c0e00-0000-4000-8000-000000000001','alias')" \
+            -c "INSERT INTO nightscout.tenant_settings(tenant_id,version,values,environment) VALUES ('5e0c0e00-0000-4000-8000-000000000001',1,'{}','{\"THEME\":\"reserved\"}')" \
+            -c "INSERT INTO nightscout.tenant_operator_policy(tenant_id,generation,policy,principal,consumer,event_time) VALUES ('5e0c0e00-0000-4000-8000-000000000001',1,'{\"deployment\":{},\"overrides\":{}}','smoke','smoke',1)"
           docker run --detach --name ns-smoke-role --network ns-smoke-net \
             -e TRUST_PROXY=false \
             -e NS_REALTIME_PG="$(login smoke_rt)" \
@@ -504,13 +506,15 @@ jobs:
           ready ns-smoke-role nightscout healthcheck --endpoint ready
           # One status for GET <path> with Host <host> on 127.0.0.1:<port>, from inside a container.
           status() { docker exec "$1" node -e 'require("http").get({host:"127.0.0.1",port:+process.argv[1],path:process.argv[3],headers:{host:process.argv[2]}},r=>{console.log(r.statusCode);r.resume()}).on("error",()=>console.log(0))' "$2" "$3" "$4"; }
-          printf '{"version":2,"registry":{"connectionEnv":"NS_UI_PG"},"theme":"default"}' > "$SMOKE_DIR/ui.json"
+          printf '{"version":2,"registry":{"connectionEnv":"NS_UI_PG"}}' > "$SMOKE_DIR/ui.json"
           chmod 755 "$SMOKE_DIR"; chmod 644 "$SMOKE_DIR/ui.json"
           docker run --detach --name ns-smoke-ui --network ns-smoke-net -v "$SMOKE_DIR:/run/ns-ui:ro" \
             -e UI_PUBLIC_CONFIG=/run/ns-ui/ui.json -e NS_UI_PG="$(login smoke_ui)" -e TRUST_PROXY=false \
             "$IMAGE" nightscout multitenant ui
           ready ns-smoke-ui node -e 'fetch("http://127.0.0.1:1340/healthz").then(r=>{if(!r.ok)process.exit(1)},()=>process.exit(1))'
           test "$(status ns-smoke-ui 1340 smoke.example.test /)" = 200
+          # The page carries the tenant's stored THEME (BF-262), read through the ui login.
+          docker exec ns-smoke-ui node -e 'require("http").get({host:"127.0.0.1",port:1340,path:"/",headers:{host:"smoke.example.test"}},r=>{let b="";r.on("data",c=>b+=c);r.on("end",()=>process.exit(/<html class="modern-ui theme-reserved palette-standard readings-dots">/.test(b)?0:1))})'
           test "$(status ns-smoke-ui 1340 smoke.example.test /bundle/js/bundle.app.js)" = 200
           test "$(status ns-smoke-ui 1340 unknown.example.test /)" = 421
           RULE=$(docker run --rm "$IMAGE" node -p 'require("/opt/app/lib/pool-membership/slice").RULE')

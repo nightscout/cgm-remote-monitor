@@ -16,7 +16,7 @@ const { ServerResponse } = require('node:http');
 function request(app, host, url = '/') {
   return new Promise((resolve, reject) => {
     const req = new Readable({ read() { this.push(null); } });
-    req.method = 'GET'; req.url = url; req.headers = { host }; req.socket = {};
+    req.method = 'GET'; req.url = url; req.headers = { host }; req.rawHeaders = host === undefined ? [] : ['Host', host]; req.socket = {};
     const res = new ServerResponse(req);
     res.end = data => { resolve({ status: res.statusCode, headers: res.getHeaders(), body: String(data || '') }); return res; };
     app.handle(req, res, reject);
@@ -24,30 +24,12 @@ function request(app, host, url = '/') {
 }
 
 describe('multitenant ui role: public boundary', function () {
-  it('routes actual page rendering by public host and refuses unknown tenants without a listener', async function () {
-    const themes = { 'one.example.test': 'default', 'two.example.test': 'modern' };
-    const presentation = { resolve: async req => { const theme = themes[String(req.headers.host).split(':')[0]]; return theme && { theme }; } };
-    const app = ui.createApp({ config: { version: 2, registry: { connectionEnv: 'UI_REGISTRY_PG' }, theme: 'default' }, presentation });
-    const first = await request(app, 'one.example.test:8080');
-    const second = await request(app, 'two.example.test:8080');
-    assert.equal(first.status, 200); assert.equal(second.status, 200);
-    // Each host renders with its own tenant's presentation. Core's pages now map both
-    // ui theme values to the responsive page (lib/display-settings.js THEME_ALIASES);
-    // the class carries the configured value.
-    assert.match(first.body, /<html class="modern-ui theme-default">/);
-    assert.match(second.body, /<html class="modern-ui theme-modern">/);
-    assert.equal(first.headers['cache-control'], 'no-store');
-    assert.equal(first.headers['referrer-policy'], 'no-referrer');
-    assert.equal((await request(app, 'foreign.example.test')).status, 421);
-    assert.equal((await request(app, 'one.example.test', '/admin')).status, 404);
-  });
-
   it('renders the actual shipped pages and retains same-origin scripts and existing authentication UI', async function () {
     const ejs = require('ejs');
     for (const [route, page] of Object.entries(ui.PAGES)) {
       const html = await ejs.renderFile(path.resolve(__dirname, '../views', page.file), {
         ...page, locals: { bundle: '/bundle', mode: 'production', cachebuster: 'source-render' },
-        settings: { theme: 'default' }
+        settings: require('../lib/server/settings-from-env').parse({}).settings
       });
       assert.match(html, /\/bundle\/js\/bundle\.app\.js/);
       assert.match(html, /src="\/socket\.io\/socket\.io\.js"/);
@@ -102,13 +84,13 @@ describe('multitenant ui role: startup refusal names its cause', function () {
 });
 
 describe('multitenant ui role: registry reader (UI_PUBLIC_CONFIG version 2)', function () {
-  const config = () => ({ version: 2, registry: { connectionEnv: 'UI_REGISTRY_PG', maxTenants: 2, refreshMs: 250, maxInflight: 2 }, theme: 'modern' });
+  const config = () => ({ version: 2, registry: { connectionEnv: 'UI_REGISTRY_PG', maxTenants: 2, refreshMs: 250, maxInflight: 2 } });
   const request = (host, extra = {}) => ({ headers: { host, ...extra }, rawHeaders: ['Host', host, ...Object.entries(extra).flat()] });
   const resolverFactory = require('../lib/tenant-registry/resolver').createRegistryResolver;
 
   it('accepts exact v2 config and rejects source paths, a tenant list and unbounded inputs', function () {
-    assert.equal(uiRegistry.parse(config()).theme, 'modern');
-    for (const mutate of [c => { c.tenants = []; }, c => { c.registry.module = '/tmp/provider'; }, c => { c.registry.maxInflight = 0; }, c => { c.registry.maxTenants = 0; }, c => { c.registry.connectionEnv = 'invalid'; }, c => { c.theme = 'other'; }]) {
+    assert.deepEqual(uiRegistry.parse(config()), { connectionEnv: 'UI_REGISTRY_PG', maxTenants: 2, refreshMs: 250, maxInflight: 2 });
+    for (const mutate of [c => { c.tenants = []; }, c => { c.registry.module = '/tmp/provider'; }, c => { c.registry.maxInflight = 0; }, c => { c.registry.maxTenants = 0; }, c => { c.registry.connectionEnv = 'invalid'; }, c => { c.theme = 'default'; }]) {
       const value = config(); mutate(value); assert.throws(() => uiRegistry.parse(value), /UI_REGISTRY_CONFIG_INVALID/);
     }
   });
@@ -128,20 +110,20 @@ describe('multitenant ui role: registry reader (UI_PUBLIC_CONFIG version 2)', fu
     const store = { revision: async () => revision, entry: async () => { throw new Error('UI must never request tenant attributes'); }, lookup: async host => { lookups++; const found = aliases.get(host); return found ? { ...found, kind: 'alias' } : null; } };
     const reader = uiRegistry.create({ settings: uiRegistry.parse(config()), store, resolverFactory, resolverOptions: { now: () => at, schedule: () => null, cancel: () => {} } });
     try {
-      await reader.start(); assert.equal((await reader.resolve(request('a.example.test'))).theme, 'modern');
-      await assert.rejects(reader.resolve(request('new.example.test')), /TENANT_HOST_UNKNOWN/);
+      await reader.start(); assert.equal(await reader.resolveTenant(request('a.example.test')), '11111111-1111-4111-8111-111111111111');
+      await assert.rejects(reader.resolveTenant(request('new.example.test')), /TENANT_HOST_UNKNOWN/);
       aliases.set('new.example.test', { tenant: '22222222-2222-4222-8222-222222222222', state: 'active' }); revision = '2'; await reader.poll();
-      assert.equal((await reader.resolve(request('new.example.test'))).theme, 'modern');
-      const before = lookups; await reader.resolve(request('new.example.test')); assert.equal(lookups, before);
-      for (const host of ['internal.svc.cluster.local', 'unregistered.example.test']) await assert.rejects(reader.resolve(request(host)), /TENANT_HOST_UNKNOWN/);
-      await assert.rejects(reader.resolve(request('a.example.test', { 'x-forwarded-host': 'new.example.test' })), /TENANT_PROXY_UNTRUSTED/);
-      await assert.rejects(reader.resolve(request('new.example.test', { 'x-resolved-tenant': aliases.get('a.example.test').tenant })), /TENANT_PROXY_UNTRUSTED/);
-      aliases.delete('a.example.test'); revision = '3'; await reader.poll(); await assert.rejects(reader.resolve(request('a.example.test')), /TENANT_HOST_UNKNOWN/);
-      for (let i = 0; i < 10; i++) { const host = 'known-' + i + '.example.test'; aliases.set(host, aliases.get('new.example.test')); await reader.resolve(request(host)); }
+      assert.equal(await reader.resolveTenant(request('new.example.test')), '22222222-2222-4222-8222-222222222222');
+      const before = lookups; await reader.resolveTenant(request('new.example.test')); assert.equal(lookups, before);
+      for (const host of ['internal.svc.cluster.local', 'unregistered.example.test']) await assert.rejects(reader.resolveTenant(request(host)), /TENANT_HOST_UNKNOWN/);
+      await assert.rejects(reader.resolveTenant(request('a.example.test', { 'x-forwarded-host': 'new.example.test' })), /TENANT_PROXY_UNTRUSTED/);
+      await assert.rejects(reader.resolveTenant(request('new.example.test', { 'x-resolved-tenant': aliases.get('a.example.test').tenant })), /TENANT_PROXY_UNTRUSTED/);
+      aliases.delete('a.example.test'); revision = '3'; await reader.poll(); await assert.rejects(reader.resolveTenant(request('a.example.test')), /TENANT_HOST_UNKNOWN/);
+      for (let i = 0; i < 10; i++) { const host = 'known-' + i + '.example.test'; aliases.set(host, aliases.get('new.example.test')); await reader.resolveTenant(request(host)); }
       assert.equal(reader.stats().cached, 2); assert.ok(reader.stats().evictions > 0);
-      for (let i = 0; i < 1050; i++) await reader.resolve(request('unknown-' + i + '.example.test')).catch(() => {});
+      for (let i = 0; i < 1050; i++) await reader.resolveTenant(request('unknown-' + i + '.example.test')).catch(() => {});
       assert.ok(reader.stats().negative <= 1024); assert.ok(reader.stats().cached <= 2);
-      at = 1000; await reader.resolve(request('new.example.test')); assert.ok(lookups > before);
+      at = 1000; await reader.resolveTenant(request('new.example.test')); assert.ok(lookups > before);
     } finally { await reader.close(); }
   });
 
@@ -159,6 +141,86 @@ describe('multitenant ui role: registry reader (UI_PUBLIC_CONFIG version 2)', fu
   it('in-flight unknown hosts have a fixed refusal budget and the owned connection closes once', async function () {
     let resolve, closed = 0; const hold = new Promise(done => { resolve = done; });
     const reader = uiRegistry.create({ settings: uiRegistry.parse(config()), store: {}, resolverFactory: () => ({ start: async () => {}, resolve: () => hold, poll: async () => {}, stats: () => ({}), close: () => {} }), close: async () => { closed++; } });
-    const one = reader.resolve({}), two = reader.resolve({}); await assert.rejects(reader.resolve({}), /UI_REGISTRY_UNAVAILABLE/); resolve(); await Promise.all([one, two]); await reader.close(); await reader.close(); assert.equal(closed, 1); await assert.rejects(reader.resolve({}), /UI_REGISTRY_UNAVAILABLE/);
+    const one = reader.resolveTenant({}), two = reader.resolveTenant({}); await assert.rejects(reader.resolveTenant({}), /UI_REGISTRY_UNAVAILABLE/); resolve(); await Promise.all([one, two]); await reader.close(); await reader.close(); assert.equal(closed, 1); await assert.rejects(reader.resolveTenant({}), /UI_REGISTRY_UNAVAILABLE/);
+  });
+});
+
+// BF-262: the ui renders every page with the requesting tenant's resolved
+// THEME, PALETTE and READINGS, read as the api reads them (the tenant settings
+// store, lib/tenant-settings/component.js resolveEffectiveSettings, then
+// lib/server/tenant-app/presentation-environment.js), and equal to a single
+// site's render of the same environment (lib/server/settings-from-env.js parse,
+// as lib/server/env.js reads THEME, PALETTE and READINGS).
+describe('multitenant ui role: each tenant renders with its display settings, as a single site does (BF-262)', function () {
+  const ejs = require('ejs');
+  const fromEnv = require('../lib/server/settings-from-env');
+  const { resolveEffectiveSettings } = require('../lib/tenant-settings/component');
+  const resolverFactory = require('../lib/tenant-registry/resolver').createRegistryResolver;
+  const POLICY = Object.freeze({ generation: 1, deployment: {}, overrides: {} });
+  // Synthetic tenants: host, tenant id, stored environment document.
+  const TENANTS = [
+    ['immersive.example.test', '11111111-1111-4111-8111-111111111111', { THEME: 'immersive' }],
+    ['reserved.example.test', '22222222-2222-4222-8222-222222222222', { THEME: 'reserved', READINGS: 'line' }],
+    ['classic.example.test', '33333333-3333-4333-8333-333333333333', { THEME: '2014' }],
+    ['contrast.example.test', '44444444-4444-4444-8444-444444444444', { PALETTE: 'high-contrast' }],
+    ['unset.example.test', '55555555-5555-4555-8555-555555555555', {}]
+  ];
+  const config = () => ({ version: 2, registry: { connectionEnv: 'UI_REGISTRY_PG', maxTenants: 8, refreshMs: 250, maxInflight: 8 } });
+  // The page head a single site and the ui must agree on: the <html> classes and the viewport.
+  const head = html => ({ html: (html.match(/<html[^>]*>/) || [null])[0], viewport: (html.match(/<meta name="viewport"[^>]*>/) || [null])[0] });
+  const singleSite = (page, environment) => ejs.renderFile(path.resolve(__dirname, '../views', page.file), {
+    ...page, locals: { bundle: '/bundle', mode: 'production', cachebuster: 'x' }, settings: fromEnv.parse(environment).settings
+  }).then(head);
+  let reader, reads;
+  function open (environmentOf = tenant => TENANTS.find(row => row[1] === tenant)[2]) {
+    reads = [];
+    const store = { revision: async () => '1', entry: async () => { throw new Error('UI must never request tenant attributes'); },
+      lookup: async host => { const row = TENANTS.find(([name]) => name === host); return row ? { tenant: row[1], state: 'active', kind: 'alias' } : null; } };
+    const display = { read: async tenant => { reads.push(tenant); return resolveEffectiveSettings({ version: 1, values: {}, environment: environmentOf(tenant) }, POLICY); } };
+    reader = uiRegistry.create({ settings: uiRegistry.parse(config()), store, display, resolverFactory,
+      resolverOptions: { schedule: () => null, cancel: () => {} } });
+    return reader.start().then(() => ui.createApp({ config: config(), presentation: reader }));
+  }
+  afterEach(async function () { if (reader) await reader.close(); reader = undefined; });
+
+  it('renders /, /food, /profile and /report for THEME immersive, reserved, 2014, PALETTE high-contrast and none set as a single site does', async function () {
+    const app = await open();
+    for (const [host, tenant, environment] of TENANTS) {
+      for (const [route, page] of Object.entries(ui.PAGES)) {
+        const served = await request(app, host, route);
+        assert.equal(served.status, 200, host + route);
+        assert.deepEqual(head(served.body), await singleSite(page, environment), host + route);
+      }
+      assert.ok(reads.includes(tenant), 'the tenant\'s own settings were read: ' + host);
+    }
+    // The classes a stylesheet and the client use (lib/display-settings.js htmlClasses), not a deployment value.
+    const contrast = head((await request(app, 'contrast.example.test')).body).html;
+    assert.equal(contrast, '<html class="modern-ui ' + require('../lib/display-settings').htmlClasses({ palette: 'high-contrast' }).join(' ') + '">');
+    assert.match(head((await request(app, 'classic.example.test')).body).viewport, /user-scalable=0/);
+    const page = await request(app, 'immersive.example.test');
+    assert.equal(page.headers['cache-control'], 'no-store');
+    assert.equal(page.headers['referrer-policy'], 'no-referrer');
+    assert.equal((await request(app, 'foreign.example.test')).status, 421);
+    assert.equal((await request(app, 'immersive.example.test', '/admin')).status, 404);
+  });
+
+  it('reads the settings afresh for each page, so a changed setting renders on the next load', async function () {
+    let theme = 'immersive';
+    const app = await open(() => ({ THEME: theme }));
+    assert.match(head((await request(app, 'unset.example.test')).body).html, /theme-immersive/);
+    theme = '2014';
+    assert.equal(head((await request(app, 'unset.example.test')).body).html, (await singleSite(ui.PAGES['/'], { THEME: '2014' })).html);
+  });
+
+  it('answers 503 when the tenant\'s settings cannot be read, never another tenant\'s or a default page', async function () {
+    const app = await open(() => { throw Object.assign(new Error('SETTINGS_POLICY_UNAVAILABLE'), { code: 'SETTINGS_POLICY_UNAVAILABLE' }); });
+    assert.equal((await request(app, 'immersive.example.test')).status, 503);
+    assert.equal((await request(app, 'foreign.example.test')).status, 421);
+    assert.equal((await request(app, 'immersive.example.test', '/healthz')).status, 200);
+  });
+
+  it('refuses a configuration carrying the retired deployment theme like any unknown field', function () {
+    assert.throws(() => uiRegistry.parse({ ...config(), theme: 'default' }), /UI_REGISTRY_CONFIG_INVALID/);
+    assert.throws(() => ui.parseConfig({ ...config(), theme: 'default' }), /UI_REGISTRY_CONFIG_INVALID/);
   });
 });

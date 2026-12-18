@@ -68,11 +68,17 @@ clinical deadline; a larger value is refused), realtime and evaluator slices (la
 `nightscout multitenant ui` and `nightscout multitenant socket-edge` each run alone in
 their process (named with another role, the command exits 64). They read the tenant
 registry through the lookup functions only, as a login in `nightscout_ui`
-(`lib/server/serve/ui-registry.js`), and keep the settings they had in nightscout-deploy.
+(`lib/server/serve/ui-registry.js`), and keep the settings they had in nightscout-deploy,
+except the deployment `theme`, which is gone. The ui renders each page with the requesting
+tenant's display settings (THEME, PALETTE, READINGS), read on the same login as the api reads
+them and resolved as a single site resolves its environment; the login's only other reach is
+`SELECT` on the tenant's settings and operator policy columns, under row-level security
+(`migrations/postgres/0009_ui_display_settings.sql`). A page whose tenant settings cannot be
+read is answered 503.
 
 | setting | role | default | meaning |
 |---|---|---|---|
-| `UI_PUBLIC_CONFIG` | ui, socket-edge | none (required) | a JSON file: `{"version":2,"registry":{"connectionEnv":"<NAME>"},"theme":"default"\|"modern"}` (optional `maxTenants`, `refreshMs`, `maxInflight`). Version 2 is the only version: any other refuses start (`UI_STARTUP_REFUSED: UI_REGISTRY_CONFIG_INVALID`, exit 78) |
+| `UI_PUBLIC_CONFIG` | ui, socket-edge | none (required) | a JSON file: `{"version":2,"registry":{"connectionEnv":"<NAME>"}}` (optional `maxTenants`, `refreshMs`, `maxInflight`). Version 2 is the only version: any other refuses start (`UI_STARTUP_REFUSED: UI_REGISTRY_CONFIG_INVALID`, exit 78). Any other field, `theme` included, is refused |
 | the secret `connectionEnv` names | ui, socket-edge | none (required with version 2) | the registry login's connection string, read as every secret is ([Secrets](#secrets)): the variable, its `_FILE`, or `<NS_SECRETS_DIR>/<name in lower case>` |
 | `TRUST_PROXY` | ui, socket-edge | none (required with version 2) | the edge peers, as every role |
 | `UI_PORT`, `UI_HOSTNAME` | ui | `1340`, `0.0.0.0` | the ui listener; `GET /healthz` answers `ok` |
