@@ -63,7 +63,12 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // clinical field rules accept what the form sends) adds 244 gzip bytes to app
 // (329,385 to 329,629; total 425,943 to 426,187 with Node 24.22.1). The total
 // moves by that measured cost plus a 13-byte margin; page limits are unchanged.
-const limits = {app: 349000, reports: 76339, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Web-client writes the server's clinical field rules accept (Move insulin /
+// Move carbs, the reports treatment editor, food quick picks) add 75 gzip bytes
+// to reports (76,327 to 76,402), 385 to app and 25 to food (total 426,187 to
+// 426,672 with Node 22.24.0). The reports limit and the total move by that
+// measured cost; the other page limits are unchanged.
+const limits = {app: 349000, reports: 76402, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
@@ -78,9 +83,9 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
   });
-  it('keeps the total for visiting every application page within 426200 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 426200,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426200');
+  it('keeps the total for visiting every application page within 426672 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 426672,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426672');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
