@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {EventEmitter} = require('node:events');
 const insert = require('../lib/api3/generic/create/insert');
@@ -16,12 +18,12 @@ describe('API3 document Location headers', function () {
         const opCtx = {ctx, auth: {shiros: [{check: () => true}]}, res,
           // Location must not depend on arbitrary request URL/proxy metadata.
           req: {baseUrl: '/\\external.example', path: '/elsewhere', headers: {host: 'external.example'}},
-          col: {colName: 'treatments', autoPrune() {}, storage: {
+          col: withPorts.collection({colName: 'treatments', autoPrune() {}, storage: {
             insertOne: async () => identifier, replaceOne: async () => 1,
             // write-contract Q-A: the step resolves the stored _id first and
             // reads the record back by it for the cache
             resolveOne: async () => ['5f00000000000000000000a1'], findByIds: async () => []
-          }}};
+          }}, ctx)};
         if (deduplicate) await replace(opCtx, {...doc}, {...doc}, {isDeduplication: true});
         else await insert(opCtx, {...doc});
         assert.equal(res.statusCode, deduplicate ? 200 : 201);

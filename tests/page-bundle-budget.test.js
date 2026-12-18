@@ -91,9 +91,12 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
   });
-  it('keeps the total for visiting every application page within 427100 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 427100,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427100');
+  // Slice E adds 209 gzip bytes over slice D (total 426,672 -> 426,881 on Node 22.24.0);
+  // with D's Move insulin / Move carbs retry and undo, 212 over D (426,989 -> 427,201);
+  // limit 427,300 by the room rule above.
+  it('keeps the total for visiting every application page within 427300 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 427300,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427300');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {

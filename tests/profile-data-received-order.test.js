@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 // BF-195: the profile store announced a write (`data-received`, which makes
 // the server reload its data and push it to every client) when the write
 // started, not when it finished. After a profile re-sent with its own _id,
@@ -45,11 +47,11 @@ describe('profile store announces a write after it finishes (BF-195)', function 
       , replaceOne: held('replaceOne', { matchedCount: 1 })
       , deleteMany: held('deleteMany', { deletedCount: 1 })
     };
-    var ctx = {
+    var ctx = withPorts({
       bus: bus
       , purifier: { purifyObject: function () { } }
       , store: { collection: function () { return collection; } }
-    };
+    });
     var profile = require('../lib/server/profile')('profile', ctx);
     return { log: log, release: release, profile: profile };
   }

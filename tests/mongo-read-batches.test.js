@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const {randomUUID} = require('node:crypto');
 const {MongoClient, ObjectId} = require('mongodb');
@@ -23,7 +25,7 @@ describe('MongoDB application read batches', function () {
     await client.connect();
     db = client.db();
     col = db.collection(collectionName);
-    ctx = {store:db};
+    ctx = withPorts({store:db});
     client.on('commandSucceeded', event => {
       const cursor = event.reply.cursor;
       if (['find', 'getMore'].includes(event.commandName) && cursor?.ns === db.databaseName + '.' + collectionName) {
@@ -108,10 +110,10 @@ describe('MongoDB application read batches', function () {
   it('authorization role and subject lists preserve sorted results', async function () {
     // Map both owned role/subject handles to this fixture collection. Queries
     // still execute through real MongoDB cursors and the application adapter.
-    const auth = require('../lib/authorization/storage')({authentication_collections_prefix:'fixture_'}, {
+    const auth = require('../lib/authorization/storage')({authentication_collections_prefix:'fixture_'}, withPorts({
       store:{collection:() => col}, settings:{}, moment:require('moment'),
       language:{translate:value => value}
-    });
+    }));
     for (const method of ['listRoles', 'listSubjects']) {
       batches.length = 0;
       verify(await auth[method]({}), 2501);

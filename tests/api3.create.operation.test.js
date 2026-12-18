@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 require('should');
 
 const security = require('../lib/api3/security');
@@ -136,6 +138,10 @@ function validDocument () {
 }
 
 function createCollection (observed, foundDocs) {
+  return withPorts.collection(collectionStub(observed, foundDocs));
+}
+
+function collectionStub (observed, foundDocs) {
   return {
     colName: 'settings',
     dedupFallbackFields: [],
