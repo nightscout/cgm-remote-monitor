@@ -207,12 +207,18 @@ describe('opt-in Prometheus metrics (NS_METRICS)', function () {
     await stop.first;
     const value = async () => sample(await instance.text(), 'nightscout_db_clock_offset_seconds', { role: 'evaluator' });
     assert.ok(Math.abs(await value() - 5) < 0.25, 'OFFSET_NOT_DATABASE_MINUS_ROLE');
+    // Each step waits for the sampler's next reads, not for a fixed number of
+    // interval periods: a loaded runner fires a late interval once, not again.
+    const sampled = async (check, ms = 2000) => {
+      for (const end = Date.now() + ms; !(await check()) && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 5));
+    };
     ahead = -2000;
-    await new Promise(resolve => setTimeout(resolve, 80));
+    const resampled = reads + 2;
+    await sampled(async () => reads >= resampled && Math.abs(await value() + 2) < 0.25);
     assert.ok(reads >= 3, 'OFFSET_NOT_RESAMPLED');
     assert.ok(Math.abs(await value() + 2) < 0.25, 'OFFSET_SIGN');
     fail = true;
-    await new Promise(resolve => setTimeout(resolve, 60));
+    await sampled(async () => Number.isNaN(await value()));
     assert.ok(Number.isNaN(await value()), 'FAILED_READ_KEPT_STALE_OFFSET');
     stop();
     const settled = reads;
