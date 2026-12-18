@@ -140,6 +140,7 @@
   "uuidHandling": true,
   "predictionsMaxSize": 288,
   "trustProxy": "",
+  "trustProxyClientHeader": "",
   "entries_collection": "entries",
   "treatments_collection": "treatments",
   "devicestatus_collection": "devicestatus",

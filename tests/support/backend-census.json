@@ -126,8 +126,6 @@
     "tests/websocket.xss-purification.test.js"
   ],
   "mongodb": {
-    "tests/alarmStorage.boot.test.js": "by nature: MongoDB snooze collection names and TTL index at boot",
-    "tests/alarmStorage.mongo.test.js": "by nature: conditional MongoDB updates and TTL expiry",
     "tests/api3.diagnose-data-collections.test.js": "by nature: the diagnose data CLI resolves MongoDB collection settings (MONGO_*_COLLECTION and the Azure connection-string forms)",
     "tests/api3.entries-create.http.test.js": "by mechanism: actual MongoDB HTTP reference characterizes entries POST and configured pruning",
     "tests/api3.entries-crud.http.test.js": "by mechanism: actual MongoDB and tenant-bound PostgreSQL HTTP CRUD differential through the shipping handlers",
