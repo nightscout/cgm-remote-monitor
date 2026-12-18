@@ -127,7 +127,8 @@ describe('realtime publish on change (actual protocol, runtime and detector)', f
     const f = await fixture();
     try {
       const sockets = await Promise.all(Array.from({ length: 20 }, () => f.socket()));
-      assert.ok(sockets.every(s => s.frames().length === 1), 'each socket primed with one frame');
+      // The priming frame follows the authorize answer; wait for it, then measure the idle window.
+      assert.ok(await until(() => sockets.every(s => s.frames().length === 1), 2000), 'each socket primed with one frame');
       const calls = f.state.calls, acquisitions = f.state.acquisitions, ticks = f.runtime.stats().ticks;
       await sleep(400);
       assert.ok(f.runtime.stats().ticks>ticks,'the level pass ran while idle');
