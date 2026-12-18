@@ -439,6 +439,8 @@
         "tests/projection-memory-read.test.js",
         "tests/tenant-extended-settings.test.js",
         "tests/tenant-environment.test.js",
+        "tests/tenant-alarm-parity.test.js",
+        "tests/owner-settings-catalogue.test.js",
         "tests/evaluator-preview-runtime.test.js",
         "tests/evaluator-startup-order.test.js",
         "tests/evaluator-settings-cleanup.test.js",
