@@ -655,11 +655,11 @@ describe('Shared sign-in wait across permission checks in one HTTP request', fun
     env.settings.authDefaultRoles = 'denied';
     env.settings.authFailDelay = 150;
     env.enclave.setApiKey(PASSPHRASE);
-    const auth = require('../lib/authorization')(env, {
+    const auth = require('../lib/authorization')(env, withPorts({
       store: { collection () { return {}; } }
       , bus: new EventEmitter()
       , language: { translate: text => text }
-    });
+    }));
     const app = express();
     const key = API_SECRET;
     app.get('/upload', auth.isPermitted('api:entries:read'),
