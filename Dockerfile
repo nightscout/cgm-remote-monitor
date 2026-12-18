@@ -35,6 +35,7 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 
 COPY --chown=node:node package.json package-lock.json ./
 COPY --chown=node:node lib/ ./lib/
+COPY --chown=node:node migrations/ ./migrations/
 COPY --chown=node:node static/ ./static/
 COPY --chown=node:node views/ ./views/
 COPY --chown=node:node translations/ ./translations/
