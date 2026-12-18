@@ -617,21 +617,19 @@ describe('Throttle boot message', function () {
 
 describe('Shared sign-in wait across permission checks in one HTTP request', function () {
   it('observes one deadline when another client fails between read and create checks', async function () {
-    const crypto = require('node:crypto');
     const express = require('express');
     const { EventEmitter } = require('node:events');
-    const passphrase = 'a distinct test passphrase';
     const env = require('../lib/server/env')();
     env.settings.authDefaultRoles = 'denied';
     env.settings.authFailDelay = 150;
-    env.enclave.setApiKey(passphrase);
+    env.enclave.setApiKey(PASSPHRASE);
     const auth = require('../lib/authorization')(env, {
       store: { collection () { return {}; } }
       , bus: new EventEmitter()
       , language: { translate: text => text }
     });
     const app = express();
-    const key = crypto.createHash('sha1').update(passphrase).digest('hex');
+    const key = API_SECRET;
     app.get('/upload', auth.isPermitted('api:entries:read'),
       async function failuresBetweenChecks (req, res, next) {
         const peer = req.socket.remoteAddress;
