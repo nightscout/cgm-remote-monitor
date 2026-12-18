@@ -94,10 +94,27 @@ disconnect, reconnect and verify another update.
 ### Check sign-ins behind a proxy
 
 No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
-across clients behind one proxy can add up to 250 ms to another sign-in.
-Check uploader retries and viewer reconnections on each replica. Use the
-[proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
-verify client addresses and enforce site-wide limits at the ingress.
+across clients behind one proxy can add up to 250 ms to another sign-in. Replicas
+sharing the same MongoDB database and authentication collection prefix share this
+short delay. Check uploader retries and viewer reconnections on each replica. Use
+the [proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
+verify client addresses. Configure an ingress limit for a strict per-client rate
+limit: Nightscout cannot verify the client address while `TRUST_PROXY` is unset.
+After failures from distinct apparent clients and credentials activate the
+shared window, Nightscout limits that network peer to 300 sign-in attempts per
+minute across replicas. Excess attempts receive HTTP 429 and `Retry-After: 60`.
+An existing signed session alone is exempt. If several sites use one database,
+give each its own `MONGO_AUTHENTICATION_COLLECTIONS_PREFIX` as before.
+The API v2 token exchange also has an unconditional limit of 600 requests per
+minute per transport peer on each process. A client that receives HTTP 429
+should wait for `Retry-After` before retrying the exchange.
+
+Older clients may still send `?secret=` or `?token=` in a URL. These requests
+remain supported in v16, but the credential can appear in browser history,
+copied links, and proxy or hosting logs before Nightscout sees the request.
+Use the `api-secret` or `Authorization` header where the client supports it,
+avoid sharing credential-bearing URLs, and suppress query strings in upstream
+access and error logs. This exposure remains until those clients migrate.
 
 ### Check custom reports and queries
 

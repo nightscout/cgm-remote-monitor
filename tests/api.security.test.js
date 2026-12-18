@@ -112,6 +112,13 @@ describe('Security of REST API V1', function() {
       });
   });
 
+  it('renews an existing signed session at the token exchange endpoint', async function () {
+    const signed = await getBearerToken(self.token.read);
+    const response = await request(self.app)
+      .get('/api/v2/authorization/request/' + signed).expect(200);
+    jwt.decode(response.body.token).accessToken.should.equal(self.token.read);
+  });
+
   it('Should return a JWT with default roles on broken role token', function(done) {
     const now = Math.round(Date.now() / 1000) - 1;
     request(self.app)
