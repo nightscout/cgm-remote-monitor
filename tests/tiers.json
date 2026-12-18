@@ -218,6 +218,7 @@
         "tests/legacy-bridge-boot-errors.test.js",
         "tests/levels.test.js",
         "tests/lint-cleanup-contracts.test.js",
+        "tests/log-colors.test.js",
         "tests/loop-apns-connections.test.js",
         "tests/loop.test.js",
         "tests/loopalyzer-sgv.test.js",
@@ -582,6 +583,7 @@
         "tests/profile-sinks.test.js",
         "tests/profileeditor.defaults.test.js",
         "tests/profileeditor.empty-name.test.js",
+        "tests/report-weektoweek.test.js",
         "tests/report-daytoday-durations.test.js"
       ],
       "env": true,

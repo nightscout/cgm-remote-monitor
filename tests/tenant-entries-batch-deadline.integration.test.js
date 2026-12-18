@@ -83,14 +83,61 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       try {
         await holder.query('BEGIN');
         await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
-        const pending = lab.legacyHttp('post', '/api/v1/entries').send(docs).then(r => r);
-        await new Promise(resolve => setTimeout(resolve, 2500));
+        // No response timeout of its own: the server's statement_timeout bounds
+        // the wait, and its answer, not a client timeout at the same 5 s, is
+        // what this test reports.
+        let answered = false;
+        const pending = lab.legacyHttp('post', '/api/v1/entries').timeout({ response: 0, deadline: 15000 }).send(docs)
+          .then(r => r, error => error).finally(() => { answered = true; });
+        // Release the clock once the batch statement has waited past the
+        // interactive deadline (DATA_CONNECTION.query_timeout), observed on the
+        // server, rather than after a fixed sleep: the holder's COMMIT can take
+        // seconds on a stalled disk, and the statement's own bound is 5 s.
+        for (;;) {
+          const waited = (await lab.admin.query(`SELECT count(*) AS n FROM pg_stat_activity WHERE usename = $1
+            AND wait_event_type = 'Lock' AND now() - query_start > make_interval(secs => $2::float8 / 1000)`,
+          [lab.role, DATA_CONNECTION.query_timeout])).rows[0].n;
+          if (Number(waited) > 0) break;
+          assert(!answered, 'the batch was answered before it waited on the clock');
+          await new Promise(resolve => setTimeout(resolve, 50));
+        }
         await holder.query('COMMIT');
         reply = await pending;
       } finally { await holder.end(); }
+      if (reply instanceof Error) throw reply;
       assert.equal(reply.status, 200, 'BATCH_WAITS_FOR_THE_CLOCK ' + reply.text);
       assert.deepEqual(reply.body.map(doc => doc.date), docs.map(doc => doc.date), 'one slot per sent item, in sent order');
       assert.equal(await stored(lab.A), 3);
+    });
+
+    it('batch-partial-commit: a batch statement the server cancels (statement_timeout, SQLSTATE 57014) is refused with 503 and writes nothing', async function () {
+      // The server's 5 s statement_timeout cancels a batch statement before its
+      // 15 s local deadline. pg_cancel_backend raises the same SQLSTATE without
+      // waiting the 5 s.
+      const holder = new Client({ connectionString: lab.db.url });
+      await holder.connect();
+      const docs = batch(Date.now() - 60000, 3);
+      let reply;
+      try {
+        await holder.query('BEGIN');
+        await holder.query(`SELECT 1 FROM nightscout.tenant_write_clock WHERE tenant_id = $1 FOR UPDATE`, [lab.A]);
+        const pending = lab.legacyHttp('post', '/api/v1/entries').timeout({ response: 0, deadline: 15000 }).send(docs).then(r => r, error => error);
+        let cancelled = false;
+        while (!cancelled) {
+          cancelled = (await lab.admin.query(`SELECT bool_or(pg_cancel_backend(pid)) AS ok FROM pg_stat_activity
+            WHERE usename = $1 AND wait_event_type = 'Lock'`, [lab.role])).rows[0].ok === true;
+          if (!cancelled) await new Promise(resolve => setTimeout(resolve, 50));
+        }
+        reply = await pending;
+      } finally {
+        await holder.query('COMMIT');
+        await holder.end();
+      }
+      if (reply instanceof Error) throw reply;
+      assert.equal(reply.status, 503, 'REFUSED_NOT_500 ' + reply.text);
+      assert.deepEqual(reply.body, { error: 'STORAGE_TIMEOUT' });
+      assert.ok(Number(reply.headers['retry-after']) >= 1);
+      assert.equal(await stored(lab.A), 0, 'NOTHING_COMMITTED');
     });
 
     it('batch-partial-commit: chunks commit oldest first; a later chunk failing answers STORAGE_COMMIT_UNKNOWN with no gap', async function () {

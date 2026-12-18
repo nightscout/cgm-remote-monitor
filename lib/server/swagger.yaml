@@ -1347,6 +1347,42 @@ paths:
                     example: ok
         '401':
           $ref: '#/components/responses/Unauthorized'
+  /health:
+    servers:
+      - url: /api
+    get:
+      summary: Server and database readiness
+      description: |
+        GET `/api/health` needs no credentials. A healthy response means that startup
+        succeeded and MongoDB answered a ping. Checks are shared for one second.
+        This probe does not check glucose freshness or alarm delivery.
+      operationId: getReadiness
+      security: []
+      tags:
+        - Status
+      responses:
+        '200':
+          description: Ready to serve requests.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+        '503':
+          description: Startup or storage unavailable.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [unhealthy]
   /versions:
     servers:
       - url: /api

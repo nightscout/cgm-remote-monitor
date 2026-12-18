@@ -23,7 +23,8 @@ describe('human-session lifecycle (actual engine and MongoDB store)', function (
     safety.preflightCheck();
     client = await require('mongodb').MongoClient.connect(env.storageURI);
     db = client.db();
-    await safety.checkProductionSafety({ store: { db } }, env);
+    // No entry-count check here: this file writes only collections it names
+    // and drops; the tier's first file checks the shared database once.
   });
   afterEach(async function () {
     for (const name of names) await db.collection(name).drop().catch(() => {});

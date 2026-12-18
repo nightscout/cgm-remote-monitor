@@ -287,7 +287,9 @@ optInSuite(process.env.NS_TENANT_AUTHORITY_POSTGRES_DOCKER_TEST === '1',
       docker(['kill', container]);
       await waitFor(() => stderr.includes('PostgreSQL idle connection error:'),
         'repository pool idle-error handler');
-      assert.match(stderr, /PostgreSQL idle connection error: Error/);
+      // Which error the dying server leaves (its 57P01 termination or a dropped
+      // socket) is a race; the handler logs its code or name, whichever it is.
+      assert.match(stderr, /PostgreSQL idle connection error: \S+/);
       assert.equal(exited, false, 'idle pool error must not crash the child process');
       child.stdin.end('GO\n');
       await waitFor(() => stdout.includes('REJECT TENANT_AUTHORITY_UNAVAILABLE'),

@@ -250,6 +250,32 @@ statuses.forEach(function updateMills (status) {
 
 describe('openaps', function ( ) {
 
+  it('adds optional uploader details from the latest suggestion only', function () {
+    let value;
+    const ctx = {settings: {units: 'mg/dl'}, language, pluginBase: {
+      updatePillText (plugin, options) { value = options.value; }, addForecastPoints () {}
+    }};
+    const sbx = sandbox.clientInit(ctx, now.valueOf(), {devicestatus: statuses});
+    openaps.setProperties(sbx);
+    const prop = sbx.properties.openaps;
+    const row = require('./fixtures/captured/aaps/devicestatus.json').find(s => s.openaps?.suggested);
+    prop.lastSuggested = {...row.openaps.suggested, moment: prop.lastLoopMoment};
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago');
+    sbx.extendedSettings = {showDetails: true};
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago (Uploader units) T 5.5 ISF 2.5 CR 7.9 SR 1');
+    prop.lastSuggested = {moment: prop.lastLoopMoment, current_target: 150, ISF: 86, CR: 11, reason: 'Target: <b>oops</b>, CR: 4.2x'};
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago (Uploader units) T 150 ISF 86 CR 11');
+    prop.lastSuggested = {moment: prop.lastLoopMoment, reason: 'Target: 5,5, ISF: 2,4, CR: 7,9'};
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago');
+    prop.lastSuggested.moment = prop.lastLoopMoment.clone().subtract(1, 'hour');
+    openaps.updateVisualisation(sbx);
+    value.should.equal('2m ago');
+  });
+
   it('set the property and update the pill and add forecast points', function (done) {
     var ctx = {
       settings: {
