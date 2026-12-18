@@ -31,6 +31,9 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Changed
 
+- **Sign-in delays** can briefly apply across clients sharing a proxy after
+  repeated failures. Existing proxy settings continue to work. See the
+  [upgrade check](docs/upgrade-to-v16.md#check-sign-ins-behind-a-proxy).
 - **Clock views** use the newest reading in a group for the value, direction and age. Late polls cannot replace newer results.
 - **Pump** shows Unknown when an Insulet status omits the reservoir amount. Explicit uploader messages such as 50+ U and numeric refills still display.
 
