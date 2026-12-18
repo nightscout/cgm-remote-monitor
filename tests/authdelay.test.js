@@ -80,9 +80,9 @@ describe('Authentication failure throttling', function () {
     const second = await timeRequest(wrongSecret('guess-2', '203.0.113.2'));
     const signed = self.env.enclave.signJWT({ accessToken: 'removed-subject' });
     const [failed, valid, mixed] = await Promise.all([
-      timeRequest(req => wrongSecret('guess-3', '203.0.113.3')(req).expect(401)),
-      timeRequest(req => req.set('api-secret', API_SECRET).set('X-Forwarded-For', '203.0.113.4').expect(200)),
-      timeRequest(req => bearer(signed, '203.0.113.5')(req).set('api-secret', API_SECRET).expect(200))
+      timeRequest(function failedGuess (req) { return wrongSecret('guess-3', '203.0.113.3')(req).expect(401); })
+      , timeRequest(function validGuess (req) { return req.set('api-secret', API_SECRET).set('X-Forwarded-For', '203.0.113.4').expect(200); })
+      , timeRequest(function mixedGuess (req) { return bearer(signed, '203.0.113.5')(req).set('api-secret', API_SECRET).expect(200); })
     ]);
 
     first.should.be.below(THROTTLED);
@@ -612,5 +612,42 @@ describe('Throttle boot message', function () {
     seen.warn.length.should.equal(1);
     seen.warn[0].should.containEql('TRUST_PROXY=true');
     should(delaylist.bootMessage({ trustProxy: '2' })).equal(null);
+  });
+});
+
+describe('Shared sign-in wait across permission checks in one HTTP request', function () {
+  it('observes one deadline when another client fails between read and create checks', async function () {
+    const crypto = require('node:crypto');
+    const express = require('express');
+    const { EventEmitter } = require('node:events');
+    const passphrase = 'a distinct test passphrase';
+    const env = require('../lib/server/env')();
+    env.settings.authDefaultRoles = 'denied';
+    env.settings.authFailDelay = 150;
+    env.enclave.setApiKey(passphrase);
+    const auth = require('../lib/authorization')(env, {
+      store: { collection () { return {}; } }
+      , bus: new EventEmitter()
+      , language: { translate: text => text }
+    });
+    const app = express();
+    const key = crypto.createHash('sha1').update(passphrase).digest('hex');
+    app.get('/upload', auth.isPermitted('api:entries:read'),
+      async function failuresBetweenChecks (req, res, next) {
+        const peer = req.socket.remoteAddress;
+        await auth.resolve({ api_secret: 'old-one', ip: 'client-one', peer });
+        await auth.resolve({ api_secret: 'old-two', ip: 'client-two', peer });
+        next();
+      }, auth.isPermitted('api:entries:create'),
+      function completed (req, res) { res.json({ ok: true }); });
+    app.get('/new-request', auth.isPermitted('api:entries:read'),
+      function completed (req, res) { res.json({ ok: true }); });
+
+    const start = Date.now();
+    await request(app).get('/upload').set('api-secret', key).expect(200);
+    (Date.now() - start).should.be.below(120);
+    const later = Date.now();
+    await request(app).get('/new-request').set('api-secret', key).expect(200);
+    (Date.now() - later).should.be.aboveOrEqual(120);
   });
 });
