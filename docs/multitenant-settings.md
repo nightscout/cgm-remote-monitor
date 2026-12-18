@@ -62,6 +62,27 @@ Settings that existed before and keep their meaning and defaults: listeners
 clinical deadline; a larger value is refused), realtime and evaluator slices (lane S), vcpool egress
 (`MULTITENANT_VCPOOL_EGRESS_PROXY`) and the opt-in diagnostics.
 
+## Edge processes: ui and socket-edge
+
+`nightscout multitenant ui` and `nightscout multitenant socket-edge` each run alone in
+their process (named with another role, the command exits 64). They read the tenant
+registry through the lookup functions only, as a login in `nightscout_ui`
+(`lib/server/serve/ui-registry.js`), and keep the settings they had in nightscout-deploy.
+
+| setting | role | default | meaning |
+|---|---|---|---|
+| `UI_PUBLIC_CONFIG` | ui, socket-edge | none (required) | a JSON file: `{"version":2,"registry":{"connectionEnv":"<NAME>"},"theme":"default"\|"modern"}` (optional `maxTenants`, `refreshMs`, `maxInflight`). Version 2 is the only version: any other refuses start (`UI_STARTUP_REFUSED: UI_REGISTRY_CONFIG_INVALID`, exit 78) |
+| the variable `connectionEnv` names | ui, socket-edge | none (required with version 2) | the registry login's connection string |
+| `TRUST_PROXY` | ui, socket-edge | none (required with version 2) | the edge peers, as every role |
+| `UI_PORT`, `UI_HOSTNAME` | ui | `1340`, `0.0.0.0` | the ui listener; `GET /healthz` answers `ok` |
+| `NS_REALTIME_STATIC_ROUTE_MAP` | socket-edge | none (required) | `{"version":1,"rule":"<slice rule>","count":K,"upstreams":["http://<slice i>:<port>/", ...]}`, one realtime origin per slice in ordinal order (`lib/server/serve/realtime-route-map.js`) |
+| `NS_REALTIME_STATIC_COUNT` | socket-edge | none (required) | K; must equal the map's count |
+
+socket-edge listens on `0.0.0.0:1343` and answers `GET /healthz`. A refused start:
+ui prints `UI_STARTUP_REFUSED: <code>` and exits 78; socket-edge prints
+`Socket edge unavailable` and exits 1. The ui serves the browser bundle built into the
+image (`node_modules/.cache/_ns_cache/public`) and refuses to start without it.
+
 ## Metrics
 
 `NS_METRICS=true` turns on Prometheus metrics for a role process (decision
