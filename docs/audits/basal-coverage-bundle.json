@@ -1,0 +1,74 @@
+{
+  "purpose": "Basal coverage adds 1033 gzip bytes to the application. Per-page limits are unchanged.",
+  "parentRevision": "bb5a1eea8f81372caeb61428382fddbb2a50db0e",
+  "gzipLevel": 9,
+  "webpackVersion": "5.110.3",
+  "lockfileSha256": "412719a5788fff6963b1ef95212d8db02d5e1b7713d81dc241e8caad85238462",
+  "before": {
+    "runtime": {
+      "node": "26.15.0",
+      "zlib": "1.4-02826db"
+    },
+    "bundles": {
+      "app": {
+        "bytes": 1123867,
+        "gzipBytes": 329434
+      },
+      "reports": {
+        "bytes": 248863,
+        "gzipBytes": 76327
+      },
+      "admin": {
+        "bytes": 32053,
+        "gzipBytes": 7926
+      },
+      "profile": {
+        "bytes": 19456,
+        "gzipBytes": 7012
+      },
+      "food": {
+        "bytes": 15798,
+        "gzipBytes": 5293
+      },
+      "clock": {
+        "bytes": 155655,
+        "gzipBytes": 63037
+      }
+    },
+    "allApplicationGzipBytes": 425992
+  },
+  "after": {
+    "runtime": {
+      "node": "26.15.0",
+      "zlib": "1.4-02826db"
+    },
+    "bundles": {
+      "app": {
+        "bytes": 1126923,
+        "gzipBytes": 330467
+      },
+      "reports": {
+        "bytes": 248863,
+        "gzipBytes": 76327
+      },
+      "admin": {
+        "bytes": 32053,
+        "gzipBytes": 7926
+      },
+      "profile": {
+        "bytes": 19456,
+        "gzipBytes": 7012
+      },
+      "food": {
+        "bytes": 15798,
+        "gzipBytes": 5293
+      },
+      "clock": {
+        "bytes": 155655,
+        "gzipBytes": 63037
+      }
+    },
+    "allApplicationGzipBytes": 427025
+  },
+  "deltaGzipBytes": 1033
+}
