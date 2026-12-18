@@ -9,6 +9,7 @@ const express = require('express');
 const ejs = require('ejs');
 const {withPage} = require('./fixture');
 const fixtures = require('./legacy-report-data.json');
+const clinicalFields = require('../../lib/server/clinical-fields');
 const networkDiagnostics = new WeakMap();
 
 function queryKey(value) {
@@ -1241,4 +1242,42 @@ describe('legacy reports in a real browser', function () {
       });
     });
   }
+
+  // The editor sends the record as JSON (PUT /api/v1/treatments); the server's
+  // clinical field rule stores a number field only as a number or plain decimal.
+  it('sends numbers typed as .5 or 1e1, and number text an older version stored, as numbers, and names a field with no number', async function () {
+    const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
+    const previous = responses.get(key);
+    responses.set(key, [{_id: 'legacy-text', eventType: 'Meal Bolus', created_at: '2015-08-08T06:00:00.000Z',
+      carbs: 20, insulin: 2, protein: '.5', enteredinsulin: 'abc', notes: 'synthetic'}]);
+    try {
+      await withReports(async page => {
+        await page.locator('#rp_to').fill('2015-08-08');
+        await page.locator('#treatments').click(); await show(page);
+        const dialogs = [];
+        let accept = false;
+        page.on('dialog', async dialog => {dialogs.push(dialog.message()); await (accept ? dialog.accept() : dialog.dismiss());});
+        const puts = () => requests.filter(request => request.method === 'PUT');
+        await page.locator('.editTreatment[data*="legacy-text"]').click();
+        for (const [id, typed] of [['#rped_insulinGiven', '.5'], ['#rped_carbsGiven', '1e1'], ['#rped_absolute', '-.5']]) {
+          await page.locator(id).fill('');
+          await page.locator(id).pressSequentially(typed);
+        }
+        // Dismissed: nothing is sent and the dialog stays open.
+        await page.getByRole('button', {name: 'Save', exact: true}).click();
+        assert.equal(dialogs.length, 1);
+        assert.ok(dialogs[0].includes('enteredinsulin'), dialogs[0]);
+        assert.equal(puts().length, 0);
+        assert.equal(await page.locator('#rp_edittreatmentdialog').isVisible(), true);
+        accept = true;
+        await page.getByRole('button', {name: 'Save', exact: true}).click(); await idle(page);
+        assert.equal(dialogs.length, 2);
+        assert.equal(puts().length, 1);
+        const body = puts()[0].body;
+        assert.deepEqual([body.insulin, body.carbs, body.absolute, body.protein, 'enteredinsulin' in body, body.notes],
+          [0.5, 10, -0.5, 0.5, false, 'synthetic']);
+        assert.deepEqual(clinicalFields.normalize(structuredClone(body), 'treatments', {api1: true}), []);
+      });
+    } finally {responses.set(key, previous);}
+  });
 });
