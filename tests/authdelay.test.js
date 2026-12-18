@@ -94,6 +94,111 @@ describe('Authentication failure throttling', function () {
     await bearer(signed, '203.0.113.6')(request(self.app).get('/api/v1/entries.json')).expect(401);
   });
 
+  it('shares the compatibility peer window across authorization instances', async function () {
+    const peer = 'shared-peer-' + Date.now();
+    const other = require('../lib/authorization')(self.env, self.ctx);
+    await self.ctx.authorization.resolve({api_secret: 'shared-guess-a', ip: 'forged-a', peer});
+    await self.ctx.authorization.resolve({api_secret: 'shared-guess-b', ip: 'forged-b', peer});
+
+    const started = Date.now();
+    const valid = await other.resolve({api_secret: API_SECRET, ip: 'forged-c', peer});
+    (Date.now() - started).should.be.aboveOrEqual(THROTTLED);
+    other.checkMultiple('api:entries:read', valid.shiros).should.equal(true);
+
+    const rows = await self.ctx.store.collection(self.env.authentication_collections_prefix + 'failed_peers')
+      .find({}).toArray();
+    JSON.stringify(rows).should.not.match(/shared-guess|forged-|shared-peer-/);
+  });
+
+  it('shares failures between separate Node processes and concurrent replicas', async function () {
+    const {fork} = require('node:child_process');
+    const {once} = require('node:events');
+    const worker = require('node:path').join(__dirname, 'fixtures/shared-peer-worker.js');
+    const children = [fork(worker, {stdio: ['ignore', 'ignore', 'ignore', 'ipc']})
+      , fork(worker, {stdio: ['ignore', 'ignore', 'ignore', 'ipc']})];
+    const ready = children.map(child => once(child, 'message'));
+    async function send (child, action, peer, ip, secret) {
+      const reply = once(child, 'message');
+      child.send({action, peer, ip, secret});
+      const [result] = await reply;
+      if (result.error) throw new Error(result.error);
+      return result;
+    }
+    try {
+      for (const [message] of await Promise.all(ready)) {
+        if (message.error) throw new Error(message.error);
+      }
+      const peer = 'replica-peer-' + Date.now();
+      await send(children[0], 'fail', peer, 'forged-a', 'guess-a');
+      await send(children[1], 'fail', peer, 'forged-b', 'guess-b');
+      (await send(children[0], 'read', peer, 'forged-c', 'valid')).wait.should.be.above(0);
+
+      const concurrentPeer = peer + '-concurrent';
+      await Promise.all([send(children[0], 'fail', concurrentPeer, 'forged-d', 'guess-d')
+        , send(children[1], 'fail', concurrentPeer, 'forged-e', 'guess-e')]);
+      (await send(children[0], 'read', concurrentPeer, 'forged-f', 'valid')).wait.should.be.above(0);
+    } finally {
+      children.forEach(child => child.kill());
+    }
+  });
+
+  it('enforces one database quota across replicas after mixed failures', async function () {
+    const peer = '127.0.0.42';
+    const data = {peer, ip: 'forged-c', api_secret: API_SECRET};
+    await self.ctx.authorization.resolve({peer, ip: 'forged-a', api_secret: 'quota-guess-a'});
+    await self.ctx.authorization.resolve({peer, ip: 'forged-b', api_secret: 'quota-guess-b'});
+    const list = require('../lib/authorization/delaylist')(self.env, self.ctx);
+    const {id} = await list.sharedPeerAttempt({...data, signedSession: true});
+    const collection = self.ctx.store.collection(self.env.authentication_collections_prefix + 'failed_peers');
+    await collection.updateOne({_id: id}, {$set: {quotaStart: Date.now(), quotaUsed: 299}});
+
+    const other = require('../lib/authorization')(self.env, self.ctx);
+    const results = await Promise.all([
+      self.ctx.authorization.resolve(data), other.resolve(data), other.resolve(data)
+    ]);
+    results.some(result => result.throttled).should.equal(true);
+    const saved = await collection.findOne({_id: id});
+    saved.quotaUsed.should.equal(302);
+    const unaffected = await other.resolve({...data, peer: '127.0.0.43'});
+    other.checkMultiple('api:entries:read', unaffected.shiros).should.equal(true);
+
+    const limitedApp = require('express')();
+    limitedApp.use(function peerForTest (req, res, next) {
+      Object.defineProperty(req.socket, 'remoteAddress', {value: peer});
+      next();
+    });
+    limitedApp.use('/api/v1', require('../lib/api/')(self.env, self.ctx));
+    const response = await request(limitedApp).get('/api/v1/entries.json')
+      .set('api-secret', API_SECRET).expect(429);
+    response.headers['retry-after'].should.equal('60');
+
+    limitedApp.set('API3_SECURITY_ENABLE', true);
+    limitedApp.get('/v3-limited', require('express-rate-limit').rateLimit({windowMs: 60000, limit: 1000})
+      , async function api3Auth (req, res) {
+      try {
+        await require('../lib/api3/security').authenticate({app: limitedApp, ctx: self.ctx
+          , env: self.env, req, res});
+        res.sendStatus(200);
+      } catch {
+        // authenticate sends its own denial response.
+      }
+    });
+    const api3Response = await request(limitedApp).get('/v3-limited')
+      .set('Authorization', 'Bearer invalid-token').expect(429);
+    api3Response.headers['retry-after'].should.equal('60');
+
+    limitedApp.use('/api/v2/authorization', self.ctx.authorization.endpoints);
+    const exchange = await request(limitedApp)
+      .get('/api/v2/authorization/request/unknown-token').expect(429);
+    exchange.headers['retry-after'].should.equal('60');
+
+    await collection.updateOne({_id: id}, {$set: {quotaUsed: 298}});
+    const peerWait = {};
+    (await other.resolve({...data, peerWait})).shiros.should.be.an.Array();
+    (await other.resolve({...data, peerWait})).shiros.should.be.an.Array();
+    (await collection.findOne({_id: id})).quotaUsed.should.equal(299);
+  });
+
   it('does not exempt a bare access token wrapped into a JWT during the request', async function () {
     await resetThrottle();
     const storage = self.ctx.authorization.storage;
