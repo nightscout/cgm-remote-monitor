@@ -469,11 +469,12 @@ jobs:
             -e POSTGRES_PASSWORD=smokepw -e POSTGRES_DB=nightscout public.ecr.aws/docker/library/postgres:16
           SMOKE_DIR=$(mktemp -d)
           trap 'for c in ns-smoke-role ns-smoke-ui ns-smoke-edge; do docker logs $c || true; done; docker rm -f ns-smoke-role ns-smoke-ui ns-smoke-edge ns-smoke-pg; docker network rm ns-smoke-net; rm -rf "$SMOKE_DIR"' EXIT
+          # Over TCP: the image's first-start server listens on the socket only, then restarts.
           for attempt in {1..60}; do
-            docker exec ns-smoke-pg pg_isready -U postgres -d nightscout && break
+            docker exec ns-smoke-pg pg_isready -h 127.0.0.1 -U postgres -d nightscout && break
             sleep 1
           done
-          docker exec ns-smoke-pg pg_isready -U postgres -d nightscout
+          docker exec ns-smoke-pg pg_isready -h 127.0.0.1 -U postgres -d nightscout
           docker run --rm --network ns-smoke-net -e OPERATOR_PG="$PG_URL" "$IMAGE" \
             nightscout migrate up --backend postgres --connection-env OPERATOR_PG --direct
           docker exec ns-smoke-pg psql -U postgres -d nightscout -v ON_ERROR_STOP=1 \
