@@ -94,6 +94,36 @@ describe('Authentication failure throttling', function () {
     await bearer(signed, '203.0.113.6')(request(self.app).get('/api/v1/entries.json')).expect(401);
   });
 
+  it('does not exempt a bare access token wrapped into a JWT during the request', async function () {
+    await resetThrottle();
+    const storage = self.ctx.authorization.storage;
+    const name = 'shared-wait-access-token';
+    await new Promise(function create (resolve, reject) {
+      storage.createSubject({ name, roles: ['readable'], notes: '' }, function created (error) {
+        if (error) reject(error); else resolve();
+      });
+    });
+    const accessToken = storage.subjects.find(function matches (subject) {
+      return subject.name === name;
+    }).accessToken;
+
+    await timeRequest(wrongSecret('bare-guess-1', '203.0.113.21'));
+    await timeRequest(wrongSecret('bare-guess-2', '203.0.113.22'));
+
+    const elapsed = await timeRequest(function bareToken (req) {
+      return req.query({ token: accessToken }).set('X-Forwarded-For', '203.0.113.23').expect(200);
+    });
+    elapsed.should.be.aboveOrEqual(THROTTLED);
+
+    await timeRequest(wrongSecret('signed-guess-1', '203.0.113.24'));
+    await timeRequest(wrongSecret('signed-guess-2', '203.0.113.25'));
+    const signed = self.env.enclave.signJWT({ accessToken });
+    const sessionElapsed = await timeRequest(function signedSession (req) {
+      return bearer(signed, '203.0.113.26')(req).expect(200);
+    });
+    sessionElapsed.should.be.below(THROTTLED);
+  });
+
   // An expired JWT is a routine refresh, not a wrong credential (#8900).
   function bearer (jwtToken, forwardedFor) {
     return function build (req) {
