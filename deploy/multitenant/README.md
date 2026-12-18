@@ -1,5 +1,7 @@
 # Multitenant deployment contract
 
+**Beta in Nightscout 16**, included for preview and feedback.
+
 The Compose deployment and its UI, health, demonstration and restore helpers
 live in [nightscout/nightscout-deploy](https://github.com/nightscout/nightscout-deploy)
 under `bindings/compose/multitenant`. Deployment-specific tests live beside them.

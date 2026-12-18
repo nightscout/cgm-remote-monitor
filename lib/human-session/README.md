@@ -1,5 +1,8 @@
 # Optional human sessions
 
+**Beta in Nightscout 16.** This is the technical reference. To set up a single
+site, start with the [OIDC sign-in guide](../../docs/oidc-sign-in.md).
+
 The common engine consumes verified provider identity and uses a separately
 provisioned current local authority adapter. Provider identities do not provision
 subjects, owner relationships, root authority or grants; on a single site the
@@ -131,8 +134,8 @@ the selected provider configuration needs the adopted actual reference proof.
 `logoutProvider`. Time is server-side integer epoch seconds. Management access is
 bounded to 600 seconds, its idle deadline to 1800 seconds and its absolute deadline
 to 43200 seconds. Sensitive authorization refuses at authentication age 300
-seconds. Data sessions have neither management idle nor absolute lifetime; human
-data access tokens last 28800 seconds. Renewal requires verified provider proof
+seconds. Data sessions end 30 days after sign-in, or after 7 days without a
+renewal (`engine.js` `LIMITS`); human data access tokens last 28800 seconds. Renewal requires verified provider proof
 for the same issuer, subject and original provider session when supplied. An
 expired access token may identify a still-live session for provider-backed
 renewal; it never authorizes a protected operation. Renewal preserves original
