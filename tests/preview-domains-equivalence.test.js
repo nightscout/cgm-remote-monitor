@@ -15,8 +15,9 @@
 // The unset display theme follows the single-site default (immersive since
 // dev #8986; earlier the Modern default, bfe46155b), and the environment carries predictionsMaxSize 288, the
 // single-site default cap (tests/predictions-max-size-parity.test.js), and
-// trustProxy, the deployment's TRUST_PROXY (unset here), through which client
-// addresses resolve (decision deployment-ingress-peer-list-trust).
+// trustProxy and trustProxyClientHeader, the deployment's TRUST_PROXY and
+// TRUST_PROXY_CLIENT_HEADER (unset here), through which client addresses resolve
+// (decision deployment-ingress-peer-list-trust).
 // BF-275 adds v1LocalizedTimestampDigits, the deployment-wide write setting
 // that defaults to true.
 const assert = require('node:assert/strict');

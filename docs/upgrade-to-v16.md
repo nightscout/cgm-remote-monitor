@@ -20,7 +20,7 @@ For source installs, select the runtime before running `npm ci --include=dev`. T
 
 For a load balancer or Kubernetes readiness probe, request `GET /api/health` at the final HTTPS address. No token is needed. Require HTTP 200 and `{"status":"ok"}`. Check the probe against the running instance and allow for startup time. A redirect alone does not establish readiness.
 
-A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Avoid restarting every replica in response to a database outage. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
+A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Restarting Nightscout does not fix a database outage; restore database access first. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
 
 If a log collector shows colour escape codes, check for `FORCE_COLOR` first. An explicit setting takes precedence. Remove it and set `NO_COLOR=1` or `NODE_DISABLE_COLORS=1` for plain Nightscout log prefixes.
 
@@ -93,21 +93,29 @@ disconnect, reconnect and verify another update.
 
 ### Check sign-ins behind a proxy
 
-No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
-across clients behind one proxy can add up to 250 ms to another sign-in. Replicas
-sharing the same MongoDB database and authentication collection prefix share this
-short delay. Check uploader retries and viewer reconnections on each replica. Use
-the [proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
-verify client addresses. Configure an ingress limit for a strict per-client rate
-limit: Nightscout cannot verify the client address while `TRUST_PROXY` is unset.
-After failures from distinct apparent clients and credentials activate the
-shared window, Nightscout limits that network peer to 300 sign-in attempts per
-minute across replicas. Excess attempts receive HTTP 429 and `Retry-After: 60`.
-An existing signed session alone is exempt. If several sites use one database,
-give each its own `MONGO_AUTHENTICATION_COLLECTIONS_PREFIX` as before.
-The API v2 token exchange also has an unconditional limit of 600 requests per
-minute per transport peer on each process. A client that receives HTTP 429
-should wait for `Retry-After` before retrying the exchange.
+No new setting is required to keep working. With `TRUST_PROXY` unset,
+repeated sign-in failures across clients behind one proxy can add up to 250 ms
+to another sign-in. Check uploader retries and viewer reconnections.
+
+That wait does not protect a site on its own. With `TRUST_PROXY` unset,
+Nightscout reads client addresses from headers any caller can set, so the
+per-address delay does not hold back a caller who changes them, and the short
+shared wait slows only requests sent one at a time. For real protection, set
+`TRUST_PROXY` for your proxy chain
+([which value for which platform](proposals/trusted-proxy-migration.md#which-setting-for-which-deployment)),
+confirm it with the one-request check in that guide, and limit sign-in
+attempts at the ingress. A long `API_SECRET` remains the main defence against
+guessing.
+
+If your proxies connect from a private network (a Docker or home-server proxy,
+most cloud load balancers), `TRUST_PROXY=private` works without counting hops.
+Every host on that network is then trusted. If your platform's proxy connects
+from a public address, list its addresses, or set `TRUST_PROXY_CLIENT_HEADER` to
+the header it writes the client address into. Use the header only after
+checking that a copy sent by a client is replaced. With `TRUST_PROXY` unset,
+Nightscout logs once when `private` would resolve a different address.
+The API v2 token exchange now counts a wrong access token as a failed sign-in,
+with the same delays.
 
 Older clients may still send `?secret=` or `?token=` in a URL. These requests
 remain supported in v16, but the credential can appear in browser history,
@@ -132,7 +140,7 @@ Inspect your reverse proxy and hosting provider's request limits as well as Nigh
 
 Check the [README](../README.md) for your build. `UPLOAD_BODY_LIMIT` sets one limit for API v1 entries, treatments, device status, profile and food. All five default to 50 MiB per JSON request. A lower configured limit applies to all five, so retest every uploader after changing it. Earlier profile and food parsers capped JSON at 1 MiB. If you get HTTP 413, reduce the batch size and check each limit on the path before increasing server memory use.
 
-API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56) on each Nightscout process. Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
+API v1 status requests share `STATUS_REQUEST_LIMIT`, which defaults to 600 requests per minute per client address (IPv6 /56). Clients behind a shared address can use up the same allowance. Check that `TRUST_PROXY` matches your proxy setup. Test simultaneous dashboard reloads and monitoring checks. On HTTP 429, wait for the number of seconds in `Retry-After` before trying again.
 
 ### Check incremental history
 
@@ -247,44 +255,6 @@ Use an isolated test site with synthetic data and notification delivery disabled
 2. In Classic and Modern, snooze a test high and confirm a low still sounds. Repeat in reverse. Snooze a warning and verify that an urgent alarm in the same direction still sounds.
 3. Check the full snooze period, reconnect and expiry on each receiving device. If the condition persists, the alarm should sound again after expiry.
 4. If the site uses multiple server processes, test clients on different processes. By default, restarting or switching processes can bring the alarm back early, even when they use the same database.
-
-### Share snoozes across server processes
-
-Snoozes stay in memory by default. A single process needs no configuration change.
-To share manual snoozes across processes serving **one site**, upgrade every process
-to v16, synchronise their clocks and use the same alarm settings and MongoDB database.
-Set `ALARM_SNOOZE_SHARING=on` on each process. Use a dedicated
-`MONGO_ALARMSNOOZE_COLLECTION` per site if several sites use one database.
-Sites with renamed data collections or a custom authentication prefix must also
-choose a non-default snooze collection. Check startup logs for a disabled sharing
-warning or a failed expiry index. No existing data needs converting.
-
-1. On a test site, get the same urgent high alarm on two processes. Acknowledge on the first. The second should clear on its next evaluation. Reconnect to a newly started process and check that the snooze survives until its original expiry.
-2. Verify that a low still sounds during a high snooze, and vice versa. Check that an urgent snooze also covers a warning in that direction and a warning allows escalation.
-3. Let the snooze expire. With the same condition still present, check that every process can sound again.
-
-The process receiving the acknowledgement must have that alarm active. A request
-routed elsewhere can be refused. An evaluation already in progress can still
-sound, and a push already sent cannot be recalled. The default wait for MongoDB
-is 500 ms. A read failure leaves local alarm decisions in force. If a write is
-unconfirmed, the acknowledging process still snoozes locally and other processes
-may sound. See the [storage and failure behaviour](data-schemas/alarmsnooze-schema.md).
-
-**Pushover callbacks.** Only the process that sent an emergency notification
-can match its receipt. A callback routed to another process, or received after
-the sender restarts, returns HTTP 200 without snoozing the alarm. Sharing
-propagates a snooze only after the sender accepts the acknowledgement. Test
-callback routing with a test recipient before relying on this behaviour.
-
-**HTTP integrations.** A 503 from `GET /api/v1/notifications/ack` means the
-local timer started but MongoDB did not confirm the shared write in time.
-Other devices may still sound. Show a warning and check the current alarm
-before retrying. The local alarm may already be clear, so an immediate retry
-can return 400.
-
-To disable sharing, turn it off on all processes and restart them. This clears
-local timers. v15 ignores the extra collection. Re-enabling sharing before
-expiry can restore an earlier snooze.
 
 ## If you need to roll back
 

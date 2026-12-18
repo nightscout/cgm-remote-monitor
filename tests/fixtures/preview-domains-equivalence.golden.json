@@ -140,6 +140,7 @@
   "uuidHandling": true,
   "predictionsMaxSize": 288,
   "trustProxy": "",
+  "trustProxyClientHeader": "",
   "v1LocalizedTimestampDigits": true,
   "entries_collection": "entries",
   "treatments_collection": "treatments",

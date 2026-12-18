@@ -5,7 +5,7 @@ const path = require('node:path');
 const babel = require('@babel/core');
 const ADAPTERS = ['entries', 'treatments', 'devicestatus', 'profile', 'food', 'activity', 'socket-write-handlers']
   .map(name => 'lib/server/' + name + '.js')
-  .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js', 'lib/storage/alarmStorage.js');
+  .concat('lib/api3/storage/mongoCollection/index.js', 'lib/authorization/storage.js');
 const socketIntent = require('./check-write-intent');
 const SOCKET_WRAPPER = 'lib/server/websocket.js';
 const WRITES = new Set(['insertOne', 'insertMany', 'replaceOne', 'updateOne',
