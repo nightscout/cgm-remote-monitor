@@ -275,3 +275,20 @@ the error cannot arise, so the entry does nothing.
   (`lib/storage/write-step.js`).
 - It does not call the driver.
 - It does not authorize, parse requests or shape replies.
+
+## Insert-once imported Notes
+
+A v1 or in-process creator can opt a Note into replay protection by supplying
+an identifier of the form `import-note-<64 lowercase hex digits>` without an
+`_id`. Use a stable digest scoped to the source and event. The Tidepool adapter
+also recognises structured alarm Notes with `tidepool-alarm-` identifiers.
+Use an explicit edit for corrections. Replaying the create acknowledges the
+original id, including after a delete. A configured live resend refusal still
+takes precedence. This rule does not apply to insulin, carbs or pre-boluses.
+
+The treatment itself is the first durable write. Permanent deletion records a
+digest of the identifier and the reply id in `<treatments collection>_import_receipts`
+before removing the treatment. Back up and restore both collections together.
+Receipts have no expiry. Removing them allows future re-import. Deletes performed
+outside the write step cannot produce receipts. On standalone MongoDB the two
+writes are separate. A failed delete can be retried safely.

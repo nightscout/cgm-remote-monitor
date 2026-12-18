@@ -158,4 +158,135 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
     String(res.body._id).should.equal(id);
     (await storedIds(at)).should.eql([id]);
   });
+
+  describe('Insert-once imported notes', function () {
+    const assert = require('node:assert/strict');
+    const crypto = require('node:crypto');
+    const writes = require('../lib/storage/write-intent');
+    const reads = require('../lib/server/storage-reads');
+    const digest = value => crypto.createHash('sha256').update(value).digest('hex');
+    const keys = [];
+    function note (tidepool = false) {
+      const identifier = (tidepool ? 'tidepool-alarm-' : 'import-note-') + crypto.randomBytes(32).toString('hex');
+      keys.push(digest(identifier));
+      const doc = {eventType: 'Note', created_at: nextTime(), notes: 'original', identifier};
+      if (tidepool) Object.assign(doc, {enteredBy: 'tidepool',
+        tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}});
+      return doc;
+    }
+    const receipts = () => self.ctx.store.collection(self.env.treatments_collection + '_import_receipts');
+    const storage = () => reads.collection(self.ctx, self.env, self.env.treatments_collection, 'treatments');
+    const step = (store, source = 'v1/internal') => writes.forCollectionIntent(store, 'treatments', source, {env: self.env});
+    const create = (store, doc) => step(store).write({op: 'create', form: 'one', docs: [{...doc}]});
+    after(() => receipts().deleteMany({_id: {$in: keys}}));
+
+    it('preserves an edit and server dates across single and mixed batch retries', async function () {
+      const doc = note(true);
+      const first = (await post(doc)).body[0];
+      await put({...first, notes: 'corrected'});
+      const query = {identifier: doc.identifier};
+      const edited = await col().findOne(query);
+      assert.equal(edited.notes, 'corrected');
+      const seen = await updates(async () => {
+        const result = await post([doc, loopCarb(nextTime(), 25), doc]);
+        assert.equal(result.body.length, 3);
+        assert.equal(result.body[0]._id, first._id);
+        assert.equal(result.body[2]._id, first._id);
+        assert.equal(result.body[1].carbs, 25);
+        assert.equal((await post(doc)).body[0]._id, first._id);
+      });
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].changes.length, 1);
+      assert.deepEqual(await col().findOne(query), edited);
+    });
+
+    it('answers racing creates and in-batch duplicates with one stored id and one update', async function () {
+      const doc = note();
+      const seen = await updates(async () => {
+        const replies = await Promise.all(Array.from({length: 8}, (_, i) => post(i % 2 ? doc : [doc, doc])));
+        const ids = replies.flatMap(reply => reply.body.map(row => row._id));
+        assert.deepEqual([...new Set(ids)], [digest(doc.identifier).slice(0, 24)]);
+      });
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 1);
+      assert.equal(seen.length, 1);
+      assert.equal(seen[0].changes.length, 1);
+    });
+
+    it('remembers a hard delete even after a restart without retaining the treatment', async function () {
+      const doc = note(true);
+      const first = (await post([doc])).body[0];
+      await request(self.app).delete('/api/treatments/' + first._id).set('api-secret', hash).expect(200);
+      const receipt = await receipts().findOne({_id: digest(doc.identifier)});
+      assert.deepEqual(Object.keys(receipt).sort(), ['_id', 'recordId']);
+      assert.equal(String(receipt.recordId), first._id);
+      assert.equal((await create(storage(), doc)).items[0].reason, 'deleted');
+      assert.equal((await post(doc)).body[0]._id, first._id);
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
+    });
+
+    it('protects prior imports with an arbitrary id, including soft and permanent deletion', async function () {
+      const doc = note(true);
+      const {insertedId} = await col().insertOne({...doc, isValid: false});
+      assert.equal((await post(doc)).body[0]._id, String(insertedId));
+      assert.equal((await col().findOne({_id: insertedId})).isValid, false);
+      await step(storage(), 'v3').write({op: 'delete', form: 'permanent', target: {identifier: doc.identifier}});
+      assert.equal((await post(doc)).body[0]._id, String(insertedId));
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
+    });
+
+    it('recovers from failures before commit and after a committed write loses its response', async function () {
+      for (const commit of [false, true]) {
+        const doc = note();
+        const real = storage();
+        const failing = Object.create(real);
+        failing.bulkUpsert = async (...args) => {
+          if (commit) await real.bulkUpsert(...args);
+          throw new Error('interrupted write');
+        };
+        await assert.rejects(create(failing, doc), /interrupted write/);
+        assert.equal(await col().countDocuments({identifier: doc.identifier}), commit ? 1 : 0);
+        const retried = await create(storage(), doc);
+        assert.equal(retried.items[0].outcome, commit ? 'unchanged' : 'inserted');
+        assert.equal(await col().countDocuments({identifier: doc.identifier}), 1);
+      }
+    });
+
+    it('does not remove the record when the deletion receipt cannot be written', async function () {
+      const doc = note();
+      await post(doc);
+      const failing = storage();
+      failing.importReceipts = () => { throw new Error('receipt unavailable'); };
+      await assert.rejects(step(failing).write({op: 'delete', target: {filter: {identifier: doc.identifier}}}), /receipt unavailable/);
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 1);
+    });
+
+    it('honours a concurrent deletion between the first lookup and the delayed insert', async function () {
+      const doc = note();
+      const real = storage();
+      const delayed = Object.create(real);
+      delayed.bulkUpsert = async (...args) => {
+        await create(storage(), doc);
+        await step(storage()).write({op: 'delete', target: {filter: {identifier: doc.identifier}}});
+        return real.bulkUpsert(...args);
+      };
+      assert.equal((await create(delayed, doc)).items[0].reason, 'deleted');
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
+    });
+
+    it('keeps refuse mode and the normal replacement policy for ordinary imports', async function () {
+      const doc = note(true);
+      await post(doc);
+      const prior = self.env.write;
+      try {
+        self.env.write = {...prior, resend: 'refuse'};
+        assert.equal((await post([doc])).body[0].refused.status, 409);
+      } finally { self.env.write = prior; }
+      for (const other of [note(), {...note(true), eventType: 'Bolus', insulin: 1}, {...note(true), tidepool: {}}]) {
+        if (!other.tidepool) other.identifier = 'ordinary-' + other.identifier.slice(-32);
+        await post(other);
+        await post({...other, notes: 'updated'});
+        assert.equal((await col().findOne({identifier: other.identifier})).notes, 'updated');
+      }
+    });
+  });
 });
