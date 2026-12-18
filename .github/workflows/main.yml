@@ -537,9 +537,9 @@ jobs:
 
   # Image publishing. Three events publish, and nothing else does:
   #   push to dev         nightscout/cgm-remote-monitor:dev_<sha> and :latest_dev
-  #   push to preview/*   <vars.DOCKER_PREVIEW_IMAGE>:preview-<branch>-<sha> and
-  #                       :preview-<branch>, only when that variable names an
-  #                       image other than the release one
+  #   push to preview/*   nightscout/cgm-remote-monitor:preview-<branch>-<sha> and
+  #                       :preview-<branch> (or the image DOCKER_PREVIEW_IMAGE
+  #                       names); no preview tag is a version, latest or dev tag
   #   tag v<version>      :<version> and :latest, re-tagged from the dev image
   #                       of the same files (release-image); never rebuilt
   # A push to master, a pull request and a dispatched run publish nothing.
@@ -551,7 +551,7 @@ jobs:
     # Without a status function GitHub adds success(), which also checks the
     # jobs tests-pass needs. Docker validation is skipped on pushes, so that
     # skipped the build; ask for tests-pass's own result instead.
-    if: ${{ !cancelled() && needs.tests-pass.result == 'success' && github.event_name == 'push' && github.repository_owner == 'nightscout' && (github.ref == 'refs/heads/dev' || (startsWith(github.ref, 'refs/heads/preview/') && vars.DOCKER_PREVIEW_IMAGE != '' && vars.DOCKER_PREVIEW_IMAGE != 'nightscout/cgm-remote-monitor')) }}
+    if: ${{ !cancelled() && needs.tests-pass.result == 'success' && github.event_name == 'push' && github.repository_owner == 'nightscout' && (github.ref == 'refs/heads/dev' || startsWith(github.ref, 'refs/heads/preview/')) }}
     environment: docker-hub
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -565,7 +565,7 @@ jobs:
             platform: linux/arm64
             runner: ubuntu-24.04-arm
     env:
-      DOCKER_IMAGE: ${{ github.ref == 'refs/heads/dev' && 'nightscout/cgm-remote-monitor' || vars.DOCKER_PREVIEW_IMAGE }}
+      DOCKER_IMAGE: ${{ github.ref != 'refs/heads/dev' && vars.DOCKER_PREVIEW_IMAGE || 'nightscout/cgm-remote-monitor' }}
     steps:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -613,7 +613,7 @@ jobs:
     if: ${{ !cancelled() && needs.docker-build.result == 'success' }}
     environment: docker-hub
     env:
-      DOCKER_IMAGE: ${{ github.ref == 'refs/heads/dev' && 'nightscout/cgm-remote-monitor' || vars.DOCKER_PREVIEW_IMAGE }}
+      DOCKER_IMAGE: ${{ github.ref != 'refs/heads/dev' && vars.DOCKER_PREVIEW_IMAGE || 'nightscout/cgm-remote-monitor' }}
     steps:
       - name: Collect the digests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
