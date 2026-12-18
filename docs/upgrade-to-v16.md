@@ -14,7 +14,15 @@ Choose your application version and database version separately. **The v16 Compo
 
 For source and hosted installs, verify the Node version at build time and in the running app. Nightscout requires at least 22.24.0 within Node 22, 24.24.0 within Node 24, or 26.15.0 on the Node 26 line. Use a supported patched release. Node 20 can no longer start Nightscout. The Docker build and `.nvmrc` select 24.24.0.
 
-For source installs, select the runtime before running `npm ci`. Confirm the production build completes and starts after pruning. On Azure App Service for Windows, check the [Node version setting](https://learn.microsoft.com/en-us/azure/app-service/configure-language-nodejs) and confirm both `node --version` in Kudu and `process.version` in the application meet the minimum. A setting of `~24` alone cannot confirm the patch version. Check the actual runtime after a restart on every hosting platform.
+For source installs, select the runtime before running `npm ci --include=dev`. The build needs the development dependencies. Run `npm prune --omit=dev` only after the browser bundles have been built. Confirm the production build completes and starts after pruning. On Azure App Service for Windows, check the [Node version setting](https://learn.microsoft.com/en-us/azure/app-service/configure-language-nodejs) and confirm both `node --version` in Kudu and `process.version` in the application meet the minimum. A setting of `~24` alone cannot confirm the patch version. Check the actual runtime after a restart on every hosting platform.
+
+### Check hosted readiness
+
+For a load balancer or Kubernetes readiness probe, request `GET /api/health` at the final HTTPS address. No token is needed. Require HTTP 200 and `{"status":"ok"}`. Check the probe against the running instance and allow for startup time. A redirect alone does not establish readiness.
+
+A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Avoid restarting every replica in response to a database outage. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
+
+If a log collector shows colour escape codes, check for `FORCE_COLOR` first. An explicit setting takes precedence. Remove it and set `NO_COLOR=1` or `NODE_DISABLE_COLORS=1` for plain Nightscout log prefixes.
 
 ## Choose a database path
 
@@ -83,6 +91,14 @@ If the proxy terminates TLS or rewrites the host, check the
 On each viewer, verify a new reading arrives without refreshing, then
 disconnect, reconnect and verify another update.
 
+### Check sign-ins behind a proxy
+
+No new setting is required. With `TRUST_PROXY` unset, repeated sign-in failures
+across clients behind one proxy can add up to 250 ms to another sign-in.
+Check uploader retries and viewer reconnections on each replica. Use the
+[proxy guide](proposals/trusted-proxy-migration.md#failed-login-delay) to
+verify client addresses and enforce site-wide limits at the ingress.
+
 ### Check custom reports and queries
 
 Review [count and slice permissions](runtime-upgrade.md#count-and-slice-storage-permissions) and [profile batch validation](runtime-upgrade.md#api-v1-profile-uploads). Replay saved searches and uploader queries against the test site. Compare the returned records with 15.0.9, including the first and last records of each day. Nightscout screens API v1 `$regex` and `/pattern/flags` filters and API v3 `$re` filters by default.
@@ -148,8 +164,30 @@ API v3 distinguishes insulin-only, carb-only and combined Meal Bolus records at 
 
 ## Verify the dashboard and reports
 
-- Modern is the default when no preference is set. Stored browser choices take precedence, including Classic and colour-blind themes. `THEME=default` selects Classic on the server. Use **Reset, and use defaults** to return a browser to the site's settings. See [dashboard preferences](modern-dashboard.md).
-- Check a fresh browser and one with saved preferences. Confirm current glucose, units, trend and age against the uploader. Verify the next live update, reconnect, sound, acknowledgement and snooze expiry on the devices that receive alarms.
+**To keep the v15 Classic layout, set `THEME=2014` or `THEME=classic`.** The old value `default` now selects Immersive. Check each browser because saved choices take precedence over server settings. **Reset, and use defaults** restores the site settings in that browser.
+
+| Previous setting or desired appearance | What to use in v16 |
+|---|---|
+| Unset, `default`, `colors` or `modern` | Immersive, with readings coloured by range. |
+| `colorblindfriendly` | Immersive with the blue-orange palette unless another palette is selected. |
+| Responsive layout with mostly grey readings | `THEME=reserved`. Check both the alarm and stale-data indicators. |
+| Connected glucose trace | `READINGS=line` or `READINGS=both` on Immersive or Reserved. The default is `dots`. Classic always uses dots. |
+
+The four palettes and browser controls are described in [Display settings](modern-dashboard.md#display-settings). Changing the display does not change alarm thresholds.
+
+### Compare the live display
+
+- Reload an existing tab with its old cache intact and open a fresh browser. On a test site check the current value, trend arrow and units against the alarm background. Urgent rings should leave the readings visible. Check the snooze controls on a narrow screen. Routine cache clearing is unnecessary.
+- On the lower chart, scroll horizontally or hold Shift while using the mouse wheel. Confirm the time window moves and return to the latest reading. Compare the clock view with the dashboard after several closely spaced uploads. Check the value, direction and age after reconnecting.
+- If an Insulet status omits the reservoir amount, expect **Unknown** unless the uploader supplies a display override. A reported refill or an explicit 50+ U can still appear.
+- Optional browser settings add the scheduled rate alongside a temporary basal, reported OpenAPS activity in U/min, and target, ISF, CR and sensitivity ratio from the latest OpenAPS suggestion. All start off. Values labelled **Uploader units** can differ from the dashboard units. Missing fields are omitted.
+- Compare glucose, units, trend and age with the uploader in both browsers. Verify the next live update, reconnect, sound, acknowledgement and snooze expiry on the devices that receive alarms.
+
+### Compare historical reports
+
+- Use the profile time zone when checking yesterday and previous-week shortcuts. Filter treatment notes alongside event type. Exclude a date or days containing an event, then check that Week to Week counts only selected days in its weekly and calendar-month averages. Missing profile history or unfinished days leave basal and total insulin unavailable.
+- In Day to Day, enable **Profile targets** to see the scheduled range. Temporary targets and overrides can differ from that schedule. Enable IOB or COB and hover over a reading to see the most recent Loop value at or before that time, up to 15 minutes old. A missing hover value is distinct from zero. Day to Day and Loopalyzer can show a labelled treatment estimate for a metric missing for a whole day. They preserve gaps within uploaded series.
+- Check the IOB scale, prediction colours, exercise captions and temporary target units. In Profiles, switch between records to check uploaded Loop limits and presets.
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
@@ -233,6 +271,6 @@ expiry can restore an earlier snooze.
 
 ## If you need to roll back
 
-Pause writes and capture the current database state first. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
+Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
 
 Database recovery is a separate operation. If needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.
