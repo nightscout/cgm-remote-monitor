@@ -1,5 +1,5 @@
 {
-  "purpose": "Basal coverage adds 934 gzip bytes to the application. Per-page limits are unchanged.",
+  "purpose": "Basal coverage adds 1033 gzip bytes to the application. Per-page limits are unchanged.",
   "parentRevision": "bb5a1eea8f81372caeb61428382fddbb2a50db0e",
   "gzipLevel": 9,
   "webpackVersion": "5.110.3",
@@ -44,8 +44,8 @@
     },
     "bundles": {
       "app": {
-        "bytes": 1126595,
-        "gzipBytes": 330368
+        "bytes": 1126923,
+        "gzipBytes": 330467
       },
       "reports": {
         "bytes": 248863,
@@ -68,7 +68,7 @@
         "gzipBytes": 63037
       }
     },
-    "allApplicationGzipBytes": 426926
+    "allApplicationGzipBytes": 427025
   },
-  "deltaGzipBytes": 934
+  "deltaGzipBytes": 1033
 }

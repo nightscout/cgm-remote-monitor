@@ -134,15 +134,24 @@ describe('basalprofile', function ( ) {
   });
 
 
-  it('withholds a rate in the pill, tooltip and both voice responses while interrupted', function () {
+  it('retains a valid zero profile', function zeroRate () {
+    const time = Date.parse('2015-06-21T00:00:00Z');
+    const model = require('../lib/profilefunctions')([{...profileData, basal: [{time: '00:00', value: 0}]}], helper.ctx);
+    const sbx = sandbox.clientInit({settings: {}, language}, time, {});
+    sbx.data.profile = model;
+    basal.setProperties(sbx);
+    sbx.properties.basal.display.should.equal('0.000U');
+  });
+
+  it('withholds a rate in the pill, tooltip and both voice responses while interrupted', function unavailable () {
     const time = new Date('2015-06-21T00:00:00Z');
     let pill;
     const sbx = sandbox.clientInit({settings: {}, language, pluginBase: {
       updatePillText: (plugin, options) => { pill = options; }
     }}, time, {});
     sbx.data.profile = profile;
-    sbx.data.treatments = [{mills: +time, eventType: 'Note',
-      tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}}];
+    sbx.data.treatments = [{mills: +time, eventType: 'Note'
+      , tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}}];
     basal.setProperties(sbx);
     basal.updateVisualisation(sbx);
     pill.value.should.equal('No data available');

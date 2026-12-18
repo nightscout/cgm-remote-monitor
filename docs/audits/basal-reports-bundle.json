@@ -1,6 +1,6 @@
 {
-  "purpose": "Delivery gaps in reports add 388 gzip bytes to reports and the combined size.",
-  "parentRevision": "63adcc3beca12f6b030fcecb07acc4b313347caf",
+  "purpose": "Delivery gaps in reports add 356 gzip bytes to reports and the combined size.",
+  "parentRevision": "5ab8bd4b2099c850a47b4a0552743154db441fe7",
   "gzipLevel": 9,
   "webpackVersion": "5.110.3",
   "lockfileSha256": "412719a5788fff6963b1ef95212d8db02d5e1b7713d81dc241e8caad85238462",
@@ -11,8 +11,8 @@
     },
     "bundles": {
       "app": {
-        "bytes": 1126595,
-        "gzipBytes": 330368
+        "bytes": 1126923,
+        "gzipBytes": 330467
       },
       "reports": {
         "bytes": 248863,
@@ -35,7 +35,7 @@
         "gzipBytes": 63037
       }
     },
-    "allApplicationGzipBytes": 426926
+    "allApplicationGzipBytes": 427025
   },
   "after": {
     "runtime": {
@@ -44,12 +44,12 @@
     },
     "bundles": {
       "app": {
-        "bytes": 1126595,
-        "gzipBytes": 330368
+        "bytes": 1126923,
+        "gzipBytes": 330467
       },
       "reports": {
-        "bytes": 249921,
-        "gzipBytes": 76715
+        "bytes": 249798,
+        "gzipBytes": 76683
       },
       "admin": {
         "bytes": 32053,
@@ -68,7 +68,7 @@
         "gzipBytes": 63037
       }
     },
-    "allApplicationGzipBytes": 427314
+    "allApplicationGzipBytes": 427381
   },
-  "deltaGzipBytes": 388
+  "deltaGzipBytes": 356
 }

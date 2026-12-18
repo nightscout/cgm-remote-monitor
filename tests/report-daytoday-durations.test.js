@@ -286,15 +286,22 @@ describe('day-to-day report: events with a duration', function () {
     assert.ok(env.document.querySelector('#daytodaycharts').textContent.includes('Not available'));
   });
 
-  it('labels unavailable insulin averages when profile history does not cover the selected days', function () {
+  it('includes only days with profile history in the stated denominator', function () {
     for (const theme of ['2014', 'immersive']) {
       for (const reportProfiles of [[], [{startDate: DAY2 + 'T00:00:00Z'}]]) {
         render([DAY1, DAY2], [], {theme, reportProfiles, insulindistribution: true});
         const report = env.document.querySelector('#daytodaycharts');
         assert.equal(report.querySelector('.daily-insulin-total').textContent, '—');
         assert.ok(!report.textContent.includes('NaN'), report.textContent);
-        assert.match(report.textContent, /TDD average:\s*—/);
-        assert.match(report.textContent, /Basal average:\s*—/);
+        if (reportProfiles.length) {
+          assert.match(report.textContent, /TDD average:\s*15\.6U/);
+          assert.match(report.textContent, /Basal average:\s*100%/);
+          assert.match(report.textContent, /1\/2 days/);
+        } else {
+          assert.match(report.textContent, /TDD average:\s*—/);
+          assert.match(report.textContent, /Basal average:\s*—/);
+          assert.match(report.textContent, /0\/2 days/);
+        }
         assert.match(report.textContent, /Carbs average:\s*0g/);
       }
     }

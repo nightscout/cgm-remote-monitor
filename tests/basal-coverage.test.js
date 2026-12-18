@@ -10,8 +10,8 @@ const rate = (mills, deviceId, absolute, duration = 5) => ({
   mills, eventType: 'Temp Basal', absolute, duration, tidepool: {deviceId, type: 'basal'}
 });
 
-describe('basal delivery coverage', function () {
-  it('keeps the exact gap on delayed and duplicate alarms without mutating treatments', function () {
+describe('basal delivery coverage', function deliveryCoverage () {
+  it('keeps the exact gap on delayed and duplicate alarms without mutating treatments', function delayedAlarm () {
     const next = 255 * minute;
     const rows = [rate(next, 'a', 1), alarm(0, 'a'), rate(-5 * minute, 'a', 1), alarm(0, 'a')];
     const original = JSON.stringify(rows);
@@ -20,20 +20,20 @@ describe('basal delivery coverage', function () {
     assert.deepEqual(coverage(rows.filter(r => r.absolute)).gaps, []);
   });
 
-  it('never derives an interruption from silence, unrelated alarms, text or deleted records', function () {
+  it('never derives an interruption from silence, unrelated alarms, text or deleted records', function legacyHistory () {
     assert.deepEqual(coverage([{eventType: 'Note', mills: 0, notes: 'occlusion'},
       alarm(0, 'a', null), alarm(0, 'a', 'low_battery'), {...alarm(0), isValid: false},
       rate(0, 'a', 0)]).gaps, []);
   });
 
-  it('requires the same source to restart, even for a missing device ID', function () {
+  it('requires the same source to restart, even for a missing device ID', function matchingStream () {
     const rows = [alarm(0), alarm(1, 'b'), rate(2, 'b', 1), rate(3, 'a', 1),
       rate(4, undefined, 1, 0), rate(5, undefined, -1), {...rate(6, undefined, 1), tidepool: undefined}];
     assert.deepEqual(coverage(rows).gaps, [{start: 0, end: Infinity}]);
     assert.deepEqual(coverage(rows.concat(rate(7, undefined, 1))).gaps, [{start: 0, end: 7}]);
   });
 
-  it('covers only a bounded suspension and lets a later alarm interrupt it', function () {
+  it('covers only a bounded suspension and lets a later alarm interrupt it', function confirmedZero () {
     const zero = rate(0, 'a', 0, 45);
     const rows = [zero, alarm(0, 'a', 'no_insulin')];
     assert.deepEqual(coverage(rows).gaps, [{start: 45 * minute, end: Infinity}]);
@@ -43,7 +43,17 @@ describe('basal delivery coverage', function () {
     assert.equal(coverage(rows.concat(rate(0, 'a', 1))).unknown(0), true);
   });
 
-  it('splits a flat step for an interruption shorter than the sampling period', function () {
+  it('keeps overlapping conflicting observations unknown until new evidence', function conflictingRates () {
+    const rows = [alarm(0), rate(0, undefined, 0, 45), rate(minute, undefined, 1)];
+    assert.deepEqual(coverage(rows).gaps, [{start: minute, end: Infinity}]);
+    assert.deepEqual(coverage(rows.concat(rate(45 * minute, undefined, 1))).gaps, [{start: minute, end: 45 * minute}]);
+    assert.deepEqual(coverage([alarm(0), rate(0, 'a', 1), rate(0, undefined, 1), rate(0, undefined, 2)]).gaps,
+      [{start: 0, end: Infinity}]);
+    const note = state => ({mills: 0, eventType: 'Note', basalDelivery: {version: 1, stream: 'a', state}});
+    assert.ok(coverage([note('interrupted'), note('resumed')]).unknown(0));
+  });
+
+  it('splits a flat step for an interruption shorter than the sampling period', function splitStep () {
     const marker = (mills, state) => ({mills, eventType: 'Note', basalDelivery: {version: 1, stream: 'x', state}});
     const index = coverage([marker(5, 'interrupted'), marker(6, 'resumed')]);
     const points = [{d: 0, b: 1}, {d: 10, b: 1}];
