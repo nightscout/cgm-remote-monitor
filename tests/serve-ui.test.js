@@ -145,6 +145,17 @@ describe('multitenant ui role: registry reader (UI_PUBLIC_CONFIG version 2)', fu
     } finally { await reader.close(); }
   });
 
+  it('reads the registry login as every role reads a secret: the variable, its _FILE, or the secrets directory', async function () {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ns-ui-secret-'));
+    try {
+      const settings = require('../lib/server/serve/deployment-settings');
+      fs.writeFileSync(path.join(dir, 'ui_registry_pg'), 'postgres://ui:synthetic@127.0.0.1:1/ns\n', { mode: 0o600 });
+      assert.equal(settings.secret({ NS_SECRETS_DIR: dir }, 'UI_REGISTRY_PG'), 'postgres://ui:synthetic@127.0.0.1:1/ns');
+      // No login anywhere: the reader refuses before connecting.
+      await assert.rejects(uiRegistry.open({ config: config(), source: { NS_SECRETS_DIR: path.join(dir, 'absent') } }), /UI_REGISTRY_CONNECTION_REQUIRED/);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
   it('in-flight unknown hosts have a fixed refusal budget and the owned connection closes once', async function () {
     let resolve, closed = 0; const hold = new Promise(done => { resolve = done; });
     const reader = uiRegistry.create({ settings: uiRegistry.parse(config()), store: {}, resolverFactory: () => ({ start: async () => {}, resolve: () => hold, poll: async () => {}, stats: () => ({}), close: () => {} }), close: async () => { closed++; } });

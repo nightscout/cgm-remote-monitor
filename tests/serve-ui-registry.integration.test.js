@@ -67,9 +67,12 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI, 'NS_TEST_POSTGRES_ADMIN_URI
       await admin.query('ALTER ROLE "' + login + '" NOBYPASSRLS');
       await reader.close(); reader = null;
       // The shipping command: ready, one registry connection, closed on SIGTERM, no credential in its output.
+      // Its login arrives as a mounted secret file (<NS_SECRETS_DIR>/ui_native_pg), as every role's does.
       const file = path.join(scratch, 'public-config.json'); fs.writeFileSync(file, JSON.stringify(config));
+      const secrets = path.join(scratch, 'secrets'); fs.mkdirSync(secrets, { mode: 0o700 });
+      fs.writeFileSync(path.join(secrets, 'ui_native_pg'), source.UI_NATIVE_PG + '\n', { mode: 0o600 });
       const reserve = net.createServer(); await new Promise(resolve => reserve.listen(0, '127.0.0.1', resolve)); const uiPort = reserve.address().port; await new Promise(resolve => reserve.close(resolve));
-      child = spawn(process.execPath, [BIN, 'multitenant', 'ui'], { env: { PATH: process.env.PATH, ...source, UI_PUBLIC_CONFIG: file, UI_PORT: String(uiPort), UI_HOSTNAME: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+      child = spawn(process.execPath, [BIN, 'multitenant', 'ui'], { env: { PATH: process.env.PATH, NS_SECRETS_DIR: secrets, TRUST_PROXY: 'false', UI_PUBLIC_CONFIG: file, UI_PORT: String(uiPort), UI_HOSTNAME: '127.0.0.1' }, stdio: ['ignore', 'pipe', 'pipe'] });
       child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
       const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
       await wait(async () => { try { return (await fetch('http://127.0.0.1:' + uiPort + '/healthz')).ok; } catch { return false; } });

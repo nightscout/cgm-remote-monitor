@@ -73,7 +73,7 @@ registry through the lookup functions only, as a login in `nightscout_ui`
 | setting | role | default | meaning |
 |---|---|---|---|
 | `UI_PUBLIC_CONFIG` | ui, socket-edge | none (required) | a JSON file: `{"version":2,"registry":{"connectionEnv":"<NAME>"},"theme":"default"\|"modern"}` (optional `maxTenants`, `refreshMs`, `maxInflight`). Version 2 is the only version: any other refuses start (`UI_STARTUP_REFUSED: UI_REGISTRY_CONFIG_INVALID`, exit 78) |
-| the variable `connectionEnv` names | ui, socket-edge | none (required with version 2) | the registry login's connection string |
+| the secret `connectionEnv` names | ui, socket-edge | none (required with version 2) | the registry login's connection string, read as every secret is ([Secrets](#secrets)): the variable, its `_FILE`, or `<NS_SECRETS_DIR>/<name in lower case>` |
 | `TRUST_PROXY` | ui, socket-edge | none (required with version 2) | the edge peers, as every role |
 | `UI_PORT`, `UI_HOSTNAME` | ui | `1340`, `0.0.0.0` | the ui listener; `GET /healthz` answers `ok` |
 | `NS_REALTIME_STATIC_ROUTE_MAP` | socket-edge | none (required) | `{"version":1,"rule":"<slice rule>","count":K,"upstreams":["http://<slice i>:<port>/", ...]}`, one realtime origin per slice in ordinal order (`lib/server/serve/realtime-route-map.js`) |
