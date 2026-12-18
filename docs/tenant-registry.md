@@ -155,6 +155,32 @@ request.
 A root secret is returned once, on `created`. If that answer is lost, the retry
 answers `existing` without it.
 
+## Suspending a tenant
+
+A tenant is active, paused or suspended (decision `activity-is-pause-suspend`).
+Owners may pause and unpause their own site; only the operator suspends and
+unsuspends (decision `owner-may-pause`), and an owner can neither lift a
+suspension nor pause or unpause a suspended site.
+
+| request | CLI | answer | effect |
+|---|---|---|---|
+| `GET /v1/tenants/{id}/activity` | `nightscout admin activity --id <uuid>` | 200 `{ id, state, version, paused, suspended }` | none |
+| `POST /v1/tenants/{id}/activity/suspend` | `nightscout admin suspend --id <uuid>` | 200, the activity after the verb | nothing runs for the site: every request (reads, the web page, uploads, sockets) is refused 423 `TENANT_SUSPENDED`, alarms are not computed or delivered, connectors stop polling |
+| `POST /v1/tenants/{id}/activity/unsuspend` | `nightscout admin unsuspend --id <uuid>` | 200 | the suspension is lifted; the site returns to active, or to paused if its owner had paused it. The evaluator recomputes from current data before it publishes an alarm |
+| `POST /v1/tenants/{id}/activity/pause`, `.../unpause` | `nightscout admin pause` / `unpause --id <uuid>` | 200 | the pause flag, as the owner's: while paused, uploads are stored but alarms are not computed or delivered and the site cannot be viewed |
+
+The body is `{}` or `{ "expectedVersion": <n> }` (CLI `--expected-version <n>`).
+With a version, a change is refused if the activity moved since (409
+`ACTIVITY_VERSION_CONFLICT`); without one, the verb applies to the current state.
+A verb that changes nothing answers the current state without a new version, so a
+retry is safe. Other refusals: 404 `TENANT_NOT_FOUND`, 422 `ACTIVITY_VERB_INVALID`,
+503 `ACTIVITY_UNAVAILABLE`. Each change is recorded in `tenant_activity_audit`
+with authority `operator` and the admin process's actor. The admin login runs
+these as `nightscout_operator` (it may `SET ROLE` to it, as for deletion); no
+other grant is involved. A suspended site's users notice that the site, its data
+and its alarms are gone until the operator unsuspends it; anyone who relies on
+its alarms needs another way to be alerted.
+
 ## Deleting a tenant
 
 Deletion cannot be undone once it is confirmed (decision

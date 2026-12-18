@@ -60,7 +60,7 @@ request: a single site's status settings carry `authDefaultRoles`, a multitenant
 1. Enroll: provision the tenant with the site's root secret, import its roles and subjects (and the
    tenant's connector subject, which connectors write as) and apply its clinical settings. The
    tenant starts active, as any newly provisioned tenant does; enroll carries no activity state
-   from the legacy site and ignores an `activity` field.
+   from the legacy site and refuses an `activity` field (`MIGRATION_INPUT_INVALID`).
 
    ```sh
    curl -sS -X POST "$ADMIN/v1/migration/tenants/$TENANT/enroll" -H 'content-type: application/json' \
@@ -129,6 +129,13 @@ request: a single site's status settings carry `authDefaultRoles`, a multitenant
 
 3. Route the hostname to multitenant. Legacy keeps serving until the edge applies the new
    generation, so there is no window of errors.
+
+   A site the provider had stopped (for example for billing) is suspended first, like any
+   tenant the operator stops, so that routing it does not bring it back: run
+   `nightscout admin suspend --id "$TENANT" --url "$ADMIN"` (or `POST
+   $ADMIN/v1/tenants/$TENANT/activity/suspend` with `{}`) before this step, for that site
+   only. Its users then see the suspended refusal (423 `TENANT_SUSPENDED`) instead of the
+   stopped site, and nothing runs for it until the operator unsuspends it.
 
    ```sh
    curl -sS -X POST "$ADMIN/v1/migration/tenants/$TENANT/route-multitenant" | jq -e '.ok'

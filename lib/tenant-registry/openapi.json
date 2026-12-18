@@ -156,6 +156,37 @@
         }
       }
     },
+    "/v1/tenants/{id}/activity": {
+      "get": {
+        "operationId": "readTenantActivity",
+        "description": "The tenant's activity (decision activity-is-pause-suspend): active, paused (uploads are stored; alarms are not computed or delivered; the site cannot be viewed) or suspended (nothing runs; every request is refused 423 TENANT_SUSPENDED). Suspended wins over paused.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } }],
+        "responses": {
+          "200": { "description": "The activity", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Activity" } } } },
+          "404": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
+    "/v1/tenants/{id}/activity/{verb}": {
+      "post": {
+        "operationId": "changeTenantActivity",
+        "description": "The operator's activity verbs (decision owner-may-pause: owners may pause their own site; only the operator suspends). suspend stops everything for the tenant; unsuspend lifts it (an owner can neither suspend nor act on a suspended site). pause and unpause act on the pause flag, as the owner's do. With expectedVersion, a stale version is refused (409 ACTIVITY_VERSION_CONFLICT); without it the verb applies to the current state. A verb that changes nothing answers the current state without a new version. Each change is audited with the admin process's actor as authority operator.",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "$ref": "#/components/schemas/TenantId" } },
+          { "name": "verb", "in": "path", "required": true, "schema": { "type": "string", "enum": ["pause", "unpause", "suspend", "unsuspend"] } }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": {
+          "type": "object", "additionalProperties": false, "properties": { "expectedVersion": { "type": "integer", "minimum": 1 } } } } } },
+        "responses": {
+          "200": { "description": "The activity after the verb", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Activity" } } } },
+          "404": { "$ref": "#/components/responses/Problem" },
+          "409": { "$ref": "#/components/responses/Problem" },
+          "415": { "$ref": "#/components/responses/Problem" },
+          "422": { "$ref": "#/components/responses/Problem" },
+          "503": { "$ref": "#/components/responses/Problem" }
+        }
+      }
+    },
     "/v1/tenants/{id}/environment": {
       "get": {
         "operationId": "readTenantEnvironment",
@@ -514,6 +545,11 @@
       "SigningRotation": {
         "type": "object", "required": ["id", "outcome", "signingVersion"], "additionalProperties": false,
         "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "outcome": { "const": "rotated" }, "signingVersion": { "type": "integer", "minimum": 2 } }
+      },
+      "Activity": {
+        "type": "object", "required": ["id", "state", "version", "paused", "suspended"], "additionalProperties": false,
+        "properties": { "id": { "$ref": "#/components/schemas/TenantId" }, "state": { "type": "string", "enum": ["active", "paused", "suspended"] },
+          "version": { "type": "integer", "minimum": 1 }, "paused": { "type": "boolean" }, "suspended": { "type": "boolean" } }
       },
       "RestoreAuthority": {
         "type": "object", "required": ["id", "role", "active"], "additionalProperties": false,
