@@ -155,4 +155,19 @@ describe('deployment settings: TRUST_PROXY', function () {
       assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: '10.0.0.0/24' }).resolution, { trustProxy: '10.0.0.0/24' }, role);
     }
   });
+
+  // Tenants read TRUST_PROXY_CLIENT_HEADER from the deployment, as they read
+  // TRUST_PROXY. A header that cannot be read warns and is ignored; it never
+  // stops a role.
+  it('starts with TRUST_PROXY_CLIENT_HEADER set alongside false, an invalid name or a trusted proxy', function () {
+    const warn = console.warn;
+    console.warn = () => {};
+    try {
+      for (const role of ['api', 'realtime', 'tenant-admin']) {
+        assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: 'false', TRUST_PROXY_CLIENT_HEADER: 'fly-client-ip' }).resolution, { trustProxy: 'false' }, role);
+        assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY_CLIENT_HEADER: 'two words' }).resolution, { trustProxy: '10.217.17.0/24' }, role);
+        assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: 'private', TRUST_PROXY_CLIENT_HEADER: 'fly-client-ip' }).resolution, { trustProxy: 'private' }, role);
+      }
+    } finally { console.warn = warn; }
+  });
 });
