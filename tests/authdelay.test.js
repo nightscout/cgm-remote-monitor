@@ -179,6 +179,11 @@ describe('Authentication failure throttling', function () {
       .set('Authorization', 'Bearer invalid-token').expect(429);
     api3Response.headers['retry-after'].should.equal('60');
 
+    limitedApp.use('/api/v2/authorization', self.ctx.authorization.endpoints);
+    const exchange = await request(limitedApp)
+      .get('/api/v2/authorization/request/unknown-token').expect(429);
+    exchange.headers['retry-after'].should.equal('60');
+
     await collection.updateOne({_id: id}, {$set: {quotaUsed: 298}});
     const peerWait = {};
     (await other.resolve({...data, peerWait})).shiros.should.be.an.Array();
