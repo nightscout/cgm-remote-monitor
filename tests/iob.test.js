@@ -56,6 +56,71 @@ describe('IOB', function() {
 
   });
 
+  describe('missing insulin history', function () {
+    const time = Date.parse('2026-01-01T12:00:00Z');
+    const note = {mills: time, eventType: 'Note'};
+    const status = (minutesAgo, value) => ({
+      mills: time
+      , openaps: {iob: {iob: value, time: new Date(time - minutesAgo * 60000).toISOString()}}
+    });
+
+    it('keeps a stale measurement unavailable when a note arrives', function staleMeasurement () {
+      const stale = [status(31, 1.25)];
+      iob.calcTotal([], stale, undefined, time).should.eql({});
+      const result = iob.calcTotal([note], stale, undefined, time);
+      result.should.eql({});
+      let text;
+      iob.updateVisualisation({properties: {iob: result}, pluginBase: {
+        updatePillText (plugin, options) { text = options.value; }
+      }});
+      text.should.equal('---U');
+    });
+
+    it('requires insulin recorded by the selected time, including in retro mode', function selectedTime () {
+      const records = [note, {mills: time, carbs: 10}, {mills: time, eventType: 'Temp Basal', absolute: 0},
+        {mills: time + 1, insulin: '1.00'}];
+      iob.calcTotal(records, [], undefined, new Date(time)).should.eql({});
+      iob.calcTotal(records, [], undefined, time + 1).iob.should.equal(1);
+      for (const insulin of [null, '', 0, '0', 'invalid', Infinity, true]) {
+        iob.calcTotal([{mills: time, insulin}], [], undefined, time).should.eql({});
+      }
+    });
+
+    it('keeps a measured zero and a calculated zero after a bolus wears off', function measuredAndCalculatedZero () {
+      iob.calcTotal([note], [status(0, 0)], undefined, time)
+        .should.containEql({source: 'OpenAPS', iob: 0, display: '0'});
+      const bolus = {mills: time - 4 * 60 * 60000, insulin: 1};
+      iob.calcTotal([bolus, note], [status(31, 1.25)], undefined, time)
+        .should.containEql({source: 'Care Portal', iob: 0, display: '0'});
+    });
+
+    it('omits missing IOB from spoken glucose updates and retains a measured zero', function spokenGlucose () {
+      const speech = require('../lib/plugins/speech')(ctx);
+      const messages = [];
+      speech.say = text => messages.push(text);
+      const sbx = {data: {}, time, lastSGVEntry: () => ({mills: sbx.time, mgdl: 100})
+        , scaleMgdl: n => n, roundBGToDisplayFormat: String, roundInsulinForDisplayFormat: String
+        , properties: {iob: iob.calcTotal([note], [], undefined, time)}};
+      speech.updateVisualisation(sbx);
+      sbx.time += 60000;
+      sbx.properties.iob = iob.calcTotal([note], [status(0, 0)], undefined, sbx.time);
+      speech.updateVisualisation(sbx);
+      messages[0].should.not.match(/IOB/);
+      messages[1].should.match(/IOB 0/);
+    });
+
+    it('does not speak an unavailable value as zero', function unavailableSpeech () {
+      const sbx = {properties: {iob: iob.calcTotal([note], [], undefined, time)}};
+      iob.virtAsst.intentHandlers[0].intentHandler(function intentResponse (title, response) {
+        response.should.equal(ctx.language.translate('virtAsstUnknown'));
+      }, [], sbx);
+      iob.virtAsst.rollupHandlers[0].rollupHandler([], sbx, function rollupResponse (err, response) {
+        should.not.exist(err);
+        response.results.should.equal('');
+      });
+    });
+  });
+
   describe('from treatments', function ( ) {
 
     it('should calculate IOB', function() {
