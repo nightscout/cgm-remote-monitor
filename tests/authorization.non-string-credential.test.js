@@ -95,6 +95,14 @@ describe('A credential that is not a string is a failed sign-in', function () {
 
   describe('an array that holds a valid access token', function () {
 
+    it('does not match a subject through the storage lookup', async function arrayLookup () {
+      const token = await readerToken();
+      const storage = self.ctx.authorization.storage;
+      (storage.findSubject([token]) === null).should.equal(true);
+      storage.doesAccessTokenExist([token]).should.equal(false);
+      (storage.resolveSubjectAndPermissions([token]).subject === null).should.equal(true);
+    });
+
     it('reads as a string, the control', async function () {
       const token = await readerToken();
       (await api().get('/api/v1/entries.json?token=' + token)).status.should.equal(200);
