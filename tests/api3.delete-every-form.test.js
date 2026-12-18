@@ -145,6 +145,22 @@ describe('API3: DELETE across stored identifier forms', function () {
     (other.isValid === undefined).should.equal(true, 'the other record was written');
   });
 
+  it('keeps a permanent API v3 delete on a later v1 import', async function replayAfterDelete () {
+    const crypto = require('node:crypto');
+    const identifier = 'import-note-' + crypto.randomBytes(32).toString('hex');
+    const key = crypto.createHash('sha256').update(identifier).digest('hex');
+    const receipts = self.instance.ctx.store.collection(self.env.treatments_collection + '_import_receipts');
+    try {
+      await v1Create('treatments', [sample(9, {identifier})]);
+      await self.instance.delete('/api/v3/treatments/' + identifier + '?permanent=true', self.jwt.all).expect(200);
+      await v1Create('treatments', [sample(9, {identifier})]);
+      (await col().countDocuments({identifier})).should.equal(0);
+      (await receipts.countDocuments({_id: key})).should.equal(1);
+    } finally {
+      await receipts.deleteOne({_id: key});
+    }
+  });
+
   it('DELETE ?permanent=true removes both copies', async () => {
     await seedTwin(HEX.permanent, 2);
 
