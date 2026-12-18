@@ -1,5 +1,7 @@
 # Explicit multitenant API preview
 
+**Beta in Nightscout 16**, included for preview and feedback; this contract may change.
+
 `nightscout multitenant api` runs the existing tenant credential exchange and
 PostgreSQL collection APIs using Vault Transit. It is configured by
 [environment settings and mounted secret files](../multitenant-settings.md):
@@ -9,9 +11,9 @@ NS_VAULT_ADDR=https://vault.example.test:8200 NS_SECRETS_DIR=/run/ns-config \
 API_HOSTNAME=127.0.0.1 API_PORT=1337 nightscout multitenant api
 ```
 
-Only `api` is available. `evaluator`, `realtime`, `vcpool`, `tenant-admin` and
-`admin`, alone or in a comma-separated list, refuse with exit 64. Missing or
-invalid configuration and failed database readiness refuse with exit 78 before
+This page covers the `api` role. The other roles are listed in the
+[settings reference](../multitenant-settings.md). An unknown role refuses with
+exit 64. Missing or invalid configuration and failed database readiness refuse with exit 78 before
 listening. Listener startup failure exits 1. No fallback runs `single` or MongoDB.
 `nightscout single` and the single-tenant headless test server are unchanged.
 

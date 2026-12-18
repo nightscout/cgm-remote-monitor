@@ -4,6 +4,21 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ## [Unreleased]
 
+### Beta features
+
+These are included for preview and feedback. Both are off unless you turn them
+on, and both may change in a later release. See
+[beta features](docs/upgrade-to-v16.md#beta-features) in the upgrade guide.
+
+- **Sign-in through an identity provider (OIDC), beta.** Add `oidc` to `ENABLE`
+  and follow the [OIDC sign-in guide](docs/oidc-sign-in.md). The API secret and
+  tokens keep working.
+- **Multitenant roles, beta.** `nightscout multitenant <role>` serves many sites
+  from one PostgreSQL deployment. Not yet recommended for sites people rely on
+  for alarms. The commands `admin`, `migrate`, `load`, `compare` and
+  `legacy-catchup` serve these deployments. See the
+  [README](README.md#multitenant-roles-nightscout-multitenant-beta).
+
 ### Added
 
 - **Dashboard navigation** supports horizontal scrolling and Shift+wheel over the lower chart to move the visible time window. Vertical scrolling still moves the page.
@@ -45,6 +60,10 @@ All notable changes to cgm-remote-monitor are documented in this file.
   [which value](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment))
   and limit sign-in attempts at the ingress. Existing proxy settings continue
   to work. See the [upgrade check](docs/upgrade-to-v16.md#check-sign-ins-behind-a-proxy).
+- **Installed packages.** Every install now includes the libraries the beta
+  features use: `pg`, `pg-copy-streams`, `@prometheus-io/client`,
+  `openid-client`, `jose` and `csv-parse`. An ordinary site does not use
+  PostgreSQL.
 - **Clock views** use the newest reading in a group for the value, direction and age. Late polls cannot replace newer results.
 - **Pump** shows Unknown when an Insulet status omits the reservoir amount. Explicit uploader messages such as 50+ U and numeric refills still display.
 
