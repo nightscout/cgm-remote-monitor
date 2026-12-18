@@ -6,9 +6,8 @@
 `TRUST_PROXY` tells Nightscout which proxies in front of it to believe when it
 works out a client's address and whether a request arrived over https. The
 default (unset) behaves as every earlier release: existing TLS-terminating proxy
-installations keep working without any new variable. Setting it is what makes the
-failed-login delay effective; see "Failed-login delay" and "Which setting for
-which deployment" below.
+installations keep working without any new variable. Configure trust to identify
+individual clients reliably for the [failed-login delay](#failed-login-delay).
 
 ## Modes
 
@@ -29,7 +28,7 @@ What each mode logs once at startup (from `lib/authorization/delaylist.js`):
 
 | `TRUST_PROXY` | Level | Message begins |
 | --- | --- | --- |
-| Unset or empty | warning | `SECURITY: failed-authentication throttling is keyed on the client address, and TRUST_PROXY is not set, so that address is read from request headers (X-Forwarded-For and similar) that any caller can set. …` |
+| Unset or empty | warning | `SECURITY: TRUST_PROXY is not set. Forwarded client addresses are unverified. …` |
 | `true` | warning | `SECURITY: failed-authentication throttling is keyed on the client address, and TRUST_PROXY=true trusts every proxy hop, so that address is the left-most X-Forwarded-For entry. …` |
 | A whole number `n` | info | `Failed-authentication throttling is keyed on the client address as resolved through TRUST_PROXY=n: the X-Forwarded-For entry added by the proxy n hop(s) from Nightscout.` |
 | `false` or a list | info | `Failed-authentication throttling is keyed on the client address as resolved through TRUST_PROXY=<value>.` |
@@ -42,8 +41,8 @@ To undo any setting, remove `TRUST_PROXY` (or set it empty) and restart.
 The default restores the previous edge-managed trust model, not the spoofing
 protections of the earlier default-direct modernization candidate. The proxy
 must control access to the backend: publicly reachable clients must not be able
-to bypass it. The failed-login delay is protected only when `TRUST_PROXY` is set
-to match the deployment. Direct-facing installations should use
+to bypass it. For reliable per-client delays, set `TRUST_PROXY` to match
+the deployment. Direct-facing installations should use
 `TRUST_PROXY=false`.
 
 HTTPS detection uses Express's forwarded protocol handling. With
@@ -101,17 +100,22 @@ What that costs depends on the address:
   a proxy that does not add the client to `X-Forwarded-For`): every client
   shares one address, so one failing uploader slows every viewer and every other
   uploader.
-- **Unset:** the address comes from forwarding headers that any caller can set,
-  so a caller who changes them, and the password or token tried, on every attempt
-  is never delayed. The delay does not protect against guessing, and Nightscout
-  logs a `SECURITY:` warning at startup. With `true` behind a proxy that appends
-  to a client-supplied header, the same applies, and the `true` warning says so.
+- **Unset:** The original address and credential delays still apply. A separate
+  short wait can apply to sign-ins sharing the same network peer after failures
+  across multiple clients and credentials. This wait is capped at 250 ms or
+  `AUTH_FAIL_DELAY`, whichever is shorter. It overlaps the original delay.
+  A single stale uploader does not activate it by itself. Anonymous requests
+  and an existing signed session presented alone skip the extra wait. Normal
+  expiry, permission and revocation checks still apply.
+
+The counters are local to each process. Parallel requests can resume together.
+Use a rate limit at the ingress for a site-wide limit across replicas.
+Nightscout logs a startup warning when trust is unset or every hop is trusted.
 
 ## Deployment guidance
 
-The default keeps every existing proxy setup working. It does not make the
-failed-login delay effective behind any of them; a hop count or an address list
-does. Where a trusted proxy or load balancer adds its entry to an
+Existing proxy setups can keep the default. Where a trusted proxy or load
+balancer adds its entry to an
 `X-Forwarded-For` header the caller may already have filled in, which is what
 nginx's usual `$proxy_add_x_forwarded_for`, Apache, HAProxy's `option
 forwardfor` and Heroku's router do, counting hops back to that trusted proxy is
