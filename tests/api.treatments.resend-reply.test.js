@@ -170,17 +170,19 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       const identifier = (tidepool ? 'tidepool-alarm-' : 'import-note-') + crypto.randomBytes(32).toString('hex');
       keys.push(digest(identifier));
       const doc = {eventType: 'Note', created_at: nextTime(), notes: 'original', identifier};
-      if (tidepool) Object.assign(doc, {enteredBy: 'tidepool',
-        tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}});
+      if (tidepool) Object.assign(doc, {enteredBy: 'tidepool'
+        , tidepool: {type: 'deviceEvent', subType: 'alarm', alarmType: 'occlusion'}});
       return doc;
     }
     const receipts = () => self.ctx.store.collection(self.env.treatments_collection + '_import_receipts');
     const storage = () => reads.collection(self.ctx, self.env, self.env.treatments_collection, 'treatments');
     const step = (store, source = 'v1/internal') => writes.forCollectionIntent(store, 'treatments', source, {env: self.env});
     const create = (store, doc) => step(store).write({op: 'create', form: 'one', docs: [{...doc}]});
-    after(() => receipts().deleteMany({_id: {$in: keys}}));
+    afterEach(async function cleanReceipts () {
+      await receipts().deleteMany({_id: {$in: keys.splice(0)}});
+    });
 
-    it('preserves an edit and server dates across single and mixed batch retries', async function () {
+    it('preserves an edit and server dates across single and mixed batch retries', async function preserveEdit () {
       const doc = note(true);
       const first = (await post(doc)).body[0];
       await put({...first, notes: 'corrected'});
@@ -200,7 +202,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.deepEqual(await col().findOne(query), edited);
     });
 
-    it('answers racing creates and in-batch duplicates with one stored id and one update', async function () {
+    it('answers racing creates and in-batch duplicates with one stored id and one update', async function concurrentImports () {
       const doc = note();
       const seen = await updates(async () => {
         const replies = await Promise.all(Array.from({length: 8}, (_, i) => post(i % 2 ? doc : [doc, doc])));
@@ -212,7 +214,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.equal(seen[0].changes.length, 1);
     });
 
-    it('remembers a hard delete even after a restart without retaining the treatment', async function () {
+    it('remembers a hard delete even after a restart without retaining the treatment', async function permanentDelete () {
       const doc = note(true);
       const first = (await post([doc])).body[0];
       await request(self.app).delete('/api/treatments/' + first._id).set('api-secret', hash).expect(200);
@@ -224,7 +226,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
     });
 
-    it('protects prior imports with an arbitrary id, including soft and permanent deletion', async function () {
+    it('protects prior imports with an arbitrary id, including soft and permanent deletion', async function legacyDelete () {
       const doc = note(true);
       const {insertedId} = await col().insertOne({...doc, isValid: false});
       assert.equal((await post(doc)).body[0]._id, String(insertedId));
@@ -234,7 +236,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
     });
 
-    it('recovers from failures before commit and after a committed write loses its response', async function () {
+    it('recovers from failures before commit and after a committed write loses its response', async function retryInterruptedWrite () {
       for (const commit of [false, true]) {
         const doc = note();
         const real = storage();
@@ -251,7 +253,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       }
     });
 
-    it('does not remove the record when the deletion receipt cannot be written', async function () {
+    it('does not remove the record when the deletion receipt cannot be written', async function failedReceipt () {
       const doc = note();
       await post(doc);
       const failing = storage();
@@ -260,7 +262,7 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.equal(await col().countDocuments({identifier: doc.identifier}), 1);
     });
 
-    it('honours a concurrent deletion between the first lookup and the delayed insert', async function () {
+    it('honours a concurrent deletion between the first lookup and the delayed insert', async function delayedInsert () {
       const doc = note();
       const real = storage();
       const delayed = Object.create(real);
@@ -273,7 +275,33 @@ describe('A treatment re-sent without _id is answered with its stored _id (BF-16
       assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
     });
 
-    it('keeps refuse mode and the normal replacement policy for ordinary imports', async function () {
+    it('recovers if the delayed insert also loses its response before the receipt recheck', async function lostRaceReply () {
+      const doc = note(true);
+      const real = storage();
+      const delayed = Object.create(real);
+      delayed.bulkUpsert = async (...args) => {
+        await create(storage(), doc);
+        await step(storage()).write({op: 'delete', target: {filter: {identifier: doc.identifier}}});
+        await real.bulkUpsert(...args);
+        throw new Error('response lost');
+      };
+      await assert.rejects(create(delayed, doc), /response lost/);
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 1);
+      assert.equal((await create(storage(), doc)).items[0].reason, 'deleted');
+      assert.equal(await col().countDocuments({identifier: doc.identifier}), 0);
+    });
+
+    it('never issues a receipt for unrelated records sharing a prefix', async function unrelatedPrefix () {
+      for (const fields of [{eventType: 'Bolus', insulin: 1}, {tidepool: {}}]) {
+        const doc = note(true);
+        const first = (await post({...doc, ...fields})).body[0];
+        await request(self.app).delete('/api/treatments/' + first._id).set('api-secret', hash).expect(200);
+        assert.equal(await receipts().countDocuments({_id: digest(doc.identifier)}), 0);
+        assert.equal((await create(storage(), doc)).items[0].outcome, 'inserted');
+      }
+    });
+
+    it('keeps refuse mode and the normal replacement policy for ordinary imports', async function resendModes () {
       const doc = note(true);
       await post(doc);
       const prior = self.env.write;
