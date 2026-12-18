@@ -72,6 +72,10 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // at least 50 gzip bytes, rounded up to the next 100, so small changes in later
 // slices need no new allowance and gzip's non-additive sizes do not fail it:
 // reports 76,402 -> 76,500, total 426,672 -> 426,800.
+// Move insulin / Move carbs retrying the second write and undoing the new
+// record add 317 gzip bytes to app (330,014 to 330,331; total 426,672 to
+// 426,989 with Node 22.24.0). By the room rule the total moves to 427,100;
+// the page limits are unchanged.
 const limits = {app: 349000, reports: 76500, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
@@ -88,10 +92,11 @@ describe('Production page bundle resource budgets', function () {
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
   });
   // Slice E adds 209 gzip bytes over slice D (total 426,672 -> 426,881 on Node 22.24.0);
-  // limit 427,000 by the room rule above.
-  it('keeps the total for visiting every application page within 427000 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 427000,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427000');
+  // with D's Move insulin / Move carbs retry and undo, 212 over D (426,989 -> 427,201);
+  // limit 427,300 by the room rule above.
+  it('keeps the total for visiting every application page within 427300 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 427300,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427300');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {

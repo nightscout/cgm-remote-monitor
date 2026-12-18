@@ -115,6 +115,50 @@ describe('treatmenttime: moving a treatment from the chart', function () {
       socketProblems(copy).should.eql([]);
       t.protein.should.equal('abc');
     });
+
+    it('gives no new record when the amount being moved holds no number, so nothing is taken off the original', function () {
+      (treatmentTime.splitRecord(pageTreatment({ insulin: 'abc' }), 'carbs', NEW) === null).should.equal(true);
+      (treatmentTime.splitRecord(pageTreatment({ carbs: '2 0' }), 'insulin', NEW) === null).should.equal(true);
+      // The half that stays behind does not matter.
+      treatmentTime.splitRecord(pageTreatment({ carbs: 'abc' }), 'carbs', NEW).insulin.should.equal(2.5);
+    });
+  });
+
+  describe('retryWrite (taking the amount off the original, or removing the new record again)', function () {
+    // Replies in turn; the last one repeats. `wait` runs the retry at once.
+    function run (replies) {
+      var sent = 0;
+      var outcome;
+      function send (name, data, done) { done(replies[Math.min(sent++, replies.length - 1)]); }
+      treatmentTime.retryWrite(send, 'dbUpdateUnset', {}, function () { outcome = Array.from(arguments); }, function (next) { next(); });
+      return { sent: sent, outcome: outcome };
+    }
+
+    it('stops at the first success', function () {
+      run([{ result: 'success' }]).should.eql({ sent: 1, outcome: [null] });
+      run([{ result: 'no reply' }, { result: 'success' }]).should.eql({ sent: 2, outcome: [null] });
+    });
+
+    it('gives up after three attempts, saying whether any of them may have been written', function () {
+      run([{ result: 'Not permitted' }]).should.eql({ sent: 3, outcome: ['Not permitted', false] });
+      run([[{ refused: { message: 'record is read-only' } }]]).should.eql({ sent: 3, outcome: ['record is read-only', false] });
+      run([{ result: 'Unable to process update' }, { result: 'Not permitted' }]).should.eql({ sent: 3, outcome: ['Not permitted', true] });
+      run([{ result: 'no reply' }]).should.eql({ sent: 3, outcome: ['no reply', true] });
+    });
+  });
+
+  describe('unwritten (a failure the server made before writing)', function () {
+    it('refusals before the write, nothing stored and a match to the original wrote nothing', function () {
+      [{ result: 'Not permitted' }, { result: 'Not authorized' }, { result: 'Invalid data' }, { result: 'Missing or invalid _id' },
+        { result: 'Wrong collection' }, [{ refused: { message: 'x' } }], [], [{ _id: '65a000000000000000000001' }]]
+        .forEach(function (reply) { treatmentTime.unwritten(reply).should.equal(true, JSON.stringify(reply)); });
+    });
+
+    it('an unconfirmed write, an unknown answer and no reply may have been written', function () {
+      [{ result: 'Unable to process update' }, { result: 'Unable to process removal' }, [{ failed: { message: 'x' } }],
+        { result: 'no reply' }, undefined, 'ok']
+        .forEach(function (reply) { treatmentTime.unwritten(reply).should.equal(false, JSON.stringify(reply)); });
+    });
   });
 
   describe('writeFailure (the socket replies a split waits for)', function () {
