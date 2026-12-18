@@ -155,4 +155,14 @@ describe('deployment settings: TRUST_PROXY', function () {
       assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: '10.0.0.0/24' }).resolution, { trustProxy: '10.0.0.0/24' }, role);
     }
   });
+
+  // Tenants read TRUST_PROXY_CLIENT_HEADER from the deployment, as they read
+  // TRUST_PROXY, so a role refuses a header no peer could ever send.
+  it('refuses TRUST_PROXY_CLIENT_HEADER with false or an invalid name, and accepts it with a trusted proxy', function () {
+    for (const role of ['api', 'realtime', 'tenant-admin']) {
+      assert.throws(() => settings.configuration(role, { ...env, TRUST_PROXY: 'false', TRUST_PROXY_CLIENT_HEADER: 'fly-client-ip' }), /TRUST_PROXY_CLIENT_HEADER/, role);
+      assert.throws(() => settings.configuration(role, { ...env, TRUST_PROXY_CLIENT_HEADER: 'two words' }), /TRUST_PROXY_CLIENT_HEADER/, role);
+      assert.deepStrictEqual(settings.configuration(role, { ...env, TRUST_PROXY: 'private', TRUST_PROXY_CLIENT_HEADER: 'fly-client-ip' }).resolution, { trustProxy: 'private' }, role);
+    }
+  });
 });

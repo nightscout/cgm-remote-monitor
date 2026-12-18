@@ -650,10 +650,14 @@ describe('TRUST_PROXY=private', function () {
     assert.equal(resolve(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4:51234, [fd12::9]:443' })), '198.51.100.4');
   });
 
-  // Decision left to the maintainer: link-local and carrier-grade NAT are
-  // not private here. A proxy on them needs its address listed.
-  it('does not trust link-local or carrier-grade NAT peers', function () {
+  // Maintainer, 2026-12-18: link-local and carrier-grade NAT are private
+  // (Azure App Service's front end, Railway, Tailscale); the internet does not
+  // route to them. The next public address is not trusted.
+  it('trusts link-local and carrier-grade NAT peers, and nothing just outside them', function () {
     for (const peer of ['169.254.1.1', 'fe80::1', '100.64.0.1', '100.127.255.254']) {
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4', peer);
+    }
+    for (const peer of ['100.128.0.1', '100.63.255.255', '169.255.0.1', '172.32.0.1']) {
       assert.equal(resolve(raw(peer, { 'x-forwarded-for': '198.51.100.4' })), peer, peer);
     }
   });
