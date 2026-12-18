@@ -58,7 +58,7 @@ describe('Complete authorization reload boundary', function () {
     }
   });
 
-  it('matches a valid token inside a repeated-parameter array and only a string element', async function () {
+  it('matches a valid token only as a string, never inside an array', async function () {
     const crypto = require('node:crypto');
     const enclave = {isApiKeySet:() => true,
       getSubjectHash:id => crypto.createHash('sha1').update('synthetic-' + id).digest('hex')};
@@ -67,7 +67,8 @@ describe('Complete authorization reload boundary', function () {
     await new Promise((resolve, reject) => keyed.reload(error => error ? reject(error) : resolve()));
     const first = keyed.subjects.find(s => s.name === 'first');
     assert.equal(keyed.findSubject(first.accessToken).name, 'first');
-    assert.equal(keyed.findSubject(['not-a-valid-token-at-all', first.accessToken]).name, 'first');
+    // A credential must be one string, even when an array holds a valid token (nightscout#9013).
+    assert.equal(keyed.findSubject(['not-a-valid-token-at-all', first.accessToken]), null);
     assert.equal(keyed.findSubject([[first.accessToken]]), null);
     assert.equal(keyed.findSubject({token:first.accessToken}), null);
   });
