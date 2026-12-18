@@ -173,8 +173,13 @@ The body is `{}` or `{ "expectedVersion": <n> }` (CLI `--expected-version <n>`).
 With a version, a change is refused if the activity moved since (409
 `ACTIVITY_VERSION_CONFLICT`); without one, the verb applies to the current state.
 A verb that changes nothing answers the current state without a new version, so a
-retry is safe. Other refusals: 404 `TENANT_NOT_FOUND`, 422 `ACTIVITY_VERB_INVALID`,
-503 `ACTIVITY_UNAVAILABLE`. Each change is recorded in `tenant_activity_audit`
+retry is safe. A confirmed deletion cannot be undone (decision
+`tenant-deletion-irreversible`): once a tenant's deletion is confirmed (executing or
+executed), `unsuspend` is refused with 409 `ACTIVITY_TENANT_DELETED` and nothing is
+written; the site stays suspended. A deletion that is only requested can still be
+cancelled, so it does not block an unsuspend. The activity store applies this rule
+for every operator caller, not only this route. Other refusals: 404
+`TENANT_NOT_FOUND`, 422 `ACTIVITY_VERB_INVALID`, 503 `ACTIVITY_UNAVAILABLE`. Each change is recorded in `tenant_activity_audit`
 with authority `operator` and the admin process's actor. The admin login runs
 these as `nightscout_operator` (it may `SET ROLE` to it, as for deletion); no
 other grant is involved. A suspended site's users notice that the site, its data

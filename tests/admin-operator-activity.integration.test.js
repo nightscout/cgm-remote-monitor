@@ -23,7 +23,7 @@ const uri = process.env.NS_TEST_POSTGRES_ADMIN_URI;
 
 optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('admin API: operator suspend and unsuspend (owner-may-pause, suspended-refusal-423)', function () {
   this.timeout(60000);
-  const A = randomUUID(), B = randomUUID(), unknown = randomUUID();
+  const A = randomUUID(), B = randomUUID(), C = randomUUID(), D = randomUUID(), unknown = randomUUID();
   const ACTOR = { principal: 'opsa-operator', consumer: 'opsa' };
   const pending = { consumer: 'evaluator-opsa-completed' };
   const scope = require('../lib/storage/tenant-scope');
@@ -57,7 +57,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('admin API: operator suspend and
     mode = scope.getTenancyMode(); scope.setTenancyMode('multi');
     lab = await baseline.open();
     const provisionerUrl = await lab.login('admin');
-    for (const id of [A, B]) {
+    for (const id of [A, B, C, D]) {
       await lab.admin.query("INSERT INTO nightscout.tenant_registry(tenant_id,state,signing_version) VALUES($1,'active',1)", [id]);
       await lab.admin.query("INSERT INTO nightscout.tenant_lifecycle_windows(tenant_id,lock_key,phase,generation) VALUES($1,$2,'active',1)", [id, lockKey(id)]);
       await lab.admin.query('INSERT INTO nightscout.tenant_activity (tenant_id,version,paused,suspended) VALUES ($1,1,false,false)', [id]);
@@ -78,7 +78,7 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('admin API: operator suspend and
     const data = express.Router();
     data.get('/entries', (req, res) => res.json([{ sgv: 100 }]));
     data.post('/entries', (req, res) => res.status(201).json({ ok: true }));
-    const hosts = { 'a.example.test': A, 'b.example.test': B };
+    const hosts = { 'a.example.test': A, 'b.example.test': B, 'c.example.test': C };
     app = require('../lib/server/tenant-app').createTenantApp({ resolver: { resolve: async req => hosts[req.headers.host] },
       verifyCredential: async ({ tenant }) => ({ tenant, principal: 'synthetic-uploader', consumer: 'synthetic' }), authorizeRequest: async () => true,
       tenantSettings: { read: async () => ({}), replace: async () => ({}), rollback: async () => ({}) }, subjectPolicy: { read: async () => ({}), replace: async () => ({}) },
@@ -140,6 +140,36 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('admin API: operator suspend and
     lines.length = 0;
     assert.equal(await require('../lib/cli/commands/admin').run(['suspend', '--id', A, '--expected-version', '1', '--url', base], io), 1);
     assert.deepEqual(lines, [A + ' refused ACTIVITY_VERSION_CONFLICT\n']);
+  });
+
+  // Decision tenant-deletion-irreversible: the suspension a confirmed deletion sets is never lifted.
+  // C's deletion is confirmed (executing); D's is only requested (cancellable), so its suspension is the operator's own.
+  it('OPSA_DELETED: unsuspend is refused 409 ACTIVITY_TENANT_DELETED after a confirmed deletion; nothing written; C stays refused', async function () {
+    const at = Date.now();
+    for (const [id, phase] of [[C, 'executing'], [D, 'requested']]) {
+      const key = randomUUID();
+      await lab.admin.query("INSERT INTO nightscout.tenant_lifecycle_requests (request_id,tenant_id,phase,requested_at) VALUES ($1,$2,'requested',$3)", [key, id, at]);
+      await lab.admin.query(phase === 'executing'
+        ? "INSERT INTO nightscout.tenant_lifecycle_ceremony (request_id,tenant_id,phase,requested_by,requested_consumer,confirmed_by,confirmed_consumer,confirmed_at,claim_id,started_by,started_consumer,started_at) VALUES ($1,$2,'executing','opsa-setup','opsa','opsa-setup','opsa',$3,$4,'opsa-setup','opsa',$3)"
+        : "INSERT INTO nightscout.tenant_lifecycle_ceremony (request_id,tenant_id,phase,requested_by,requested_consumer) VALUES ($1,$2,'requested','opsa-setup','opsa')",
+      phase === 'executing' ? [key, id, at, randomUUID()] : [key, id]);
+      // As deletion request (pause) and, for C, confirmation (suspend) leave the activity row.
+      await lab.admin.query('UPDATE nightscout.tenant_activity SET version=2,paused=true,suspended=$2,deletion_request_id=$3,paused_before_deletion=false WHERE tenant_id=$1',
+        [id, phase === 'executing', key]);
+    }
+    const before = await audit(C);
+    const refused = await verb(C, 'unsuspend');
+    assert.deepEqual([refused.status, refused.body.code], [409, 'ACTIVITY_TENANT_DELETED'], JSON.stringify(refused.body));
+    assert.deepEqual([(await verb(C, 'unsuspend', { expectedVersion: 2 })).body.code], ['ACTIVITY_TENANT_DELETED']);
+    assert.deepEqual(await row(C), { version: 2, paused: true, suspended: true });
+    assert.deepEqual(await audit(C), before);
+    const read = await request(app).get('/api/v3/entries').set('Host', 'c.example.test').set('Authorization', 'Bearer synthetic');
+    assert.deepEqual([read.status, read.body.error], [423, 'TENANT_SUSPENDED']);
+    // Verbs that keep the suspension still apply.
+    assert.equal((await verb(C, 'suspend')).status, 200);
+    // Control: a requested (not confirmed) deletion does not hold an operator suspension.
+    assert.equal((await verb(D, 'suspend')).body.state, 'suspended');
+    assert.deepEqual((await verb(D, 'unsuspend')).body, { id: D, state: 'paused', version: 4, paused: true, suspended: false });
   });
 
   it('OPSA_REQUEST: unknown tenant 404; malformed requests refused and write nothing', async function () {
