@@ -122,7 +122,11 @@ optInSuite(process.env.NS_S1_LEVEL_TEST === '1' && !!process.env.NS_TEST_POSTGRE
       before(async function () {
         await lab.reset();
         w = writers(); tenant = lab.tenants[0];
-        T0 = Math.floor(Date.now() / MIN) * MIN;
+        // An hour back, so every instant the steps read at is already past. The
+        // frame leaves out device statuses later than the real clock
+        // (lib/data/ddata.js recentDeviceStatus), so a future one would appear
+        // between the two reads a step compares.
+        T0 = Math.floor(Date.now() / MIN) * MIN - HOUR;
         await seed(w, tenant, 'a', T0);
         rtReplay = handle({ stamped: true, checkMs: 86400000 }); rt = projectionOf(rtReplay, tenant);
         checkedReplay = handle({ stamped: true, checkMs: 0 }); checked = projectionOf(checkedReplay, tenant);
