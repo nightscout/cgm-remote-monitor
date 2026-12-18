@@ -61,7 +61,9 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // 26.15.0) after avoiding two transpilation helpers. Keep the total unchanged.
 // Basal coverage adds 934 gzip bytes to the application. Per-page limits are unchanged.
 // See docs/audits/basal-coverage-bundle.json for paired production builds.
-const limits = {app: 349000, reports: 76339, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Delivery gaps in reports add 388 gzip bytes to reports and the combined size.
+// See docs/audits/basal-reports-bundle.json for paired production builds.
+const limits = {app: 349000, reports: 76727, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
@@ -76,9 +78,9 @@ describe('Production page bundle resource budgets', function () {
     const emitted = fs.readdirSync(output).filter(name => name.endsWith('.js')).sort();
     assert.deepEqual(emitted, entries.map(entry => 'bundle.' + entry + '.js').sort());
   });
-  it('keeps the total for visiting every application page within 426934 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 426934,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 426934');
+  it('keeps the total for visiting every application page within 427322 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 427322,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 427322');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
