@@ -747,14 +747,40 @@ describe('TRUST_PROXY_CLIENT_HEADER', function () {
     } finally { server.close(); }
   });
 
-  it('refuses to start with TRUST_PROXY unset or false, or with a name that is not one header', function () {
+  // Maintainer, 2026-12-18: the header with TRUST_PROXY unset implies
+  // private; a setting that cannot work warns once and is ignored.
+  it('with TRUST_PROXY unset, implies private: read from a private peer, never from a public one', function () {
     for (const setting of [undefined, '', '  ']) {
-      assert.throws(() => resolverWith(setting), /^Error: TRUST_PROXY_CLIENT_HEADER is read only from a trusted proxy.*TRUST_PROXY unset/, String(setting));
+      const resolve = resolverWith(setting);
+      assert.equal(resolve(raw('10.0.0.1', { 'x-client-address': '198.51.100.4' })), '198.51.100.4', String(setting));
+      // A public caller's header and chain are both ignored, as under private.
+      assert.equal(resolve(raw('203.0.113.9', { 'x-client-address': '198.51.100.4', 'x-forwarded-for': '198.51.100.5' })), '203.0.113.9', String(setting));
+      assert.equal(trustFor({ trustProxy: setting, trustProxyClientHeader: HEADER }).trustsPrivate, true, String(setting));
     }
-    assert.throws(() => resolverWith('false'), /TRUST_PROXY=false it would never be read/);
-    for (const name of ['X-A, X-B', 'X A', 'X-A:']) {
-      assert.throws(() => resolverWith('private', name), /^Error: TRUST_PROXY_CLIENT_HEADER must be the name of one HTTP header/, name);
-    }
+  });
+
+  it('warns once and is ignored with TRUST_PROXY=false or a name that is not one header', function () {
+    // A fresh copy of the module, so "once per process" starts from nothing.
+    const path = require.resolve('../lib/server/client-ip');
+    const shared = require.cache[path];
+    delete require.cache[path];
+    const fresh = require('../lib/server/client-ip');
+    require.cache[path] = shared;
+    const freshWith = (trustProxy, trustProxyClientHeader = HEADER) => fresh.clientIPFor({ trustProxy, trustProxyClientHeader });
+    const lines = [];
+    const warn = console.warn;
+    console.warn = line => lines.push(line);
+    try {
+      for (let i = 0; i < 2; i++) {
+        assert.equal(freshWith('false')(raw('10.0.0.1', { 'x-client-address': '198.51.100.4' })), '10.0.0.1');
+        for (const name of ['X-A, X-B', 'X A', 'X-A:']) {
+          assert.equal(freshWith('private', name)(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4', name);
+        }
+      }
+    } finally { console.warn = warn; }
+    assert.equal(lines.filter(line => line.includes('TRUST_PROXY=false trusts no proxy')).length, 1, lines.join('\n'));
+    assert.equal(lines.filter(line => line.includes('must be the name of one HTTP header')).length, 1, lines.join('\n'));
+    assert.equal(lines.length, 2, lines.join('\n'));
     // Empty is unset: nothing changes.
     assert.equal(resolverWith(undefined, '')(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4');
   });
