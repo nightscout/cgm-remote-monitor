@@ -305,7 +305,7 @@ autonomy for your data:
 
   These alarm settings affect all delivery methods (browser, Pushover, IFTTT, etc.). New browser views use these defaults. Users can change their local preferences in the settings UI.
 
-  Snoozing a high glucose alarm leaves low alarms enabled, and snoozing a low leaves high alarms enabled. An urgent snooze also covers warnings in the same direction. A warning snooze allows escalation to urgent. This applies to the dashboard and shared snoozes. The Bolus Wizard Preview automatic high snooze only covers highs. Treatment notifications retain their group-wide snooze.
+  Snoozing a high glucose alarm leaves low alarms enabled, and snoozing a low leaves high alarms enabled. An urgent snooze also covers warnings in the same direction. A warning snooze allows escalation to urgent. This applies to the dashboard, the server and push notifications. The Bolus Wizard Preview automatic high snooze only covers highs. Treatment notifications retain their group-wide snooze.
 
   The v16 dashboard identifies the glucose direction when acknowledging an alarm. Older clients can still acknowledge the current alarm by level and group. If an older client's request arrives after a switch in direction at the same level, it can silence the new alarm. Reload dashboards after upgrading and update integrations to include `eventName` (`high` or `low`) from the alarm.
 
