@@ -184,7 +184,7 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
         { host: 'one.example.test', tenant: A }, { host: 'two.example.test', tenant: B }
       ] }),
       dataAccess: createDataAccess({ secrets: worker.local.verifier, authority: worker.authority, verifierContext: ctx }),
-      exchange: worker.local.exchange({ authority: worker.authority, verifierContext: ctx, audit: worker.persistence.audit, now: () => time }),
+      exchange: worker.local.exchange({ authority: worker.authority, verifierContext: ctx, now: () => time }),
       verifyCredential: async () => null,
       authorizeRequest: async () => false,
       tenantSettings: { read: unavailable, replace: unavailable, rollback: unavailable },
@@ -941,10 +941,17 @@ optInSuite(!!process.env.NS_TEST_POSTGRES_ADMIN_URI,
 
   // Signing is in process from the deployment secret (decision deployment-signing-secret):
   // the data key row stands in for the retired Transit signer outage.
-  it('fails exchange closed during data-key, durable-audit, credential metadata and current authority outages', async function () {
+  it('fails exchange closed during data-key, credential metadata and current authority outages', async function () {
+    // An exchange touches no tenant secret, so it writes no secrets audit and an
+    // unavailable audit table does not stop it (decision deployment-signing-secret).
+    await revoke('INSERT', 'nightscout.secret_audit');
+    try {
+      await exchange(subjectTokens[0], 1).expect(200);
+    } finally {
+      await restore('nightscout.secret_audit');
+    }
     for (const [privilege, table] of [
       ['SELECT', 'nightscout.legacy_data_keys'],
-      ['INSERT', 'nightscout.secret_audit'],
       ['SELECT', 'nightscout.legacy_credential_subjects'],
       ['SELECT', 'nightscout.tenant_authorization_subjects'],
       ['SELECT', 'nightscout.tenant_authorization_roles']

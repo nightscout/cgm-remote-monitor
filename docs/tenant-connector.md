@@ -121,9 +121,13 @@ argument to match the caller's tenant binding. The adapter admits its exact body
 owner and settings and refuses a version change before calling it.
 Vault data/signing key names follow the existing registry rule.
 
-Every registry-mode connector poll re-reads/decrypts its references. An unchanged
-credential keeps the existing driver bookmark/session; a changed credential
-rebuilds the driver, and a missing reference refuses the poll. Before every actual
+A connector decrypts its references when it is built, not on every poll, as a
+single site reads its settings at start (decision
+connector-nightscout-source-single-site-parity); each decrypt writes one secrets
+audit row. A stored reference never changes value: a new value is a new
+reference in a new source generation or environment version, which discards the
+built connector, as do ineligibility and a credential or setup refusal; the next
+poll builds it again. An unchanged source keeps its driver bookmark/session. Before every actual
 source or output request, the worker rechecks the current source generation and
 activity eligibility. Paused tenants keep polling; suspended, removed or disabled
 sources send no new requests. An already transmitted request retains its ordinary
