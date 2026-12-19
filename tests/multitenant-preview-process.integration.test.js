@@ -64,10 +64,12 @@ optInSuite(process.env.NS_MULTITENANT_PREVIEW_PROCESS_DOCKER_TEST === '1',
         assert.equal((await http(worker, A, 'GET', '/api/v1/entries', a)).status, 200);
         assert.equal((await http(worker, A, 'GET', '/api/v2/authorization/permissions', a)).status, 401);
       }
-      assert.equal(Number((await admin.query('SELECT count(*) FROM nightscout.secret_audit')).rows[0].count), auditBefore,
-        'data JWT requests must never call the audited secrets component');
       const exchanged = await exchange(first, A);
       assert.equal(exchanged.status, 200); assert.equal(exchanged.body.exp - exchanged.body.iat, 28800);
+      // An exchange signs with the derived data key and touches no tenant secret
+      // (decision deployment-signing-secret): no secrets audit row either.
+      assert.equal(Number((await admin.query('SELECT count(*) FROM nightscout.secret_audit')).rows[0].count), auditBefore,
+        'data JWT requests and token exchange must never call the audited secrets component');
       assert.equal((await http(first, A, 'GET', '/api/v3/entries', exchanged.body.token)).status, 200);
       await stop(first); await stop(second);
     });

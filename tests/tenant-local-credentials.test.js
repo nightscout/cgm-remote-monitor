@@ -60,7 +60,7 @@ async function fixture () {
     legacyAuthorityFor: async tenant => ({ reference: { tenant, id: 'root' }, subjects: SUBJECTS }) });
   await secrets.encrypt(await verifierContext(A), 'root', Buffer.from(ROOT));
   const store = { async signingKey (tenant) { effects.keyReads++; const row = tenant === A ? key : other; return { kid: row.kid, publicKey: row.spki }; } };
-  const exchange = createExchange({ credentials, authority, verifierContext, store, codec, signing, audit, now: () => time * 1000 });
+  const exchange = createExchange({ credentials, authority, verifierContext, store, codec, signing, now: () => time * 1000 });
   const data = createDataAccess({ secrets: credentials, authority, verifierContext, legacyCollections: ['entries'] });
   const socket = createSocket({ secrets: credentials, authority, verifierContext, admission: { allows: async () => active } });
   const dataRead = (token, tenant = A) => data({ tenant, version: 3,
@@ -168,11 +168,13 @@ describe('local Node/PostgreSQL multitenant data credentials', function () {
     await assert.rejects(f.credentials.verifyLegacyCredential(context, { apiSecret: hash(ROOT) }), { code: 'SECRETS_LEGACY_AUTHORITY_INVALID' });
   });
 
-  it('withholds local issuance on audit failure, without exposing keys or credentials in receipts', async function () {
+  // Token signing is derived in process and touches no tenant secret (decision
+  // deployment-signing-secret): an exchange writes no secrets audit receipt, so an
+  // unavailable secrets audit does not stop issuance, as on a single site.
+  it('issues locally without a secrets audit receipt or provider call', async function () {
     const f = await fixture(); f.failAudit(true);
-    await assert.rejects(f.exchange({ tenant: A, credential: credential('subject') }), /synthetic audit commit failed/);
-    assert.equal(f.effects.keyReads, 0, 'NO_KEY_READ_BEFORE_DURABLE_SIGN_AUDIT');
-    assert.deepEqual([f.effects.decrypt, f.effects.verify, f.effects.sign], [0, 0, 0]);
+    assert.ok((await f.exchange({ tenant: A, credential: credential('subject') })).token);
+    assert.deepEqual([f.effects.audit, f.effects.decrypt, f.effects.verify, f.effects.sign], [0, 0, 0, 0]);
   });
 
   it('keeps local DATA/socket/exchange working when the real old provider refuses every cryptographic call', async function () {
