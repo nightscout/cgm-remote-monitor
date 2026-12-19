@@ -137,6 +137,11 @@
       "value": "off",
       "required": false 
     },
+    "SHOW_SECONDS": {
+      "description": "Default setting for new browser views, for showing seconds on the dashboard clock. ('on' or 'off')",
+      "value": "off",
+      "required": false
+    },
     "SHOW_PLUGINS": {
       "description": "Default setting for whether or not these plugins are checked (active) by default, not merely enabled. Include plugins here as in the ENABLE line; space-separated and lower-case.",
       "value": "careportal dbsize",
@@ -148,8 +153,8 @@
       "required": false 
     },
     "THEME": {
-      "description": "Default setting for new browser views, for the color theme of the CGM graph. ('default', 'colors', or 'colorblindfriendly')",
-      "value": "colors",
+      "description": "Display theme: 'immersive' (the default; readings coloured by range), 'reserved' (grey readings, colour only when attention is needed) or '2014' (the original Classic page). Earlier values still work: default, colors and modern select immersive; colorblindfriendly selects immersive with PALETTE=blue-orange; classic selects 2014. PALETTE (standard|blue-orange|high-contrast|teal-violet) and READINGS (dots|line|both) are separate settings. Saved browser preferences take precedence.",
+      "value": "immersive",
       "required": false 
     },
     "TIME_FORMAT": {

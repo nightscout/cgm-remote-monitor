@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const request = require('supertest');
 const should = require('should');
 const language = require('../lib/language')();
@@ -73,33 +75,162 @@ describe('Authentication failure throttling', function () {
     third.should.be.aboveOrEqual(THROTTLED);
   });
 
-  // THE GAP THIS RELEASE LEAVES OPEN, PINNED SO NOBODY READS THE OTHERS AS A
-  // CLAIM THAT BRUTE FORCE IS SOLVED.
-  //
-  // Vary the credential AND the reported address together and NOTHING throttles:
-  // the credential key is fresh on every guess by definition, and the address
-  // key is fresh too because on a default deployment the address is read from
-  // request headers the caller controls. Closing it needs a proxy trust boundary
-  // so the address becomes one the caller cannot choose. Until then this test
-  // asserts the weakness rather than pretending it is absent -- if it starts
-  // failing, the trust boundary has arrived and this test should become the
-  // positive assertion it replaced.
-  //
-  // bf2/auth-hardening: the trust boundary has arrived as TRUST_PROXY, but it is
-  // OFF BY DEFAULT (the maintainer's compatibility rule), so with TRUST_PROXY
-  // unset -- as it is in this describe -- the gap is still there and this test
-  // still asserts it, unchanged. The positive assertion is in "... with
-  // TRUST_PROXY configured" below.
-  it('does NOT yet throttle a guess that varies both the secret and the address', async function () {
+  it('holds concurrent sign-ins briefly after failures across clients on one peer', async function () {
     await resetThrottle();
 
     const first = await timeRequest(wrongSecret('guess-1', '203.0.113.1'));
     const second = await timeRequest(wrongSecret('guess-2', '203.0.113.2'));
-    const third = await timeRequest(wrongSecret('guess-3', '203.0.113.3'));
+    const signed = self.env.enclave.signJWT({ accessToken: 'removed-subject' });
+    const [failed, valid, mixed] = await Promise.all([
+      timeRequest(function failedGuess (req) { return wrongSecret('guess-3', '203.0.113.3')(req).expect(401); })
+      , timeRequest(function validGuess (req) { return req.set('api-secret', API_SECRET).set('X-Forwarded-For', '203.0.113.4').expect(200); })
+      , timeRequest(function mixedGuess (req) { return bearer(signed, '203.0.113.5')(req).set('api-secret', API_SECRET).expect(200); })
+    ]);
 
     first.should.be.below(THROTTLED);
     second.should.be.below(THROTTLED);
-    third.should.be.below(THROTTLED);
+    failed.should.be.aboveOrEqual(THROTTLED);
+    valid.should.be.aboveOrEqual(THROTTLED);
+    mixed.should.be.aboveOrEqual(THROTTLED);
+    // A signature alone cannot restore a removed subject's permissions.
+    await bearer(signed, '203.0.113.6')(request(self.app).get('/api/v1/entries.json')).expect(401);
+  });
+
+  it('never refuses a valid API secret behind a proxy peer, however many guesses arrive through it', async function () {
+    // One transport peer (a reverse proxy) carries many clients. Failures from
+    // rotating forwarded addresses may slow other sign-ins through that peer
+    // by the short shared wait, but must never turn a valid credential away:
+    // uploaders do not honour Retry-After, so a refusal is a lost upload.
+    const peer = '127.0.0.42';
+    function guess (i) {
+      return self.ctx.authorization.resolve({peer, ip: 'rotating-' + i, api_secret: 'peer-guess-' + i});
+    }
+    // Two failures from different addresses with different credentials arm
+    // the shared wait; the batches then arrive while it is armed.
+    await guess(0);
+    await guess(1);
+    for (let batch = 0; batch < 8; batch++) {
+      const guesses = [];
+      for (let i = 0; i < 50; i++) guesses.push(guess(2 + batch * 50 + i));
+      await Promise.all(guesses);
+    }
+
+    const valid = await self.ctx.authorization.resolve({peer, ip: '192.0.2.10', api_secret: API_SECRET});
+    should.not.exist(valid.throttled);
+    self.ctx.authorization.checkMultiple('api:entries:read', valid.shiros).should.equal(true);
+
+    const peerApp = require('express')();
+    peerApp.use(function peerForTest (req, res, next) {
+      Object.defineProperty(req.socket, 'remoteAddress', {value: peer, configurable: true});
+      next();
+    });
+    peerApp.use('/api/v1', require('../lib/api/')(self.env, self.ctx));
+    await request(peerApp).get('/api/v1/entries.json')
+      .set('api-secret', API_SECRET).set('X-Forwarded-For', '192.0.2.11').expect(200);
+  });
+
+  it('does not exempt a bare access token wrapped into a JWT during the request', async function () {
+    await resetThrottle();
+    const storage = self.ctx.authorization.storage;
+    const name = 'shared-wait-access-token';
+    await new Promise(function create (resolve, reject) {
+      storage.createSubject({ name, roles: ['readable'], notes: '' }, function created (error) {
+        if (error) reject(error); else resolve();
+      });
+    });
+    const accessToken = storage.subjects.find(function matches (subject) {
+      return subject.name === name;
+    }).accessToken;
+
+    await timeRequest(wrongSecret('bare-guess-1', '203.0.113.21'));
+    await timeRequest(wrongSecret('bare-guess-2', '203.0.113.22'));
+
+    const elapsed = await timeRequest(function bareToken (req) {
+      return req.query({ token: accessToken }).set('X-Forwarded-For', '203.0.113.23').expect(200);
+    });
+    elapsed.should.be.aboveOrEqual(THROTTLED);
+
+    await timeRequest(wrongSecret('signed-guess-1', '203.0.113.24'));
+    await timeRequest(wrongSecret('signed-guess-2', '203.0.113.25'));
+    const signed = self.env.enclave.signJWT({ accessToken });
+    const sessionElapsed = await timeRequest(function signedSession (req) {
+      return bearer(signed, '203.0.113.26')(req).expect(200);
+    });
+    sessionElapsed.should.be.below(THROTTLED);
+  });
+
+  // An expired JWT is a routine refresh, not a wrong credential (#8900).
+  function bearer (jwtToken, forwardedFor) {
+    return function build (req) {
+      return req.set('Authorization', 'Bearer ' + jwtToken).set('X-Forwarded-For', forwardedFor);
+    };
+  }
+
+  async function adminNotificationsDuring (run) {
+    const notifications = [];
+    const listener = function (notify) { notifications.push(notify); };
+    self.ctx.bus.on('admin-notify', listener);
+    try {
+      await run();
+    } finally {
+      self.ctx.bus.removeListener('admin-notify', listener);
+    }
+    return notifications;
+  }
+
+  it('refuses an expired JWT without counting it as a failed attempt', async function () {
+    await resetThrottle();
+    const expired = self.env.enclave.signJWT({ accessToken: 'expired-token' }, -10);
+
+    let second;
+    const notifications = await adminNotificationsDuring(async function () {
+      await bearer(expired, '198.51.100.20')(request(self.app).get('/api/v1/entries.json')).expect(401);
+      second = await timeRequest(bearer(expired, '198.51.100.20'));
+    });
+
+    second.should.be.below(THROTTLED);
+    notifications.length.should.equal(0);
+  });
+
+  it('refuses expired socket and callback credentials and still reports a wrong secret', async function () {
+    const auth = self.ctx.authorization;
+    const token = self.env.enclave.signJWT({ accessToken: 'expired-token' }, -10);
+    const ip = '198.51.100.22';
+    should(auth.recheck({ token })).equal(null);
+
+    let callbacks = 0;
+    const notifications = await adminNotificationsDuring(async function () {
+      const result = await auth.resolve({ token, ip }, function refused (error, permissions) {
+        callbacks++;
+        should(error).be.ok();
+        permissions.should.eql({});
+      });
+      result.should.eql({});
+      callbacks.should.equal(1);
+    });
+    notifications.length.should.equal(0);
+
+    const failures = await adminNotificationsDuring(async function () {
+      const result = await auth.resolve({ token, ip, api_secret: 'wrong-alongside-expired' });
+      result.should.eql({});
+    });
+    failures.length.should.equal(1);
+    const valid = await auth.resolve({ token, ip, api_secret: API_SECRET });
+    auth.checkMultiple('api:entries:read', valid.shiros).should.equal(true);
+  });
+
+  it('still throttles and reports a JWT signed with another key', async function () {
+    await resetThrottle();
+    const forged = require('jsonwebtoken').sign({ accessToken: 'forged-token' }, 'not the server key', { expiresIn: -10 });
+
+    let second;
+    const notifications = await adminNotificationsDuring(async function () {
+      await bearer(forged, '198.51.100.21')(request(self.app).get('/api/v1/entries.json')).expect(401);
+      second = await timeRequest(bearer(forged, '198.51.100.21'));
+    });
+
+    second.should.be.aboveOrEqual(THROTTLED);
+    notifications.length.should.be.aboveOrEqual(1);
   });
 
   it('throttles one wrong secret arriving from many addresses', async function () {
@@ -218,6 +349,63 @@ describe('Authentication failure delay list', function () {
     should(list.shouldDelayRequest(keys)).equal(false);
   });
 
+  function attempt (list, client, secret, peer = 'ingress') {
+    const data = { ip: client, api_secret: secret, peer };
+    return list.peerAttempt(data, list.keysFor(data));
+  }
+
+  it('tracks peer failures independently of success, other peers and other processes', function () {
+    const list = build(5000);
+    const first = attempt(list, 'client-a', 'retired-a');
+    JSON.stringify(first).should.not.match(/client-a|retired-a|ingress/);
+    list.recordPeerFailure(first);
+    const second = attempt(list, 'client-b', 'retired-b');
+    second.waitUntil.should.equal(0);
+    const start = Date.now();
+    list.recordPeerFailure(second);
+    list.requestSucceeded(list.keysFor({ ip: 'client-c', api_secret: 'valid' }));
+    const until = attempt(list, 'client-c', 'valid').waitUntil;
+    until.should.be.within(start + 250, Date.now() + 250);
+    attempt(list, 'client-c', 'valid', 'elsewhere').waitUntil.should.equal(0);
+    attempt(build(5000), 'client-c', 'valid').waitUntil.should.equal(0);
+    // More failures can renew the window, never add queued time.
+    for (let i = 0; i < 20; i++) list.recordPeerFailure(second);
+    attempt(list, 'client-c', 'valid').waitUntil.should.be.belowOrEqual(Date.now() + 250);
+  });
+
+  it('respects shorter delays, expiry and the existing counters for a single uploader', function () {
+    const list = build(100);
+    const realNow = Date.now;
+    let now = 10000;
+    try {
+      Date.now = () => now;
+      list.recordPeerFailure(attempt(list, 'a', 'old'));
+      list.recordPeerFailure(attempt(list, 'b', 'old'));
+      list.recordPeerFailure(attempt(list, 'b', 'changed'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(0);
+      now += 101;
+      list.recordPeerFailure(attempt(list, 'a', 'old'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(0);
+      list.recordPeerFailure(attempt(list, 'b', 'changed'));
+      attempt(list, 'c', 'new').waitUntil.should.equal(now + 100);
+      now += 101;
+      list.recordPeerFailure(attempt(list, 'c', 'new'));
+      attempt(list, 'd', 'another').waitUntil.should.equal(0);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  it('skips peer tracking without a credential, peer, enabled delay or compatibility policy', function () {
+    const list = build(5000);
+    should(attempt(list, 'a', null)).equal(null);
+    should(attempt(list, 'a', 'old', null)).equal(null);
+    should(attempt(build(0), 'a', 'old')).equal(null);
+    for (const trustProxy of ['false', 'true', '1', '192.0.2.0/24']) {
+      should(attempt(delaylist({ trustProxy }), 'a', 'old')).equal(null);
+    }
+  });
+
   it('keeps throttling an address that floods the list with distinct credentials', function () {
     const list = build(1000);
     const addressKeys = list.keysFor({ ip: '10.0.0.1', api_secret: 'first-guess' });
@@ -234,9 +422,7 @@ describe('Authentication failure delay list', function () {
   });
 });
 
-// bf2/auth-hardening. The same attack as the gap test above, against a server
-// that has been told which proxy to trust. Each describe boots its own server,
-// because TRUST_PROXY is read once at startup.
+// Each explicit policy gets a separate server because trust is read at startup.
 function bootThrottledServer (self, trustProxy) {
   return function boot (done) {
     const api = require('../lib/api/');
@@ -363,9 +549,9 @@ describe('Throttle key as the request path resolves it', function () {
         if (value === undefined) { delete process.env[name]; } else { process.env[name] = value; }
       }
     }
-    const authorization = require('../lib/authorization')(env, {
+    const authorization = require('../lib/authorization')(env, withPorts({
       store: { collection () { return {}; } }, language: { translate: text => text }
-    });
+    }));
     let observed;
     authorization.resolve = data => { observed = data; };
     const req = { socket: { remoteAddress: peer }, headers: { 'x-forwarded-for': forwardedFor }, query: {}, header: () => undefined };
@@ -419,14 +605,13 @@ describe('Throttle boot message', function () {
   const path = require('node:path');
   const envSource = fs.readFileSync(path.join(__dirname, '../lib/server/env.js'), 'utf8');
 
-  it('with TRUST_PROXY unset, warns and does not claim protection against guessing', function () {
+  it('warns that the shared delay cannot enforce per-client limits with TRUST_PROXY unset', function () {
     for (const unset of [undefined, '', '  ']) {
       const message = delaylist.bootMessage({ trustProxy: unset });
       should(message).be.a.String();
       message.should.containEql('TRUST_PROXY');
-      message.should.containEql('does NOT protect against guessing');
-      // Nothing else in the message may say the delay protects anything.
-      message.replace('does NOT protect against guessing', '').should.not.match(/protect/i);
+      message.should.containEql('short shared delay');
+      message.should.containEql('cannot enforce a per-client limit');
     }
   });
 
@@ -492,5 +677,40 @@ describe('Throttle boot message', function () {
     seen.warn.length.should.equal(1);
     seen.warn[0].should.containEql('TRUST_PROXY=true');
     should(delaylist.bootMessage({ trustProxy: '2' })).equal(null);
+  });
+});
+
+describe('Shared sign-in wait across permission checks in one HTTP request', function () {
+  it('observes one deadline when another client fails between read and create checks', async function () {
+    const express = require('express');
+    const { EventEmitter } = require('node:events');
+    const env = require('../lib/server/env')();
+    env.settings.authDefaultRoles = 'denied';
+    env.settings.authFailDelay = 150;
+    env.enclave.setApiKey(PASSPHRASE);
+    const auth = require('../lib/authorization')(env, withPorts({
+      store: { collection () { return {}; } }
+      , bus: new EventEmitter()
+      , language: { translate: text => text }
+    }));
+    const app = express();
+    const key = API_SECRET;
+    app.get('/upload', auth.isPermitted('api:entries:read'),
+      async function failuresBetweenChecks (req, res, next) {
+        const peer = req.socket.remoteAddress;
+        await auth.resolve({ api_secret: 'old-one', ip: 'client-one', peer });
+        await auth.resolve({ api_secret: 'old-two', ip: 'client-two', peer });
+        next();
+      }, auth.isPermitted('api:entries:create'),
+      function completed (req, res) { res.json({ ok: true }); });
+    app.get('/new-request', auth.isPermitted('api:entries:read'),
+      function completed (req, res) { res.json({ ok: true }); });
+
+    const start = Date.now();
+    await request(app).get('/upload').set('api-secret', key).expect(200);
+    (Date.now() - start).should.be.below(120);
+    const later = Date.now();
+    await request(app).get('/new-request').set('api-secret', key).expect(200);
+    (Date.now() - later).should.be.aboveOrEqual(120);
   });
 });

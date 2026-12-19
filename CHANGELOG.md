@@ -4,8 +4,173 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **Dashboard navigation** supports horizontal scrolling and Shift+wheel over the lower chart to move the visible time window. Vertical scrolling still moves the page.
+- **Display settings** let you choose a theme, one of four palettes and how readings are drawn. Immersive and Reserved support dots, a line or both. The original 2014 layout uses dots.
+- **`TRUST_PROXY=private`** trusts proxies on loopback, private, link-local and
+  carrier-grade NAT addresses, without counting hops. A caller on the public
+  internet cannot choose its address; every host on those networks can.
+  **`TRUST_PROXY_CLIENT_HEADER`** names one header your platform sets to the
+  client address (for example `do-connecting-ip` or `Fly-Client-IP`). Nightscout
+  reads it only from a trusted proxy, and setting it with `TRUST_PROXY` unset
+  means `private`. Both are opt-in; unset behaves as before, and logs once when
+  `private` would resolve a different address. See the
+  [proxy guide](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment).
+- **Hosted readiness** checks can use [GET /api/health](docs/upgrade-to-v16.md#check-hosted-readiness) without a token. The response contains only a status. It checks startup and database access.
+- **Dashboard settings** can show scheduled basal alongside a temporary rate, reported OpenAPS insulin activity, and fields from the latest OpenAPS suggestion. These options default to off.
+- **Day to Day** now labels exercise and temporary targets, matches the prediction key to the chart and shows a right-hand IOB scale. Day to Day and Loopalyzer check for uploaded IOB and COB separately each day and identify treatment estimates.
+- **Reports** can exclude days by event type or date. Treatments can filter individual notes, and Profiles shows uploaded Loop limits and override presets.
+- **Week to Week** shows weekly insulin and nutrition cards. Expand the comparison table for totals and daily averages by week and calendar month, using only selected days.
+- **Report date shortcuts** use the profile timezone. Select yesterday, two days ago or either of the last two complete weeks.
+- **Day to Day** can overlay scheduled profile targets. Hover over a glucose reading to see the scheduled range and timestamped Loop IOB and COB when available. Reference lines have more contrast and logarithmic axis labels preserve fractional mmol/L thresholds.
+
+- **AAPSClient treatment history** now has an admin warning and a read-only
+  check for groups larger than 500 records. Operators can
+  [reissue affected treatments offline](docs/upgrade-to-v16.md#recover-missed-treatments-without-changing-aapsclient)
+  without changing treatment dates or upgrading AAPSClient.
+
+- **Report chart styles:** Choose Bar or Pie on Distribution and Daily Stats.
+  Each report remembers its own choice in the browser and switches immediately
+  using the loaded report data. Printed reports use the selected chart style.
+
+### Changed
+
+- **Sign-in delays behind a proxy.** With `TRUST_PROXY` unset, Nightscout
+  cannot verify client addresses. After repeated failures from different
+  clients through one proxy, other sign-ins through it wait up to 250 ms. This
+  slows guessing one request at a time but not concurrent requests, and it is
+  not a per-client limit. Set `TRUST_PROXY` for your proxy chain (`private`
+  behind proxies on a private network;
+  [which value](docs/proposals/trusted-proxy-migration.md#which-setting-for-which-deployment))
+  and limit sign-in attempts at the ingress. Existing proxy settings continue
+  to work. See the [upgrade check](docs/upgrade-to-v16.md#check-sign-ins-behind-a-proxy).
+- **Clock views** use the newest reading in a group for the value, direction and age. Late polls cannot replace newer results.
+- **Pump** shows Unknown when an Insulet status omits the reservoir amount. Explicit uploader messages such as 50+ U and numeric refills still display.
+
+- **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
+  The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
+  An app-only upgrade can keep the operator's database image unchanged.
+  Identifier indexes created at startup persist after an app rollback.
+- **Uploader migration:** Dexcom Share and MiniMed CareLink use Connect.
+  Verify the selected source, credentials and region. CareLink requires
+  `CONNECT_COUNTRY_CODE` and the Connect plugin.
+- **Node.js runtime:** Upgrade to Node 22.24.0+, 24.24.0+ or 26.15.0+
+  on the respective supported lines before installing v16. Docker and nvm
+  now use Node 24.24.0. See the [runtime upgrade guide](docs/runtime-upgrade.md).
+- **Theme migration** maps `default`, `modern`, `colors` and an unset theme to Immersive. To keep Classic, select `2014` or `classic`. The default reading style is dots. See the [display upgrade checklist](docs/upgrade-to-v16.md#verify-the-dashboard-and-reports).
+- **Server log prefixes** respect terminal colour support, `NO_COLOR`, `NODE_DISABLE_COLORS` and explicit `FORCE_COLOR` settings. Redirected logs normally contain plain prefixes.
+- **API v1 upload limits** default to 50 MiB per JSON request for entries,
+  treatments, device status, profiles or food. Review
+  `UPLOAD_BODY_LIMIT` and any smaller proxy limit. Status requests now share
+  a per-address budget on each server process. See the
+  [request limit checklist](docs/upgrade-to-v16.md#check-request-limits).
+- **API v3 settings** now require `api:settings:admin` by default to read
+  a document by ID. A read-only follower can keep receiving glucose data
+  while missing settings updates. [Check follower access](docs/upgrade-to-v16.md#check-follower-access-and-token-renewal)
+  before upgrading.
+- **Query filters** are screened by default for API v1 and v3 regular
+  expressions. API v3 limits `$re` to supported fields in each collection.
+  [Check custom reports and queries](docs/upgrade-to-v16.md#check-custom-reports-and-queries)
+  for affected fields, patterns and UTC date searches.
+- **Live connections** require clients to renew expired tokens. Nightscout
+  rechecks permissions on socket actions and disconnects clients whose
+  credentials expire or are revoked. Verify that followers reconnect.
+- **External browser viewers** using Socket.IO need their exact origin in
+  `SOCKET_ALLOWED_ORIGINS`. The dashboard on the Nightscout origin works by
+  default. HTTP API CORS settings are separate.
+  [Check viewers and reverse proxies](docs/upgrade-to-v16.md#check-live-browser-connections).
+- **Alarm acknowledgements** now use the active alarm's longest configured
+  snooze as the server limit. A page can stay quiet while other devices
+  sound if the server declines the request.
+  [Check snooze limits and older clients](docs/upgrade-to-v16.md#check-alarm-snoozes).
+
 ### Fixed
 
+- **Cached dashboard assets** use a build-specific stylesheet URL. Urgent rings no longer obscure readings and the glucose value, arrow and units remain legible during an alarm. Snooze controls remain clickable on responsive layouts.
+- **URL handling** avoids the Node.js `DEP0169` warning when negotiating API formats, importing settings and sending webhooks.
+- **Dashboard live updates** keep working behind proxies that replace the
+  public hostname, including proxies that send no X-Forwarded-Host. On
+  HTTPS, Nightscout accepts what the browser reports as a request to its
+  own site. No setting is needed.
+- **Glucose alarms** keep separate high and low snoozes. An urgent snooze
+  also covers warnings in the same direction. A warning still allows
+  escalation to urgent. Reload dashboards after upgrading so they send
+  the alarm direction with each glucose acknowledgement.
+- **Pump alerts** for suspension and stale pump data now reach the
+  notification queue even when the uploader omits both battery and
+  reservoir readings. Existing alert settings and priorities still apply.
+- **API v3 permissions** in `GET /api/v3/status` now show collection-specific
+  grants in `result.apiPermissions`. The settings read flag reflects whether
+  the client can read a document by ID.
+- **API v3 token renewal** still starts with HTTP 401 when a client presents
+  an expired JWT. Expiry alone no longer triggers a failed-login notice
+  or adds a delay to the next request. Invalid credentials still count
+  as failed attempts.
+- **Treatment edits** in Classic and Modern preserve the original glucose
+  reading, units and full timestamp when only notes change. Check historical
+  records with missing unit labels against the original source.
+- The **dashboard** shows current readings before a profile exists, displays
+  a reported zero for insulin or carbs on board and clears expired device
+  values. Modern shows the glucose unit once while waiting for a second
+  reading.
+- The **Distribution report** calculates Below, In Range and Above totals
+  from counts before rounding. See the
+  [range boundary examples](docs/upgrade-to-v16.md#verify-the-dashboard-and-reports).
+- **Failed treatment writes** no longer appear as saved on connected
+  pages. Distinct treatments with a date but no separate timestamp can
+  now send distinct notifications.
+- **API v3 history** keeps changes with the same modification time together
+  when they fit on a page. AAPS 4.0.0 can still miss changes when a group
+  exceeds its page size. [Check incremental history](docs/upgrade-to-v16.md#check-incremental-history)
+  after a large import or offline sync.
+- **Meal Bolus uploads:** Keep insulin-only, carb-only and combined records
+  distinct at the same time. Preserve existing IDs on matching retries.
+  Check refused ambiguous uploads against the uploader history.
+- **Dependency security updates:** Update the MongoDB driver, Engine.IO,
+  Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
+  the build tools, semver and DOMPurify.
+- **Hourly basal adjustments:** Calculate the section formerly called netIOB
+  directly from loaded profiles and temporary basals. Opening Hourly Stats
+  first or hiding the basal chart no longer produces blank or zero totals.
+  Explain reduced, additional and net basal units, show unavailable data
+  separately from zero adjustments, and account for local hour boundaries.
+  Show unavailable Day to Day insulin averages when profile history is missing.
+  Isolate historical calculations from shared profiles and treatments so note-only
+  edits retain profile-switch names and repeated reports keep the same timezone.
+  Use the isolated historical model for Loopalyzer rates and insulin calculations too.
+- **Calibrations report:** Match raw sensor signals consistently with either
+  date order, excluding derived readings and missing or stale signals. Explain
+  automatic chart selection, label meter values and missing raw data, and use
+  colour swatches with a responsive table and chart layout.
+- **Day to Day OpenAPS markers:** Keep the connected glucose line's hover
+  targets invisible when OpenAPS is selected. They previously appeared as
+  overlapping black rings that disappeared as the pointer moved over them.
+  Reading highlights and OpenAPS tooltips remain available on hover.
+
+### Testing and builds
+
+- The test runner supports per-file database isolation, filtered runs and reusable site fixtures. Shuffled runs isolate connection settings, clean up batch data and start historical fixtures when their scenario runs. The initial database safety check remains in place.
+- CI pulls MongoDB service images from the public ECR mirror and retries transient rehearsal pulls. Release tags promote the matching tested development image.
+
+## [15.0.9] - 2026-10-21
+
+Release notes: https://github.com/nightscout/cgm-remote-monitor/releases/tag/v15.0.9
+
+### Fixed
+
+- **Loopalyzer BG line:** Draw the BG line through CGM readings that are on or
+  close to a 5-minute mark. A reading exactly on the mark was dropped, and one
+  that arrived just after the mark left a gap in the line before it, so a day
+  with readings timed like this showed a broken or missing BG line in
+  Loopalyzer while Day to Day showed every reading. Readings away from the
+  marks are drawn as before, and a reading that is really missing still shows
+  as a gap. Fixes #6236.
+- **Snooze without the API secret:** Keep an alarm quiet for the snooze chosen
+  on a page that has not entered the API secret. With the default `readable`
+  role such a page may not acknowledge alarms, so the server ignored its snooze
+  and the alarm sounded again at the next heartbeat, within a minute. A page
+  that is signed in behaves as before. Relates to #8194.
 - **Server stopped by a token for a deleted subject:** Refuse a bearer token
   whose subject was deleted, or lost when the database was dropped, the same way
   as a wrong token. The token still verifies until it expires, and the first
@@ -92,7 +257,11 @@ All notable changes to cgm-remote-monitor are documented in this file.
   range percentages. Five-minute series are unaffected. Range percentages
   continue to count retained readings rather than weight elapsed time.
 
-## [15.0.7] - 2026-03-XX (Unreleased)
+## [15.0.8] - 2026-09-04
+
+See https://github.com/nightscout/cgm-remote-monitor/releases/tag/v15.0.8
+
+## [15.0.7] - 2026-04-29
 
 ### Added
 

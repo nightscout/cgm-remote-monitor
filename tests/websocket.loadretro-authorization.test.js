@@ -54,6 +54,12 @@ function startServer (defaultShiros, callback) {
         if (credentials.token === 'reader') shiros.push('read');
         callback(null, { shiros: shiros });
       }
+      , recheck: function (credentials) {
+        if (credentials.token === 'invalid') return null;
+        var shiros = defaultShiros.slice();
+        if (credentials.token === 'reader') shiros.push('read');
+        return { shiros: shiros, expiresAt: null };
+      }
     }
     , bus: new EventEmitter()
     , ddata: {

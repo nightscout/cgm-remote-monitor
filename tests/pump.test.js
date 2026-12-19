@@ -103,6 +103,29 @@ statuses2.forEach(function updateMills (status) {
 
 describe('pump', function ( ) {
 
+  it('does not infer a high Insulet reservoir from a missing value between low readings', function () {
+    for (const model of ['Dash', 'Eros']) {
+      for (const [fields, display, level] of [
+        [{reservoir: 2.1}, '2.10U', levels.URGENT],
+        [{}, 'Unknown', levels.NONE],
+        [{reservoir: null}, 'Unknown', levels.NONE],
+        [{reservoir: 0}, '0.00U', levels.URGENT],
+        [{reservoir_display_override: '50+ U'}, '50+ U', levels.NONE],
+        [{reservoir: 48}, '48.0U', levels.NONE]
+      ]) {
+        const status = {device: 'loop://test', mills: +now, created_at: now.toISOString(),
+          pump: Object.assign({manufacturer: 'Insulet', model, clock: now.toISOString()}, fields)};
+        const ctx = {settings: {units: 'mg/dl'}, levels, language, pluginBase: {
+          updatePillText (plugin, options) { options.value.should.equal(display); }
+        }};
+        const sbx = sandbox.clientInit(ctx, +now, {devicestatus: [status]});
+        pump.setProperties(sbx);
+        sbx.properties.pump.data.level.should.equal(level);
+        pump.updateVisualisation(sbx);
+      }
+    }
+  });
+
   it('set the property and update the pill', function (done) {
     var ctx = {
       settings: {
@@ -283,8 +306,41 @@ describe('pump', function ( ) {
     should.exist(highest);
     highest.level.should.equal(levels.WARN);
     highest.title.should.equal('Pump Suspended');
+    highest.message.should.equal('Pump Battery: 1.52v\nPump Reservoir: 86.4U');
 
     done();
+  });
+
+  it('queues a suspension warning without battery or reservoir data', function () {
+    var highest = suspendedCheck({ enableAlerts: true, warnOnSuspend: true }, {
+      battery: undefined, reservoir: undefined
+    });
+    should.exist(highest);
+    highest.level.should.equal(levels.WARN);
+    highest.title.should.equal('Pump Suspended');
+    highest.message.should.equal('Pump Suspended');
+  });
+
+  it('keeps the available reading when only one pump detail is present', function () {
+    var prefs = { enableAlerts: true, warnOnSuspend: true };
+    suspendedCheck(prefs, { battery: undefined }).message.should.equal('Pump Reservoir: 86.4U');
+    suspendedCheck(prefs, { reservoir: undefined }).message.should.equal('Pump Battery: 1.52v');
+  });
+
+  it('still requires both alert settings for a suspension without readings', function () {
+    var missing = { battery: undefined, reservoir: undefined };
+    should.not.exist(suspendedCheck({ enableAlerts: true }, missing));
+    should.not.exist(suspendedCheck({ warnOnSuspend: true }, missing));
+  });
+
+  it('keeps a higher priority stale clock alert without battery or reservoir data', function () {
+    var highest = suspendedCheck({ enableAlerts: true, warnOnSuspend: true }, {
+      battery: undefined, reservoir: undefined, clock: now.clone().subtract(65, 'minutes').toISOString()
+    });
+    should.exist(highest);
+    highest.level.should.equal(levels.URGENT);
+    highest.title.should.equal('URGENT: Pump data stale');
+    highest.message.should.equal(highest.title);
   });
 
   it('not generate an alert when the pump is suspended and PUMP_WARN_ON_SUSPEND is off', function (done) {

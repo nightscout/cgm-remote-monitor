@@ -62,6 +62,7 @@ describe('Security of REST API V1', function() {
     self.env.settings.authFailDelay = 50;
     this.wares = require('../lib/middleware/')(self.env);
     self.app = require('express')();
+    require('../lib/middleware/configure-request')(self.app);
     self.app.enable('api');
     require('../lib/server/bootevent')(self.env, language).boot(async function booted (ctx) {
       self.ctx = ctx;
@@ -109,6 +110,13 @@ describe('Security of REST API V1', function() {
         decodedToken.exp.should.be.above(decodedToken.iat);
         done();
       });
+  });
+
+  it('renews an existing signed session at the token exchange endpoint', async function () {
+    const signed = await getBearerToken(self.token.read);
+    const response = await request(self.app)
+      .get('/api/v2/authorization/request/' + signed).expect(200);
+    jwt.decode(response.body.token).accessToken.should.equal(self.token.read);
   });
 
   it('Should return a JWT with default roles on broken role token', function(done) {
@@ -323,7 +331,7 @@ describe('Security of REST API V1', function() {
           roles: ['readable'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await subjectsCollection().find({ name: 'api-security-subject-missing-id' }).toArray();
       docs.length.should.equal(0);
@@ -341,7 +349,7 @@ describe('Security of REST API V1', function() {
           roles: ['readable'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await subjectsCollection().find({ name: 'api-security-subject-invalid-id' }).toArray();
       docs.length.should.equal(0);
@@ -358,7 +366,7 @@ describe('Security of REST API V1', function() {
           permissions: ['api:entries:read'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await rolesCollection().find({ name: 'api-security-role-missing-id' }).toArray();
       docs.length.should.equal(0);
@@ -376,7 +384,7 @@ describe('Security of REST API V1', function() {
           permissions: ['api:entries:read'],
           notes: 'should fail'
         })
-        .expect(500);
+        .expect(400);
 
       const docs = await rolesCollection().find({ name: 'api-security-role-invalid-id' }).toArray();
       docs.length.should.equal(0);

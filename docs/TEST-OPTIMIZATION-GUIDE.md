@@ -4,6 +4,21 @@ This document describes optimizations made to the Nightscout test suite and reco
 
 ## Optimizations Implemented
 
+### Opt-in integration labs and execution accounting
+
+The default MongoDB CI matrix does not enable the disposable PostgreSQL,
+Vault or migration labs. These suites use `tests/support/opt-in.js` to register
+their tests as pending, with the enabling environment variable in the suite
+title. Pending is not a reproduced lab result.
+
+The execution reporter accepts these explicit pending outcomes, as it does
+backend exclusions. Ordinary skipped tests, empty files and enabled labs with
+no completed test body still fail. Opt-in settings retain their existing
+meaning: Docker labs require their `NS_*_DOCKER_TEST` flag to equal `1`, and
+PostgreSQL connection/import/read labs require `NS_TEST_POSTGRES_ADMIN_URI`
+(the differential read lab also requires `CUSTOMCONNSTR_mongo`). Enabling a lab
+does not exempt its skips or failures from execution accounting.
+
 ### 1. Converted beforeEach to before for App Initialization
 
 **Files Modified:**
@@ -46,9 +61,9 @@ CLEAR_REQUIRE_CACHE=true npm test
 **New Scripts:**
 ```json
 {
-  "test:fast": "env-cmd -f ./my.test.env mocha --timeout 5000 --require ./tests/hooks.js --exit --reporter min ./tests/*.test.js",
-  "test:parallel": "env-cmd -f ./my.test.env mocha --timeout 10000 --require ./tests/hooks.js --exit --parallel --jobs 4 ./tests/*.test.js",
-  "test:parallel:ci": "env-cmd -f ./tests/ci.test.env nyc --reporter=lcov --reporter=text-summary mocha --timeout 10000 --require ./tests/hooks.js --exit --parallel --jobs 4 ./tests/*.test.js"
+  "test:fast": "node bin/with-env.js ./my.test.env node_modules/mocha/bin/mocha.js --timeout 5000 --require ./tests/hooks.js --exit --reporter min ./tests/*.test.js",
+  "test:parallel": "node bin/with-env.js ./my.test.env node_modules/mocha/bin/mocha.js --timeout 10000 --require ./tests/hooks.js --exit --parallel --jobs 4 ./tests/*.test.js",
+  "test:parallel:ci": "node bin/with-env.js ./tests/ci.test.env node_modules/nyc/bin/nyc.js --reporter=lcov --reporter=text-summary mocha --timeout 10000 --require ./tests/hooks.js --exit --parallel --jobs 4 ./tests/*.test.js"
 }
 ```
 
@@ -125,7 +140,7 @@ jobs:
           per_shard=$(( (total + 3) / 4 ))
           start=$(( (matrix.shard - 1) * per_shard ))
           shard_files="${files[@]:$start:$per_shard}"
-          env-cmd -f ./tests/ci.test.env mocha --timeout 10000 --require ./tests/hooks.js --exit $shard_files
+          node bin/with-env.js ./tests/ci.test.env node_modules/mocha/bin/mocha.js --timeout 10000 --require ./tests/hooks.js --exit $shard_files
 ```
 
 ### Option 3: Dependency Caching

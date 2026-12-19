@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var assert = require('node:assert/strict');
 var express = require('express');
 var request = require('supertest');
@@ -44,6 +46,7 @@ describe('Loop notifications API v2', function () {
     var calls = [];
     apn.Provider = function MockProvider () {
       if (Object.prototype.hasOwnProperty.call(options, 'providerError')) { throw options.providerError; }
+      this.shutdown = function () {};
       this.send = function (notification, tokens) {
         calls.push({ notification: notification, tokens: tokens });
         return options.send ? options.send() : Promise.resolve({ sent: [{}], failed: [] });
@@ -51,7 +54,7 @@ describe('Loop notifications API v2', function () {
     };
     apn.Notification = function MockNotification () {};
 
-    var ctx = {
+    var ctx = withPorts({
       language: require('../lib/language')(),
       store: { collection: function () { return {}; } },
       ddata: {
@@ -63,7 +66,7 @@ describe('Loop notifications API v2', function () {
         }]
       },
       wares: require('../lib/middleware')(env)
-    };
+    });
     ctx.loop = require('../lib/server/loop')(env, ctx);
     ctx.authorization = require('../lib/authorization')(env, ctx);
     var shiro = shiroTrie.new();
@@ -72,6 +75,7 @@ describe('Loop notifications API v2', function () {
     ctx.authorization.resolve = async function () { return { shiros: [shiro] }; };
 
     var app = express();
+    require('../lib/middleware/configure-request')(app);
     app.use(ctx.wares.sendJSONStatus);
     if (Object.prototype.hasOwnProperty.call(options, 'trustProxy')) { env.trustProxy = options.trustProxy; }
     app.use('/api/v2/notifications', notificationsV2(app, ctx, env));
