@@ -18,6 +18,8 @@
 // trustProxy and trustProxyClientHeader, the deployment's TRUST_PROXY and
 // TRUST_PROXY_CLIENT_HEADER (unset here), through which client addresses resolve
 // (decision deployment-ingress-peer-list-trust).
+// BF-275 adds v1LocalizedTimestampDigits, the deployment-wide write setting
+// that defaults to true.
 const assert = require('node:assert/strict');
 const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
 const { createRequire } = require('node:module');
