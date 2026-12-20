@@ -118,7 +118,7 @@ An optional final callback receives `{ success: true }` or `{ success: false }` 
 Without a callback, a rejected duration, inactive alarm or missing acknowledgement permission
 sends `ack_error` to the sender only. The dashboard keeps the local snooze and warns that other
 devices may still sound. Automatic recovery from stale data stops the local alarm without
-requesting a shared snooze.
+asking the server to snooze the alarm.
 
 ### Receiving events
 After the successful subscription the client can start listening to `announcement`, `alarm` , `urgent_alarm` and/or `clear_alarm` events of the socket.
