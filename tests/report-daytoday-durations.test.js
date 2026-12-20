@@ -117,7 +117,7 @@ describe('day-to-day report: events with a duration', function () {
     };
     const datastorage = {
       alldays: days.length
-      , combobolusTreatments: []
+      , combobolusTreatments: treatments.filter(t => t.eventType === 'Combo Bolus')
       , devicestatus: []
       , profiles: (options && options.reportProfiles || [{}]).map(fields => Object.assign(structuredClone(record), fields))
       , profileSwitchTreatments: []
@@ -250,6 +250,22 @@ describe('day-to-day report: events with a duration', function () {
       assert.equal(focus.style.display, 'none');
     });
   }
+
+  it('counts only the extended combo units inside the selected day', function () {
+    render([DAY2], [
+      event('Combo Bolus', DAY1, 23, 120, { insulin: 2, relative: 2 })
+      , event('Combo Bolus', DAY2, 8, 30, { insulin: 1, relative: 6 })
+      , event('Combo Bolus', DAY2, 15, 0, { insulin: 1, enteredinsulin: 2 })
+    ], { basalRate: .5, insulindistribution: true });
+    // 12 basal + 2 carried + (1 immediate + 3 extended) + 1 immediate.
+    assert.equal(env.document.querySelector('.daily-insulin-total').textContent, '19.0');
+  });
+
+  it('withholds the total when a combo rate has no duration', function () {
+    render([DAY1], [event('Combo Bolus', DAY1, 9, undefined, { insulin: 1, relative: 2 })],
+      { insulindistribution: true });
+    assert.equal(env.document.querySelector('.daily-insulin-total').textContent, '—');
+  });
 
   it('keeps modern basal rates on their own axis and retains exact treatment amounts and totals', function () {
     const readings = [sensor(0, 100), sensor(5, 121), sensor(10, 140)];
