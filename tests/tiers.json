@@ -136,6 +136,7 @@
     "tests/postgres-migrations.integration.test.js": {"flags": {"NS_MIGRATION_DOCKER_TEST": "1"}, "shared": [], "own": ["postgres"]},
     "tests/postgres-secrets.integration.test.js": {"flags": {"NS_VAULT_DOCKER_TEST": "1"}, "shared": ["postgres"], "own": ["vault"], "note": "NS_VAULT_DOCKER_TEST=1 enables its two Vault cases (backup-restore, real Vault persistence), which start their own Vaults"},
     "tests/vault-secrets.integration.test.js": {"flags": {"NS_VAULT_DOCKER_TEST": "1"}, "shared": [], "own": ["vault"]},
+    "tests/secret-audit-steady-load.integration.test.js": {"shared": ["postgres"], "own": [], "note": "connector polls write no secrets audit rows beyond the connector build"},
     "tests/tenant-entries-http.integration.test.js": {"flags": {"NS_TENANT_HTTP_DOCKER_TEST": "1"}, "shared": ["postgres"], "own": []},
     "tests/tenant-credential-http.integration.test.js": {"shared": ["mongo", "postgres"], "own": [], "note": "a baseline suite database; its differential cases open CUSTOMCONNSTR_mongo"},
     "tests/s1-level-triggered.integration.test.js": {"flags": {"NS_S1_LEVEL_TEST": "1"}, "shared": ["postgres"], "own": [], "note": "writer-driven level-triggered evaluator: sweep-only, lost hint recovered from the pending mark, restore generation fence, hard delete"},
@@ -589,6 +590,7 @@
         "tests/profileeditor.defaults.test.js",
         "tests/profileeditor.empty-name.test.js",
         "tests/report-weektoweek.test.js",
+        "tests/report-treatment-history.test.js",
         "tests/report-daytoday-durations.test.js"
       ],
       "env": true,
@@ -698,6 +700,7 @@
         "tests/postgres-entries-write.test.js",
         "tests/postgres-migrations.integration.test.js",
         "tests/postgres-secrets.integration.test.js",
+        "tests/secret-audit-steady-load.integration.test.js",
         "tests/vault-secrets.integration.test.js",
         "tests/XX_clean*.test.js",
         "tests/adminnotifies*.test.js",

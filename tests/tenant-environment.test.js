@@ -17,11 +17,33 @@ describe('tenant environment', function () {
       PUSHOVER_API_TOKEN: 'delivery', MAKER_KEY: 'delivery', WEBHOOK_HOST: 'delivery', LOOP_APNS_KEY: 'delivery',
       LOOP_PUSH_SERVER_ENVIRONMENT: 'delivery', CONNECT_SOURCE: 'delivery', BRIDGE_PASSWORD: 'delivery',
       AUTH_DEFAULT_ROLES: 'access', TREATMENTS_AUTH: 'access', MONGO_CONNECTION: 'deployment', DBSIZE_MAX: 'deployment',
-      WRITE_RESEND: 'deployment', API3_AUTOPRUNE_ENTRIES: 'deployment', API_SECRET: 'root', 'bad-name': 'invalid' };
+      V1_LOCALIZED_TIMESTAMP_DIGITS: 'deployment', WRITE_RESEND: 'deployment', API3_AUTOPRUNE_ENTRIES: 'deployment', API_SECRET: 'root', 'bad-name': 'invalid' };
     for (const [name, kind] of Object.entries(expected)) assert.equal(names.classOf(name), kind, name);
     for (const name of ['PUSHOVER_API_TOKEN', 'PUSHOVER_USER_KEY', 'MAKER_KEY', 'LOOP_APNS_KEY', 'LOOP_APNS_KEY_ID', 'LOOP_DEVELOPER_TEAM_ID',
       'CONNECT_SHARE_PASSWORD', 'CONNECT_SHARE_ACCOUNT_NAME', 'CONNECT_SOURCE_API_SECRET', 'BRIDGE_USER_NAME']) assert.ok(names.isSecret(name), name);
     for (const name of ['WEBHOOK_HOST', 'LOOP_PUSH_SERVER_ENVIRONMENT', 'CONNECT_SOURCE', 'BG_HIGH', 'PUMP_WARN_RES']) assert.ok(!names.isSecret(name), name);
+  });
+
+  it('BF-275 defaults to localized v1 timestamp digits and honors the deployment opt-out', function () {
+    const key = 'V1_LOCALIZED_TIMESTAMP_DIGITS';
+    const keys = [key, key.toLowerCase(), 'CUSTOMCONNSTR_' + key, 'CUSTOMCONNSTR_' + key.toLowerCase()];
+    const saved = keys.map(name => process.env[name]);
+    const site = require('../lib/server/env');
+    const configured = () => [site(), environment(), environment.fromDocument({})]
+      .map(env => env.v1LocalizedTimestampDigits);
+    try {
+      keys.forEach(name => { delete process.env[name]; });
+      assert.deepEqual(configured(), [true, true, true]);
+      process.env[key] = 'false';
+      assert.deepEqual(configured(), [false, false, false]);
+      process.env['CUSTOMCONNSTR_' + key] = ' ON ';
+      assert.deepEqual(configured(), [true, true, true]);
+    } finally {
+      for (const [index, name] of keys.entries()) {
+        if (saved[index] === undefined) delete process.env[name];
+        else process.env[name] = saved[index];
+      }
+    }
   });
 
   it('reads a legacy map as a single site does: CUSTOMCONNSTR_ first, upper case before lower, trimmed', function () {

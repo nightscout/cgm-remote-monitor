@@ -3,7 +3,12 @@ var levels = require('../lib/levels');
 
 describe('errorcodes', function ( ) {
 
-  var now = Date.now();
+  // Read the clock as each test runs: the plugin only counts a recent reading,
+  // and a slow runner can start these tests long after this file loaded.
+  var now;
+  beforeEach(function () {
+    now = Date.now();
+  });
   var env = require('../lib/server/env')();
   var ctx = {};
   ctx.ddata = require('../lib/data/ddata')();

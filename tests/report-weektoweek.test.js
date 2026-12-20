@@ -94,6 +94,9 @@ describe('week-to-week report', function () {
       }, override);
     });
 
+    datastorage.combobolusTreatments = days.flatMap(day =>
+      datastorage[day].treatments.filter(t => t.eventType === 'Combo Bolus'));
+
     const plugin = require('../lib/report_plugins/weektoweek')({
       language: { translate: value => value }
     });
@@ -106,6 +109,45 @@ describe('week-to-week report', function () {
       weekwidth: WIDTH
     }, options));
   }
+
+  for (const duration of [30, 60, 120]) {
+    it('counts a four-unit combo over ' + duration + ' minutes in both comparison rows', function () {
+      const day = '2025-01-01';
+      const combo = require('../lib/client-core/careportal/normalize-treatment').forPost({
+        eventType: 'Combo Bolus', insulin: 4, splitNow: 50, splitExt: 50, duration
+        , mills: Date.parse(day + 'T12:00:00Z')
+      });
+      render([day], {}, { [day]: { treatments: [combo] } });
+      const rows = env.document.querySelectorAll('.wtw-comparison tr');
+      for (const row of [rows[1], rows[2]]) {
+        assert.equal(row.cells[4].textContent, '4.0 / 4.0');
+        assert.equal(row.cells[2].textContent, '16.0 / 16.0');
+      }
+      assert.equal(env.document.querySelector('.daily-insulin-total').textContent, '16.0');
+    });
+  }
+
+  it('splits a combo across month boundaries using the profile time zone', function () {
+    const combo = { eventType: 'Combo Bolus', insulin: '2', relative: '1', duration: '120'
+      , mills: Date.parse('2025-01-31T22:30:00Z') };
+    render(['2025-01-31', '2025-02-01'], { timezone: 'Europe/Paris' }, {
+      '2025-01-31': { treatments: [combo] }
+    });
+    const rows = env.document.querySelectorAll('.wtw-comparison tr');
+    assert.equal(rows[1].cells[4].textContent, '2.5 / 2.5');
+    assert.equal(rows[2].cells[4].textContent, '1.5 / 1.5');
+    assert.equal(rows[3].cells[4].textContent, '4.0 / 2.0');
+  });
+
+  it('uses elapsed hours through the autumn clock change', function () {
+    const day = '2025-10-26';
+    const combo = { eventType: 'Combo Bolus', insulin: 0, relative: 2, duration: 120
+      , mills: Date.parse(day + 'T00:30:00Z') };
+    render([day], { timezone: 'Europe/London' }, { [day]: { treatments: [combo] } });
+    const row = env.document.querySelectorAll('.wtw-comparison tr')[1];
+    assert.equal(row.cells[4].textContent, '4.0 / 4.0');
+    assert.equal(row.cells[2].textContent, '16.5 / 16.5');
+  });
 
   it('groups days into weekly cards and renders day-of-week legend', function () {
     const days = [

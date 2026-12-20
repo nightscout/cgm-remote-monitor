@@ -85,7 +85,9 @@ describe('storage backend selection', function () {
       process.env.API_SECRET = 'storage backend selection test secret';
       let ctx;
       try {
-        const env = require('../lib/server/env')();
+        // A copy: other suites capture the shared env object when they load,
+        // and would connect later with this test's PostgreSQL address.
+        const env = { ...require('../lib/server/env')() };
         env.IMPORT_CONFIG = null;
         env.storageURI = 'postgres://nightscout@127.0.0.1:5432/ns';
         const seen = [];

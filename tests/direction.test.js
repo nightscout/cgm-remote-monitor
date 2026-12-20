@@ -7,7 +7,12 @@ var normalizeDirection = require('../lib/direction-normalizer').normalizeDirecti
 
 describe('BG direction', function ( ) {
 
-  var now = Date.now();
+  // Read the clock as each test runs: the plugin only counts a recent reading,
+  // and a slow runner can start these tests long after this file loaded.
+  var now;
+  beforeEach(function () {
+    now = Date.now();
+  });
 
   function setupSandbox(data, pluginBase) {
     var ctx = {
