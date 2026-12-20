@@ -76,7 +76,10 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // record add 317 gzip bytes to app (330,014 to 330,331; total 426,672 to
 // 426,989 with Node 22.24.0). By the room rule the total moves to 427,100;
 // the page limits are unchanged.
-const limits = {app: 349000, reports: 76500, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Daily combo bolus intervals add 132 gzip bytes to reports (76,402 to
+// 76,534 on Node 22.24.0). Apply the room rule only to this page. The
+// combined bundle stays within its existing limit.
+const limits = {app: 349000, reports: 76600, admin: 8500, profile: 7100, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
