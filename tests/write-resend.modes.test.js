@@ -545,6 +545,48 @@ describe('ID-RESEND-SWITCH: WRITE_RESEND and WRITE_DELETED_RESEND, per path', fu
 
   // -------------------------------------------------------------------------
   // Exempt under every mode.
+  for (const mode of ['acknowledge', 'refuse']) {
+    it(mode + ': honours the first successful entry in the same batch', async function () {
+      setWrite({ resend: mode });
+      const device = tag(), x = uuid(), y = uuid();
+      function reading (identifier, sgv) {
+        const date = nextTime();
+        return { type: 'sgv', date, dateString: iso(date), device, identifier, sgv };
+      }
+      const batch = [reading(x, 121), reading(y, 130), reading(x, 127), reading(y, 131), reading(x, 129)];
+      const res = await self.instance.post('/api/v1/entries/?results=items').set('api-secret', HASH)
+        .send(batch).expect(200);
+      const saved = await col('entries').find({ device }).sort({ date: 1 }).toArray();
+      assert.deepEqual(saved.map(row => row.sgv), [121, 130]);
+      const repeated = mode === 'refuse' ? 'refused' : 'acknowledged';
+      const { items, documents } = res.body;
+      assert.deepEqual(items.map(row => row.outcome), ['inserted', 'inserted', repeated, repeated, repeated]);
+      assert.deepEqual(items.map(row => row.index), [0, 1, 2, 3, 4]);
+      for (const i of [2, 3, 4]) {
+        if (mode === 'refuse') {
+          assert.equal(items[i].status, 409);
+          assert.equal(documents[i].refused.status, 409);
+        } else {
+          assert.equal(items[i]._id, String(saved[i % 2]._id));
+          assert.equal(documents[i]._id, items[i]._id);
+        }
+      }
+    });
+
+    it(mode + ': a taken _id does not reserve the identifier of a refused entry', async function () {
+      setWrite({ resend: mode });
+      const device = tag(), identifier = uuid();
+      const taken = await col('entries').insertOne({ type: 'sgv', device, date: nextTime(), sgv: 100 });
+      const batch = [120, 125, 130].map(sgv => ({ type: 'sgv', date: nextTime(), device, identifier, sgv }));
+      batch[0]._id = String(taken.insertedId);
+      const res = await self.instance.post('/api/v1/entries/?results=items').set('api-secret', HASH)
+        .send(batch).expect(200);
+      assert.deepEqual(res.body.items.map(row => row.outcome),
+        ['refused', 'inserted', mode === 'refuse' ? 'refused' : 'acknowledged']);
+      assert.equal((await col('entries').findOne({ identifier })).sgv, 125);
+    });
+  }
+
   describe('not re-sends: unchanged by WRITE_RESEND', function ( ) {
     ['acknowledge', 'refuse', MERGE].forEach(function (mode) {
 
