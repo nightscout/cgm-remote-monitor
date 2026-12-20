@@ -145,7 +145,7 @@
     "moment-timezone": "^0.6.3",
     "mongodb": "^7.10.0",
     "mongodb-connection-string-url": "7.0.2",
-    "nightscout-connect": "0.1.0",
+    "nightscout-connect": "0.1.1",
     "openid-client": "6.8.9",
     "pg": "^8.23.1",
     "pg-copy-streams": "7.0.0",
