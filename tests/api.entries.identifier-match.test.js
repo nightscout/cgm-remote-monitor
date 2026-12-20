@@ -141,6 +141,32 @@ describe('entries: a re-send with a stored identifier updates that entry', funct
     String(res.body[4]._id).should.equal(byIdentifier['idm-batch-twice']);
   });
 
+  for (const reuse of [false, true]) {
+    it('keeps the matched reading ID when a later item moves it' + (reuse ? ' and another takes its time' : ''), async function () {
+      const seed = await post(sampleEntry(0)).expect(200);
+      const id = seed.body[0]._id;
+      const batch = [
+        sampleEntry(0, { identifier: 'idm-move-x', sgv: 120 })
+        , sampleEntry(1, { identifier: 'idm-move-x', sgv: 125 })
+      ];
+      if (reuse) batch.push(sampleEntry(0, { identifier: 'idm-new-y', sgv: 132 }));
+      const response = await post(batch).query(reuse ? { results: 'items' } : {}).expect(200);
+      const rows = await stored();
+      const moved = rows.find(row => row.identifier === 'idm-move-x');
+      String(moved._id).should.equal(id);
+      moved.sgv.should.equal(125);
+      rows.length.should.equal(reuse ? 2 : 1);
+      const expected = [id, id];
+      if (reuse) {
+        const replacement = rows.find(row => row.identifier === 'idm-new-y');
+        String(replacement._id).should.not.equal(id);
+        expected.push(String(replacement._id));
+        response.body.items.map(row => row._id).should.eql(expected);
+      }
+      (reuse ? response.body.documents : response.body).map(row => row._id).should.eql(expected);
+    });
+  }
+
   it('an _id without identifier behaves as before', async function () {
     var hex = '5f3200000000000000000a01';
     await post(sampleEntry(0, { _id: hex, sgv: 120 })).expect(200);
