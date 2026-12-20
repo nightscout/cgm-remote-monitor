@@ -12,7 +12,13 @@ describe('treatmentnotify', function ( ) {
 
   var treatmentnotify = require('../lib/plugins/treatmentnotify')(ctx);
 
-  var now = Date.now();
+  // Read the clock as each test runs: a treatment only notifies while it is
+  // under 10 minutes old, and a slow runner can start these tests long after
+  // this file loaded.
+  var now;
+  beforeEach(function () {
+    now = Date.now();
+  });
 
   it('uses a stable identity only when a treatment lacks a timestamp', function () {
     function key (extra) {

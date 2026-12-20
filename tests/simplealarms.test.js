@@ -11,8 +11,14 @@ describe('simplealarms', function ( ) {
   ctx.notifications = require('../lib/notifications')(env, ctx);
   var bgnow = require('../lib/plugins/bgnow')(ctx);
 
-  var now = Date.now();
-  var before = now - (5 * 60 * 1000);
+  // Read the clock as each test runs: the alarms only count a reading under
+  // 10 minutes old, and a slow runner can start these tests long after this
+  // file loaded.
+  var now, earlier;
+  beforeEach(function () {
+    now = Date.now();
+    earlier = now - (5 * 60 * 1000);
+  });
 
 
   it('Not trigger an alarm when in range', function (done) {
@@ -28,7 +34,7 @@ describe('simplealarms', function ( ) {
 
   it('should trigger a warning when above target', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mills: before, mgdl: 171}, {mills: now, mgdl: 182}];
+    ctx.ddata.sgvs = [{mills: earlier, mgdl: 171}, {mills: now, mgdl: 182}];
 
     var sbx = require('../lib/sandbox')().serverInit(env, ctx);
     bgnow.setProperties(sbx);
