@@ -106,6 +106,18 @@ on, and both may change in a later release. See
 
 ### Fixed
 
+- **Treatment and activity timestamps** from older xDrip+ versions can contain
+  Persian or Arabic-Indic digits. API v1 accepts those digits in `created_at`
+  and still requires an explicit UTC offset. A response that used this
+  compatibility setting includes `Deprecation: true`. Set
+  `V1_LOCALIZED_TIMESTAMP_DIGITS=false` to require ASCII digits.
+- **Glucose uploads** return the correct record ID when a later reading in
+  the same batch moves the timestamp. The `acknowledge` and `refuse` modes
+  of `WRITE_RESEND` also apply to duplicates within a batch.
+- **Reports** retry a full page of 1,000 treatments. If a day contains more
+  than 10,000 treatments or the request fails, the report identifies the day
+  and withholds partial results. Day to Day and Week to Week calculate the
+  extended part of a combo bolus from its hourly rate and elapsed time.
 - **Cached dashboard assets** use a build-specific stylesheet URL. Urgent rings no longer obscure readings and the glucose value, arrow and units remain legible during an alarm. Snooze controls remain clickable on responsive layouts.
 - **URL handling** avoids the Node.js `DEP0169` warning when negotiating API formats, importing settings and sending webhooks.
 - **Dashboard live updates** keep working behind proxies that replace the

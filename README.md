@@ -309,7 +309,7 @@ autonomy for your data:
 
   The v16 dashboard identifies the glucose direction when acknowledging an alarm. Older clients can still acknowledge the current alarm by level and group. If an older client's request arrives after a switch in direction at the same level, it can silence the new alarm. Reload dashboards after upgrading and update integrations to include `eventName` (`high` or `low`) from the alarm.
 
-  For a shared snooze, the server uses the longest option in the active alarm’s `ALARM_*_MINS` list as the maximum. For example, the default urgent low limit is 45 minutes. A predictive alarm uses the level and type it reports, even if the corresponding display option is disabled. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
+  The server limits a snooze to the longest option in the active alarm’s `ALARM_*_MINS` list. For example, the default urgent low limit is 45 minutes. A predictive alarm uses the level and type it reports, even if the corresponding display option is disabled. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
 
   * `ALARM_TYPES` (`simple` if any `BG_`* ENV's are set, otherwise `predict`) - currently 2 alarm types are supported, and can be used independently or combined.  The `simple` alarm type only compares the current BG to `BG_` thresholds above, the `predict` alarm type uses highly tuned formula that forecasts where the BG is going based on it's trend.  `predict` **DOES NOT** currently use any of the `BG_`* ENV's
   * `BG_HIGH` (`260`) - the high BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)
@@ -353,6 +353,10 @@ autonomy for your data:
   * `DE_NORMALIZE_DATES`(`true`) - The Nightscout REST API normalizes all entered dates to UTC zone. Some Nightscout clients have broken date deserialization logic and expect to received back dates in zoned formats. Setting this variable to `true` causes the REST API to serialize dates sent to Nightscout in zoned format back to zoned format when served to clients over REST.
 
 ### Hosted readiness checks
+
+For a single-site deployment, run one Nightscout application process. Multiple viewers can connect to it.
+Replicas of the same site are unsupported. Server-side snoozes are held in memory
+and end when the process restarts. See the [upgrade checks](docs/upgrade-to-v16.md#check-hosted-readiness).
 
 Point an HTTPS readiness probe at `GET /api/health`. No token is needed. A successful boot and a successful MongoDB ping return HTTP 200 with `{"status":"ok"}`. A boot error, missing storage or failed database check returns HTTP 503 with `{"status":"unhealthy"}`. The usual HTTP-to-HTTPS redirect still applies, so use the final URL and require 200.
 
