@@ -2,6 +2,11 @@
 
 *Contributor- and operator-facing reference. Decision `config-few-dozen-env`.*
 
+**The multitenant roles are beta in Nightscout 16**: included for preview and
+feedback, and not yet recommended for sites people rely on for alarms. These
+settings may change in a later release. Read the
+[limits](../README.md#multitenant-roles-nightscout-multitenant-beta) first.
+
 A multitenant role (`nightscout multitenant <role>[,<role>...]`) is configured by
 environment settings with documented defaults. There are no per-role JSON
 documents and no plan-contract schemas: each role builds the configuration its

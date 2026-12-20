@@ -18,11 +18,27 @@ For source installs, select the runtime before running `npm ci --include=dev`. T
 
 ### Check hosted readiness
 
+For a single-site deployment, run **one Nightscout application process**. Keep the replica
+count at one and avoid overlapping old and new processes during a rollout.
+Multiple viewers can connect to that process. Using the same MongoDB database
+does not synchronise alarm snoozes or in-memory caches across processes.
+
 For a load balancer or Kubernetes readiness probe, request `GET /api/health` at the final HTTPS address. No token is needed. Require HTTP 200 and `{"status":"ok"}`. Check the probe against the running instance and allow for startup time. A redirect alone does not establish readiness.
 
 A boot error, missing database or failed ping returns HTTP 503 and `{"status":"unhealthy"}`. Check the application logs and database connectivity. Restarting Nightscout does not fix a database outage; restore database access first. The probe cannot tell whether glucose uploads, live updates or notifications are working. Verify those separately.
 
 If a log collector shows colour escape codes, check for `FORCE_COLOR` first. An explicit setting takes precedence. Remove it and set `NO_COLOR=1` or `NODE_DISABLE_COLORS=1` for plain Nightscout log prefixes.
+
+### Beta features
+
+Nightscout 16 includes two beta features for preview and feedback. **You do not need either to upgrade, and both stay off unless you turn them on.** The code they share with ordinary sites is in use on every site, so the checks in this guide apply whether or not you try them.
+
+| Feature | What to know |
+| --- | --- |
+| [Sign-in through an identity provider (OIDC)](oidc-sign-in.md) | Turned on by `oidc` in `ENABLE`. Wrong or missing settings stop the site from starting; remove `oidc` to recover. Keep the API secret working. Leave `OIDC_FALLBACK_ROLES` unset or read-only. |
+| [Multitenant roles](../README.md#multitenant-roles-nightscout-multitenant-beta) | A separate PostgreSQL deployment for organisations that run many sites. Not yet recommended for sites people rely on for alarms. An ordinary site is not converted by upgrading. |
+
+Try them on a test site, not your only site. Settings and behaviour may change in later releases. Please report what you find in the [issue tracker](https://github.com/nightscout/cgm-remote-monitor/issues), without keys, tokens or health data.
 
 ## Choose a database path
 
@@ -232,9 +248,8 @@ Check for a warning and confirm the result on a second device.
 
 **For integrations**, acknowledgement requires `notifications:*:ack` and
 the active alarm's level and group. Send the duration (`time` over HTTP)
-as a positive whole number of milliseconds. Omitting it selects 30 minutes or the configured
-maximum, whichever is shorter. With MongoDB sharing enabled, the server
-also rejects shared snoozes longer than 24 hours.
+as a positive whole number of milliseconds. Omitting it selects 30 minutes
+or the configured maximum, whichever is shorter.
 
 For glucose alarms, echo the received `eventName` (`high` or `low`) in the
 query to `GET /api/v1/notifications/ack` or as the fourth argument of the
@@ -254,10 +269,12 @@ Use an isolated test site with synthetic data and notification delivery disabled
 1. Check the source shown for insulin on board (IOB) and carbs on board (COB). Simulate a gap in device status while glucose updates continue. A Care Portal estimate can differ from a device reading. Check that an unavailable value is distinguishable from zero, then resume uploads and confirm the new device values appear.
 2. In Classic and Modern, snooze a test high and confirm a low still sounds. Repeat in reverse. Snooze a warning and verify that an urgent alarm in the same direction still sounds.
 3. Check the full snooze period, reconnect and expiry on each receiving device. If the condition persists, the alarm should sound again after expiry.
-4. If the site uses multiple server processes, test clients on different processes. By default, restarting or switching processes can bring the alarm back early, even when they use the same database.
+4. Connect two viewers to the same site. Acknowledge a test alarm from one viewer and check that the other receives the clear. Restart the test server and reconnect both viewers. The server keeps snoozes in memory, so an active condition can trigger another alarm after restart.
 
 ## If you need to roll back
 
+For a single site on MongoDB, rolling back the application normally leaves the database in place. A database restore is a separate recovery step.
+
 Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
 
-Database recovery is a separate operation. If needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.
+If database recovery is needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.
