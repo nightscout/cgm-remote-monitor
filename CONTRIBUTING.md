@@ -291,7 +291,7 @@ Images are published only by these pushes, and each waits for `Tests pass`:
 |---|---|
 | `dev` | `nightscout/cgm-remote-monitor:dev_<sha>` and `:latest_dev` |
 | a release tag `v<version>` | `:<version>`, and `:latest` when it is the newest release |
-| a `preview/<name>` branch | `preview-<name>-<sha>` and `preview-<name>` on the image the repository variable `DOCKER_PREVIEW_IMAGE` names; nothing while it is unset |
+| a `preview/<name>` branch | `nightscout/cgm-remote-monitor:preview-<name>-<sha>` and `:preview-<name>` (or the image the repository variable `DOCKER_PREVIEW_IMAGE` names, when set); a preview tag is never a version, `latest` or `dev` tag |
 
 A push to `master`, a pull request and a manual run publish nothing. A release
 tag does not rebuild: it re-tags the `dev_<sha>` image whose files are the
