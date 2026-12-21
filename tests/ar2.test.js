@@ -17,8 +17,13 @@ describe('ar2', function ( ) {
 
   var env = require('../lib/server/env')();
 
-  var now = Date.now();
-  var before = now - FIVE_MINS;
+  // Read the clock as each test runs: the plugin only counts a recent reading,
+  // and a slow runner can start these tests long after this file loaded.
+  var now, earlier;
+  beforeEach(function () {
+    now = Date.now();
+    earlier = now - FIVE_MINS;
+  });
 
   function prepareSandbox(base) {
     var sbx = base || require('../lib/sandbox')().serverInit(env, ctx);
@@ -28,14 +33,21 @@ describe('ar2', function ( ) {
   }
 
   it('should plot a cone', function () {
-    ctx.ddata.sgvs = [{mgdl: 100, mills: before}, {mgdl: 105, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 100, mills: earlier}, {mgdl: 105, mills: now}];
     var sbx = prepareSandbox();
     var cone = ar2.forecastCone(sbx);
     cone.length.should.equal(26);
+    cone.filter(point => point.forecastSeries === 'upper').length.should.equal(13);
+    cone.filter(point => point.forecastSeries === 'lower').length.should.equal(13);
+    for (var index = 0; index < cone.length; index += 2) {
+      cone[index].forecastMills.should.equal(cone[index + 1].forecastMills);
+      (cone[index].mills - cone[index].forecastMills).should.equal(2000);
+      (cone[index + 1].mills - cone[index + 1].forecastMills).should.equal(4000);
+    }
   });
 
   it('should plot a line if coneFactor is 0', function () {
-    ctx.ddata.sgvs = [{mgdl: 100, mills: before}, {mgdl: 105, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 100, mills: earlier}, {mgdl: 105, mills: now}];
 
     var env0 = require('../lib/server/env')();
     env0.extendedSettings = { ar2: { coneFactor: 0 } };
@@ -43,12 +55,13 @@ describe('ar2', function ( ) {
     bgnow.setProperties(sbx);
     var cone = ar2.forecastCone(sbx);
     cone.length.should.equal(13);
+    cone.every(point => point.forecastSeries === 'central').should.equal(true);
   });
 
 
   it('Not trigger an alarm when in range', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 100, mills: before}, {mgdl: 105, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 100, mills: earlier}, {mgdl: 105, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);
@@ -59,7 +72,7 @@ describe('ar2', function ( ) {
 
   it('should trigger a warning when going above target', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 150, mills: before}, {mgdl: 170, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 150, mills: earlier}, {mgdl: 170, mills: now}];
 
     var sbx = prepareSandbox();
     sbx.offerProperty('iob', function setFakeIOB() {
@@ -84,7 +97,7 @@ describe('ar2', function ( ) {
 
   it('should trigger a urgent alarm when going high fast', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 140, mills: before}, {mgdl: 200, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 140, mills: earlier}, {mgdl: 200, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);
@@ -97,7 +110,7 @@ describe('ar2', function ( ) {
 
   it('should trigger a warning when below target', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 90, mills: before}, {mgdl: 80, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 90, mills: earlier}, {mgdl: 80, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);
@@ -110,7 +123,7 @@ describe('ar2', function ( ) {
 
   it('should trigger a warning when almost below target', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 90, mills: before}, {mgdl: 83, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 90, mills: earlier}, {mgdl: 83, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);
@@ -123,7 +136,7 @@ describe('ar2', function ( ) {
 
   it('should trigger a urgent alarm when falling fast', function (done) {
     ctx.notifications.initRequests();
-    ctx.ddata.sgvs = [{mgdl: 120, mills: before}, {mgdl: 85, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 120, mills: earlier}, {mgdl: 85, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);
@@ -138,7 +151,7 @@ describe('ar2', function ( ) {
     ctx.notifications.initRequests();
 
     //same as previous test but prev is 10 mins ago, so delta isn't enough to trigger an urgent alarm
-    ctx.ddata.sgvs = [{mgdl: 120, mills: before - SIX_MINS}, {mgdl: 85, mills: now}];
+    ctx.ddata.sgvs = [{mgdl: 120, mills: earlier - SIX_MINS}, {mgdl: 85, mills: now}];
 
     var sbx = prepareSandbox();
     ar2.checkNotifications(sbx);

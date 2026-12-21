@@ -23,6 +23,7 @@ describe('Entries REST api', function ( ) {
     self.wares = require('../lib/middleware/')(self.env);
     self.archive = null;
     self.app = require('express')( );
+    require('../lib/middleware/configure-request')(self.app);
     self.app.enable('api');
     bootevent(self.env, language).boot(function booted (ctx) {
       self.app.use('/', entries(self.app, self.wares, ctx, self.env));
@@ -65,6 +66,31 @@ describe('Entries REST api', function ( ) {
     await self.archive( ).deleteMany({ });
   });
 
+  it('replays Connect Dexcom backfill over legacy entries without duplicate timestamps', async function () {
+    const assert = require('node:assert/strict');
+    const source = require('nightscout-connect/lib/sources/dexcomshare');
+    const {createRequire} = require('node:module');
+    const connectorRequire = createRequire(require.resolve('nightscout-connect'));
+    const driver = source({shareAccountName:'owned-user',sharePassword:'owned-password'}, connectorRequire('axios'));
+    const first = Date.UTC(2020,5,1,12), second = first + FIVE_MINUTES;
+    const create = docs => new Promise((resolve,reject)=>self.archive.create(docs,(err,result)=>err ? reject(err) : resolve(result)));
+    await create([{type:'sgv',sgv:100,date:first,dateString:new Date(first).toISOString(),device:'share2',trend:4,direction:'Flat'}]);
+    const original = await self.archive().findOne({type:'sgv',date:first});
+    assert.ok(original);
+    const readings = [{Value:100,WT:'/Date('+first+')/',Trend:4},{Value:101,WT:'/Date('+second+')/',Trend:4}];
+    let secondId;
+    for(let cycle=0;cycle<2;cycle++) {
+      await create(driver.transformGlucose(readings).entries);
+      const stored = await self.archive().find({type:'sgv',date:{$in:[first,second]}}).sort({date:1}).toArray();
+      assert.equal(stored.length,2,'Overlap updates the existing reading instead of inserting a duplicate');
+      assert.equal(String(stored[0]._id),String(original._id));
+      assert.deepEqual(stored.map(entry=>entry.sgv),[100,101]);
+      assert.ok(stored.every(entry=>entry.device==='nightscout-connect'));
+      if(secondId) assert.equal(String(stored[1]._id),secondId);
+      secondId=String(stored[1]._id);
+    }
+  });
+
   // keep this test pinned at or near the top in order to validate all
   // entries successfully uploaded. if res.body.length is short of the
   // expected value, it may indicate a regression in the create
@@ -75,6 +101,7 @@ describe('Entries REST api', function ( ) {
       .get('/entries.json?find[dateString][$gte]=2014-07-19&count=' + count)
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(count);
         done();
       });
@@ -86,6 +113,7 @@ describe('Entries REST api', function ( ) {
       .get('/entries/sgv.json?find[dateString][$gte]=2014-07-19&find[dateString][$lte]=2014-07-20')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(defaultCount);
         done( );
       });
@@ -97,6 +125,7 @@ describe('Entries REST api', function ( ) {
       .get('/entries/sgv.json?find[dateString][$gte]=2014-07-19&find[dateString][$lte]=2014-07-20')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(defaultCount);
 
         var array = res.body;
@@ -115,6 +144,7 @@ describe('Entries REST api', function ( ) {
       .get('/entries.json')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(defaultCount);
 
         var array = res.body;
@@ -174,6 +204,7 @@ describe('Entries REST api', function ( ) {
       .get('/echo/entries/sgv.json?find[dateString][$gte]=2014-07-19&find[dateString][$lte]=2014-07-20')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Object);
         res.body.query.should.be.instanceof(Object);
         res.body.input.should.be.instanceof(Object);
@@ -189,6 +220,7 @@ describe('Entries REST api', function ( ) {
       .get('/slice/entries/dateString/sgv/2014-07.json?count=20')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(20);
         done( );
       });
@@ -201,11 +233,33 @@ describe('Entries REST api', function ( ) {
       .get('/times/echo/2014-07/.*T{00..05}:.json?count=20&find[sgv][$gte]=160')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Object);
         res.body.req.should.have.property('query');
         res.body.should.have.property('pattern').with.lengthOf(6);
         done( );
       });
+  });
+
+  it('keeps other fields and same-field operators when composing a time pattern', async function () {
+    const res = await request(self.app)
+      .get('/times/echo/2014-07.json?find[dateString][$gte]=2014-07-17&find[sgv][$gte]=160')
+      .expect(200);
+    const find = res.body.req.query.find;
+    find.dateString.$gte.should.equal('2014-07-17');
+    find.dateString.$in.should.be.an.Array();
+    find.sgv.$gte.should.equal('160');
+  });
+
+  it('refuses conflicting scalar filters instead of dropping the supplied constraint', async function () {
+    await request(self.app)
+      .get('/slice/entries/dateString/sgv/2014-07.json?find[dateString]=2014-07-17')
+      .expect(400);
+  });
+
+  it('requires ordinary field components in slice paths', async function () {
+    await request(self.app).get('/slice/entries/nested.name/sgv/2014-07.json').expect(200, []);
+    await request(self.app).get('/slice/entries/nested..name/sgv/2014-07.json').expect(400);
   });
 
   it('/slice/ can slice with multiple prefix', function (done) {
@@ -214,6 +268,7 @@ describe('Entries REST api', function ( ) {
       .get('/slice/entries/dateString/sgv/2014-07-{17..20}.json?count=20')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(20);
         done( );
       });
@@ -225,6 +280,7 @@ describe('Entries REST api', function ( ) {
       .get('/slice/entries/dateString/sgv/1999-07.json?count=20&find[sgv][$lte]=401')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(0);
         done( );
       });
@@ -236,6 +292,7 @@ describe('Entries REST api', function ( ) {
       .get('/times/2014-07-/{0..30}T.json?')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(10);
         done( );
       });
@@ -247,6 +304,7 @@ describe('Entries REST api', function ( ) {
       .get('/times/20{14..15}-07/T{09..10}.json?')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(10);
         done( );
       });
@@ -257,6 +315,7 @@ describe('Entries REST api', function ( ) {
       .get('/times/20{14..15}/T.*:{00..60}.json?')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(10);
         done( );
       });
@@ -327,11 +386,136 @@ describe('Entries REST api', function ( ) {
     });
   });
 
+  describe('brace patterns are limited to 10 levels of nesting', function ( ) {
+    function nested (depth, open, close) {
+      return open.repeat(depth) + 'a' + close.repeat(depth);
+    }
+
+    function refused (url, done) {
+      var started = Date.now();
+      request(self.app)
+        .get(url)
+        .expect(400)
+        .end(function (err, res) {
+          if (err) return done(err);
+          (Date.now() - started).should.be.below(500);
+          res.body.status.should.equal(400);
+          res.body.description.should.match(/at most 10 levels/);
+          done( );
+        });
+    }
+
+    it('/times/echo refuses a prefix nested 11 levels deep', function (done) {
+      refused('/times/echo/' + nested(11, '{', '}') + '/T.json', done);
+    });
+
+    it('/times refuses a regex nested 11 levels deep', function (done) {
+      refused('/times/2014/' + nested(11, '(', ')') + '.json', done);
+    });
+
+    it('/slice refuses a prefix nested 11 levels deep', function (done) {
+      refused('/slice/entries/dateString/sgv/' + nested(11, '{', '}') + '.json', done);
+    });
+
+    it('/times/echo counts braces and parentheses together', function (done) {
+      refused('/times/echo/2014/' + nested(6, '{(', ')}') + '.json', done);
+    });
+
+    it('/times/echo reads bracket expressions and quotes as text, as braces does', function (done) {
+      refused('/times/echo/' + nested(11, '{[}]"}"', '}') + '/T.json', done);
+    });
+
+    it('/times/echo refuses a pattern nested 2000 levels deep, and the server answers afterwards', function (done) {
+      refused('/times/echo/' + nested(2000, '{', '}') + '/T.json', function (err) {
+        if (err) return done(err);
+        request(self.app)
+          .get('/times/echo/20{14..15}/T{13..18}:{00..15}.json')
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.pattern.should.have.lengthOf(192);
+            done( );
+          });
+      });
+    });
+
+    it('/times/echo expands a pattern nested 10 levels deep as before', function (done) {
+      var prefix = nested(10, '{', ',b}');
+      request(self.app)
+        .get('/times/echo/' + prefix + '/T.json')
+        .expect(200)
+        .end(function (err, res) {
+          if (err) return done(err);
+          res.body.pattern.should.eql(require('braces').expand('^' + prefix + '.*T'));
+          done( );
+        });
+    });
+  });
+
+  // The uses in "Get one day data out of Nightscout"
+  // (https://gist.github.com/bewest/dbe590ab131edfdddd4d988d58c25930) keep
+  // their answers with the pattern limits in place.
+  describe('the one-day queries keep working', function ( ) {
+    function echoes (path, pattern) {
+      it('/times/echo' + path + ' builds ' + pattern.length + ' pattern(s)', function (done) {
+        request(self.app)
+          .get('/times/echo' + path + '?count=1000')
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.pattern.should.eql(pattern);
+            done( );
+          });
+      });
+    }
+
+    echoes('/2017-/11-23.csv', ['.*11-23']);
+    echoes('/2017-/11-{1-3}.csv', ['.*11-{1-3}']);
+    echoes('/2017-/11-[1-3].csv', ['.*11-[1-3]']);
+    echoes('/2017-/11-*T{20,22,23,24,00,01,02,03,04,05,06,07,08}.csv',
+      ['20', '22', '23', '24', '00', '01', '02', '03', '04', '05', '06', '07', '08']
+        .map(function (h) { return '.*11-*T' + h; }));
+
+    ['/times/2017-/11-23.json?count=1000', '/times/2017-11-23.json?count=1000'].forEach(function (path) {
+      it(path + ' answers 200 with JSON', function (done) {
+        request(self.app)
+          .get(path)
+          .expect(200)
+          .end(function (err, res) {
+            if (err) return done(err);
+            res.body.should.be.an.Array();
+            done( );
+          });
+      });
+    });
+
+    ['/times/2017-/11-23.csv?count=1000', '/times/2017-11-23.csv?count=1000'].forEach(function (path) {
+      it(path + ' answers 200 with CSV', function (done) {
+        request(self.app)
+          .get(path)
+          .expect('Content-Type', /text\/csv/)
+          .expect(200, done);
+      });
+    });
+
+    it('/echo/entries.json shows the date bounds as the query', function (done) {
+      request(self.app)
+        .get('/echo/entries.json?count=1000&find[dateString][$lt]=2017-11-24Z&find[dateString][$gte]=2017-11-23Z')
+        .expect(200)
+        .end(function (err, res) {
+          if (err) return done(err);
+          res.body.query.dateString.should.eql({ $lt: '2017-11-24Z', $gte: '2017-11-23Z' });
+          done( );
+        });
+    });
+  });
+
   it('/entries/current.json', function (done) {
     request(self.app)
       .get('/entries/current.json')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(1);
         res.body[0].sgv.should.equal(100);
         done();
@@ -346,6 +530,7 @@ describe('Entries REST api', function ( ) {
         .get('/entries/'+currentId+'.json')
         .expect(200)
         .end(function (err, res) {
+          if (err) return done(err);
           res.body.should.be.instanceof(Array).and.have.lengthOf(1);
           res.body[0]._id.should.equal(currentId);
           done( );
@@ -359,6 +544,7 @@ describe('Entries REST api', function ( ) {
       .get('/entries/sgv/.json?count=10&find[dateString][$gte]=2014')
       .expect(200)
       .end(function (err, res) {
+        if (err) return done(err);
         res.body.should.be.instanceof(Array).and.have.lengthOf(10);
         done( );
       });
@@ -389,6 +575,7 @@ describe('Entries REST api', function ( ) {
             .get('/entries/sgv.json?find[dateString][$gte]=2014-07-19&find[dateString][$lte]=2014-07-20')
             .expect(200)
             .end(function (err, res) {
+              if (err) return done(err);
               res.body.should.be.instanceof(Array).and.have.lengthOf(10);
               done();
             });
@@ -404,7 +591,7 @@ describe('Entries REST api', function ( ) {
       .set('api-secret', known || '')
       .send({
         "type": "sgv", "sgv": "199", "dateString": "2014-07-20T00:44:15.000-07:00"
-        , "date": 1405791855000, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255000, "device": "dexcom", "direction": "NOT COMPUTABLE"
       })
       .expect(200)
       .end(function (err) {
@@ -419,7 +606,7 @@ describe('Entries REST api', function ( ) {
             .expect(200)
             .expect(function (response) {
               var entry = response.body[0];
-              entry.sgv.should.equal('199');
+              entry.sgv.should.equal(199);
               entry.utcOffset.should.equal(-420);
             })
             .end(function (err) {
@@ -462,10 +649,10 @@ describe('Entries REST api', function ( ) {
       .set('api-secret', known || '')
       .send([{
         "type": "sgv", "sgv": "199", "dateString": "2014-07-20T00:44:15.000-07:00"
-        , "date": 1405791855000, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255000, "device": "dexcom", "direction": "NOT COMPUTABLE"
       }, {
         "type": "sgv", "sgv": "200", "dateString": "2014-07-20T00:44:15.001-07:00"
-        , "date": 1405791855001, "device": "dexcom", "direction": "NOT COMPUTABLE"
+        , "date": 1405842255001, "device": "dexcom", "direction": "NOT COMPUTABLE"
       }])
       .expect(200)
       .end(function (err) {
@@ -481,7 +668,7 @@ describe('Entries REST api', function ( ) {
             .expect(function (response) {
               var entry = response.body[0];
               response.body.length.should.equal(2);
-              entry.sgv.should.equal('200');
+              entry.sgv.should.equal(200);
               entry.utcOffset.should.equal(-420);
             })
             .end(function (err) {
@@ -605,6 +792,7 @@ describe('Entries REST api', function ( ) {
    */
   it('does not write to the cached documents while serving a read', function (done) {
     var ctx = self.ctx;
+    var assert = require('node:assert/strict');
     var ObjectId = require('mongodb').ObjectId;
     var seeded = {
       _id: new ObjectId( )
@@ -615,17 +803,31 @@ describe('Entries REST api', function ( ) {
     };
     ctx.bus.emit('data-update', { type: 'entries', op: 'update', changes: [seeded] });
 
-    var cached = ctx.cache.entries[0];
+    function cachedSeed () {
+      return ctx.cache.entries.find(function (entry) {
+        return String(entry._id) === String(seeded._id);
+      });
+    }
+
+    var cached = cachedSeed();
+    assert.ok(cached, 'seeded entry should be in the cache');
     cached.should.not.have.property('mills');
+    var count = ctx.cache.entries.length;
 
     request(self.app)
-      .get('/entries.json?count=10')
+      .get('/entries.json?count=' + count)
       .expect(200)
       .end(function (err, res) {
         if (err) return done(err);
-        res.body[0].sgv.should.equal(123);
-        res.body[0].mills.should.equal(seeded.date);
-        ctx.cache.entries[0].should.not.have.property('mills');
+        var served = res.body.find(function (entry) {
+          return entry.sgv === 123 && entry.date === seeded.date;
+        });
+        assert.ok(served, 'seeded entry should be served');
+        served.sgv.should.equal(123);
+        served.mills.should.equal(seeded.date);
+        var cachedAfter = cachedSeed();
+        assert.ok(cachedAfter, 'seeded entry should remain in the cache');
+        cachedAfter.should.not.have.property('mills');
         done( );
       });
   });

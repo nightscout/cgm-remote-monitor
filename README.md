@@ -66,6 +66,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md)
     - [Features](#features)
     - [Alarms](#alarms)
     - [Core](#core)
+    - [Multitenant roles, beta](#multitenant-roles-nightscout-multitenant-beta)
+    - [Sign-in through an identity provider, beta](#sign-in-through-an-identity-provider-oidc-beta)
     - [Predefined values for your browser settings (optional)](#predefined-values-for-your-browser-settings-optional)
     - [Predefined values for your server settings (optional)](#predefined-values-for-your-server-settings-optional)
     - [Views](#views)
@@ -153,9 +155,11 @@ Older versions or other browsers might work, but are untested and unsupported. W
 
 ## Installation software requirements:
 
-- [Node.js](http://nodejs.org/) Node v20 LTS or later (v22, v24 also supported). Node versions that do not have the latest security patches will not be supported. Use [Install instructions for Node](https://nodejs.org/en/download/package-manager/) or use `bin/setup.sh`)
-- [MongoDB](https://www.mongodb.com/download-center?jmp=nav#community) 5.0.32 or later, 6.0.27 or later 
-  NOTE: MongoDB 4.4 is *deprecated* and support for it will be removed in a future release. It still passes the automated tests, but MongoDB itself stopped supporting 4.4 in February 2024. Plan to upgrade, one major version at a time (4.4 to 5.0, then 6.0, and so on).
+Upgrading from 15.0.9? Read the [v16 upgrade checklist](docs/upgrade-to-v16.md) before replacing the application or Compose file.
+
+- [Node.js](http://nodejs.org/) Node 22.24.0+ within Node 22, 24.24.0+ within Node 24, or 26.15.0 and later (`^22.24.0 || ^24.24.0 || >=26.15.0`). These minimum versions include the [December 2026 security updates](https://nodejs.org/en/blog/vulnerability/december-2026-security-releases). Node 24 LTS is recommended for new source installations. Nightscout refuses unsupported runtimes at startup, including Node 20, Node 25 and earlier unpatched releases. Future stable majors remain permitted by the range; prereleases are excluded. Keep your runtime patched. Use [Install instructions for Node](https://nodejs.org/en/download/package-manager/) or use `bin/setup.sh`.
+- [MongoDB](https://www.mongodb.com/download-center?jmp=nav#community) 5.0 through 8.0: 5.0.32+ within the 5.0 series, 6.0.27+ within the 6.0 series, or MongoDB 7.0 or 8.0. CI tests the edges of that range, 5.0 and 8.0.
+  MongoDB 4.4 and earlier are unsupported. MongoDB 5/6 are upstream end-of-life, so use 7.0 or 8.0 for new deployments. See the [MongoDB support and upgrade notice](docs/runtime-upgrade.md#mongodb-support-during-modernization) before upgrading an existing deployment.
 
 As a non-root user clone this repo then install dependencies into the root of the project:
 
@@ -170,15 +174,25 @@ $ npm install
 - HTTP Strict Transport Security (HSTS) headers are enabled by default, use settings `SECURE_HSTS_HEADER` and `SECURE_HSTS_HEADER_*`
 - See [Predefined values for your server settings](#predefined-values-for-your-server-settings-optional) for more details
 
+### Protecting authentication credentials in URLs
+
+GET parameters (`token` and `secret`) remain supported for existing clients and shared links. Use authentication headers for new API clients, and use a subject token with only the necessary permissions for shared links. Treat credential-bearing URLs as secrets: they can remain in browser history and copied links even over HTTPS.
+
+Nightscout sends `Referrer-Policy: no-referrer` independently of CSP/HSTS settings and prevents caching of credential-bearing responses. Its default production error logger omits URL queries, fragments and userinfo, redacts request credentials repeated in error details, and excludes arbitrary error properties. CSP logging retains selected diagnostics without URL queries or script samples. Custom logging integrations must apply equivalent protections.
+
+Configure your reverse proxy, CDN, hosting access logs, analytics and error monitoring separately: do not record query strings, `Referer`, `Authorization` or `api-secret` values for authenticated requests. These systems may record the original request before Nightscout can sanitize diagnostic output. Terminate TLS at the public endpoint and restrict access to the backend. Nightscout's response headers cannot remove credentials already captured by upstream logs or browser history.
+
 ## Installation notes for Microsoft Azure, Windows:
 
 - If deploying the software to Microsoft Azure, you must set *WEBSITE_NODE_DEFAULT_VERSION* and *SCM_COMMAND_IDLE_TIMEOUT* in the app settings **before** you deploy the latest Nightscout or the site deployment will likely fail. Other hosting environments do not require this setting. Additionally, if using the Azure free hosting tier, the installation might fail due to resource constraints imposed by Azure on the free hosting. Please set the following settings to the environment in Azure:
 ```
-WEBSITE_NODE_DEFAULT_VERSION=~22
+WEBSITE_NODE_DEFAULT_VERSION=~24
 SCM_COMMAND_IDLE_TIMEOUT=300
 ```
-  `~22` asks Azure for the newest Node 22 it offers; any Node version listed under [Installation software requirements](#installation-software-requirements) works. The one-click template `azuredeploy.json` sets both, and its `WEBSITE_NODE_DEFAULT_VERSION` field (default `~22`) is the Node version the deployed site uses.
-- See [install MongoDB, Node.js, and Nightscouton a single Windows system](https://github.com/jaylagorio/Nightscout-on-Windows-Server). if you want to host your Nightscout outside of the cloud. Although the instructions are intended for Windows Server the procedure is compatible with client versions of Windows such as Windows 7 and Windows 10.
+  `~24` asks Azure for the newest Node 24 it offers. The one-click template `azuredeploy.json` sets both, and its `WEBSITE_NODE_DEFAULT_VERSION` field (default `~24`) is the Node version the deployed site uses.
+- Check the actual Node version in both the Azure build and application environments before upgrading: `~24` does not guarantee a particular patch, and both must provide at least Node 24.24.0. See the [runtime upgrade and deployment validation guide](docs/runtime-upgrade.md), including outstanding hosted-platform release checks.
+
+- See [install MongoDB, Node.js, and Nightscouton a single Windows system](https://github.com/jaylagorio/Nightscout-on-Windows-Server). if you want to host your Nightscout outside of the cloud. Use a Windows version supported by your chosen Node LTS release. These external instructions may contain obsolete runtime versions.
 - If you deploy to Windows and want to develop or test you need to install [Cygwin](https://www.cygwin.com/) (use [setup-x86_64.exe](https://www.cygwin.com/setup-x86_64.exe) and make sure to install `build-essential` package. Test your configuration by executing `make` and check if all tests are ok.
 
 # Development
@@ -207,10 +221,18 @@ The Nightscout API enables direct access to your data without the need for Mongo
 You can find CGM data in `/api/v1/entries`, Care Portal Treatments in `/api/v1/treatments`, and Treatment Profiles in `/api/v1/profile`.
 The server status and settings are available from `/api/v1/status.json`.
 
-By default the `/entries` and `/treatments` APIs limit results to the the most recent 10 values from the last 2 days.
-You can get many more results, by using the `count`, `date`, `dateString`, and `created_at` parameters, depending on the type of data you're looking for.
+API v1 applies a four-day window to database reads of entries and treatments when you omit a date filter.
+Use `count` to change the number of results and an explicit date range to read older records.
+Anyone with read access can request that history. The default `AUTH_DEFAULT_ROLES=readable` allows anonymous reads.
+For a private site, set `AUTH_DEFAULT_ROLES=denied` and configure credentials on your uploaders and followers.
 
 Once you've installed Nightscout, you can access API documentation by loading `/api-docs/` URL in your instance.
+
+The `/api/v1/count/:storage/where` endpoint accepts `find` filters for counting records.
+Custom aggregation `pipeline` parameters are rejected with HTTP 400; they are not part of the public count API.
+
+Nightscout 16 screens regular expression filters by default. API v3 also limits `$re` to supported fields in each collection.
+See [regular expression filters](docs/runtime-upgrade.md#regular-expression-filters) for supported fields, custom uploader fields and query limits.
 
 #### Example Queries
 
@@ -240,6 +262,7 @@ To learn more about the Nightscout API, visit https://YOUR-SITE.com/api-docs/ or
   * `ENABLE` - Used to enable optional features, expects a space delimited list, such as: `careportal rawbg iob`, see [plugins](#plugins) below
   * `DISABLE` - Used to disable default features, expects a space delimited list, such as: `direction upbat`, see [plugins](#plugins) below
   * `BASE_URL` - Used for building links to your site's API, i.e. Pushover callbacks, usually the URL of your Nightscout site.
+  * `JWT_SIGNING_KEY_FILE` (optional, single site) - Path to a read-only text file containing a stable session signing key. Generate 32 random bytes per site and store them as hex, separate from `API_SECRET`. Mount the same key on all replicas of that site and retain it for upgrades and rollbacks. Nightscout reads the file at startup and stops if it is unreadable or contains fewer than 32 bytes after trimming whitespace. Without this setting Nightscout uses its installation key, which can change between images. First adoption, rotation or rollback to an image using a different key requires fresh sign-in for existing sessions.
   * `AUTH_DEFAULT_ROLES` (`readable`) - **This is the setting that decides who can see or change your data without logging in.** It lists the roles given to anyone who opens your Nightscout site, or calls its API v1, without your `API_SECRET` or an access token. (API v3 is not affected: unless `API3_SECURITY_ENABLE` is turned off, it asks for a token on every request, see [API v3](#api-v3-optional).) The value is one or more role names separated by spaces, commas or colons, for example `denied` or `readable careportal`. Nightscout comes with these roles:
     * `readable` - may read everything (`*:*:read`). This is the default: anyone who has your site's address can view your data without a token.
     * `denied` - may do nothing. Setting `AUTH_DEFAULT_ROLES` to `denied` requires a token or your `API_SECRET` for every visit.
@@ -258,6 +281,19 @@ To learn more about the Nightscout API, visit https://YOUR-SITE.com/api-docs/ or
   * `UUID_HANDLING` (`true`) - Controls how UUID `_id` values are handled for treatments and entries. When `true` (default), if a client sends a UUID string as the `_id` field, it is extracted to the `identifier` field (for sync deduplication) and the server generates a proper ObjectId for `_id`. Queries by UUID (`GET`/`DELETE`) are also routed through the `identifier` field. When `false`, UUID `_id` values are silently stripped on write (no identifier is preserved) and UUID-based queries return empty results. This only affects the specific case where a UUID is sent as `_id` (e.g., Loop overrides, Trio CGM entries).
   * `API_V1_COUNT_LEADING_NUMBER` (`true`) - On API v1 reads, a `count` that is a whole number followed by `?` and other text, such as `1?token=...`, is read as that number, as 15.0.8 read it. OpenAPS (oref0) sends its latest-treatment lookup this way. The answer carries a `Deprecation: true` header and a `Warning`; the text after the `?` is never logged. Set to `false` to refuse it with `400 Bad count`, like any other malformed count. The default is temporarily `true` for compatibility and is expected to become `false` in a future release.
   * `API_V1_COUNT_ZERO_WINDOW` (`true`) - On API v1 reads, `count=0` with a `find` that bounds one date field from both sides (for example `find[created_at][$gte]=...&find[created_at][$lte]=...`) returns every record in that range, as 15.0.8 did; without such a range it returns the endpoint's default number of records. GluPredKit asks this way. The answer carries a `Deprecation: true` header and a `Warning`. Set to `false` to answer every read with `count=0` with an empty list. The default is temporarily `true` for compatibility and is expected to become `false` in a future release.
+  * `V1_LOCALIZED_TIMESTAMP_DIGITS` (`true`) - Accepts Arabic-Indic and Persian digits in the `created_at` timestamp on API v1 treatment and activity writes, for clients such as xDrip+ that use the phone's locale. The timestamp still requires an explicit offset, including `Z` for UTC, and is stored in canonical UTC form. A reply that used it carries a `Deprecation: true` header, and the server logs it once. Set to `false` to require ASCII digits. In multitenant deployments, the setting applies to every tenant. The default is temporarily `true` for compatibility with xDrip+ builds made before its fix and is expected to become `false` in a future release.
+  * `WRITE_VALIDATION` (`off`) - Checks Temporary Target treatments written through API v1, API v3, the legacy socket and internal treatment storage against rules that hold for every app: the low and high targets are numbers above zero, the low target is not above the high one, `units` is `mg/dl` or `mmol` (other spellings of these two, such as `mmol/L`, are accepted), and each target is plausible for the units it is labelled with (a target labelled `mmol` above 30 is a mg/dL number, one labelled `mg/dl` below 20 is a mmol/L number). `off` checks nothing. `log` stores every record as before and writes a log line naming the rule a record breaks. `reject` refuses such a record with a 400 error that names the rule, and stores a known `units` value as `mmol` or `mg/dl`. In an API v1 batch, the other items are stored: the reply still has one object per item sent, in order, and a refused item's object has no `_id` and a `refused` member with the reason; a `Warning` header gives the count. A batch whose items are all refused gets the 400. API v3 also checks the effective duration derived from `endmills` and timestamps, so a cancellation cannot become an active target without valid targets; units-only PATCH requests use the stored event type when canonicalising units. `off` and `log` preserve existing stored units, and PATCH requests for unrelated fields still leave existing invalid records editable. It does not apply the target limits an app such as AndroidAPS or Trio sets for itself, and it does not change records already stored. Socket `dbAdd` uses the same per-item `refused` object (without `_id`): valid items are stored and refusals retain their input order. Unlike HTTP, the socket returns an array of refusal objects even when every item is refused, including a single-item request. In reject-mode treatment batches, a write that cannot be confirmed retains its slot without `_id`, with `failed: {status: 500, message: "Treatment write could not be confirmed"}`. A confirmed `_id` indicates success; otherwise the `refused` and `failed` members distinguish validation from an unconfirmed write. An unconfirmed write does not prove the record is absent: an acknowledgement can be lost after a write. Check or reconcile the record before retrying. Off/log modes, single-object uploads and non-treatment persistence-error replies retain their existing behavior; deduplication replies are unchanged. A refusal does not assert that an older matching record was deleted. Socket `dbUpdate`/`dbUpdateUnset` refuse invalid edits with the existing update-error reply. In reject mode, partial domain updates also revalidate concurrent changes before committing.
+  * `WRITE_IDENTIFIER` (unset) - How a record's `identifier` is checked on every write path (API v1, API v3, the legacy socket and internal storage) and every collection. An identifier is any string of 1 to 256 characters, with no character restriction; in an API v3 URL path it is percent-encoded. A placeholder (`undefined`, `null`, `invalid`, `NaN` or `unknown`, in any case), an empty or whitespace-only string, a string over 256 characters, JSON `null`, or a value that is not a string is not an identifier. `lenient` treats such a value as absent: the record is not matched on it, it is stored without the field (API v3 computes an identifier, as for a record sent without one), and the server logs a warning naming the write path, the collection and the kind of value, never the value. `strict` refuses such a record instead: API v3 answers 400 (`Bad or missing identifier field`), and the socket's `dbAdd` answers with the same per-item `refused` object as `WRITE_VALIDATION`. On API v1 and internal storage `strict` is not enforced yet and acts as `lenient`. Unset (the default), API v3 refuses what 15.0.9's API v3 refused, and only that: an identifier that is a whitespace-only string or a number is answered 400 (`Bad or missing identifier field`); every other value that is not an identifier is treated as absent, as under `lenient`, and API v1, the socket and internal storage are `lenient`. Set `lenient` to accept a whitespace-only or numeric identifier on API v3 too (treated as absent). Any other value stops the server from starting. The same check decides which identifiers a socket `dbUpdate`, `dbUpdateUnset` or `dbRemove` without `_id` can be addressed by.
+  * `WRITE_DELETED_EDIT` (`ignore`) - What an edit of a soft-deleted record (one deleted through API v3 `DELETE` or a socket `dbUpdate` with `isValid: false`) gets on API v1 `PUT` (treatments, profile, food, activity), the legacy socket's `dbUpdate` and `dbUpdateUnset`, and internal storage's `save`. Under either value the edit is not applied and the record stays deleted. `ignore` answers it as if it had been applied (API v1: 200 with the record as sent; the socket: `{ result: 'success' }`), so a client that retries every error does not retry it forever. `refuse` answers 410 (`record is deleted`) on API v1, and the socket answers with a per-item `refused` object with status 410. API v3 `PUT` and `PATCH` of a deleted record answer 410 under either value. A re-send (a create) of a deleted record is not an edit: when it names the record by an identity (`identifier`, `_id`, `NSCLIENT_ID`, `syncIdentifier`, `id` or `uuid`) it is acknowledged with the stored record's `_id` and nothing is written; when it only shares a time key with it (for example a treatment's `created_at` and `eventType`, or an entry's `sysTime` and `type`) it is stored as a new record. Restoring a deleted record is not possible through these paths. Any other value stops the server from starting.
+  * `WRITE_IDENTIFIER_INDEX` (`try`) - `try`, `require`, `off` or `drop`. A unique index on `identifier` in each data collection (entries, treatments, devicestatus, profile, food, activity, settings), so no two records of a collection carry one identifier. It covers every record whose `identifier` is a non-empty string, deleted records included; records without one are not affected. `try` builds the index when the server starts, on each collection where no stored records already share an identifier; where some do, the server logs how many identifiers are shared and by how many records (never the values), shows the same counts under `identifierIndex` on the status page (`/api/v1/status.json`), and runs that collection without the index; records whose stored `identifier` is not a string are counted the same way. `require` stops the server from starting until every collection has the index. `off` builds nothing and drops nothing: an index already built stays and is still enforced, and the log and the status page say so for each collection. `drop` removes the index from each collection when the server starts, logging each collection it was removed from (or that there was nothing to drop), and then runs as `off`; start again with `try` to build it again. When two uploads of the same record arrive at once, the second is answered as a re-send of the first instead of failing. `node tools/identifier-duplicates.js report` lists the records that share an identifier, and `resolve --apply` resolves them (see `docs/architecture/write-intent.md`). Any other value stops the server from starting.
+  * `WRITE_RESEND` (`replace`) - What happens when an app uploads a record again that the server already has, recognised by the same `identifier` (or another identity the app sends: `_id`, `NSCLIENT_ID`, `syncIdentifier`, `id` or `uuid`; on API v3 also the identifier computed from the device, date, event type and, for [meal uploads](docs/runtime-upgrade.md#meal-uploads-through-api-v3), the presence of insulin and carbs). Apps do this routinely, for example after a lost reply or when a dose is finalized, so this setting decides what the stored record ends up as. It applies to API v1, API v3 `POST`, the legacy socket's `dbAdd` and internal storage, for every collection. `replace` stores the new upload in place of the old one: a field the app leaves out is removed. This is what most apps expect, and how they show that a field was cleared. `merge-except-treatments` combines the new upload with the stored record: a field the app sends replaces the stored one, a field it leaves out is kept, and a nonnumeric field sent as `null` is removed (for a profile, the whole `store` is taken from the upload). Empty strings, `false` and `null` in numeric fields count as omitted. Treatments are never merged, under this value too: they are always replaced, because apps such as Loop end an override early by uploading it again without its `durationType`, and a merge would keep the override running. `acknowledge` stores nothing and answers with the stored record, so the first upload of a record always wins. `refuse` stores nothing and refuses the upload with status 409: in an API v1 batch the other items are stored, the refused item's object has no `_id` and a `refused` member, and a `Warning` header gives the count; API v3 answers 409; the socket answers with a per-item `refused` object. This setting covers re-uploads of records that are still stored; a re-upload of a deleted record is governed only by `WRITE_DELETED_RESEND` (so under `refuse` it is not refused: by default nothing is stored and the record stays deleted). No value changes who may do what: an app allowed to create profiles but not to change them still gets 401 for an upload that would change a stored profile, under every value. Use `acknowledge` or `refuse` only if every app writing to the site expects it: an app that sends a corrected dose as a re-upload will not see the correction stored, and some apps may retry a refused upload without end. Not affected by any value: edits (API v1 `PUT`, API v3 `PUT` and `PATCH`, the socket's `dbUpdate` and `dbUpdateUnset`), and API v1 and internal entries (glucose readings) matched by their time and type, which are merged as in 15.0.9. A record that only shares a time with a stored one is not a re-upload. Any other value stops the server from starting.
+  * `WRITE_DELETED_RESEND` (`stay`) - What happens when an app uploads a record again, by the same identity as above, after it was deleted (through API v3 `DELETE` or a socket `dbUpdate` with `isValid: false`). `stay` keeps it deleted: nothing is stored and the reply names the deleted record, so a deleted treatment or reading does not come back on its own. `revive` brings the record back, written as `WRITE_RESEND` says, as 15.0.9 did on API v1 treatments and entries and on API v3; on the other paths, where 15.0.9 stored a second copy beside the deleted record, `revive` brings back the one record instead. A record brought back this way is counted again wherever the site counts it (for example insulin and carbohydrates on board), so choose `revive` only if an app relies on it. With `WRITE_RESEND=acknowledge` or `refuse` nothing is brought back. A record that only shares a time with a deleted one is stored as a new record under either value. Any other value stops the server from starting.
+  * `API_V3_DATA_WARNINGS` (`false`) - Experimental, opt-in read diagnostics. Set `true` to add aggregate rule counts in `Nightscout-Data-Warnings` on API v3 read/search/history responses. No record identifiers or values are included. The header convention is not stable and remains separate from API v1's `Warning: 299` write-refusal signal pending agreement. Stored-data read guards and `npm run diagnose:data` work regardless of this setting.
+
+  * `QUERY_REGEX_REFUSE_UNSAFE` (`true`) - Refuses search patterns that could take the database a long time, with HTTP 400. `false` or `off` turns the check off for the whole site; the 512-character and time limits still apply. See [regular expression filters](docs/runtime-upgrade.md#regular-expression-filters).
+  * `MONGO_USER_REGEX_MAX_TIME_MS` (`5000`) - How long, in milliseconds, the database may spend on a search with a pattern a client wrote. After that the request answers HTTP 503.
+  * `MONGO_SERVER_REGEX_MAX_TIME_MS` (`30000`) - The same limit for patterns Nightscout builds itself, for `/times` and `/slice`.
+  * `API3_REGEX_EXTRA_FIELDS` (unset) - Extra text fields that API v3 pattern searches may use, as a comma-separated list such as `entries.vendor.model`. Grants no read access.
 
 #### Data Rights
 
@@ -269,7 +305,13 @@ autonomy for your data:
 
 ### Alarms
 
-  These alarm setting affect all delivery methods (browser, Pushover, IFTTT, etc.). Values and settings entered here will be the defaults for new browser views, but will be overridden if different choices are made in the settings UI.
+  These alarm settings affect all delivery methods (browser, Pushover, IFTTT, etc.). New browser views use these defaults. Users can change their local preferences in the settings UI.
+
+  Snoozing a high glucose alarm leaves low alarms enabled, and snoozing a low leaves high alarms enabled. An urgent snooze also covers warnings in the same direction. A warning snooze allows escalation to urgent. This applies to the dashboard, the server and push notifications. The Bolus Wizard Preview automatic high snooze only covers highs. Treatment notifications retain their group-wide snooze.
+
+  The v16 dashboard identifies the glucose direction when acknowledging an alarm. Older clients can still acknowledge the current alarm by level and group. If an older client's request arrives after a switch in direction at the same level, it can silence the new alarm. Reload dashboards after upgrading and update integrations to include `eventName` (`high` or `low`) from the alarm.
+
+  The server limits a snooze to the longest option in the active alarm’s `ALARM_*_MINS` list. For example, the default urgent low limit is 45 minutes. A predictive alarm uses the level and type it reports, even if the corresponding display option is disabled. A longer local snooze can silence the current page while other devices continue to sound. Clients that omit the duration get 30 minutes or the configured maximum, whichever is shorter.
 
   * `ALARM_TYPES` (`simple` if any `BG_`* ENV's are set, otherwise `predict`) - currently 2 alarm types are supported, and can be used independently or combined.  The `simple` alarm type only compares the current BG to `BG_` thresholds above, the `predict` alarm type uses highly tuned formula that forecasts where the BG is going based on it's trend.  `predict` **DOES NOT** currently use any of the `BG_`* ENV's
   * `BG_HIGH` (`260`) - the high BG outside the target range that is considered urgent (interprets units based on DISPLAY_UNITS setting)
@@ -305,19 +347,50 @@ autonomy for your data:
   * `SSL_CERT` - Path to your ssl cert file, so that ssl(https) can be enabled directly in node.js. If using Let's Encrypt, make this variable the path to fullchain.pem file (cert + ca).
   * `SSL_CA` - Path to your ssl ca file, so that ssl(https) can be enabled directly in node.js. If using Let's Encrypt, make this variable the path to chain.pem file (chain).
   * `HEARTBEAT` (`60`)  - Number of seconds to wait in between database checks
-  * `DEBUG_MINIFY` (`true`)  - Debug option, setting to `false` will disable bundle minification to help tracking down error and speed up development
-  * `DEBUG_LOGGING` (`false`) - Set to `true` to log routine server heartbeats, data reload summaries and Nightscout Connect diagnostics. Warnings, errors and startup messages remain visible with debugging off. This is a server environment setting; restart Nightscout after changing it. On Heroku, add or edit it under **Settings → Config Vars**. Set it back to `false` or remove it when troubleshooting is complete. It does not control Heroku router/access logs or every plugin's logging.
+  * `DEBUG_MINIFY` - Deprecated compatibility setting; it does not control webpack bundle minification. Use `NODE_ENV=development` for development bundles and hot updates. Production bundles are built during installation.
+  * `DEBUG_LOGGING` (`false`) - Set to `true` to log routine server heartbeats, data reload summaries and Nightscout Connect diagnostics. Warnings, errors and startup messages remain visible with debugging off. With debugging off, a record that is saved, changed or refused is logged only as a short summary (which collection, which record, its event type); with debugging on, the log also contains the whole record. Those records are health data (glucose readings, insulin, carbs, notes), so anyone who can read your server logs can then read them. This is a server environment setting; restart Nightscout after changing it. On Heroku, add or edit it under **Settings → Config Vars**. Set it back to `false` or remove it as soon as troubleshooting is complete. It does not control Heroku router/access logs or every plugin's logging.
+  * `UPLOAD_BODY_LIMIT` (`50mb`) sets the maximum size of each API v1 JSON request for entries, treatments, device status, profile and food. The default of 50 MiB accommodates larger Loop device status and profile batches. No setting is required. Use a byte count or a size such as `512kb` or `10mb`, up to `1gb`. Invalid values produce a startup warning and fall back to `50mb`. Restart after changing the setting.
+    * Nightscout buffers each request before authorization. Allow for concurrent uploads when sizing memory. If an uploader gets HTTP 413, check both the batch size and any reverse proxy or hosting limits.
+    * Activity JSON has a separate 50 MiB limit. This setting does not affect form submissions, callbacks or API v3.
   * `DE_NORMALIZE_DATES`(`true`) - The Nightscout REST API normalizes all entered dates to UTC zone. Some Nightscout clients have broken date deserialization logic and expect to received back dates in zoned formats. Setting this variable to `true` causes the REST API to serialize dates sent to Nightscout in zoned format back to zoned format when served to clients over REST.
+
+### Hosted readiness checks
+
+For a single-site deployment, run one Nightscout application process. Multiple viewers can connect to it.
+Replicas of the same site are unsupported. Server-side snoozes are held in memory
+and end when the process restarts. See the [upgrade checks](docs/upgrade-to-v16.md#check-hosted-readiness).
+
+Point an HTTPS readiness probe at `GET /api/health`. No token is needed. A successful boot and a successful MongoDB ping return HTTP 200 with `{"status":"ok"}`. A boot error, missing storage or failed database check returns HTTP 503 with `{"status":"unhealthy"}`. The usual HTTP-to-HTTPS redirect still applies, so use the final URL and require 200.
+
+Each listener shares concurrent checks and reuses the result for one second. The ping has a one-second timeout. This checks storage availability only. It does not verify recent glucose uploads or alarm delivery. Existing status endpoints and the CLI health check are unchanged.
+
+### Multitenant roles (`nightscout multitenant`), beta
+
+**These roles are beta in Nightscout 16.** They are included for preview and feedback, and are not yet recommended for sites people rely on for alarms: a multitenant site sends no Pushover, IFTTT Maker or Loop push notifications, and failed sign-ins are not slowed down. Settings, commands and behaviour may change in a later release. Back up the PostgreSQL database before every upgrade, because its migrations only go forward. Keep the admin and internal listeners on a network only the roles themselves can reach: they do not check who connects. An ordinary site does not use any of this.
+
+A site runs `nightscout single` (what `npm start`, `node lib/server/server.js` and the Docker image run). `nightscout multitenant <role>[,<role>...]` names the distinct PostgreSQL/RLS multitenant deployment. The roles are `api`, `tenant-admin`, `admin`, `evaluator`, `realtime`, `vcpool`, `ui` and `socket-edge`. The Compose deployment, in [nightscout/nightscout-deploy](https://github.com/nightscout/nightscout-deploy), describes separate processes, role-scoped credentials, explicit bootstrap/migrations, private control sockets, the shipping web UI and a tenant-local restore demonstration. The [API preview contract](docs/architecture/multitenant-api-preview.md) describes the DATA interface. Each role is configured by [environment settings and mounted secret files](docs/multitenant-settings.md); a missing or refused setting exits 78. Startup does not fall back to single-tenant startup or MongoDB, migrate or provision. The fixed-cohort [startup and recovery contract](docs/tenant-operation-cohort.md#failure-recovery-and-shared-role-restart-boundary) covers tenant-local suspension and the remaining recovery limits. `admin` serves the platform operator plane on its own listener (`ADMIN_HOSTNAME`/`ADMIN_PORT`), including tenant provisioning; `vcpool` requires `NS_VCPOOL_API_URL` and `NS_VCPOOL_ALLOW_HOSTS`.
+
+`nightscout admin provision` creates tenants in a registry-mode deployment. It is a client of the admin role's provisioning API ([operator REST API](docs/internal-service-api.md#operator-rest-api-admin-listener)) and holds no database or Vault credential. Give one tenant with `--id <uuid> --host <host> [--host ...] [--internal-host <host>] [--ref <label>]`, or many with `--seed <file.json|file.csv>`; seeds are sent in batches of at most 100 (`--batch N`). The listener is `--url http://<private address>:<port>` (default `http://$ADMIN_HOSTNAME:$ADMIN_PORT`) or `--socket <path>`. It prints one line per tenant (`<ref|-> <id> created|existing|refused [code]`) and is safe to re-run. With `--secrets-out <file>` (an absolute path, mode 0600) each newly created tenant's root secret is appended there as a JSON line and never printed. Exit status: 0 when every tenant is created or existing, 1 when any is refused, 64 for a usage or seed error, 69 when the admin listener is unavailable. Seed schema, one for both formats: `id` (required, lower-case UUID), `hosts` (JSON array; CSV column `hosts` separated by `;`), `internalHost` (CSV `internal_host`), `ref` (`^[A-Za-z0-9_.-]{1,64}$`). JSON is `{ "version": 1, "tenants": [...] }`; CSV has a header row naming `id` and only those columns, with no quoting. See [the tenant registry](docs/tenant-registry.md).
+
+For contributors: `npm run headless-test-server` (`scripts/headless-test-server.js`) runs the single-tenant code the `api` role starts from: API v3 and the `/api/v2/authorization` endpoints, with `API_SECRET` and the rest of the environment as `single` reads them, and none of the web pages, the websocket, API v1/v2, alarms, plugins or in-memory data. It is for tests and development, not for running a site, and is not in the image. It listens on `API_PORT` and `API_HOSTNAME` (unset, `PORT` and `NIGHTSCOUT_HOSTNAME` or `HOSTNAME`), exits 78 for listener settings it cannot use, and `nightscout healthcheck --role api` checks it.
+
+### Sign-in through an identity provider (`oidc`), beta
+
+People can sign in through an OpenID Connect (OIDC) identity provider instead of using the API secret or a shared token. **This is beta in Nightscout 16**, included for preview and feedback. It is off unless `oidc` is in `ENABLE`, and the API secret and tokens keep working when it is on. If its settings are incomplete or wrong, the site does not start until they are fixed or `oidc` is removed. The settings (`OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_ORIGIN`, `OIDC_COOKIE_KEY`, a signing key, and the list of people) are in the [OIDC sign-in guide](docs/oidc-sign-in.md).
 
 ### Predefined values for your browser settings (optional)
 
   * `TIME_FORMAT` (`12`)- possible values `12` or `24`
+  * `SHOW_SECONDS` (`off`) - Set to `on` to show seconds on the dashboard clock in either time format. Users can override this default with **Show Seconds** in their browser settings. Only the clock display updates every second; chart, plugin and alarm maintenance retain their existing cadence.
   * `DAY_START` (`7.0`) - time for start of day (0.0 - 24.0) for features using day time / night time options
   * `DAY_END` (`21.0`) - time for end of day (0.0 - 24.0) for features using day time / night time options
   * `NIGHT_MODE` (`off`) - possible values `on` or `off`
   * `SHOW_RAWBG` (`never`) - possible values `always`, `never` or `noise`
   * `CUSTOM_TITLE` (`Nightscout`) - Title for the main view
-  * `THEME` (`colors`) - possible values `default`, `colors`, or `colorblindfriendly`
+  * `THEME` (`immersive`) - `immersive` (the responsive page; every glucose reading coloured by its range), `reserved` (the same page with grey readings; colour appears only when attention is needed: an active alarm, a warning or urgent value or pill, a stale-data warning) or `2014` (the original Classic page, with grey readings and dots). Values from earlier releases still work: `default`, `colors` and `modern` select `immersive`; `colorblindfriendly` selects `immersive` with `PALETTE=blue-orange`; `classic` selects `2014`. Alarms are the same under every theme. See [Display settings](docs/modern-dashboard.md#display-settings).
+  * `PALETTE` (`standard`) - `standard` (green, yellow, red), `blue-orange` (Okabe–Ito sky blue, orange, vermilion; easier to tell apart with red-green colour blindness), `high-contrast` (for low vision: light green, bright yellow, light red, each at least 7:1 against the dark background) or `teal-violet` (teal, violet, red; easier to tell apart with blue-yellow colour blindness). Applies under every theme and in reports. Urgent readings on the chart get a ring under every palette.
+  * `READINGS` (`dots`) - how readings are drawn on the immersive and reserved pages: `dots`, `line` (a line through every reading) or `both`. The `2014` page always draws dots.
+  * A display choice saved in a browser's Settings takes precedence over these server settings.
   * `ALARM_TIMEAGO_WARN` (`on`) - possible values `on` or `off`
   * `ALARM_TIMEAGO_WARN_MINS` (`15`) - minutes since the last reading to trigger a warning
   * `ALARM_TIMEAGO_URGENT` (`on`) - possible values `on` or `off`
@@ -333,7 +406,11 @@ autonomy for your data:
   * `EDIT_MODE` (`on`) - possible values `on` or `off`. Enables the icon allowing for editing of treatments in the main view.
 
 ### Predefined values for your server settings (optional)
-  * `TRUST_PROXY` (empty) - Empty preserves reverse-proxy compatibility without listing proxy addresses. Set `false` to ignore all forwarded metadata, a whole number of proxy hops (for example `1`) to trust that many proxies, `true` to trust every hop, or comma-separated trusted proxy IP addresses/CIDRs for restricted trust. While it is empty, the client address comes from headers any caller can set, so the failed-login delay (`AUTH_FAIL_DELAY`) does not protect against guessing, and Nightscout logs a `SECURITY:` warning at startup. Behind a TLS-terminating proxy, `false` causes an https redirect loop; remove the setting to undo any value. See the [proxy configuration guide](docs/proposals/trusted-proxy-migration.md) for which value fits which deployment, the security boundary and client-header rules.
+  * `STATUS_REQUEST_LIMIT` (`600`) sets the maximum number of API v1 status requests per minute per client address (IPv6 /56). All status formats and failed requests count. The server returns HTTP 429 with `Retry-After` in seconds when the limit is reached. If several clients share an address, allow for simultaneous dashboard reloads and monitoring checks. Verify `TRUST_PROXY` first. Use a positive whole number and restart after changing it. This limit does not apply to uploads or live updates.
+  * `SOCKET_ALLOWED_ORIGINS` (empty) - Additional websites allowed to open live Socket.IO connections. The Nightscout dashboard works on its own origin by default. To trust another browser app, list its exact HTTP or HTTPS origin, including any non-default port, for example `https://viewer.example.org,https://reports.example.org:8443`. Omit paths and trailing slashes. Wildcards are invalid. See the [upgrade guide](docs/runtime-upgrade.md#live-browser-connections).
+  * `TRUST_PROXY` (empty) - Empty preserves reverse-proxy compatibility without listing proxy addresses. Set `false` to ignore all forwarded metadata, a whole number of proxy hops (for example `1`) to trust that many proxies, `true` to trust every hop, or comma-separated trusted proxy IP addresses/CIDRs for restricted trust. When empty, Nightscout warns that forwarded addresses are unverified. Repeated sign-in failures can briefly delay other sign-ins through the same proxy (up to 250 ms per attempt). Configure proxy trust for reliable per-client delays. Behind a TLS-terminating proxy, `false` causes an https redirect loop; remove the setting to undo any value. See the [proxy configuration guide](docs/proposals/trusted-proxy-migration.md) for which value fits which deployment, the security boundary and client-header rules.
+    `private` (may be listed with addresses) trusts proxies on addresses the internet does not route to (loopback; private networks IPv4 10/8, 172.16/12, 192.168/16 and IPv6 fc00::/7; link-local 169.254/16 and fe80::/10; carrier-grade NAT 100.64/10) without counting hops. Every host on those networks can then act as a proxy, and a proxy that connects from a public address is not trusted: every client then shares its address. With the setting empty, Nightscout logs once when an address it resolved differs from what `private` would resolve.
+  * `TRUST_PROXY_CLIENT_HEADER` (empty) - The name of one header your platform sets to the client's address on every request, replacing any copy the client sent. It is read only when the request comes from a proxy `TRUST_PROXY` trusts, and only when it holds a single valid address; otherwise the normal `TRUST_PROXY` resolution applies. Setting it with `TRUST_PROXY` empty means `TRUST_PROXY=private`. With `TRUST_PROXY=false`, or a value that is not one header name, it is ignored and Nightscout logs a warning. Use it only after checking that a client-supplied copy of the header is replaced.
   * `INSECURE_USE_HTTP` (`false`) - Redirect unsafe http traffic to https. Possible values `false`, or `true`. Your site redirects to `https` by default. If you don't want that from Nightscout, but want to implement that with a Nginx or Apache proxy, set `INSECURE_USE_HTTP` to `true`. Note: This will allow (unsafe) http traffic to your Nightscout instance and is not recommended.
   * `SECURE_HSTS_HEADER` (`true`) - Add HTTP Strict Transport Security (HSTS) header. Possible values `false`, or `true`.
   * `SECURE_HSTS_HEADER_INCLUDESUBDOMAINS` (`false`) - includeSubdomains options for HSTS. Possible values `false`, or `true`. Note the spelling: `INCLUDESUBDOMAINS` is one word. `SECURE_HSTS_HEADER_INCLUDE_SUBDOMAINS`, with an underscore between `INCLUDE` and `SUBDOMAINS`, is not the name Nightscout uses for this header; setting it has no effect.
@@ -348,7 +425,8 @@ autonomy for your data:
 
   * `API3_SECURITY_ENABLE` (`true`) - Every API v3 request must carry a valid access token, and is allowed only what that token's roles allow (see [API v3 security](lib/api3/doc/security.md)). Only `false` or `off` turns this off. **Do not turn it off on a site that holds real data:** with it off, every API v3 request is given full access without any token, so anyone who can reach your site can read, change and delete every record through API v3. It exists for development and testing.
   * `API3_MAX_LIMIT` (`1000`) - The number of records an API v3 search or history request returns when the client does not ask for a number, and the most a client may ask for; a request for more is refused with `400`. Use a whole number above zero. A value that is not a number, or `0`, is replaced by `1000`.
-  * `API3_DEDUP_FALLBACK_ENABLED` (`true`) - When a record is created through API v3, Nightscout first looks for a stored record with the same `identifier` and updates that record instead of adding a duplicate. With this on, it also treats the new record as a duplicate of a stored record that has no `identifier` and the same values in these fields: `created_at` and `device` (devicestatus), `date` and `type` (entries), `created_at` (food and profile), `created_at` and `eventType` (treatments). Records written by API v1 clients usually have no `identifier`, so this is what stops an API v3 upload from repeating them. The settings collection has no such fields and is not affected.
+  * `API3_SETTINGS_STRICT_READ_ENABLED` (`true`) - By default, reading a saved app settings document by identifier requires `api:settings:admin`. Ordinary readers without this permission receive HTTP 404 so follower apps can continue without settings. Setting this option to `false` or `off` and restarting restores the previous site-wide rule for individual documents, allowing anyone with `api:settings:read` to read any settings record whose identifier they know. Listing settings, reading history and receiving settings over the storage socket always require `api:settings:admin`. See [upgrading followers and API clients](docs/runtime-upgrade.md#api-v3-settings-and-followers) before changing roles.
+  * `API3_DEDUP_FALLBACK_ENABLED` (`true`) - When a record is created through API v3, Nightscout first looks for a stored record with the same `identifier` and updates that record instead of adding a duplicate. With this on, it also treats the new record as a duplicate of a stored record that has no `identifier` and the same values in these fields: `created_at` and `device` (devicestatus), `date` and `type` (entries), `created_at` (food and profile), `created_at` and `eventType` (treatments). For `Meal Bolus`, the same components must be present, with zero treated as absent. Records written by API v1 clients usually have no `identifier`, so this is what stops an API v3 upload from repeating them. The settings collection has no such fields and is not affected.
   * `API3_CREATED_AT_FALLBACK_ENABLED` (`true`) - When a record is created or replaced through API v3, its time is read from `date` or, if `date` is missing or not a valid time, from `created_at`, and `created_at` is written next to `date` as an ISO 8601 time, so that clients which read `created_at` keep working. When off, only `date` is read, and `created_at` is removed from the record being written.
   * `API3_AUTOPRUNE_DEVICESTATUS`, `API3_AUTOPRUNE_ENTRIES`, `API3_AUTOPRUNE_FOOD`, `API3_AUTOPRUNE_PROFILE`, `API3_AUTOPRUNE_SETTINGS`, `API3_AUTOPRUNE_TREATMENTS` (not set: nothing is deleted) - **Permanently deletes** older records from that one collection. The value is a number of days, for example `90`. It takes effect only when the value is a number above zero; it is off unless you set it.
     * **What is deleted:** every record in that collection where *any one* of `srvCreated`, `created_at` or `date` is older than that many days, however the record was uploaded (API v1 or API v3). `entries` is your CGM glucose history; `treatments` holds insulin, carbohydrate and other care entries; `devicestatus` holds pump, uploader and closed-loop status. The age test does not know whether a record is still in use: with `API3_AUTOPRUNE_PROFILE`, a profile created longer ago than that many days is deleted even if it is the profile Nightscout is using now, and the same applies to `food` and `settings`.
@@ -465,6 +543,8 @@ autonomy for your data:
     * `unsmoothed` - Raw BG is calculated by first finding the ratio of the calculated filtered value (the same value calculated by the `filtered` setting) to the reported glucose value. The displayed raw BG value is calculated by dividing the calculated unfiltered value (the same value calculated by the `unfiltered` setting) by the ratio.  The effect is to exagerate changes in trend direction so the trend changes are more noticeable to the user. This is the legacy raw BG calculation algorithm.
 
 ##### `iob` (Insulin-on-Board)
+  In **Settings**, **Show OpenAPS insulin activity** adds controller-reported activity in U/min. Treatment estimates do not supply this field.
+
   Adds the IOB pill visualization in the client and calculates values that used by other plugins.  Uses treatments with insulin doses and the `dia` and `sens` fields from the [treatment profile](#treatment-profile).
 
 ##### `cob` (Carbs-on-Board)
@@ -514,6 +594,7 @@ autonomy for your data:
 
 ##### `basal` (Basal Profile)
   Adds the Basal pill visualization to display the basal rate for the current time.  Also enables the `bwp` plugin to calculate correction temp basal suggestions.  Uses the `basal` field from the [treatment profile](#treatment-profile). Also uses the extended setting:
+  * In **Settings**, enable **Show scheduled rate beside temporary basal** to add the profile rate in parentheses while a temporary basal is active.
   * `BASAL_RENDER` (`none`) - Possible values are `none`, `default`, or `icicle` (inverted)
 
 ##### `bolus` (Bolus Rendering)
@@ -632,40 +713,43 @@ For folks using the new Many to Many feature, please provide the username of the
 patient to follow using `CONNECT_CARELINK_PATIENT_USERNAME` variable.
 
 
-##### `bridge` (Share2Nightscout bridge)
+##### Legacy Dexcom bridge (removed)
 
-> **Deprecated** Please consider using the `connect` plugin instead.
+Use the `connect` plugin with `CONNECT_SOURCE=dexcomshare`. The bundled legacy
+Share2Nightscout engine and `DEXCOM_BRIDGE_USE_LEGACY` fallback are removed;
+if `DEXCOM_BRIDGE_USE_LEGACY` is still set, Nightscout logs that it is ignored.
+Existing complete `BRIDGE_USER_NAME`/`BRIDGE_PASSWORD` credentials automatically
+map to Connect; explicit Connect settings take precedence. `BRIDGE_SERVER=EU`
+maps to the outside-US region and a custom hostname maps to `CONNECT_SHARE_SERVER`.
+Legacy polling/retry settings no longer configure ingestion. Mixed legacy Dexcom
+and non-Dexcom Connect configurations require operator migration.
 
-Fetch glucose reading directly from the Dexcom Share service, uses these extended settings:
-  * `BRIDGE_USER_NAME` - Your username for the Share service.
-  * `BRIDGE_PASSWORD` - Your password for the Share service.
-  * `BRIDGE_INTERVAL` (`150000` *2.5 minutes*) - The time (in milliseconds) to wait between each update.
-  * `BRIDGE_MAX_COUNT` (`1`) - The number of records to attempt to fetch per update.
-  * `BRIDGE_FIRST_FETCH_COUNT` (`3`) - Changes max count during the very first update only.
-  * `BRIDGE_MAX_FAILURES` (`3`) - How many failures before giving up.
-  * `BRIDGE_MINUTES` (`1400`) - The time window to search for new data per update (the default value is one day in minutes).
-  * `BRIDGE_SERVER` (``) - The default blank value is used to fetch data from Dexcom servers in the US. Set to (`EU`) to fetch from European servers instead.
-  * `DEXCOM_BRIDGE_USE_LEGACY` (`false`) - Set to `true` to force the legacy `share2nightscout-bridge` module. By default, compatible `BRIDGE_*` Dexcom settings are mapped to the `connect` plugin's Dexcom Share source because it has newer G7-era compatibility.
+See the [Dexcom migration guide](docs/runtime-upgrade.md#legacy-dexcom-bridge-retirement)
+for settings, changed behavior and rollback. MiniMed migration is described below.
 
-##### `mmconnect` (MiniMed Connect bridge)
+##### `mmconnect` (removed)
 
-> **Deprecated** Please consider using the `connect` plugin instead.
+Add `connect` to `ENABLE` and use Nightscout Connect with `CONNECT_SOURCE=minimedcarelink`,
+`CONNECT_CARELINK_USERNAME`, `CONNECT_CARELINK_PASSWORD` and
+`CONNECT_COUNTRY_CODE` (the two-letter country where the account was created).
+The bundled `minimed-connect-to-nightscout` engine is removed.
 
-  Transfer real-time MiniMed Connect data from the Medtronic CareLink server into Nightscout ([read more](https://github.com/mddub/minimed-connect-to-nightscout))
-  * `MMCONNECT_USER_NAME` - Your user name for CareLink Connect.
-  * `MMCONNECT_PASSWORD` - Your password for CareLink Connect.
-  * `MMCONNECT_INTERVAL` (`60000` *1 minute*) - Number of milliseconds to wait between requests to the CareLink server.
-  * `MMCONNECT_MAX_RETRY_DURATION` (`32`) - Maximum number of total seconds to spend retrying failed requests before giving up.
-  * `MMCONNECT_SGV_LIMIT` (`24`) - Maximum number of recent sensor glucose values to send to Nightscout on each request.
-  * `MMCONNECT_VERBOSE` - Set this to "true" to log CareLink request information to the console.
-  * `MMCONNECT_STORE_RAW_DATA` - Set this to "true" to store raw data returned from CareLink as `type: "carelink_raw"` database entries (useful for development).
-  * `MMCONNECT_SERVER` - Set this to `EU` if you're using the European Medtronic services
+Complete `MMCONNECT_USER_NAME`/`MMCONNECT_PASSWORD` credentials map to Connect
+when `connect` is in `ENABLE` and `CONNECT_COUNTRY_CODE` is supplied; explicit Connect values take precedence.
+`MMCONNECT_SERVER=EU`/`US` maps to the corresponding Connect region. The country
+cannot be inferred from that region, so missing country configuration prevents
+the site from starting: Nightscout shows an error page naming the settings to add.
+
+Legacy interval, retry, SGV-limit, verbose and raw-data storage flags are retired.
+Connect owns scheduling and ingestion. Existing `carelink_raw` records are not
+deleted. See the [MiniMed migration guide](docs/runtime-upgrade.md#legacy-minimed-mmconnect-retirement)
+for configuration, changed behavior and validation before upgrading.
 
 ##### `pump` (Pump Monitoring)
   Generic Pump Monitoring for OpenAPS, MiniMed Connect, RileyLink, t:slim, with more on the way
   * Requires `DEVICESTATUS_ADVANCED="true"` to be set
-  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable notifications for Pump battery and reservoir.
-  * `PUMP_WARN_ON_SUSPEND` (`false`) - Set to `true` to get an alarm when the pump is suspended.
+  * `PUMP_ENABLE_ALERTS` (`false`) - Set to `true` to enable pump alerts for low battery, low reservoir and stale pump data.
+  * `PUMP_WARN_ON_SUSPEND` (`false`) - With `PUMP_ENABLE_ALERTS=true`, set this to `true` to also warn when the pump reports a suspension. Battery and reservoir readings are optional for this warning.
   * `PUMP_FIELDS` (`reservoir battery`) - The fields to display by default.  Any of the following fields: `reservoir`, `battery`, `clock`, `status`, and `device`
   * `PUMP_RETRO_FIELDS` (`reservoir battery clock`) - The fields to display in retro mode. Any of the above fields.
   * `PUMP_WARN_CLOCK` (`30`) - The number of minutes ago that needs to be exceed before an alert is triggered.
@@ -684,6 +768,7 @@ Fetch glucose reading directly from the Dexcom Share service, uses these extende
   * `OPENAPS_ENABLE_ALERTS` (`false`) - Set to `true` to enable notifications when OpenAPS isn't looping.  If OpenAPS is going to offline for a period of time, you can add an `OpenAPS Offline` event for the expected duration from Careportal to avoid getting alerts.
   * `OPENAPS_WARN` (`30`) - The number of minutes since the last loop that needs to be exceed before an alert is triggered
   * `OPENAPS_URGENT` (`60`) - The number of minutes since the last loop that needs to be exceed before an urgent alarm is triggered
+  * **Show target, ISF, CR and sensitivity ratio in uploader units** adds available values from the latest suggestion to the pill. The uploader can use different glucose units from the dashboard. Older suggestions are omitted if a newer enactment is available.
   * `OPENAPS_FIELDS` (`status-symbol status-label iob meal-assist rssi`) - The fields to display by default.  Any of the following fields: `status-symbol`, `status-label`, `iob`, `meal-assist`, `freq`, and `rssi`
   * `OPENAPS_RETRO_FIELDS` (`status-symbol status-label iob meal-assist rssi`) - The fields to display in retro mode. Any of the above fields.
   * `OPENAPS_PRED_IOB_COLOR` (`#1e88e5`) - The color to use for IOB prediction lines. Colors can be in `#RRGGBB` format, but [other CSS color units](https://www.w3.org/TR/css-color-3/#colorunits) may be used as well.
@@ -744,7 +829,7 @@ When APNs provides no failure details, the message says so. Unexpected failures 
 
 ##### `cors` (CORS)
   Enabled [CORS](https://en.wikipedia.org/wiki/Cross-origin_resource_sharing) so other websites can make request to your Nightscout site, uses these extended settings:
-  * `CORS_ALLOW_ORIGIN` (`*`) - The list of sites that are allow to make requests
+  * `CORS_ALLOW_ORIGIN` (`*`) - Controls HTTP API CORS responses. Live Socket.IO connections use `SOCKET_ALLOWED_ORIGINS` separately.
 
 ##### `dbsize` (Database Size)
   Show size of Nightscout Database, as a percentage of declared available space or in MiB.
@@ -919,3 +1004,11 @@ License
 
     You should have received a copy of the GNU Affero General Public License
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
+
+### Third party Assets
+
+The following third-party font assets have been converted from `.ttf` to WOFF2 using [woff2_compress](https://github.com/google/woff2); WOFF fallbacks are derived from the WOFF2 files. This project does not relicense these assets.
+
+- The folder `static/font/ubuntu/` contains the Ubuntu font family, renamed in its font metadata as the Nightscout derivative following conversion. Glyphs and font metrics are unchanged. The fonts remain under the Ubuntu Font Licence Version 1.0; the original copyright and licence are included in that folder.
+
+- The folder `static/font/open-sans/` contains a modified version of Open Sans and is licensed under SIL Open Font License 1.1.

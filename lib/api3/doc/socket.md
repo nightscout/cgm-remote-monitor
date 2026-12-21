@@ -4,6 +4,10 @@ APIv3 has the ability to broadcast events about all created, edited and deleted 
 
 This provides a real-time data exchange experience in combination with API REST operations.
 
+Serve the sample from the Nightscout origin or add the viewer's origin to
+[`SOCKET_ALLOWED_ORIGINS`](../../../docs/runtime-upgrade.md#live-browser-connections).
+Replace the example server URL with your own. Subscription permissions still apply.
+
 ### Complete sample client code
 ```html
 <!DOCTYPE html>

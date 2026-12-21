@@ -40,6 +40,7 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
     self.env.settings.enable = ['careportal', 'api'];
     this.wares = require('../lib/middleware/')(self.env);
     self.app = require('express')();
+    require('../lib/middleware/configure-request')(self.app);
     self.app.enable('api');
     require('../lib/server/bootevent')(self.env, language).boot(function booted(ctx) {
       self.ctx = ctx;
@@ -51,9 +52,20 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
 
   beforeEach(function(done) {
     // Clear treatments before each test
-    self.ctx.treatments.remove({ 
-      find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } } 
+    self.ctx.treatments.remove({
+      find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } }
     }, done);
+  });
+
+  // Leave the shared test database as found: the last tests store 103 entries,
+  // and a later file whose own safety check counts entries (the default limit
+  // is 100) refuses to run when the shuffled order puts it after this one.
+  after(function(done) {
+    self.ctx.entries.remove({ find: { date: { '$gte': 0 } } }, function() {
+      self.ctx.treatments.remove({
+        find: { created_at: { '$gte': '1999-01-01T00:00:00.000Z' } }
+      }, done);
+    });
   });
 
   describe('Batch Insert Semantics (Section 6.1.1)', function() {
@@ -163,7 +175,9 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
       // SPEC: Edge case - empty array should not error (Section 4.6)
       // NOTE: Current behavior creates empty treatment with auto-generated created_at
       
-      const batch = fixtures.edgeCases.emptyBatch;
+      const batch = fixtures.edgeCases.emptyArray;
+      batch.should.be.instanceof(Array);
+      batch.length.should.equal(0);
       
       request(self.app)
         .post('/api/treatments/')
@@ -296,26 +310,32 @@ describe('v1 API Batch Operations - MongoDB Modernization', function() {
 
   describe('Mixed Valid/Invalid Documents (Section 4.6)', function() {
 
-    it.skip('Batch with mixed valid/invalid documents handles appropriately', function(done) {
-      // SPEC: Edge case - mixed validity (Section 4.6)
-      // NOTE: Current behavior may vary - this test documents expected behavior
-      // SKIPPED: This test currently times out - needs investigation
-      // The isValid field may be causing issues with the current implementation
-      
-      const batch = fixtures.edgeCases.mixedValidity;
-      
-      request(self.app)
-        .post('/api/entries/')
-        .set('api-secret', api_secret_hash)
-        .set('Accept', 'application/json')
-        .send(batch)
-        .expect(200)
-        .end(function(err, res) {
-          should.not.exist(err);
-          // Both should be inserted - isValid is data field, not validation
-          res.body.length.should.equal(batch.length);
-          done();
-        });
+    it('keeps entry order and isValid flags in a mixed batch', async function mixedValidity () {
+      const device = 'mixed-validity-' + require('node:crypto').randomUUID();
+      const batch = fixtures.edgeCases.mixedValidityBatch.map(entry => ({ ...entry, device }));
+      const collection = self.ctx.store.collection(self.env.entries_collection);
+      const values = entry => [entry.sgv, entry.date, entry.isValid];
+      const expected = batch.map(values);
+      batch.map(entry => entry.isValid).should.eql([true, false, true]);
+
+      try {
+        const res = await request(self.app)
+          .post('/api/entries/')
+          .set('api-secret', api_secret_hash)
+          .set('Accept', 'application/json')
+          .send(batch)
+          .expect(200);
+
+        res.body.map(values).should.eql(expected);
+
+        // Read storage directly because a normal listing can hide invalid rows.
+        const stored = await collection.find({device}).toArray();
+        stored.length.should.equal(batch.length);
+        const byId = new Map(stored.map(row => [String(row._id), values(row)]));
+        res.body.map(row => byId.get(String(row._id))).should.eql(expected);
+      } finally {
+        await collection.deleteMany({device});
+      }
     });
 
   });

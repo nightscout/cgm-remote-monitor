@@ -9,9 +9,10 @@ describe('settings', function ( ) {
   it('have defaults ready', function () {
     settings.timeFormat.should.equal(12);
     settings.nightMode.should.equal(false);
+    settings.showSeconds.should.equal(false);
     settings.showRawbg.should.equal('never');
     settings.customTitle.should.equal('Nightscout');
-    settings.theme.should.equal('default');
+    settings.theme.should.equal('immersive');
     settings.alarmUrgentHigh.should.equal(true);
     settings.alarmUrgentHighMins.should.eql([30, 60, 90, 120]);
     settings.alarmHigh.should.equal(true);
@@ -39,6 +40,7 @@ describe('settings', function ( ) {
       , 'UNITS'
       , 'TIME_FORMAT'
       , 'NIGHT_MODE'
+      , 'SHOW_SECONDS'
       , 'SHOW_RAWBG'
       , 'CUSTOM_TITLE'
       , 'THEME'
@@ -60,7 +62,7 @@ describe('settings', function ( ) {
       , 'SCALE_Y'
     ];
 
-    expected.length.should.equal(24);
+    expected.length.should.equal(25);
 
     var seen = { };
     settings.eachSettingAsEnv(function markSeenNames(name) {
@@ -73,6 +75,14 @@ describe('settings', function ( ) {
     });
 
     expectedAndSeen.length.should.equal(expected.length);
+  });
+
+  it('maps the SHOW_SECONDS server default without overriding an explicit off value', function () {
+    [ [undefined, false], ['on', true], ['off', false], ['true', true], ['false', false] ].forEach(function (example) {
+      var fresh = require('../lib/settings')();
+      fresh.eachSettingAsEnv(function (name) { return name === 'SHOW_SECONDS' ? example[0] : undefined; });
+      fresh.showSeconds.should.equal(example[1]);
+    });
   });
   it('support setting each', function () {
     var expected = [
@@ -174,6 +184,23 @@ describe('settings', function ( ) {
 
     fresh.snoozeMinsForAlarmEvent({eventName: 'low', level: levels.URGENT}).should.eql([5, 10, 15]);
     fresh.snoozeFirstMinsForAlarmEvent({eventName: 'low', level: levels.URGENT}).should.equal(5);
+  });
+
+  it('selects dashboard and Pushover durations by emitted type, independently of enable flags', function snoozeOptions () {
+    const fresh = require('../lib/settings')();
+    for (const direction of ['Low', 'High']) {
+      fresh['alarm' + direction] = false;
+      fresh['alarmUrgent' + direction] = false;
+      fresh['alarm' + direction + 'Mins'] = [3, 9];
+      fresh['alarmUrgent' + direction + 'Mins'] = [2, 7];
+      const eventName = direction.toLowerCase();
+      for (const [level, expected] of [[levels.WARN, [3, 9]], [levels.URGENT, [2, 7]]]) {
+        const event = { level, eventName };
+        fresh.isAlarmEventEnabled(event).should.equal(false);
+        fresh.snoozeMinsForAlarmEvent(event).should.eql(expected);
+        fresh.snoozeFirstMinsForAlarmEvent(event).should.equal(expected[0]);
+      }
+    }
   });
 
   it('set thresholds', function () {

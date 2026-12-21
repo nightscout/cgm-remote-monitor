@@ -1,5 +1,6 @@
 'use strict';
 
+require('should');
 var request = require('supertest');
 var language = require('../lib/language')();
 
@@ -18,6 +19,7 @@ describe('Devicestatus API', function ( ) {
     self.env.settings.enable = ['careportal', 'api'];
     this.wares = require('../lib/middleware/')(self.env);
     self.app = require('express')();
+    require('../lib/middleware/configure-request')(self.app);
     self.app.enable('api');
     require('../lib/server/bootevent')(self.env, language).boot(function booted(ctx) {
       self.ctx = ctx;

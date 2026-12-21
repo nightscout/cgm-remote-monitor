@@ -18,6 +18,16 @@ function updateMills (entries) {
   return entries;
 }
 
+// The fixture times are relative to the moment each suite boots, not to when
+// this file loads: on a slow runner the two can be many minutes apart, and the
+// insulin on board the endpoint reports decays with that gap.
+function stampFixtures () {
+  now = Date.now();
+  updateMills(ctx.ddata.sgvs);
+  updateMills(ctx.ddata.cals);
+  updateMills(ctx.ddata.treatments);
+}
+
 ctx.ddata = require('../lib/data/ddata')();
 ctx.ddata.sgvs = updateMills([
   { device: 'dexcom',
@@ -91,11 +101,13 @@ describe('Pebble Endpoint', function ( ) {
 
   var pebble = require('../lib/server/pebble');
   before(function (done) {
+    stampFixtures();
     delete process.env.API_SECRET;
     process.env.API_SECRET = 'this is my long pass phrase';
     var env = require('../lib/server/env')( );
     env.settings.authDefaultRoles = 'readable';
     this.app = require('express')( );
+    require('../lib/middleware/configure-request')(this.app);
     this.app.enable('api');
     var self = this;
     bootevent(env, language).boot(function booted (context) {
@@ -228,12 +240,14 @@ describe('Pebble Endpoint', function ( ) {
 describe('Pebble Endpoint with Raw and IOB and COB', function ( ) {
   var pebbleRaw = require('../lib/server/pebble');
   before(function (done) {
+    stampFixtures();
     delete process.env.API_SECRET;
     process.env.API_SECRET = 'this is my long pass phrase';
     var env = require('../lib/server/env')( );
     env.settings.enable = ['rawbg', 'iob', 'cob'];
     env.settings.authDefaultRoles = 'readable';
     this.appRaw = require('express')( );
+    require('../lib/middleware/configure-request')(this.appRaw);
     this.appRaw.enable('api');
     var self = this;
     bootevent(env, language).boot(function booted (context) {
