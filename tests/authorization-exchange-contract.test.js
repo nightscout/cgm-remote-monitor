@@ -10,6 +10,7 @@ const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const request = require('supertest');
 
 describe('shipping authorization exchange compatibility boundary', function () {
@@ -96,7 +97,8 @@ describe('shipping authorization exchange compatibility boundary', function () {
       const app = express();
       app.use(require('../lib/middleware/send-json-status')());
       app.use('/api/v2/authorization', auth.endpoints);
-      app.post('/write', auth.isPermitted('api:entries:create'), async (req, res) => {
+      const limitWrites = rateLimit({ windowMs: 60000, limit: 2 });
+      app.post('/write', limitWrites, auth.isPermitted('api:entries:create'), async (req, res) => {
         await writes.insertOne({ fixture: true });
         res.sendStatus(201);
       });
@@ -114,6 +116,7 @@ describe('shipping authorization exchange compatibility boundary', function () {
       await upgraded.write(fresh.body.token).expect(201);
       const renewed = await upgraded.exchange(fresh.body.token).expect(200);
       await initial.write(renewed.body.token).expect(201);
+      await initial.write(renewed.body.token).expect(429);
       await subjects.deleteOne({ _id: id });
       const revoked = await start();
       await revoked.write(renewed.body.token).expect(401);
