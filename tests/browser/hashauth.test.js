@@ -216,6 +216,56 @@ describe('Treatment permissions on the dashboard', function () {
   const {getBrowser} = require('./hooks');
   const {createPageFixture, hash} = require('../fixtures/page-startup/server');
 
+  for (const recover of [true, false]) {
+    it('clears a refused session and ' + (recover ? 'exchanges the original link once' : 'prompts for sign-in'), async function () {
+      const fixture = await createPageFixture({theme: '2014', enable: 'careportal'});
+      const context = await getBrowser().newContext({serviceWorkers: 'block'});
+      let release;
+      try {
+        const page = await context.newPage();
+        page.setDefaultTimeout(8000);
+        const now = Math.floor(Date.now() / 1000);
+        const subject = {token: 'old.signed.session', sub: 'Follower', iat: now, exp: now + 60,
+          permissionGroups: [['*:*:read'], ['api:treatments:create']]};
+        await page.route('**/api/v1/status.json*', async route => {
+          const response = await route.fetch({headers: {...route.request().headers(), 'api-secret': hash}});
+          await route.fulfill({json: {...await response.json(), authorized: subject}});
+        });
+        await page.route('**/api/v1/verifyauth*', route => route.fulfill({
+          json: {message: {rolefound: 'FOUND', canRead: true}}
+        }));
+        const attempts = [];
+        const ready = new Promise(resolve => {release = resolve;});
+        await page.route('**/api/v2/authorization/request/*', async route => {
+          await ready;
+          const credential = new URL(route.request().url()).pathname.split('/').pop();
+          attempts.push(credential);
+          if (credential === 'fixture-link') {
+            return route.fulfill({json: {...subject, token: 'new.signed.session', exp: now + 3600, permissionGroups: [['*:*:read']]}});
+          }
+          await route.fulfill({status: 401, json: {status: 401}});
+        });
+        await page.goto(fixture.origin + '/?token=' + (recover ? 'fixture-link' : subject.token));
+        await page.locator('#authorizationstatus').waitFor({state: 'attached'});
+        release();
+        if (recover) {
+          await page.waitForFunction(() => window.Nightscout.client.authorized?.token === 'new.signed.session');
+          assert.deepEqual(attempts, [subject.token, 'fixture-link']);
+        } else {
+          await page.locator('#requestauthenticationdialog').waitFor({state: 'visible'});
+          assert.deepEqual(attempts, [subject.token]);
+        }
+        assert.equal(await page.evaluate(() => window.Nightscout.client.headers().Authorization),
+          recover ? 'Bearer new.signed.session' : undefined);
+        assert.equal(await page.evaluate(() => window.Nightscout.client.isAuthorized('api:treatments:create')), false);
+      } finally {
+        if (release) release();
+        await context.close();
+        await new Promise(resolve => fixture.io.close(resolve));
+      }
+    });
+  }
+
   for (const theme of ['2014', 'immersive']) {
     it('shows scoped actions and refreshes the grants once on renewal in ' + theme, async function () {
       const fixture = await createPageFixture({theme, enable: 'careportal'});

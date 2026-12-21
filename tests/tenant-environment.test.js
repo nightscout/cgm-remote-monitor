@@ -52,12 +52,12 @@ describe('tenant environment', function () {
   });
 
   it('splits an environment and keeps anonymous roles within the D22 floor', function () {
-    const parts = split({ BG_HIGH: '200', PUSHOVER_API_TOKEN: 'synthetic', PORT: '1337', API_SECRET: 'synthetic-root',
+    const parts = split({ BG_HIGH: '200', PUSHOVER_API_TOKEN: 'synthetic', PORT: '1337', JWT_SIGNING_KEY_FILE: '/run/key', API_SECRET: 'synthetic-root',
       AUTH_DEFAULT_ROLES: 'readable careportal', TREATMENTS_AUTH: 'off' });
     assert.deepEqual(parts.clinical, { BG_HIGH: '200' });
     assert.deepEqual(parts.delivery, { PUSHOVER_API_TOKEN: 'synthetic' });
     assert.deepEqual(parts.anonymousRoles, ['readable']);
-    assert.deepEqual(parts.review, ['AUTH_DEFAULT_ROLES', 'PORT', 'TREATMENTS_AUTH']);
+    assert.deepEqual(parts.review, ['AUTH_DEFAULT_ROLES', 'JWT_SIGNING_KEY_FILE', 'PORT', 'TREATMENTS_AUTH']);
     assert.deepEqual(split({}).anonymousRoles, ['readable'], 'a single site defaults to readable');
     assert.deepEqual(split({ AUTH_DEFAULT_ROLES: 'careportal' }).anonymousRoles, ['denied']);
   });

@@ -4,9 +4,13 @@ const withPorts = require('./fixtures/storage-ports');
 
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { EventEmitter, once } = require('node:events');
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
+const rateLimit = require('express-rate-limit');
 const request = require('supertest');
 
 describe('shipping authorization exchange compatibility boundary', function () {
@@ -74,6 +78,81 @@ describe('shipping authorization exchange compatibility boundary', function () {
       if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       if (client) await client.close();
     }
+  });
+
+  it('preserves authenticated writes across restarts and rollback with the mounted key, including rechecking revocation', async function () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-session-'));
+    const file = path.join(dir, 'key');
+    const writes = client.db().collection(prefix + 'writes');
+    const subject = authorization.storage.subjects[0].accessToken;
+    const beforeMigration = (await exchange(subject)).body.token;
+    async function start () {
+      const mounted = require('../lib/server/enclave')(file);
+      mounted.setApiKey(root);
+      const auth = require('../lib/authorization')({ ...env, enclave: mounted }, withPorts({
+        store: client.db(), bus: new EventEmitter(), settings: {}, moment: require('moment'),
+        language: { translate: value => value }
+      }));
+      await new Promise((resolve, reject) => auth.storage.reload(error => error ? reject(error) : resolve()));
+      const app = express();
+      app.use(require('../lib/middleware/send-json-status')());
+      app.use('/api/v2/authorization', auth.endpoints);
+      const limitWrites = rateLimit({ windowMs: 60000, limit: 2 });
+      app.post('/write', limitWrites, auth.isPermitted('api:entries:create'), async (req, res) => {
+        await writes.insertOne({ fixture: true });
+        res.sendStatus(201);
+      });
+      return {
+        write: token => request(app).post('/write').set('Authorization', 'Bearer ' + token),
+        exchange: token => request(app).get('/api/v2/authorization/request/' + encodeURIComponent(token))
+      };
+    }
+    try {
+      fs.writeFileSync(file, crypto.randomBytes(32).toString('hex'));
+      const initial = await start();
+      await initial.write(beforeMigration).expect(401);
+      const fresh = await initial.exchange(subject).expect(200);
+      const upgraded = await start();
+      await upgraded.write(fresh.body.token).expect(201);
+      const renewed = await upgraded.exchange(fresh.body.token).expect(200);
+      await initial.write(renewed.body.token).expect(201);
+      await initial.write(renewed.body.token).expect(429);
+      await subjects.deleteOne({ _id: id });
+      const revoked = await start();
+      await revoked.write(renewed.body.token).expect(401);
+      await revoked.exchange(subject).expect(401);
+      assert.equal(await writes.countDocuments(), 2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await writes.drop();
+    }
+  });
+
+  it('reports only fixed authentication outcomes and requires valid credentials even with a recovery hint', async function () {
+    const subject = authorization.storage.subjects[0].accessToken;
+    const expired = enclave.signJWT({ accessToken: subject }, -10);
+    const events = [];
+    const { info, error } = console;
+    console.info = console.error = (...args) => {
+      if (String(args[0]).includes('auth_event=')) events.push(args.join(' '));
+    };
+    try {
+      refused(await exchange('private-sign-in').set('X-NS-Session-Recovery', 'untrusted'));
+      refused(await exchange('wrong.signed.session'));
+      refused(await exchange(expired));
+      await authorization.resolve({ ip: '192.0.2.1', token: 'private', authSource: 'socket' });
+      await authorization.resolve({ ip: '192.0.2.1', token: 'private', authSource: 'untrusted' });
+      refused(await exchange('revoked-link').set('X-NS-Session-Recovery', '1'));
+      await exchange(subject).set('X-NS-Session-Recovery', '1').expect(200);
+    } finally {
+      console.info = info;
+      console.error = error;
+    }
+    const failed = 'Resolving secret/token to permissions failed auth_event=';
+    assert.deepEqual(events, [
+      failed + 'sign_in_failed', failed + 'renewal_denied', 'auth_event=renewal_expired',
+      failed + 'socket_denied', failed + 'session_denied', failed + 'recovery_denied', 'auth_event=recovery_succeeded'
+    ]);
   });
 
   it('exchanges shipping subject carriers in the path, canonicalizes JWTs and preserves response timing/shape', async function () {
