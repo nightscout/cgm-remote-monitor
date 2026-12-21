@@ -191,6 +191,7 @@
         "tests/callback-tasks.test.js",
         "tests/cannulaage.test.js",
         "tests/client-ip.test.js",
+        "tests/client-session-renewal.test.js",
         "tests/cob.test.js",
         "tests/connect-dexcom-transport.test.js",
         "tests/connect-lifecycle.test.js",

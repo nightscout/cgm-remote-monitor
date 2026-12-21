@@ -25,6 +25,44 @@ describe('env', function () {
     }
   });
 
+  it('uses the mounted site signing key across restarts and requires reauthentication on rotation', function () {
+    const original = process.env.JWT_SIGNING_KEY_FILE;
+    const configure = require('../lib/server/env');
+    try {
+      delete process.env.JWT_SIGNING_KEY_FILE;
+      const previous = configure().enclave.signJWT({ accessToken: 'fixture' });
+      const key = require('node:crypto').randomBytes(32).toString('hex');
+      process.env.JWT_SIGNING_KEY_FILE = writeTempFile(key + '\n');
+      const first = configure().enclave;
+      first.verifyJWTWithReason(previous).reason.should.equal('invalid');
+      const session = first.signJWT({ accessToken: 'fixture' });
+      process.env.JWT_SIGNING_KEY_FILE = writeTempFile(key);
+      configure().enclave.verifyJWT(session).accessToken.should.equal('fixture');
+      process.env.JWT_SIGNING_KEY_FILE = writeTempFile(require('node:crypto').randomBytes(32).toString('hex'));
+      configure().enclave.verifyJWTWithReason(session).reason.should.equal('invalid');
+      delete process.env.JWT_SIGNING_KEY_FILE;
+      configure().enclave.verifyJWT(previous).accessToken.should.equal('fixture');
+    } finally {
+      if (original === undefined) delete process.env.JWT_SIGNING_KEY_FILE;
+      else process.env.JWT_SIGNING_KEY_FILE = original;
+    }
+  });
+
+  it('fails startup without disclosing a configured missing, blank or short signing key', function () {
+    const original = process.env.JWT_SIGNING_KEY_FILE;
+    const configure = require('../lib/server/env');
+    try {
+      const short = writeTempFile('too short');
+      for (const file of ['', short, short + '-missing', writeTempFile('  \n')]) {
+        process.env.JWT_SIGNING_KEY_FILE = file;
+        (() => configure()).should.throw('JWT_SIGNING_KEY_FILE must point to a readable signing key of at least 32 bytes');
+      }
+    } finally {
+      if (original === undefined) delete process.env.JWT_SIGNING_KEY_FILE;
+      else process.env.JWT_SIGNING_KEY_FILE = original;
+    }
+  });
+
   it('preserves unset, direct and explicit proxy configuration modes', function () {
     const original = process.env.TRUST_PROXY;
     const azure = process.env.CUSTOMCONNSTR_TRUST_PROXY;
