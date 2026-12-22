@@ -410,6 +410,7 @@
         "tests/legacy-credential-issuance.test.js",
         "tests/owner-credential-config.test.js",
         "tests/owner-credential-management-source.test.js",
+        "tests/management-step-up.test.js",
         "tests/owner-permission-implication.test.js",
         "tests/owner-subject-store-source.test.js",
         "tests/owner-default-roles-source.test.js",

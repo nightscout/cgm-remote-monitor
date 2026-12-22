@@ -72,7 +72,7 @@ describe('owner credential management source boundaries', function () {
     assert.equal(f.state.subjects.has(A + '/created'), false);
     assert.equal((await call('POST', PATH + '/created/credential', {})).status, 404);
     assert.equal(f.state.activity, 4);
-    assert.deepEqual(f.state.sensitive, [true, true, true, false, true]);
+    assert.deepEqual(f.state.sensitive, [true, true, true, true, true]);
     assert.deepEqual(f.state.subjects.get(B + '/foreign'), f.foreign);
     assert.equal(issued.headers['cache-control'], 'no-store');
   });
