@@ -247,9 +247,9 @@ describe('a server booted on a database that already holds such records', functi
     while (Date.now() < deadline && !left) {
       if (child.exitCode !== null) throw new Error('server exited ' + child.exitCode + ': ' + output.slice(-3000));
       await new Promise(resolve => setTimeout(resolve, 250));
-      left = /Stored record left out of the data load/.test(output);
+      left = /Stored record (left out of the data load|field ignored)/.test(output);
     }
-    assert(left, 'the first data load reported the records it left out: ' + output.slice(-3000));
+    assert(left, 'the first data load reported the fields or records it could not read: ' + output.slice(-3000));
     // Several data loads and plugin passes later, still serving.
     await new Promise(resolve => setTimeout(resolve, 3000));
     assert.strictEqual(child.exitCode, null, output.slice(-3000));

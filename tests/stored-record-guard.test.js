@@ -29,7 +29,21 @@ function serverEnv () {
   }
 }
 
-const env = serverEnv();
+// lib/server/env.js keeps one settings object for the process, and other
+// test files change it (the enabled plugins among others). This file builds
+// its own when its tests start, from a fresh copy of the module.
+function freshServerEnv () {
+  const id = require.resolve('../lib/server/env');
+  const saved = require.cache[id];
+  delete require.cache[id];
+  try {
+    return serverEnv();
+  } finally {
+    if (saved) require.cache[id] = saved; else delete require.cache[id];
+  }
+}
+
+let env;
 const language = require('../lib/language')(fs).set('en');
 
 function makeCtx (notices) {
@@ -88,6 +102,10 @@ function pluginPass (ctx) {
 
 describe('stored records of an unexpected type', function () {
   this.timeout(30000);
+
+  before(function () {
+    env = freshServerEnv();
+  });
 
   describe('the guard', function () {
     it('names a key that shadows an Object.prototype method with a non-function', function () {
@@ -249,6 +267,124 @@ describe('stored records of an unexpected type', function () {
     });
   });
 
+  describe('per field: what a record with an unreadable field keeps', function () {
+    const MEAL = shapes.TREATMENTS[0]._id;
+    const AMOUNT_FIELDS = ['insulin', 'carbs', 'mills', 'created_at'];
+
+    // IOB, COB and the bolus wizard preview after a load and a plugin pass,
+    // with the meal bolus changed by mutate (or not at all).
+    function totals (mutate) {
+      const ctx = makeCtx();
+      const ddata = fill(ctx.ddata);
+      if (mutate) mutate(ddata.treatments.find(t => t._id === MEAL));
+      const emitted = [];
+      ctx.bus.on('notification', n => emitted.push(n));
+      let sbx;
+      // Every run computes at the fixture's own instant, so totals compare exactly.
+      const realNow = Date.now;
+      Date.now = () => shapes.now;
+      try {
+        quietly(function () {
+          completeLoad(ddata, env, ctx);
+          sbx = pluginPass(ctx);
+        });
+      } finally {
+        Date.now = realNow;
+      }
+      return {
+        iob: sbx.properties.iob && sbx.properties.iob.iob
+        , cob: sbx.properties.cob && sbx.properties.cob.cob
+        , bwp: sbx.properties.bwp && sbx.properties.bwp.bolusEstimate
+        , kept: ddata.treatments.some(t => t._id === MEAL)
+        , leftOut: ddata.clinicalRecordsLeftOut
+        , notices: emitted.filter(n => n.isAnnouncement && n.group === 'Data status')
+      };
+    }
+
+    it('a bolus with any other field of any unexpected type still counts in IOB, COB and the bolus wizard preview', function () {
+      const baseline = totals();
+      baseline.iob.should.be.above(0);
+      baseline.cob.should.be.above(0);
+      baseline.kept.should.equal(true);
+      baseline.leftOut.should.equal(0);
+      baseline.notices.should.have.length(0);
+      const fields = shapes.leaves(shapes.TREATMENTS[0]).filter(path => !AMOUNT_FIELDS.includes(path[0])).concat([['detail']]);
+      const differences = [];
+      fields.forEach(function (path) {
+        Object.entries(shapes.SHAPES).forEach(function ([name, shape]) {
+          const result = totals(t => shapes.setAt(t, path, shapes.cloneShape(shape)));
+          ['iob', 'cob', 'bwp', 'kept', 'leftOut'].forEach(function (key) {
+            if (result[key] !== baseline[key]) differences.push(path.join('.') + '=' + name + ' ' + key + ' ' + baseline[key] + ' -> ' + result[key]);
+          });
+          if (result.notices.length) differences.push(path.join('.') + '=' + name + ' raised the display notice');
+        });
+      });
+      differences.should.eql([]);
+    });
+
+    it('a treatment whose insulin or carbs cannot be read is left out and every viewer is told', function () {
+      const unreadable = Object.entries(shapes.SHAPES).filter(([, shape]) => shape !== null && shape !== '' && typeof shape !== 'number');
+      unreadable.length.should.be.above(3);
+      ['insulin', 'carbs'].forEach(function (field) {
+        unreadable.forEach(function ([name, shape]) {
+          const result = totals(t => { t[field] = shapes.cloneShape(shape); });
+          result.kept.should.equal(false, field + '=' + name);
+          result.leftOut.should.equal(1, field + '=' + name);
+          result.notices.should.have.length(1, field + '=' + name);
+          result.notices[0].message.should.containEql(recordGuard.CLINICAL_NOTICE.message);
+          result.notices[0].level.should.equal(require('../lib/levels').INFO);
+        });
+      });
+    });
+
+    it('the display notice stops with the load that no longer leaves a treatment out', function () {
+      const ctx = makeCtx();
+      const emitted = [];
+      ctx.bus.on('notification', n => emitted.push(n));
+      quietly(function () {
+        let ddata = fill(ctx.ddata);
+        ddata.treatments.find(t => t._id === MEAL).insulin = 'x';
+        completeLoad(ddata, env, ctx);
+        pluginPass(ctx);
+        ddata = fill(ctx.ddata);
+        completeLoad(ddata, env, ctx);
+        pluginPass(ctx);
+      });
+      const ours = emitted.filter(n => n.group === 'Data status');
+      ours.map(n => n.clear ? 'clear' : 'notice').should.eql(['notice', 'clear']);
+    });
+
+    it('a nested object whose _id cannot be converted: the record is kept and the _id is read as text', function () {
+      const ctx = makeCtx();
+      const ddata = fill(ctx.ddata);
+      ddata.treatments[0].detail = shapes.cloneShape(shapes.SHAPES.nested_id);
+      ddata.devicestatus[0].detail = shapes.cloneShape(shapes.SHAPES.nested_id);
+      const lines = quietly(function () { completeLoad(ddata, env, ctx); });
+      const kept = ddata.treatments.find(t => t._id === MEAL);
+      should.exist(kept);
+      kept.detail._id.should.be.a.String();
+      ddata.devicestatus.find(d => d._id === shapes.DEVICESTATUS[0]._id).detail._id.should.be.a.String();
+      lines.warn.filter(l => /Stored record field ignored/.test(l.join(' '))).length.should.equal(2);
+      lines.warn.filter(l => /left out/.test(l.join(' '))).should.have.length(0);
+    });
+
+    it('the treatment-to-curve fit: a treatment it throws on keeps its fields and is drawn without a glucose value', function () {
+      const fit = require('../lib/data/treatmenttocurve');
+      const ctx = makeCtx();
+      const ddata = fill(ctx.ddata);
+      const target = ddata.treatments[0];
+      Object.defineProperty(target, 'glucose', { enumerable: true, configurable: true, get () { throw new TypeError('unreadable'); } });
+      const guard = recordGuard.forContext(ctx);
+      const lines = quietly(function () { fit(ddata, env, ctx, guard); });
+      ddata.treatments.indexOf(target).should.be.above(-1);
+      should.not.exist(target.mgdl);
+      target.insulin.should.equal(1.5);
+      lines.warn.filter(l => /field=glucose/.test(l.join(' '))).should.have.length(1);
+      // Without a guard the throw reaches the caller, as before.
+      (function () { fit(ddata, env, ctx, null); }).should.throw(TypeError);
+    });
+  });
+
   describe('a sweep over every field of representative records', function () {
     it('no shape of any field throws in the loader or the plugin pass, and no plugin reports an error', function () {
       const failures = [];
@@ -274,6 +410,13 @@ describe('stored records of an unexpected type', function () {
                 lines.error.filter(l => /^Plugin error/.test(String(l[0]))).forEach(function (l) {
                   failures.push(where + ' ' + l[0] + ' ' + l[1] + ' ' + (l[2] && l[2].message));
                 });
+                // Per field: only a treatment whose time, insulin or carbs
+                // cannot be read may be left out, and then the display is told.
+                if (kind !== 'profiles' && !ddata[kind].some(r => r && r._id === base._id)) {
+                  const clinical = kind === 'treatments' && ['insulin', 'carbs', 'mills'].includes(path[0]);
+                  if (!clinical) failures.push(where + ' left the record out');
+                  else if (recordGuard.carriesAmount(base) && !(ddata.clinicalRecordsLeftOut > 0)) failures.push(where + ' left out an amount without telling');
+                }
               });
             });
           });
