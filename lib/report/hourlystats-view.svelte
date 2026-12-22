@@ -8,6 +8,7 @@
      * datavisualizationwithsvelte.com/basics/svelte-5-d3-example.
      */
     import * as d3 from '../d3.mjs';
+    import ChartAxes from './chart-axes.svelte';
 
     let {translate = (value) => value, format = {fixed: v => v, rounded: v => v}} = $props();
 
@@ -20,11 +21,10 @@
     let hasTempBasals = $state(false);
     let localeDate = $state(day => day);
 
-    // Box-plot tooltip (single, repositioned on hover, emptied on each run).
+    // Box-plot tooltip (single, sticks to the hovered value, emptied on each run).
     let hover = $state(null);
-    let hoverLeft = $state(0);
-    let hoverTop = $state(0);
-    let tooltipEl;
+
+    const TOOLTIP_WIDTH = 120;
 
     export function setStats(nextRows, cfg) {
         rows = nextRows;
@@ -41,28 +41,31 @@
         if (data.localeDate) localeDate = data.localeDate;
     }
 
-    const padding = {top: 6, right: 8, bottom: 28, left: 42};
+    const padding = {top: 30, left: 42, bottom: 42, right: 30};
 
-    let width = $state(700);
+    let width = $state(720);
     let height = $derived(width * 9 / 16);
+    let isMmol = $derived(String(units).toLowerCase() === 'mmol')
 
-    let yMax = $derived(String(units).toLowerCase() === 'mmol' ? 22 : 400);
-
-    let xHours = $derived(d3.range(0, 24));
     let xScale = $derived(d3.scaleLinear()
-        .domain([0, xHours.length])
+        .domain([0, 24])
         .range([padding.left, width - padding.right]));
+    let xTicks = $derived(xScale.ticks(24));
+    function formatHour(hour) {
+        return hour % 2 === 0 ? ('0' + hour).slice(-2) + ':00' : undefined
+    }
+
+    let yMax = $derived(isMmol ? 22 : 400);
     let yScale = $derived(d3.scaleLinear()
         .domain([0, yMax])
         .range([height - padding.bottom, padding.top]));
     let yTicks = $derived(yScale.ticks(8));
-
-    let innerWidth = $derived(width - (padding.left + padding.right));
-    let barWidth = $derived(innerWidth / xHours.length);
-
-    function fmt(value) {
-        return (value === undefined || value === null || isNaN(value)) ? '-' : format.fixed(Number(value), 1);
+    function formatBG(value) {
+        if (value === null || value === undefined || isNaN(value)) { return undefined; }
+        return isMmol ? format.fixed(Number(value), 1) : String(Math.round(value));
     }
+
+    let barWidth = $derived((width - (padding.left + padding.right)) / xTicks.length);
 
     function rangeFor(median) {
         if (targetLow === null || targetLow === undefined || targetHigh === null || targetHigh === undefined
@@ -85,18 +88,6 @@
         };
     }
 
-    function moveTooltip(event) {
-        const host = tooltipEl && tooltipEl.parentElement;
-        if (!host) return;
-        const rect = host.getBoundingClientRect();
-        const x = Math.round(((event && event.clientX) || 0) - rect.left);
-        const y = Math.round(((event && event.clientY) || 0) - rect.top);
-        const width = tooltipEl.offsetWidth || 0;
-        const left = x + 12 + width > rect.width ? x - width - 12 : x + 12;
-        hoverLeft = Math.max(0, left);
-        hoverTop = Math.max(0, y - 12);
-    }
-
     function hideTooltip() {
         hover = null;
     }
@@ -104,14 +95,23 @@
     const tooltipHtml = $derived(
         hover ?
             (`<strong>${hover.hour}:00</strong><br/>
-              ${translate('Max')}: ${fmt(hover.max)}<br/>
-              90%: ${fmt(hover.wHigh)}<br/>
-              ${translate('Quartile')} 75: ${fmt(hover.q3)}<br/>
-              ${translate('Median')}: ${fmt(hover.median)}<br/>
-              ${translate('Quartile')} 25: ${fmt(hover.q1)}<br/>
-              10%: ${fmt(hover.wLow)}<br/>
-              ${translate('Min')}: ${fmt(hover.min)}`)
+              ${translate('Max')}: ${formatBG(hover.max)}<br/>
+              90%: ${formatBG(hover.wHigh)}<br/>
+              ${translate('Quartile')} 75: ${formatBG(hover.q3)}<br/>
+              ${translate('Median')}: ${formatBG(hover.median)}<br/>
+              ${translate('Quartile')} 25: ${formatBG(hover.q1)}<br/>
+              10%: ${formatBG(hover.wLow)}<br/>
+              ${translate('Min')}: ${formatBG(hover.min)}`)
             : ''
+    );
+
+    const hoverX = $derived(hover ? xScale(hover.hour) : null);
+    const tooltipStyle = $derived(
+        hoverX === null
+            ? 'display:none'
+            : (hoverX + 8 + TOOLTIP_WIDTH <= width
+                ? `display:block; left:${hoverX + 8}px; top:${padding.top + 8}px`
+                : `display:block; right:${width - (hoverX - 8)}px; top:${padding.top + 8}px`)
     );
 
     function timeLabel(hour) {
@@ -188,34 +188,18 @@
             <div id="hourlystats-overviewchart" class="report-scroll" >
                 <figure bind:clientWidth={width}>
                     <svg {width} {height}>
-                        <g class="hs-grid">
-                            {#each yTicks as tick}
-                            <line x1="0" x2="100%" y1="{yScale(tick)}" y2="{yScale(tick)}"/>
-                            {/each}
-                        </g>
-
-                        <g class="hs-axis">
-                            <!-- Y-Axis -->
-                            {#each yTicks as tick}
-                            <text x="{padding.left - 15}" y="{yScale(tick)}" dy=".32em" text-anchor="end">{tick}</text>
-                            {/each}
-                        </g>
-
-                        <g class="hs-axis">
-                            <!-- X-Axis -->
-                            {#each xHours as hour}
-                            <g class="tick" transform="translate({xScale(hour)}, {height - padding.bottom})">
-                                <line x1="{barWidth / 2}" x2="{barWidth / 2}" y1="-3" y2="3"/>
-                                <text x="{barWidth / 2}" y="15" text-anchor="middle">{hour % 3 === 0 ? hour + ':00' : ''}</text>
-                            </g>
-                            {/each}
-                        </g>
+                        <ChartAxes
+                            {xScale} {yScale}
+                            {xTicks} {yTicks}
+                            {width} {height}
+                            xLabel={formatHour} yLabel={formatBG}
+                            {padding}
+                        />
                         {#each rows as row}
                             {#if row.count > 0}
                                 {@const boxWidth = barWidth * 0.75}
-                                {@const xOffset = ( barWidth - boxWidth) / 2}
                                 {@const start = xScale(row.hour)}
-                                {@const bx = start + xOffset}
+                                {@const bx = start + (barWidth - boxWidth) / 2}
                                 {@const cx = bx + Math.round(boxWidth / 2)}
                                 {@const capHalf = Math.round(boxWidth / 4)}
                                 {@const boxTop = Math.min(yScale(row.q25), yScale(row.q75))}
@@ -229,28 +213,30 @@
                                     <line class="hs-median" x1="{bx}" x2="{bx + boxWidth}" y1="{yScale(row.median)}" y2="{yScale(row.median)}"/>
                                     {/if}
                                     <rect
-                                            class="percentile-hover-target"
-                                            x="{start}"
-                                            y="0"
-                                            width="{barWidth}"
-                                            height="100%"
-                                            tabindex="0"
-                                            role="button"
-                                            aria-label="{row.hour}:00"
-                                            onmouseover={() => showTooltip(row)}
-                                            onmousemove={moveTooltip}
-                                            onmouseout={hideTooltip}
-                                            onfocus={() => showTooltip(row)}
-                                            onblur={hideTooltip}
-                                            onkeydown={() => showTooltip(row)}
+                                        class="percentile-hover-target"
+                                        x="{start}"
+                                        y="0"
+                                        width="{barWidth}"
+                                        height="100%"
+                                        tabindex="0"
+                                        role="button"
+                                        aria-label="{row.hour}:00"
+                                        onmouseover={() => showTooltip(row)}
+                                        onfocus={() => showTooltip(row)}
+                                        onkeydown={() => showTooltip(row)}
+                                        onmouseout={hideTooltip}
+                                        onblur={hideTooltip}
                                     />
                                 </g>
                             {/if}
                         {/each}
+                        <line class="hourlystats-hover-line" class:is-visible={hover !== null}
+                              x1="{hoverX ?? 0}" x2="{hoverX ?? 0}"
+                              y1="{padding.top}" y2="{height - padding.bottom}"/>
                     </svg>
+                    <div class="hourlystats-tooltip" role="tooltip"
+                         style="{tooltipStyle}">{@html tooltipHtml}</div>
                 </figure>
-                <div class="hourlystats-tooltip" role="tooltip" bind:this={tooltipEl}
-                     style="display:{hover ? 'block' : 'none'}; left:{hoverLeft}px; top:{hoverTop}px;">{@html tooltipHtml}</div>
             </div>
         </div>
 
@@ -304,7 +290,7 @@
                         <thead>
                         <tr>
                             <th scope="col">{translate('Date')}</th>
-                            {#each xHours as hour}
+                            {#each xTicks as hour}
                                 <th scope="col">{hour}</th>
                             {/each}
                         </tr>
@@ -313,7 +299,7 @@
                         {#each basalRows as row (row.day)}
                             <tr>
                                 <th scope="row">{localeDate(row.day)}</th>
-                                {#each xHours as hour}
+                                {#each xTicks as hour}
                                     {@const
                                         cell = row.stats ? basalCell(row.stats.positive[hour], row.stats.negative[hour]) : null}
                                     <td class="{cell ? cell.cls : ''}">{@html cell ? cell.html : '<span title="' + translate('Not available') + '">—</span>'}</td>
@@ -343,11 +329,11 @@
     :global {
         #hourlystats-overviewchart {position: relative;}
 
-        /* hourlystats box plot */
-        .hs-grid line {stroke: var(--stroke-grid);shape-rendering: crispEdges;}
-        .hs-grid path {stroke: none;}
-        .hs-axis text {fill: var(--fill-axis-text); font-size: 13px}
-        .hs-axis path, .hs-axis line {stroke: var(--stroke-axis);shape-rendering: crispEdges;}
+        #hourlystats-overviewchart figure {position: relative;}
+
+        .hourlystats-hover-line {opacity: 0;fill: none;stroke-width: 1;stroke: var(--stroke-percentile-hover-line);stroke-dasharray: 3, 3;}
+        .hourlystats-hover-line.is-visible {opacity: 1;}
+
         .hs-box {-webkit-print-color-adjust: exact;print-color-adjust: exact;}
         .hs-hour :is(.hs-whisker, .hs-box, .hs-median) {stroke: var(--hs-stroke);stroke-width: 1.25;}
         .hs-hour .hs-median {stroke-width: 2;}

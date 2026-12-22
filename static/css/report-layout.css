@@ -43,3 +43,9 @@
 /* Das Wenige an kleinen Bildschirmen */
 @media (max-width: 600px) { .report { --pad: 8px; --gap: 8px; } }
 @media print { .report .report-scroll { overflow: visible; } .report .report-scroll > table { min-width: 0; } }
+
+.report-chart-grid line:first-child {stroke: var(--stroke-axis);shape-rendering: crispEdges; stroke-dasharray: none }
+.report-chart-grid line {stroke: var(--stroke-grid);shape-rendering: crispEdges; stroke-dasharray: 4,3 }
+
+.report-chart-axis text {fill: var(--fill-axis-text); font-size: 14px}
+.report-chart-axis line {stroke: var(--stroke-axis);shape-rendering: crispEdges;}

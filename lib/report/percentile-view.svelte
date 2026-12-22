@@ -8,6 +8,7 @@
    * ResizeObserver with a clientWidth fallback) instead of viewport media queries.
    */
   import * as d3 from '../d3.mjs';
+  import ChartAxes from './chart-axes.svelte';
 
   let {translate = (value) => value, format = {fixed: (value) => value}} = $props();
 
@@ -31,22 +32,21 @@
 
   // Responsive: adapt to the card width, not the viewport.
   let width = $state(720);
-  let height = $derived(width * 9 / 16);
-  const margin = { top: 30, left: 30, bottom: 30, right: 30 };
+  const height = $derived(width * 9 / 16);
+  const padding = { top: 30, left: 42, bottom: 42, right: 30 };
 
-  const x = $derived(d3.scaleLinear().domain([0, 1440]).range([margin.left, width - margin.right]));
-  const xTicks = d3.scaleLinear().domain([0, 24]).ticks(12);
-
-  const y = $derived(d3.scaleLinear().domain([0, yMax]).range([height - margin.bottom, margin.top]));
-  const yTicks = $derived(y.ticks(6));
-
-  function fmtVal (value) {
-    if (value === null || value === undefined || isNaN(value)) { return ''; }
-    return isMmol ? format.fixed(Number(value), 1) : String(Math.round(value));
+  const x = $derived(d3.scaleLinear().domain([0, 1440]).range([padding.left, width - padding.right]));
+  const xTicks = d3.scaleLinear().domain([0, 24]).ticks(24).map(hour => hour * 60);
+  function formatMinutes(minutes) {
+    const hour = minutes / 60
+    return hour % 2 === 0 ? ('0' + hour).slice(-2) + ':00' : undefined
   }
 
-  function hourLabel (hour) {
-    return (hour < 10 ? '0' + hour : '' + hour) + ':00';
+  const y = $derived(d3.scaleLinear().domain([0, yMax]).range([height - padding.bottom, padding.top]));
+  const yTicks = $derived(y.ticks(8));
+  function formatBG(value) {
+    if (value === null || value === undefined || isNaN(value)) { return undefined; }
+    return isMmol ? format.fixed(Number(value), 1) : String(Math.round(value));
   }
 
   const outerAreaD = $derived.by(() => {
@@ -107,16 +107,21 @@
     const mm = Math.round(t % 60);
     const hhLabel = (hh < 10 ? '0' + hh : '' + hh) + ':' + (mm < 10 ? '0' + mm : '' + mm);
     const html = '<div class="percentile-tt-h">' + hhLabel + '</div>'
-      + '90%: ' + fmtVal(series.p90[i].v) + '<br/>'
-      + '75%: ' + fmtVal(series.p75[i].v) + '<br/>'
-      + translate('Median') + ': ' + fmtVal(series.p50[i].v) + '<br/>'
-      + '25%: ' + fmtVal(series.p25[i].v) + '<br/>'
-      + '10%: ' + fmtVal(series.p10[i].v);
+      + '90%: ' + formatBG(series.p90[i].v) + '<br/>'
+      + '75%: ' + formatBG(series.p75[i].v) + '<br/>'
+      + translate('Median') + ': ' + formatBG(series.p50[i].v) + '<br/>'
+      + '25%: ' + formatBG(series.p25[i].v) + '<br/>'
+      + '10%: ' + formatBG(series.p10[i].v);
 
     const tooltipWidth = 120;
-    let ttLeft = margin.left + x(t) + 12;
-    if (ttLeft + tooltipWidth > width) { ttLeft = margin.left + x(t) - tooltipWidth - 12; }
-    tooltip = {left: ttLeft, top: margin.top + 8, html: html};
+    let ttLeft = x(t) + 8;
+    let style;
+    if (ttLeft + tooltipWidth <= width) {
+      style = `left: ${ttLeft}px; top: ${padding.top + 8}px`;
+    } else {
+      style = `right: ${width - (x(t) - 8)}px; top: ${padding.top + 8}px`;
+    }
+    tooltip = { style: style, html: html };
     hoverIndex = i;
   }
 
@@ -135,43 +140,33 @@
       {#if ready}
         <div class="report-scroll">
           <figure bind:clientWidth={width} >
-            <svg id="percentile-chart" width={width} height={height} role="img" aria-label={translate('Glucose Percentile report')}>
-              <g class="axis">
-              {#each xTicks as t}
-                {@const bottom=height - margin.top}
-                {@const bottomLabel=bottom + margin.bottom / 2}
-                <line x1={x(t * 60)} x2={x(t * 60)} y1={bottom} y2={bottom + 6} />
-                <text x="{x(t * 60)}" y={bottomLabel} dy=".71em" text-anchor="middle">{hourLabel(t)}</text>
-              {/each}
-              {#each yTicks as t}
-                <line x1={margin.left - 6} x2={margin.left} y1={y(t)} y2={y(t)}/>
-                <text x={margin.left - 9} y={y(t)} dy=".32em" text-anchor="end">{fmtVal(t)}</text>
-              {/each}
-              </g>
-              <g class="percentile-grid">
-                {#each xTicks as t}
-                  <line class="vgrid" x1={x(t * 60)} x2={x(t * 60)} y1={margin.top} y2={height - margin.bottom}/>
-                {/each}
-              </g>
-              <g class="percentile-grid">
-                {#each yTicks as t}
-                  <line class="hgrid" x1={margin.left} x2={width - margin.right} y1={y(t)} y2={y(t)}/>
-                {/each}
-              </g>
-              <rect class="percentile-target-band" x={margin.left} y={y(high)} width={width - (margin.right + margin.left)} height={Math.max(0, y(low) - y(high))}/>
+            <svg id="percentile-chart" {width} {height} role="img" aria-label={translate('Glucose Percentile report')}
+                 bind:this={plotEl} onmousemove={onMove} onmouseleave={onLeave}>
+
+              <ChartAxes
+                  xScale={x} yScale={y}
+                  {xTicks} {yTicks}
+                  {width} {height}
+                  xLabel={formatMinutes} yLabel={formatBG}
+                  {padding}
+              />
+
+              <rect class="percentile-target-band" x={padding.left} y={y(high)} width={Math.max(0, width - (padding.right + padding.left))} height={Math.max(0, y(low) - y(high))} />
+              <line class="percentile-target-line percentile-target-high" x1={padding.left} x2={width - padding.right} y1={y(high)} y2={y(high)} />
+              <line class="percentile-target-line percentile-target-low" x1={padding.left} x2={width - padding.right} y1={y(low)} y2={y(low)} />
+
               <path class="percentile-band-outer" d={outerAreaD}/>
               <path class="percentile-band-inner" d={innerAreaD}/>
               <path class="percentile-median" d={medianD}/>
-              <line class="percentile-target-line percentile-target-low" x1={margin.left} x2={width - margin.right} y1={y(low)} y2={y(low)}/>
-              <line class="percentile-target-line percentile-target-high" x1={margin.left} x2={width - margin.right} y1={y(high)} y2={y(high)}/>
+
               <line class="percentile-hover-line" class:is-visible={hoverIndex >= 0}
                     x1={hoverIndex >= 0 ? x(series.p50[hoverIndex].t) : 0}
                     x2={hoverIndex >= 0 ? x(series.p50[hoverIndex].t) : 0}
-                    y1={margin.top}
-                    y2={height - margin.bottom}/>
+                    y1={padding.top}
+                    y2={height - padding.bottom}/>
             </svg>
             {#if tooltip}
-              <div id="percentile-tooltip" class:is-visible={true} style="left:{tooltip.left}px;top:{tooltip.top}px">{@html tooltip.html}</div>
+            <div id="percentile-tooltip" class:is-visible={true} style="{tooltip.style}">{@html tooltip.html}</div>
             {/if}
           </figure>
         </div>
@@ -183,26 +178,24 @@
 </section>
 
 <style>
-  :global {
-    #percentile-chart { width: 100%; position: relative; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    #percentile-chart svg { display: block; }
-    #percentile-chart svg text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
-    #percentile-chart :is(.percentile-target-band, .percentile-band-outer, .percentile-band-inner) { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    #percentile-tooltip { position: absolute; pointer-events: none; background: var(--bg-percentile-tooltip); color: var(--text-inverse); font-size: 11px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; white-space: nowrap; box-shadow: 0 1px 4px var(--shadow-percentile-tooltip); opacity: 0; transition: opacity 0.08s; z-index: 10; }
-    #percentile-tooltip.is-visible { opacity: 1; }
-    #percentile-chart .percentile-hover-line { opacity: 0; }
-    #percentile-chart .percentile-hover-line.is-visible { opacity: 1; }
-    #percentile-chart .percentile-grid line:first-child { stroke: var(--stroke-axis); stroke-width: 1; }
-    #percentile-chart .percentile-grid line { stroke: var(--stroke-grid); stroke-width: 1; }
-    #percentile-chart :is(.percentile-median, .percentile-target-line, .percentile-hover-line) { fill: none; stroke-width: 1; }
-    #percentile-chart .percentile-median { stroke: var(--stroke-basal); stroke-width: 2.5; }
-    #percentile-chart .percentile-target-line { stroke-dasharray: 4, 3; }
-    #percentile-chart .percentile-target-low { stroke: var(--stroke-percentile-target-low); }
-    #percentile-chart .percentile-target-high { stroke: var(--stroke-percentile-target-high); }
-    #percentile-chart .percentile-hover-line { stroke: var(--stroke-percentile-hover-line); stroke-dasharray: 3, 3; }
-    #percentile-chart .percentile-target-band { fill: var(--fill-target-band); }
-    #percentile-chart .percentile-band-outer { fill: var(--fill-percentile-band-outer); }
-    #percentile-chart .percentile-band-inner { fill: var(--fill-percentile-band-inner); }
-  }
-  .percentile-no-data { margin: 0; padding: 24px 0; color: var(--text-body); }
+  .report[data-report="percentile"] figure { position: relative; }
+  :is(.percentile-target-band, .percentile-band-outer, .percentile-band-inner) { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+
+  .percentile-hover-line { opacity: 0; }
+  .percentile-hover-line.is-visible { opacity: 1; }
+
+  :is(.percentile-median, .percentile-target-line, .percentile-hover-line) { fill: none; stroke-width: 1; }
+  .percentile-median { stroke: var(--stroke-basal); stroke-width: 2.5; }
+  .percentile-band-outer { fill: var(--fill-percentile-band-outer); }
+  .percentile-band-inner { fill: var(--fill-percentile-band-inner); }
+
+  .percentile-target-line { stroke-dasharray: 4, 3; }
+  .percentile-target-low { stroke: var(--stroke-percentile-target-low); }
+  .percentile-target-band { fill: var(--fill-target-band); }
+  .percentile-target-high { stroke: var(--stroke-percentile-target-high); }
+
+  .percentile-hover-line { stroke: var(--stroke-percentile-hover-line); stroke-dasharray: 3, 3; }
+
+  #percentile-tooltip { position: absolute; pointer-events: none; background: var(--bg-percentile-tooltip); color: var(--text-inverse); font-size: 11px; line-height: 1.4; padding: 6px 8px; border-radius: 6px; white-space: nowrap; box-shadow: 0 1px 4px var(--shadow-percentile-tooltip); opacity: 0; transition: opacity 0.08s; z-index: 10; }
+  #percentile-tooltip.is-visible { opacity: 1; }
 </style>
