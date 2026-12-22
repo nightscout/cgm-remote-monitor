@@ -419,6 +419,156 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  // A DELETE by query resolves the records it will remove with a read of its
+  // own, so a caller regex there has the same screen, time limit and
+  // concurrency limit as a read. Each case checks that nothing was deleted.
+  describe('a caller regex on a DELETE', function () {
+    screenPatterns(false);
+    const RESOLVE_CAP = require('../lib/storage/write-limits').RESOLVE_CAP;
+    const COLLECTIONS = { entries: 'entries_collection', treatments: 'treatments_collection'
+      , devicestatus: 'devicestatus_collection' };
+
+    function v1del (path) {
+      return self.instance.delete('/api/v1' + path).set('api-secret', apiSecretHash);
+    }
+    function field (name) { return { 'find[notes][$regex]': name }; }
+    function stored (name) { return self.ctx.store.collection(self.env[COLLECTIONS[name]]); }
+
+    before(async function () {
+      const now = Date.now();
+      const rows = [];
+      for (let i = 0; i < DOCS; i++) {
+        rows.push({ created_at: new Date(now - i * 60000).toISOString(), notes: slowText, eventType: 'Note'
+          , device: 'Meter-C' });
+      }
+      await stored('treatments').insertMany(rows.map(r => Object.assign({ }, r)));
+      await stored('devicestatus').insertMany(rows.map(r => Object.assign({ }, r)));
+    });
+
+    Object.keys(COLLECTIONS).forEach(function (name) {
+      describe('on /api/v1/' + name, function () {
+        before(function () { process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1'; });
+        after(function () { delete process.env.MONGO_USER_REGEX_MAX_TIME_MS; });
+
+        it('is stopped at the time limit with 503 and deletes nothing', async function () {
+          const before = await stored(name).countDocuments({ notes: slowText });
+          before.should.be.above(0);
+          const res = await v1del('/' + name + '/').query(field(timed)).expect(503);
+          res.body.should.eql({ status: 503, message: 'Query took too long' });
+          noDriverText(res.body);
+          (await stored(name).countDocuments({ notes: slowText })).should.equal(before);
+        });
+      });
+
+      it('on /api/v1/' + name + ' is refused with 503 and Retry-After while the slots are held', async function () {
+        const query = { notes: { $regex: '^a' } };
+        process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '1';
+        let release;
+        const held = safeRegex.withRegexSlot(query, () => new Promise(resolve => { release = resolve; }));
+        try {
+          const before = await stored(name).countDocuments({ notes: slowText });
+          const res = await v1del('/' + name + '/').query(field('^' + slowText.slice(0, 4))).expect(503);
+          res.headers['retry-after'].should.equal('1');
+          (await stored(name).countDocuments({ notes: slowText })).should.equal(before);
+        } finally {
+          release(); await held;
+          delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT;
+        }
+      });
+
+      it('on /api/v1/' + name + ' answers 400 for a pattern the screen refuses', async function () {
+        const name2 = safeRegex.REFUSE_UNSAFE_ENV, saved = process.env[name2];
+        process.env[name2] = 'true';
+        try {
+          await v1del('/' + name + '/').query(field(refused)).expect(400);
+        } finally {
+          process.env[name2] = saved;
+        }
+      });
+    });
+
+    describe('naming more than RESOLVE_CAP records', function () {
+      const MANY = RESOLVE_CAP + 100;
+      before(async function () {
+        const now = Date.now();
+        const rows = [];
+        for (let i = 0; i < MANY; i++) {
+          rows.push({ created_at: new Date(now - i * 1000).toISOString(), notes: 'bulk-' + slowText, eventType: 'Note' });
+        }
+        await stored('treatments').insertMany(rows);
+      });
+
+      it('is stopped at the time limit with 503 and deletes nothing', async function () {
+        process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1';
+        try {
+          await v1del('/treatments/').query(field('^bulk-' + timed)).expect(503);
+        } finally {
+          delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+        }
+        (await stored('treatments').countDocuments({ notes: 'bulk-' + slowText })).should.equal(MANY);
+      });
+
+      it('deletes them all in batches of resolved _ids and reports the count', async function () {
+        const proto = require('mongodb').Collection.prototype, original = proto.deleteMany, filters = [];
+        proto.deleteMany = function (filter, ...rest) { filters.push(filter); return original.call(this, filter, ...rest); };
+        let res;
+        try {
+          res = await v1del('/treatments/').query(field('^bulk-')).expect(200);
+        } finally {
+          proto.deleteMany = original;
+        }
+        res.body.deletedCount.should.equal(MANY);
+        filters.length.should.equal(2);
+        // no write carries the caller's pattern without the _ids it is limited to
+        filters.forEach(f => JSON.stringify(f).should.match(/"_id":\{"\$in"/));
+        (await stored('treatments').countDocuments({ notes: 'bulk-' + slowText })).should.equal(0);
+      });
+    });
+
+    describe('with a pattern that names few records', function () {
+      it('still deletes the records a plain pattern names', async function () {
+        const res = await v1del('/treatments/').query(field('^a{24}cb$')).expect(200);
+        res.body.deletedCount.should.equal(DOCS);
+        (await stored('treatments').countDocuments({ notes: slowText })).should.equal(0);
+      });
+    });
+  });
+
+  describe('the reads a write makes for a caller regex', function () {
+    const reads = require('../lib/server/storage-reads');
+    function recorder () {
+      const seen = [];
+      return { seen, findFiltered: async (ast, opts) => { seen.push(opts); return [ ]; } };
+    }
+
+    it('carry the caller time limit and the slot (findOne and findAll)', async function () {
+      process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1234';
+      try {
+        const store = recorder();
+        await reads.findOne(store, { notes: { $regex: '^a' } });
+        await reads.findAll(store, { notes: { $regex: '^a' } });
+        store.seen.map(o => o.maxTimeMS).should.eql([1234, 1234]);
+        const plain = recorder();
+        await reads.findOne(plain, { notes: 'a' });
+        await reads.findAll(plain, { notes: 'a' });
+        plain.seen.forEach(o => should.not.exist(o.maxTimeMS));
+      } finally {
+        delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+      }
+      process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '1';
+      let release;
+      const held = safeRegex.withRegexSlot({ a: { $regex: 'x' } }, () => new Promise(resolve => { release = resolve; }));
+      try {
+        await reads.findOne(recorder(), { notes: { $regex: '^a' } }).should.be.rejectedWith({ code: 'REGEX_BUSY' });
+        await reads.findAll(recorder(), { notes: { $regex: '^a' } }).should.be.rejectedWith({ code: 'REGEX_BUSY' });
+        await reads.findAll(recorder(), { notes: 'a' });
+      } finally {
+        release(); await held;
+        delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT;
+      }
+    });
+  });
+
   describe('with the default time limit', function () {
     screenPatterns(false);
     it('answers the same query with its results', async function () {
