@@ -144,7 +144,10 @@ Each role process's one internal listener can be an explicit HTTP host and port
 instead of a socket; for example, the API process binds `NS_SERVE_INTERNAL_HOST=0.0.0.0`,
 `NS_SERVE_INTERNAL_PORT=9081` and its callers address `NS_API_INTERNAL_URL=http://api-internal:9081`.
 Its socket-authority and lifecycle-participant contracts share that listener.
-The public API remains on its own listener.
+The public API remains on its own listener. The listener has no credential of its own, so restrict
+it at the network layer (a NetworkPolicy, a firewall or a private network) and set
+`ADMIN_INSECURE_BIND_ACKNOWLEDGED=true`; without the acknowledgement a non-loopback bind starts and
+logs a warning at boot.
 
 `9081` is an example, not a reserved or default port. Link-local addresses such
 as `169.254.1.1` and Kubernetes Service DNS names are supported when assigned and

@@ -107,6 +107,13 @@ The setting means the same with one tenant or many. Any value other than
 beside `/healthz/*`, never on the public api port. Give the listener a network
 address so Prometheus can reach it: `NS_SERVE_INTERNAL_HOST` and
 `NS_SERVE_INTERNAL_PORT` ([internal-service-api.md](internal-service-api.md)).
+An address that is not loopback (including every interface, `0.0.0.0`) starts, and logs one
+warning at boot: the listener has no credential, it carries alarm delivery and socket authority, and
+it must be restricted at the network layer (a Kubernetes NetworkPolicy, a firewall or a private
+network). Once it is, set `ADMIN_INSECURE_BIND_ACKNOWLEDGED=true`, the acknowledgement the admin
+listener uses, and the warning stops. A later 16.0.x release may refuse such a bind without the
+acknowledgement, as the admin listener does today, so set it now where the address is unreachable
+from the internet.
 With metrics on, the listener opens even for a role with no internal contract.
 Left unset it is a Unix socket, which Prometheus cannot scrape directly. Like
 the health endpoints, it has no credential of its own: keep it off the internet
