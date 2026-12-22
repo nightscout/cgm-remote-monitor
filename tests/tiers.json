@@ -203,6 +203,7 @@
         "tests/data-timestamp-oracle.test.js",
         "tests/dataloader.test.js",
         "tests/ddata.test.js",
+        "tests/stored-record-guard.test.js",
         "tests/debug-logging.test.js",
         "tests/development-watch.test.js",
         "tests/direction.test.js",
@@ -645,6 +646,7 @@
     },
     "integration": {
       "files": [
+        "tests/stored-record-crash.paths.test.js",
         "tests/connection-pool-bound.test.js",
         "tests/s1-level-triggered.integration.test.js",
         "tests/s1b-window-rows.integration.test.js",
