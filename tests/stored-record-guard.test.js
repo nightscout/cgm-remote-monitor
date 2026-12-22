@@ -385,6 +385,82 @@ describe('stored records of an unexpected type', function () {
     });
   });
 
+  describe('the plugin pass, one plugin at a time', function () {
+    const LOW = 45;
+
+    function brokenCtx () {
+      const ctx = makeCtx();
+      const settings = Object.assign({}, env.settings, { enable: env.settings.enable.concat(['brokenprops', 'brokenchecks', 'brokenpill']) });
+      quietly(function () {
+        // Registered first, so every server plugin runs after them.
+        ctx.plugins = require('../lib/plugins')({ settings, language, levels: ctx.levels, moment: ctx.moment });
+        ctx.plugins.register([
+          { name: 'brokenprops', label: 'Broken values', pluginType: 'pill-minor', setProperties () { throw new TypeError('in setProperties'); }
+            , updateVisualisation () { throw new Error('not reached: its properties failed'); } }
+          , { name: 'brokenchecks', label: 'Broken checks', pluginType: 'pill-minor', setProperties (sbx) { sbx.offerProperty('brokenchecks', () => ({ ok: true })); }
+            , checkNotifications () { throw new TypeError('in checkNotifications'); } }
+        ]);
+        ctx.plugins.registerServerDefaults();
+      });
+      return ctx;
+    }
+
+    function lowPass (ctx, passes) {
+      const emitted = [];
+      ctx.bus.on('notification', n => emitted.push(n));
+      let sbx;
+      const lines = quietly(function () {
+        for (let i = 0; i < passes; i++) {
+          const ddata = fill(ctx.ddata);
+          // Current readings, however long after loading this file the pass runs.
+          const shift = Date.now() - shapes.now;
+          ddata.sgvs.forEach(s => { s.mills += shift; });
+          ddata.lastUpdated = Date.now();
+          ddata.sgvs.slice(-3).forEach(s => { s.mgdl = LOW; });
+          completeLoad(ddata, env, ctx);
+          sbx = pluginPass(ctx);
+        }
+      });
+      return { emitted, sbx, lines };
+    }
+
+    it('a plugin that throws in setProperties or checkNotifications skips that plugin only; the low alarm still fires', function () {
+      const { emitted, sbx, lines } = lowPass(brokenCtx(), 2);
+      // Every other plugin's properties and alarms.
+      should.exist(sbx.properties.iob);
+      should.exist(sbx.properties.bgnow);
+      should.exist(sbx.properties.brokenchecks);
+      should.not.exist(sbx.properties.brokenprops);
+      emitted.filter(n => n.level === require('../lib/levels').URGENT && !n.clear).length.should.be.above(0);
+      sbx.pluginFailures.should.eql({ brokenprops: 'setProperties', brokenchecks: 'checkNotifications' });
+      // One log line per plugin and phase, however many passes.
+      const errors = lines.error.map(l => l.join(' ')).filter(l => /^Plugin error/.test(l));
+      errors.should.have.length(2);
+      errors.join('\n').should.not.containEql('in setProperties');
+    });
+
+    it('every viewer is told which checks could not run, in plain words', function () {
+      const { emitted } = lowPass(brokenCtx(), 1);
+      const notices = emitted.filter(n => n.isAnnouncement && n.group === 'Data status');
+      notices.should.have.length(1);
+      notices[0].message.should.containEql('Broken values');
+      notices[0].message.should.containEql('Broken checks');
+      notices[0].message.should.containEql('may be out of date');
+    });
+
+    it('in the browser, a pill whose plugin failed says it is unavailable', function () {
+      const ctx = brokenCtx();
+      const pills = [];
+      const sbx = { pluginBase: { updatePillText: (plugin, options) => pills.push([plugin.name, options]) }
+        , showPlugins: 'brokenprops brokenchecks brokenpill', withExtendedSettings: () => sbx
+        , pluginFailures: { brokenprops: 'setProperties' } };
+      ctx.plugins.register([{ name: 'brokenpill', label: 'Broken pill', pluginType: 'pill-major', updateVisualisation () { throw new TypeError('x'); } }]);
+      quietly(function () { ctx.plugins.updateVisualisations(sbx); });
+      pills.filter(p => p[1].pillClass === 'warn' && /^broken/.test(p[0])).map(p => p[0]).sort().should.eql(['brokenpill', 'brokenprops']);
+      pills.find(p => p[0] === 'brokenprops')[1].label.should.equal('Broken values');
+    });
+  });
+
   describe('a sweep over every field of representative records', function () {
     it('no shape of any field throws in the loader or the plugin pass, and no plugin reports an error', function () {
       const failures = [];

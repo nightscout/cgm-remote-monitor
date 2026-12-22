@@ -160,6 +160,36 @@ describe('stored records of an unexpected type on every write path', function ()
     await keepsServing();
   });
 
+  inProcess.it('a plugin pass that throws outside any plugin: the data update still goes out, every viewer is told, the next load recovers', async function () {
+    const notifications = self.instance.ctx.notifications;
+    const real = notifications.process;
+    const emitted = [];
+    const onNotify = n => emitted.push(n);
+    self.instance.ctx.bus.on('notification', onNotify);
+    let thrown = 0;
+    notifications.process = function failingOnce () {
+      if (!thrown++) throw new TypeError('pass failed');
+      return real.apply(this, arguments);
+    };
+    try {
+      const saved = console.error;
+      console.error = function () {};
+      try {
+        await nextLoad();
+      } finally {
+        console.error = saved;
+      }
+      thrown.should.equal(1);
+      const notice = emitted.find(n => n.isAnnouncement && n.group === 'Data status');
+      should.exist(notice);
+      notice.message.should.containEql('may be out of date');
+      await keepsServing();
+    } finally {
+      notifications.process = real;
+      self.instance.ctx.bus.removeListener('notification', onNotify);
+    }
+  });
+
   inProcess.it('records an older release or a direct writer stored: treatments, profile and device status', async function () {
     const now = Date.now();
     await collection('treatments').insertMany([
