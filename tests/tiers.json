@@ -204,6 +204,7 @@
         "tests/dataloader.test.js",
         "tests/ddata.test.js",
         "tests/stored-record-guard.test.js",
+        "tests/summary-basal-schedule.test.js",
         "tests/debug-logging.test.js",
         "tests/development-watch.test.js",
         "tests/direction.test.js",
