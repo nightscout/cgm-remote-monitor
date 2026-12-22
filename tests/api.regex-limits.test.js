@@ -162,6 +162,47 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  describe('sequential unbounded quantifiers', function () {
+    const LIMIT = safeRegex.MAX_UNBOUNDED_QUANTIFIERS;
+    const accepted = [
+      '^Correction'
+      , '^2017-11.*T[0-9]*'
+      , '^[sm]+'
+      , 'Temp.*'
+      , 'a.*b.*c'
+      , '.*'.repeat(LIMIT) + '[!#]'
+      , 'a{1,50}b{1,50}c{1,50}d{1,50}e{1,50}'
+      , 'x{2,}y.*z'
+      , '.{0,99}'.repeat(LIMIT + 1) + '[!#]'
+      , 'a{1,50}b{1,99}'.repeat(5)
+    ];
+    const refusedPatterns = [
+      '.*'.repeat(LIMIT + 1) + '[!#]'
+      , '.*'.repeat(8) + '[!#]'
+      , 'a+b+c+d+e'
+      , '[a-z]*[0-9]*[a-z]*[0-9]*x'
+      , '.{0,}'.repeat(LIMIT + 1) + '[!#]'
+      , 'a{1000}'.repeat(1) + '.*.*.*'
+      , '.{0,100}'.repeat(LIMIT + 1) + '[!#]'
+    ];
+
+    it('validate accepts and refuses by the table', function () {
+      for (const p of accepted) safeRegex.validate(p).should.equal(p);
+      for (const p of refusedPatterns) (() => safeRegex.validate(p)).should.throw(HEURISTIC_MESSAGE, { code: 'UNSAFE_REGEX' });
+    });
+
+    it('answers 400 over API v1 (entries, count) and API v3 for the refused class, 200 for the accepted', async function () {
+      for (const p of refusedPatterns.slice(0, 3)) {
+        await v1('/entries.json').query({ 'find[device][$regex]': p }).expect(400);
+        await v1('/count/entries/where.json').query({ 'find[device][$regex]': p }).expect(400);
+        await self.instance.get('/api/v3/entries', self.jwt.read).query({ 'device$re': p }).expect(400);
+      }
+      for (const p of accepted.slice(0, 6)) {
+        await v1('/entries.json').query({ 'find[device][$regex]': p }).expect(200);
+      }
+    });
+  });
+
   describe('with screening explicitly disabled', function () {
     screenPatterns(false);
     it('lets a caller-written pattern through to the time limit', async function () {
@@ -266,16 +307,44 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  describe('caller regular-expression flags', function () {
+    const FLAG_MESSAGE = 'Regular expression flag not supported';
+
+    it('validate allows i and m and refuses any other flag', function () {
+      for (const f of ['', 'i', 'm', 'im', 'mi']) safeRegex.validate('^Temp', f).should.equal('^Temp');
+      for (const f of ['x', 'ix', 's', 'u', 'g', 'imx']) {
+        (() => safeRegex.validate('^Temp', f)).should.throw(FLAG_MESSAGE, { code: 'UNSAFE_REGEX' });
+      }
+    });
+
+    it('answers 400 for $options x on API v1 and 200 for i', async function () {
+      const q = { 'find[device][$regex]': '^Sensor', count: DOCS };
+      const res = await v1('/entries.json').query(Object.assign({ 'find[device][$options]': 'x' }, q)).expect(400);
+      res.body.message.should.equal(FLAG_MESSAGE);
+      await v1('/entries.json').query(Object.assign({ 'find[device][$options]': 'i' }, q)).expect(200);
+    });
+
+    it('answers 400 for the slash form with flag x on API v1 treatments', async function () {
+      const res = await v1('/treatments.json').query({ 'find[notes]': '/^a/x' }).expect(400);
+      res.body.message.should.equal(FLAG_MESSAGE);
+      await v1('/treatments.json').query({ 'find[notes]': '/^a/i' }).expect(200);
+    });
+  });
+
+  // The time limit is the control; the screen is defence. These cases opt out
+  // of the screen so the time limit is what stops the query.
   describe('a pattern stopped at the time limit', function () {
+    screenPatterns(false);
     before(function () { process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1'; });
     after(function () { delete process.env.MONGO_USER_REGEX_MAX_TIME_MS; });
 
-    it('is one the length limit and the check both allow', function () {
-      process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'true';
+    it('is one the length limit allows and the unbounded-quantifier limit refuses', function () {
+      const name = safeRegex.REFUSE_UNSAFE_ENV, saved = process.env[name];
+      process.env[name] = 'true';
       try {
-        safeRegex.validate(timed).should.equal(timed);
+        (() => safeRegex.validate(timed)).should.throw(HEURISTIC_MESSAGE);
       } finally {
-        delete process.env[safeRegex.REFUSE_UNSAFE_ENV];
+        process.env[name] = saved;
       }
     });
 
@@ -301,6 +370,7 @@ describe('regular-expression query limits', function () {
   });
 
   describe('with the default time limit', function () {
+    screenPatterns(false);
     it('answers the same query with its results', async function () {
       should.not.exist(process.env.MONGO_USER_REGEX_MAX_TIME_MS);
       const res = await v1('/entries.json').query({ 'find[notes][$regex]': timed, count: DOCS }).expect(200);
