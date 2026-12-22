@@ -309,10 +309,13 @@ describe('Generic REST API3', function() {
     await self.cache.nextShouldEql(self.col, self.docActual)
     self.cache.shouldBeEmpty()
 
+    // CHANGED EXPECTATION (BF-250 completed; maintainer default relayed
+    // 2026-12-21): a POST that matches a read-only record is an idempotent
+    // re-send, acknowledged with 200 and isDeduplication; nothing is written.
     res = await self.instance.post(`${self.urlCol}`, self.jwt.update)
       .send(Object.assign({}, self.docActual, { insulin: 0.41 }))
-      .expect(422);
-    res.body.message.should.equal(readOnlyMessage);
+      .expect(200);
+    res.body.isDeduplication.should.equal(true);
 
     res = await self.instance.put(`${self.urlResource}`, self.jwt.update)
       .send(Object.assign({}, self.docActual, { insulin: 0.42 }))
