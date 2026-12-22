@@ -22,7 +22,7 @@
 // "nothing written" is checked on the stored record itself. Synthetic values
 // only.
 
-require('should');
+const should = require('should');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 
@@ -70,6 +70,16 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
     const now = await col(name).findOne({ _id: seeded._id });
     assert(now, 'record still stored');
     plain(now).should.eql(plain(seeded));
+  }
+
+  // The slot answered for a re-send left unchanged is the stored record (its
+  // _id and its values), not the values sent. Every shape a client reads still
+  // holds: 200, one slot per item, a string-able _id.
+  function shouldBeStored (slot, seeded, field, sent) {
+    should.exist(slot);
+    String(slot._id).should.equal(String(seeded._id));
+    plain(slot)[field].should.eql(plain(seeded)[field]);
+    plain(slot)[field].should.not.eql(sent);
   }
 
   async function storedNow (name, seeded) {
@@ -157,6 +167,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
         res.status.should.equal(200);
         res.body.length.should.equal(1);
         String(res.body[0]._id).should.equal(String(locked._id));
+        shouldBeStored(res.body[0], locked, 'notes', 'changed');
         await shouldBeUnchanged('treatments', locked);
 
         const open = await seed('treatments', treatment({ identifier: uuid() }));
@@ -173,6 +184,8 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       res.status.should.equal(200);
       res.body.length.should.equal(2);
       String(res.body[0]._id).should.equal(String(locked._id));
+      shouldBeStored(res.body[0], locked, 'notes', 'changed');
+      should.exist(res.body[1]._id);
       await shouldBeUnchanged('treatments', locked);
       (await col('treatments').findOne({ notes: fresh.notes })).should.be.ok();
 
@@ -186,6 +199,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const res = await v1('post', 'treatments/').send(treatment({ _id: String(locked._id), notes: 'changed' }));
       res.status.should.equal(200);
       String(res.body[0]._id).should.equal(String(locked._id));
+      shouldBeStored(res.body[0], locked, 'notes', 'changed');
       await shouldBeUnchanged('treatments', locked);
     });
 
@@ -193,6 +207,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('entries', entry({ }), true);
       const res = await v1('post', 'entries/').send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]);
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'sgv', 199);
       await shouldBeUnchanged('entries', locked);
 
       const open = await seed('entries', entry({ }));
@@ -204,6 +219,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('devicestatus', status({ identifier: uuid() }), true);
       const res = await v1('post', 'devicestatus/').send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]);
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'pump', { reservoir: 1 });
       await shouldBeUnchanged('devicestatus', locked);
 
       const open = await seed('devicestatus', status({ identifier: uuid() }));
@@ -215,6 +231,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('food', food({ }), true);
       const res = await v1('post', 'food/').send([food({ _id: String(locked._id), name: locked.name, carbs: 99 })]);
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'carbs', 99);
       await shouldBeUnchanged('food', locked);
 
       const open = await seed('food', food({ }));
@@ -226,6 +243,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('activity', activity({ identifier: uuid() }), true);
       const res = await v1('post', 'activity/').send([activity({ identifier: locked.identifier, created_at: locked.created_at, steps: 5 })]);
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'steps', 5);
       await shouldBeUnchanged('activity', locked);
 
       const open = await seed('activity', activity({ identifier: uuid() }));
@@ -237,6 +255,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('profile', profile({ }), true);
       const res = await v1('post', 'profile/').send([profile({ _id: String(locked._id), startDate: locked.startDate, units: 'mmol' })]);
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'units', 'mmol');
       await shouldBeUnchanged('profile', locked);
 
       const open = await seed('profile', profile({ }));
@@ -391,6 +410,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const res = await v1('post', 'treatments/', self.jwt.create)
         .send(treatment({ identifier: locked.identifier, created_at: locked.created_at, notes: 'changed' }));
       res.status.should.equal(200);
+      shouldBeStored(res.body[0], locked, 'notes', 'changed');
       await shouldBeUnchanged('treatments', locked);
     });
 
@@ -401,6 +421,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
       const locked = await seed('entries', entry({ }), true);
       const res = await v1('post', 'entries/', self.jwt.create).send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]).expect(200);
+      shouldBeStored(res.body[0], locked, 'sgv', 199);
       await shouldBeUnchanged('entries', locked);
     });
 
@@ -411,6 +432,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
       const locked = await seed('devicestatus', status({ identifier: uuid() }), true);
       const res = await v1('post', 'devicestatus/', self.jwt.create).send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]).expect(200);
+      shouldBeStored(res.body[0], locked, 'pump', { reservoir: 1 });
       await shouldBeUnchanged('devicestatus', locked);
     });
   });
