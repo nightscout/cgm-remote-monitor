@@ -369,6 +369,56 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  // At most MONGO_USER_REGEX_MAX_CONCURRENT caller-regex queries run at once;
+  // the next is answered 503 with Retry-After at once. A slot is held by a
+  // read still running, so the test holds slots with reads stopped by a slow
+  // stub of the slot's work rather than by timing the database.
+  describe('the concurrency limit on caller-regex queries', function () {
+    screenPatterns(false);
+    before(function () { process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '2'; });
+    after(function () { delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT; });
+
+    function hold (query) {
+      let release;
+      const held = safeRegex.withRegexSlot(query, () => new Promise(resolve => { release = resolve; }));
+      return { held, release: () => release() };
+    }
+    const query = { notes: { $regex: '^a' } };
+
+    it('refuses the query past the limit at once and frees the slot when one finishes', async function () {
+      const a = hold(query), b = hold(query);
+      const start = Date.now();
+      await safeRegex.withRegexSlot(query, async () => 'ran').should.be.rejectedWith({ code: 'REGEX_BUSY' });
+      (Date.now() - start).should.be.below(100);
+      a.release(); await a.held;
+      (await safeRegex.withRegexSlot(query, async () => 'ran')).should.equal('ran');
+      b.release(); await b.held;
+    });
+
+    it('never limits a plain query', async function () {
+      const a = hold(query), b = hold(query);
+      (await safeRegex.withRegexSlot({ device: 'x' }, async () => 'ran')).should.equal('ran');
+      a.release(); b.release(); await Promise.all([a.held, b.held]);
+    });
+
+    it('answers 503 with Retry-After on API v1 and API v3 while the slots are held', async function () {
+      const a = hold(query), b = hold(query);
+      try {
+        let res = await v1('/entries.json').query({ 'find[device][$regex]': '^Sensor', count: DOCS }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        res.body.status.should.equal(503);
+        res = await v1('/count/entries/where.json').query({ 'find[device][$regex]': '^Sensor' }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        res = await self.instance.get('/api/v3/entries', self.jwt.read).query({ 'device$re': '^Sensor' }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        await v1('/entries.json').query({ count: 1 }).expect(200);
+      } finally {
+        a.release(); b.release(); await Promise.all([a.held, b.held]);
+      }
+      await v1('/entries.json').query({ 'find[device][$regex]': '^Sensor', count: DOCS }).expect(200);
+    });
+  });
+
   describe('with the default time limit', function () {
     screenPatterns(false);
     it('answers the same query with its results', async function () {
