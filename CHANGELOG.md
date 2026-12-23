@@ -114,6 +114,9 @@ on, and both may change in a later release. See
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.
+- **Low alarms** now sound for a reading of 39, which the dashboard shows as
+  LOW. Simple and predictive alarms skipped it, and a low alarm that was
+  already active ended with "All Clear".
 - **Reports** retry a full page of 1,000 treatments. If a day contains more
   than 10,000 treatments or the request fails, the report identifies the day
   and withholds partial results. Day to Day and Week to Week calculate the
