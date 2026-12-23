@@ -583,6 +583,7 @@
         "tests/food-editor-touch-scroll.test.js",
         "tests/glucosedistribution.test.js",
         "tests/hourly-basal-report.test.js",
+        "tests/hourlystats.test.js",
         "tests/loopalyzer-report.test.js",
         "tests/modern-panels.test.js",
         "tests/modern-reports.test.js",
