@@ -438,3 +438,114 @@ describe('shared alarm snoozes from clients', function () {
     assert.equal(events[3].level, 1);
   });
 });
+
+describe('glucose alarm without a usable reading', function () {
+  const helper = require('./inithelper')();
+  const ALL_CLEAR = "Auto ack'd alarm(s)";
+  let env, ctx, events, now, simplealarms, bgnow, ar2;
+
+  beforeEach(function () {
+    env = Object.assign({}, require('../lib/server/env')(), { settings: require('../lib/settings')() });
+    ctx = Object.assign({}, helper.getctx(), { bus: new Stream(), ddata: require('../lib/data/ddata')() });
+    ctx.notifications = require('../lib/notifications')(env, ctx);
+    simplealarms = require('../lib/plugins/simplealarms')(ctx);
+    bgnow = require('../lib/plugins/bgnow')(ctx);
+    ar2 = require('../lib/plugins/ar2')(ctx);
+    events = [];
+    ctx.bus.on('notification', event => events.push(event.clear ? event.message : event.level));
+    now = Date.now();
+  });
+
+  // One heartbeat, `mins` after the previous one, with a new reading or none.
+  function heartbeat (mins, mgdl, check = simple) {
+    now += mins * 60000;
+    ctx.ddata.lastUpdated = now;
+    if (mgdl) ctx.ddata.sgvs.push({ mills: now, mgdl });
+    const sbx = require('../lib/sandbox')().serverInit(env, ctx);
+    sbx.time = now;
+    ctx.notifications.initRequests();
+    check(sbx);
+    ctx.notifications.process(sbx);
+    return events.splice(0);
+  }
+
+  function simple (sbx) {
+    simplealarms.checkNotifications(sbx);
+  }
+
+  function predictive (sbx) {
+    bgnow.setProperties(sbx);
+    ar2.setProperties(sbx);
+    ar2.checkNotifications(sbx);
+  }
+
+  it('is not cleared because the readings stopped', function () {
+    heartbeat(0, 45).should.eql([levels.URGENT]);
+    heartbeat(10).should.eql([]);
+    heartbeat(50).should.eql([]);
+    heartbeat(5, 110).should.eql([ALL_CLEAR]);
+  });
+
+  it('is not cleared by a reading shown as LOW or by an error code', function () {
+    heartbeat(0, 45).should.eql([levels.URGENT]);
+    heartbeat(5, 39).should.not.containEql(ALL_CLEAR);
+    heartbeat(5, 12).should.eql([]);
+    heartbeat(5, 110).should.eql([ALL_CLEAR]);
+  });
+
+  // The last case has no direction: ar2 leaves it out when ALARM_LOW is off.
+  [[45, true], [300, true], [45, false]].forEach(function ([mgdl, alarmLow]) {
+    it(`is not cleared by ${mgdl} without a forecast, ALARM_LOW ${alarmLow}`, function () {
+      env.settings.alarmLow = alarmLow;
+      heartbeat(0, 110, predictive);
+      heartbeat(5, mgdl, predictive);
+      heartbeat(5, mgdl, predictive).should.eql([levels.URGENT]);
+      heartbeat(30, null, predictive).should.eql([]);
+      heartbeat(1, mgdl, predictive).should.eql([]);
+      heartbeat(5, mgdl, predictive).should.eql([levels.URGENT]);
+      heartbeat(30, 110, predictive).should.eql([ALL_CLEAR]);
+    });
+  });
+
+  it('is cleared by a forecast of a recovery', function () {
+    heartbeat(0, 110, predictive);
+    heartbeat(5, 45, predictive).should.eql([levels.URGENT]);
+    heartbeat(5, 70, predictive).should.eql([ALL_CLEAR]);
+  });
+
+  it('is cleared by a reading of the other side without a forecast', function () {
+    heartbeat(0, 250, predictive);
+    heartbeat(5, 300, predictive).should.eql([levels.URGENT]);
+    heartbeat(30, 45, predictive).should.eql([ALL_CLEAR]);
+    heartbeat(5, 45, predictive).should.eql([levels.URGENT]);
+    heartbeat(30, 300, predictive).should.eql([ALL_CLEAR]);
+  });
+
+  it('for a high is held by an error code and cleared by LOW', function () {
+    env.settings.alarmLow = env.settings.alarmUrgentLow = false;
+    heartbeat(0, 300).should.eql([levels.URGENT]);
+    heartbeat(5, 12).should.eql([]);
+    heartbeat(5, 39).should.eql([ALL_CLEAR]);
+  });
+
+  it('can be snoozed by a person after the readings stopped', async function () {
+    heartbeat(0, 45);
+    heartbeat(10);
+    (await ctx.notifications.ackFromClient(levels.URGENT, 'default', 15 * 60000)).should.equal(true);
+    events.should.eql(["default - Urgent was ack'd"]);
+  });
+
+  it('is snoozed by a treatment after the readings stopped', function () {
+    heartbeat(0, 45);
+    heartbeat(12, null, sbx => sbx.notifications.requestSnooze({
+      level: levels.URGENT, title: 'Snoozing', message: 'recent treatment', lengthMills: 600000
+    })).should.eql(["default - Urgent was ack'd"]);
+  });
+
+  it('does not hold an alarm of another group', function () {
+    heartbeat(0, 45, sbx => sbx.notifications.requestNotify({
+      title: 'test', message: 'testing', level: levels.WARN, plugin: simplealarms, group: 'Pump'
+    })).should.eql([levels.WARN]);
+    heartbeat(10).should.eql([ALL_CLEAR]);
+  });
+});
