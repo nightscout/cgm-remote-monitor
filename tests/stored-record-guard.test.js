@@ -156,6 +156,22 @@ describe('stored records of an unexpected type', function () {
       }).should.throw(TypeError, { message: /not extensible/ });
       guard.endLoad().should.equal(0);
     });
+
+    // BF-296: the guard's own removal of a shadowing key is not such a write.
+    // A frozen child (the level evaluator's shared documents) is replaced by
+    // the record's own copy without the key; the record is kept, nothing is
+    // thrown and the frozen child is unchanged.
+    it('BF-296: a shadowing key in a frozen child is removed from the record\'s own copy, not thrown on', function () {
+      const guard = recordGuard.forContext({});
+      const child = Object.freeze({ toString: 1, amount: 1 });
+      const record = { _id: 'shared-child', child };
+      quietly(function () {
+        guard.isolate('treatments', [record], function (r) { return recordGuard.ignoreShadowingKeys(r); })
+          .should.eql([{ _id: 'shared-child', child: { amount: 1 } }]);
+      });
+      child.toString.should.equal(1);
+      guard.endLoad().should.equal(0);
+    });
   });
 
   describe('each member of the class', function () {
