@@ -13,7 +13,7 @@ Was schon da ist:
   - View: `lib/report/pentagon-view.js` (`render(container, …)`, baut DOM und SVG direkt)
   - Presenter: `lib/report_plugins/glucosedistribution.js` (holt Daten, ruft die View auf). Er ist noch lange nicht dünn (rund 640 Zeilen), weil die übrigen Teile des Reports noch nicht aufgeteilt sind.
   - Tests: `tests/pentagon-data.test.js` (Model) und `tests/pentagon-report.test.js` (View).
-  - Andere Reports nutzen die Idee in kleinerem Umfang: `agp-data.js`, `hourly-basal.js`, `daily-distribution.js`.
+  - Andere Reports nutzen die Idee in kleinerem Umfang: `agp-data.js`, `basal-adjustments.js`, `daily-distribution.js`.
 - **Noch nicht aufgeteilt**: `hourlystats` ist ein klassisches Plug-in (HTML als String, jQuery, Berechnung und DOM in einer Datei).
 - **CSS-Basis**: `.report-card`, `.report-scroll`, `.report-bordered-table` (am Ende von `report.css`).
 

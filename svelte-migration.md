@@ -71,7 +71,7 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 
 ### 3.3 Hourly Stats
 - **View**: `lib/report/hourlystats-view.svelte` (große Komponente, mehrere Karten/Charts).
-- **Model**: `lib/report/hourly-basal.js` (Berechnung der stündlichen Basal-Anpassungen; schon beim Pentagon-Vorläufer eingeführt). Nutzt `number-format.js`.
+- **Model**: `lib/report/basal-adjustments.js` (Berechnung der stündlichen Basal-Anpassungen; schon beim Pentagon-Vorläufer eingeführt).
 - **Gemeinsame Komponenten**: `donut-chart.svelte`, `tir-bar.svelte`.
 - **Wanderung der Referenzen**: Der Großteil des bisherigen `hourlystats.js`-HTML/DOM (rund 300+ Zeilen) ist in die View gewandert; der Presenter `lib/report_plugins/hourlystats.js` wurde stark reduziert (rund 334 Zeilen entfernt).
 - **Test**: `tests/hourly-basal-report.test.js` (Modell ohne DOM), Anpassungen in `tests/svelte-mount.js`.
@@ -141,7 +141,7 @@ Hier sind die **wiederverwendbaren** Verschiebungen zusammengefasst, die bei meh
 | Zahlenformatierung (`toFixed` mit Dezimaltrenner) | `lib/report/number-format.js` | `init(client)` liefert `{fixed, rounded}` |
 | Reine Berechnung (Pentagon) | `lib/report/pentagon.js` | Modell, testbar ohne DOM |
 | AGP-Daten/-Abdeckung | `lib/report/agp-data.js` | Datenaufbereitung |
-| Stündliche Basal-Anpassung | `lib/report/hourly-basal.js` | Modell |
+| Stündliche Basal-Anpassung | `lib/report/basal-adjustments.js` | Modell |
 | Perzentil-Serien | `lib/report/percentile.js` | Modell, `buildSeries` |
 | Profil-Helfer | `lib/report/profiles-math.js` | z. B. `toHours` |
 | D3-Tageszeichnung (Day-to-day) | `lib/report/daytoday-draw.js` | aus dem Presenter extrahiert |

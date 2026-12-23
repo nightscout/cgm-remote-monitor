@@ -31,7 +31,13 @@ function relativeSpecifier (spec) {
 }
 function toCommonJS (code, filename) {
   const base = path.dirname(filename);
+  const svelteRoot = path.dirname(require.resolve('svelte/package.json'));
   const resolve = function (spec) {
+    // The public 'svelte' import must come from the client runtime, matching
+    // the webpack build. Node's default require('svelte') resolves to the
+    // server build, whose setContext/getContext are unaware of the client
+    // mounted component and would throw lifecycle_outside_component.
+    if (spec === 'svelte') return path.join(svelteRoot, 'src/index-client.js');
     if (!relativeSpecifier(spec)) return spec;
     return path.resolve(base, spec);
   };
@@ -45,6 +51,11 @@ function toCommonJS (code, filename) {
     // default import of another .svelte component; require resolves it through
     // the .svelte hook and returns the component function itself
     return "const " + name + " = require('" + resolve(spec) + "');";
+  });
+  code = code.replace(new RegExp('^import \\{ ([^}]+) \\} from \'([^\']+)\';', 'gm'), function (match, names, spec) {
+    // named import (e.g. { setContext } from 'svelte'); require resolves bare
+    // specifiers via Node, relative ones through the .svelte hook
+    return "const { " + names + " } = require('" + resolve(spec) + "');";
   });
   code = code.replace(new RegExp('^export default function (' + IDENT + ')?', 'm'), 'module.exports = function');
   return code;

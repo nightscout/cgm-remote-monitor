@@ -41,8 +41,8 @@ describe('Hourly basal report without drawing Day to Day', function () {
 
   it('keeps a single hover tooltip inside the chart container when Show is pressed repeatedly', async function () {
     await render(); await render(); await render();
-    assert.equal(env.document.querySelectorAll('.hourlystats-tooltip').length, 1);
-    assert.equal(env.document.querySelectorAll('#hourlystats-overviewchart > .hourlystats-tooltip').length, 1);
+    assert.equal(env.document.querySelectorAll('.tooltip').length, 1);
+    assert.equal(env.document.querySelectorAll('#hourlystats-overviewchart figure > .tooltip').length, 1);
   });
 
   it('opens directly with the new name and calculated values even when charts are hidden', async function () {
@@ -50,7 +50,7 @@ describe('Hourly basal report without drawing Day to Day', function () {
     data[DAY].netBasalPositive = Array(24).fill(99);
     data[DAY].netBasalNegative = Array(24).fill(0);
     await render();
-    assert.equal(env.document.querySelector(selector + ' h3').textContent, 'Hourly basal adjustments (U)');
+    assert.equal(env.document.querySelector(selector + ' h3').textContent, 'Hourly basal adjustments');
     assert.equal(cells()[0].querySelector('.basal-net').textContent, '-0.50');
     assert.equal(cells()[1].querySelector('.basal-net').textContent, '0.50');
     assert.equal(cells()[2].querySelector('.basal-net').textContent, '0.00');
@@ -65,7 +65,7 @@ describe('Hourly basal report without drawing Day to Day', function () {
     await render(); await render([NEXT]);
     assert.equal(env.document.querySelectorAll(selector).length, 1);
     assert.equal(cells()[0].querySelector('.basal-net').textContent, '0.00');
-    assert.equal(env.document.querySelector(selector + ' tbody th').textContent, NEXT);
+    assert.equal(env.document.querySelector(selector + ' tbody th').textContent, 'Thursday, 10/22/2026');
   });
 
   it('shows an unavailable message without a header-only table when profiles are absent', async function () {

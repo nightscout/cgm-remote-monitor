@@ -10,8 +10,7 @@
    * Props:
    *   xScale/yScale  - D3 scale (or any mapping) for the tick positions
    *   xTicks/yTicks  - tick values in scale-domain units
-   *   width/height   - plot size in px
-   *   top/right/bottom/left - inset from each plot edge in px
+   *   width/height   - plot size in px (SVG coordinate space)
    *   axisClass/gridClass   - CSS classes for the axis and grid groups
    *   xLabel/yLabel  - (value) => label; return ''/null to skip the label
    */
@@ -22,36 +21,35 @@
     yTicks = [],
     width = 0,
     height = 0,
-    padding = {},
     xLabel = (value) => value,
     yLabel = (value) => value,
   } = $props();
 
 </script>
 
-<!-- Grid: vertical + horizontal lines -->
+<!-- Grid: vertical + horizontal lines spanning the whole plot box -->
 <g class="report-chart-grid">
   {#each xTicks as tick (tick)}
     {@const x=xScale(tick)}
-    <line x1={x} x2={x} y1={padding.top} y2={height - padding.bottom} />
+    <line x1={x} x2={x} y1={0} y2={height} />
   {/each}
 </g>
 <g class="report-chart-grid">
   {#each yTicks as tick (tick)}
     {@const y=yScale(tick)}
-    <line x1={padding.left} x2={width - padding.right} y1={y} y2={y}/>
+    <line x1={0} x2={width} y1={y} y2={y}/>
   {/each}
 </g>
 
-<!-- Axis: tick marks + labels -->
+<!-- Axis: tick marks + labels drawn outside the plot (the SVG is overflow: visible) -->
 <g class="report-chart-axis">
   <g>
   {#each xTicks as tick (tick)}
     {@const labelValue = xLabel(tick)}
     {@const x=xScale(tick)}
-    <line x1={x} x2={x} y1={height - padding.bottom} y2={height - padding.bottom + (labelValue ? 9 : 6)}/>
+    <line x1={x} x2={x} y1={height} y2={height + (labelValue ? 6 : 4)}/>
     {#if labelValue !== '' && labelValue !== null && labelValue !== undefined}
-    <text x={x} y={height - padding.bottom + padding.bottom / 2} dy=".8em" text-anchor="middle">{labelValue}</text>
+    <text x={x} y={height + 14} dy=".8em" text-anchor="middle">{labelValue}</text>
     {/if}
   {/each}
   </g>
@@ -59,8 +57,8 @@
   {#each yTicks as tick (tick)}
     {@const y=yScale(tick)}
     {@const label=yLabel(tick)}
-    <line x1={padding.left - (label ? 9 : 6)} x2={padding.left} y1={y} y2={y}/>
-    <text x={padding.left - 12} y={y} dy=".32em" text-anchor="end">{label}</text>
+    <line x1={label ? -8 : -4} x2={0} y1={y} y2={y}/>
+    <text x={-12} y={y} dy=".32em" text-anchor="end">{label}</text>
   {/each}
   </g>
 </g>

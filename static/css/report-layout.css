@@ -31,9 +31,12 @@
 }
 
 /* Breite Inhalte scrollen in der Karte, nicht die Seite */
-.report .report-scroll { max-width: 100%; overflow-x: auto; }
+.report .report-scroll { max-width: 100%; overflow-x: auto; --plot-mt: 30px; --plot-mr: 30px; --plot-mb: 42px; --plot-ml: 42px;}
 .report .report-scroll > figure { margin: 0; }
-.report .report-scroll > table, .report .report-scroll > figure { min-width: 720px; }
+.report .report-scroll > table, .report .report-scroll > figure { min-width: 800px; }
+
+.report .report-scroll figure { position: relative; }
+.report .report-scroll svg { overflow: visible; margin: var(--plot-mt) var(--plot-mr) var(--plot-mb) var(--plot-ml); width: calc(100% - var(--plot-ml) - var(--plot-mr)); height: auto; }
 
 /* Tabellen */
 .report table { border-collapse: collapse; width: 100%; }
@@ -49,3 +52,12 @@
 
 .report-chart-axis text {fill: var(--fill-axis-text); font-size: 14px}
 .report-chart-axis line {stroke: var(--stroke-axis);shape-rendering: crispEdges;}
+
+/* tooltip */
+.report .tooltip {position: absolute;pointer-events: none;display: none;color: var(--text-tooltip);background: var(--bg-surface);text-align: left;padding: 4px;font-size: 14px;line-height: 1.5em;border: 2px solid var(--border-tooltip);border-radius: 8px;float: right;min-width: 150px;max-width: 400px;}
+.report .tooltip-header {font-weight: bolder;border-bottom: 1px solid var(--border-tooltip);text-align: center;}
+.report .tooltip-metrics dl {display: grid;grid-template-columns: auto auto;row-gap: 2px;column-gap: 12px;margin: 0;}
+.report .tooltip-metrics dt {text-align: left;color: var(--text-tooltip-detail);}
+.report .tooltip-metrics dd {text-align: right;margin: 0;}
+
+.report .hover-target { fill: none; pointer-events: all; }

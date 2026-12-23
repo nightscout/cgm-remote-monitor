@@ -1,4 +1,11 @@
 {
+    "U": "IE",
+    "Reduced basal": "Reduziertes Basal",
+    "Additional basal": "Erhöhtes Basal",
+    "Net adjustment": "effektive Anpassung",
+    "Each hour shows reduced basal, additional basal and the net adjustment, in units (U), calculated from uploaded temporary basals and the basal profile.": "Für jede Stunde werden die reduzierte Basalrate, die erhöhte Basalrate sowie die Nettoanpassung in Insulin Einheiten (IE) ausgewiesen – berechnet auf Basis der hochgeladenen temporären Basalraten und des Basalprofils.",
+    "Hourly basal adjustments": "Stündliche Basalanpassung",
+    "Averages use available days for each hour. Counts in parentheses show days with a net reduction or increase. A dash means unavailable data or an hour skipped by daylight saving; repeated hours are combined. Hours follow the report timezone.": "Die Mittelwerte basieren auf den verfügbaren Tagen pro Stunde. Die Zahlen in Klammern geben die Tage mit einer Nettoabnahme oder -zunahme an. Ein Bindestrich bedeutet, dass keine Daten verfügbar sind oder eine Stunde aufgrund der Sommerzeit übersprungen wurde; wiederholte Stunden werden zusammengefasst. Die Stundenangaben richten sich nach der Zeitzone des Berichts.",
     "Listening on port": "Lauscht auf Port",
     "Mo": "Mo",
     "Tu": "Di",

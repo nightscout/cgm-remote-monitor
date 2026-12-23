@@ -296,7 +296,6 @@ label {
 /* profiles report */
 #profiles-chart { width: 100%; height: 100%; }
 
-:is(#percentile-chart, #hourlystats-overviewchart) .percentile-hover-target { fill: none; pointer-events: all; }
 /* loopalyzer report */
 #loopalyzer-charts, #loopalyzer-profiles { padding: 20px; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--text-loopalyzer); }
 /* border-box: the 20px padding of #loopalyzer-charts and #loopalyzer-profiles must not come on top of width: 100% (horizontal scrollbar) */
