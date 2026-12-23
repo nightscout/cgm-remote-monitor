@@ -160,12 +160,15 @@ describe('stored records of an unexpected type on every write path', function ()
     await keepsServing();
   });
 
-  inProcess.it('a plugin pass that throws outside any plugin: the data update still goes out, every viewer is told, the next load recovers', async function () {
+  inProcess.it('a plugin pass that throws outside any plugin: the data update still goes out, an admin notice says so, nothing on the display, the next load recovers', async function () {
     const notifications = self.instance.ctx.notifications;
     const real = notifications.process;
     const emitted = [];
+    const admin = [];
     const onNotify = n => emitted.push(n);
+    const onAdmin = n => admin.push(n);
     self.instance.ctx.bus.on('notification', onNotify);
+    self.instance.ctx.bus.on('admin-notify', onAdmin);
     let thrown = 0;
     notifications.process = function failingOnce () {
       if (!thrown++) throw new TypeError('pass failed');
@@ -180,13 +183,17 @@ describe('stored records of an unexpected type on every write path', function ()
         console.error = saved;
       }
       thrown.should.equal(1);
-      const notice = emitted.find(n => n.isAnnouncement && n.group === 'Data status');
+      // BF-297: no announcement in group "Data status", so no All Clear after it.
+      emitted.filter(n => n.isAnnouncement || n.group === 'Data status').map(n => n.title).should.eql([]);
+      const notice = admin.find(n => /plugin pass/.test(n.message));
       should.exist(notice);
       notice.message.should.containEql('may be out of date');
+      notice.message.should.not.containEql('pass failed');
       await keepsServing();
     } finally {
       notifications.process = real;
       self.instance.ctx.bus.removeListener('notification', onNotify);
+      self.instance.ctx.bus.removeListener('admin-notify', onAdmin);
     }
   });
 

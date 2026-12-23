@@ -46,16 +46,37 @@ function freshServerEnv () {
 let env;
 const language = require('../lib/language')(fs).set('en');
 
+// notices, when given, collects the admin notices: the loader's (through
+// adminnotifies) and the plugins' (through the bus, as on the server).
+// ctx.requested collects every notification the pass requests.
 function makeCtx (notices) {
   const settings = env.settings;
   const ctx = { settings, language, moment: require('moment-timezone'), bus: new EventEmitter(), runtimeState: 'loaded' };
   ctx.levels = require('../lib/levels');
   ctx.levels.translate = language.translate;
-  ctx.plugins = require('../lib/plugins')({ settings, language, levels: ctx.levels, moment: ctx.moment }).registerServerDefaults();
+  ctx.plugins = require('../lib/plugins')({ settings, language, levels: ctx.levels, moment: ctx.moment, bus: ctx.bus }).registerServerDefaults();
   ctx.ddata = require('../lib/data/ddata')();
   ctx.notifications = require('../lib/notifications')(env, ctx);
+  watchRequests(ctx);
   ctx.adminnotifies = { addNotify: function (n) { if (notices) notices.push(n); } };
+  ctx.bus.on('admin-notify', ctx.adminnotifies.addNotify);
   return ctx;
+}
+
+function watchRequests (ctx) {
+  const requestNotify = ctx.notifications.requestNotify;
+  ctx.requested = [];
+  ctx.notifications.requestNotify = function watched (notify) {
+    ctx.requested.push(notify);
+    return requestNotify.apply(this, arguments);
+  };
+}
+
+// BF-297: a left-out record or a failed plugin is never a notification on
+// the main display (an announcement in group "Data status" alternates with
+// an All Clear, and each one is pushed).
+function dataStatus (list) {
+  return list.filter(n => n.isAnnouncement || n.group === 'Data status' || (n.plugin && n.plugin.name === 'datastatus'));
 }
 
 function fill (ddata) {
@@ -290,7 +311,8 @@ describe('stored records of an unexpected type', function () {
     // IOB, COB and the bolus wizard preview after a load and a plugin pass,
     // with the meal bolus changed by mutate (or not at all).
     function totals (mutate) {
-      const ctx = makeCtx();
+      const admin = [];
+      const ctx = makeCtx(admin);
       const ddata = fill(ctx.ddata);
       if (mutate) mutate(ddata.treatments.find(t => t._id === MEAL));
       const emitted = [];
@@ -313,7 +335,9 @@ describe('stored records of an unexpected type', function () {
         , bwp: sbx.properties.bwp && sbx.properties.bwp.bolusEstimate
         , kept: ddata.treatments.some(t => t._id === MEAL)
         , leftOut: ddata.clinicalRecordsLeftOut
-        , notices: emitted.filter(n => n.isAnnouncement && n.group === 'Data status')
+        , notices: admin
+        , display: dataStatus(emitted).concat(dataStatus(ctx.requested))
+        , clears: emitted.filter(n => n.clear)
       };
     }
 
@@ -324,6 +348,7 @@ describe('stored records of an unexpected type', function () {
       baseline.kept.should.equal(true);
       baseline.leftOut.should.equal(0);
       baseline.notices.should.have.length(0);
+      baseline.display.should.have.length(0);
       const fields = shapes.leaves(shapes.TREATMENTS[0]).filter(path => !AMOUNT_FIELDS.includes(path[0])).concat([['detail']]);
       const differences = [];
       fields.forEach(function (path) {
@@ -332,13 +357,14 @@ describe('stored records of an unexpected type', function () {
           ['iob', 'cob', 'bwp', 'kept', 'leftOut'].forEach(function (key) {
             if (result[key] !== baseline[key]) differences.push(path.join('.') + '=' + name + ' ' + key + ' ' + baseline[key] + ' -> ' + result[key]);
           });
-          if (result.notices.length) differences.push(path.join('.') + '=' + name + ' raised the display notice');
+          if (result.notices.length) differences.push(path.join('.') + '=' + name + ' raised an admin notice');
+          if (result.display.length) differences.push(path.join('.') + '=' + name + ' raised a display notice');
         });
       });
       differences.should.eql([]);
     });
 
-    it('a treatment whose insulin or carbs cannot be read is left out and every viewer is told', function () {
+    it('a treatment whose insulin or carbs cannot be read is left out and one admin notice says so, nothing on the display', function () {
       const unreadable = Object.entries(shapes.SHAPES).filter(([, shape]) => shape !== null && shape !== '' && typeof shape !== 'number');
       unreadable.length.should.be.above(3);
       ['insulin', 'carbs'].forEach(function (field) {
@@ -347,27 +373,39 @@ describe('stored records of an unexpected type', function () {
           result.kept.should.equal(false, field + '=' + name);
           result.leftOut.should.equal(1, field + '=' + name);
           result.notices.should.have.length(1, field + '=' + name);
-          result.notices[0].message.should.containEql(recordGuard.CLINICAL_NOTICE.message);
-          result.notices[0].level.should.equal(require('../lib/levels').INFO);
+          result.notices[0].title.should.equal(recordGuard.NOTICE.title);
+          result.notices[0].message.should.containEql('insulin on board and carbs on board may be incomplete');
+          result.display.should.have.length(0, field + '=' + name);
+          result.clears.should.have.length(0, field + '=' + name);
         });
       });
     });
 
-    it('the display notice stops with the load that no longer leaves a treatment out', function () {
-      const ctx = makeCtx();
+    it('a left-out insulin treatment raises an admin notice only: no notification, no Data status request, across loads', function () {
+      const admin = [];
+      const ctx = makeCtx(admin);
       const emitted = [];
       ctx.bus.on('notification', n => emitted.push(n));
-      quietly(function () {
-        let ddata = fill(ctx.ddata);
-        ddata.treatments.find(t => t._id === MEAL).insulin = 'x';
-        completeLoad(ddata, env, ctx);
-        pluginPass(ctx);
-        ddata = fill(ctx.ddata);
-        completeLoad(ddata, env, ctx);
-        pluginPass(ctx);
-      });
-      const ours = emitted.filter(n => n.group === 'Data status');
-      ours.map(n => n.clear ? 'clear' : 'notice').should.eql(['notice', 'clear']);
+      const realNow = Date.now;
+      Date.now = () => shapes.now;
+      try {
+        quietly(function () {
+          let ddata = fill(ctx.ddata);
+          ddata.treatments.find(t => t._id === MEAL).insulin = 'x';
+          completeLoad(ddata, env, ctx);
+          pluginPass(ctx);
+          ddata = fill(ctx.ddata);
+          completeLoad(ddata, env, ctx);
+          pluginPass(ctx);
+        });
+      } finally {
+        Date.now = realNow;
+      }
+      emitted.should.eql([]);
+      dataStatus(ctx.requested).should.eql([]);
+      admin.should.have.length(1);
+      admin[0].message.should.containEql(recordGuard.NOTICE.message);
+      admin[0].message.should.containEql('insulin on board and carbs on board may be incomplete');
     });
 
     it('a nested object whose _id cannot be converted: the record is kept and the _id is read as text', function () {
@@ -409,7 +447,7 @@ describe('stored records of an unexpected type', function () {
       const settings = Object.assign({}, env.settings, { enable: env.settings.enable.concat(['brokenprops', 'brokenchecks', 'brokenpill']) });
       quietly(function () {
         // Registered first, so every server plugin runs after them.
-        ctx.plugins = require('../lib/plugins')({ settings, language, levels: ctx.levels, moment: ctx.moment });
+        ctx.plugins = require('../lib/plugins')({ settings, language, levels: ctx.levels, moment: ctx.moment, bus: ctx.bus });
         ctx.plugins.register([
           { name: 'brokenprops', label: 'Broken values', pluginType: 'pill-minor', setProperties () { throw new TypeError('in setProperties'); }
             , updateVisualisation () { throw new Error('not reached: its properties failed'); } }
@@ -423,7 +461,9 @@ describe('stored records of an unexpected type', function () {
 
     function lowPass (ctx, passes) {
       const emitted = [];
+      const admin = [];
       ctx.bus.on('notification', n => emitted.push(n));
+      ctx.bus.on('admin-notify', n => admin.push(n));
       let sbx;
       const lines = quietly(function () {
         for (let i = 0; i < passes; i++) {
@@ -437,7 +477,7 @@ describe('stored records of an unexpected type', function () {
           sbx = pluginPass(ctx);
         }
       });
-      return { emitted, sbx, lines };
+      return { emitted, admin, sbx, lines };
     }
 
     it('a plugin that throws in setProperties or checkNotifications skips that plugin only; the low alarm still fires', function () {
@@ -455,13 +495,20 @@ describe('stored records of an unexpected type', function () {
       errors.join('\n').should.not.containEql('in setProperties');
     });
 
-    it('every viewer is told which checks could not run, in plain words', function () {
-      const { emitted } = lowPass(brokenCtx(), 1);
-      const notices = emitted.filter(n => n.isAnnouncement && n.group === 'Data status');
-      notices.should.have.length(1);
-      notices[0].message.should.containEql('Broken values');
-      notices[0].message.should.containEql('Broken checks');
-      notices[0].message.should.containEql('may be out of date');
+    it('a failed plugin raises one admin notice per plugin and reason, and nothing on the display', function () {
+      const ctx = brokenCtx();
+      const { emitted, admin } = lowPass(ctx, 3);
+      dataStatus(emitted).should.eql([]);
+      dataStatus(ctx.requested).should.eql([]);
+      emitted.filter(n => n.clear).should.eql([]);
+      admin.should.have.length(2);
+      const text = admin.map(n => n.title + ' ' + n.message).join('\n');
+      text.should.containEql('Broken values');
+      text.should.containEql('Broken checks');
+      text.should.containEql('may be out of date');
+      // The error's message can quote stored values; only its kind and location.
+      text.should.not.containEql('in setProperties');
+      text.should.not.containEql('in checkNotifications');
     });
 
     it('in the browser, a pill whose plugin failed says it is unavailable', function () {
