@@ -106,6 +106,10 @@ on, and both may change in a later release. See
 
 ### Fixed
 
+- **Glucose alarms** stay active when the readings stop or the sensor sends an
+  error code. The server cleared them after 10 minutes without a reading, or at
+  once for an error code, as if glucose were back in range. A current reading in
+  range, a snooze or a logged treatment ends them.
 - **Treatment and activity timestamps** from older xDrip+ versions can contain
   Persian or Arabic-Indic digits. API v1 accepts those digits in `created_at`
   and still requires an explicit UTC offset. A response that used this
