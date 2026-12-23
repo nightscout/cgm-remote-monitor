@@ -1,0 +1,89 @@
+{
+  "skills": {
+    "frontend-accessibility-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "e967b71ca54deb2c4544f401144cb84ce4a9c9bdfe1cc78d613f089ed02fccc1",
+      "skillPath": "skills/frontend-accessibility-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-async-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "9e5ed2be8b7ef142a169ef0fabd5e7c143c3f8a8689d4db874021fa35bc816b2",
+      "skillPath": "skills/frontend-async-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-internationalization-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "3cb6138cb2a28f9b398da9b4beecb05654bfa5950449820577e9b5c8bb8e3fb2",
+      "skillPath": "skills/frontend-internationalization-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-js-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "cc63d5bdbfd492917e279cdb0eda5e41e94fac7739bd63be8075e3407bb3e5ac",
+      "skillPath": "skills/frontend-js-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-react-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "686a7215e3763a3b3789b404ad52f364d2365d6cc2b1c099c3efe40f97e6af88",
+      "skillPath": "skills/frontend-react-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-react-router-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "05786a846e4e5f62418a3af3fe097f3a42dab1bb3d9ccc1999a82e4806b6dfe4",
+      "skillPath": "skills/frontend-react-router-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-tailwind-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "b79c438edf4dd9ac08ef76c2a8cc40c43e3e39e6634406cc8c9a4a9bfd600dd2",
+      "skillPath": "skills/frontend-tailwind-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "frontend-testing-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "2fdf92b7d78cd2871c8380929b42a776bd671a0f6407aa45e1ea8d65b2cf020e",
+      "skillPath": "skills/frontend-testing-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "owasp-security-check": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "a1439994acc9dfc5e0af601ef66c86dc7f763803c51c97c7d763a2d7fb28f37c",
+      "skillPath": "skills/owasp-security-check/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "responsive-design": {
+      "commit": "1f81e6c0ec110edb0886e731aefe325604aac4a7",
+      "computedHash": "3ff2c1acd7067b5fbd30dc370364054f7d470d26e288cf3d454fed457478cdc0",
+      "skillPath": "plugins/ui-design/skills/responsive-design/SKILL.md",
+      "source": "wshobson/agents",
+      "sourceType": "github"
+    },
+    "ruby-on-rails-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "e3c9577b1ff739f633950ade71f55bf694e243c20fb018eb1089963e79dbd3d2",
+      "skillPath": "skills/ruby-on-rails-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    },
+    "skill-writing-best-practices": {
+      "commit": "40e21b46189d5c7de6610b68a25280af863f8775",
+      "computedHash": "5c53826688ad96ce028e2fd9b9c68ae3658a0cf340b339dc678345e4e0fc5a3d",
+      "skillPath": "skills/skill-writing-best-practices/SKILL.md",
+      "source": "sergiodxa/agent-skills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
