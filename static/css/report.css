@@ -243,11 +243,6 @@ label {
 #daytodaycharts > .daily-report-card { padding: 10px 14px; margin: 0 0 16px; }
 #daytodaycharts svg rect, #daytodaycharts svg path,#daytodaycharts svg circle, #daytodaycharts svg polyline,#daytodaycharts svg line {  -webkit-print-color-adjust: exact;  print-color-adjust: exact;}
 
-/* Weekly chart styles share the static report stylesheet. */
-#weektoweekcharts {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
-#weektoweekcharts svg {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
-#weektoweekcharts svg text {  fill: var(--fill-axis-text);}
-#weektoweekcharts svg rect, #weektoweekcharts svg circle, #weektoweekcharts svg path {  -webkit-print-color-adjust: exact;  print-color-adjust: exact;}
 /* Stable-width daily inspection panel with a single time header and aligned rows. */
 .tooltip.daytoday-reading-tooltip { box-sizing: border-box; width: min(280px, calc(100vw - 16px)); padding: 12px 14px; font-variant-numeric: tabular-nums; }
 .tooltip.daytoday-reading-tooltip .daily-tooltip-header { display: flex; align-items: baseline; justify-content: space-between; padding-bottom: 9px; margin-bottom: 4px; border-bottom: 1px solid var(--border-daily-tooltip-header); }
@@ -448,13 +443,6 @@ label {
 .daily-chart-svg .daily-hover-dot { r: 4px; fill: var(--fill-surface); stroke: var(--glucose-stroke); stroke-width: 1.75; }
 .daily-chart-svg .daily-basal-focus { r: 3.5px; fill: var(--fill-surface); stroke: var(--stroke-basal); stroke-width: 1.75; }
 
-/* Week to week report */
-.wtw-combo-hatch { fill: none; stroke: var(--stroke-wtw-combo-hatch); stroke-width: 2; }
-#weektoweekcharts .wtw-target-band { fill: var(--fill-target-band); }
-#weektoweekcharts .axis { stroke: var(--stroke-axis); shape-rendering: crispEdges; fill: none; }
-#weektoweekcharts .axis text { stroke: none; fill: var(--fill-axis-text); }
-#weektoweekcharts .wtw-sample { fill-opacity: 100%; }
-
 /* Calibrations report */
 #calibrations-chart .axis { stroke: var(--stroke-axis); shape-rendering: crispEdges; fill: none; }
 #calibrations-chart .axis text { stroke: none; fill: var(--fill-axis-text); }
@@ -511,13 +499,8 @@ label {
 .rp-edittreatment-dialog .ui-dialog-buttonset button:first-child { float: left; }
 
 /* Stroke styling for the remaining report charts. */
-:is(#calibrations-chart, #weektoweekcharts) .high-line { stroke: var(--stroke-grid); }
+#calibrations-chart .high-line { stroke: var(--stroke-grid); }
 #calibrations-chart .calibrations-point { r: 5px; stroke: var(--stroke-halo); stroke-width: 1; }
-#weektoweekcharts .wtw-target-band { stroke: none; }
-/* Samples: translucent fill with an opaque outline in the same weekday colour. */
-#weektoweekcharts .wtw-sample { stroke: var(--wtw-day); stroke-width: 1; }
-/* Meter readings keep their dark, thicker outline. */
-#weektoweekcharts .wtw-sample.is-mbg { opacity: 100%; stroke: var(--stroke-sample); stroke-width: 2; }
 #agp-chart :is(.agp-median, .agp-target-line), #agp-daily .agp-daily-line { fill: none; stroke: var(--stroke-basal); stroke-width: 1; }
 #agp-chart .agp-median { stroke-width: 2.5; }
 #agp-chart .agp-target-line { stroke-dasharray: 4, 3; }
@@ -550,19 +533,6 @@ label {
 .daily-chart-svg .daytoday-sample:is(.is-concealed, .is-connected) { fill: transparent; }
 .daily-chart-svg .daytoday-sample.is-connected { r: 6px; }
 .daily-chart-svg .daytoday-sample.is-connected.is-highlighted { r: 4px; fill: var(--fill-surface); }
-
-/* Week to week: one colour per weekday, shared by samples and legend. */
-.wtw-day-0 { --wtw-day: var(--fill-wtw-day-0); fill: var(--wtw-day); }
-.wtw-day-1 { --wtw-day: var(--fill-wtw-day-1); fill: var(--wtw-day); }
-.wtw-day-2 { --wtw-day: var(--fill-wtw-day-2); fill: var(--wtw-day); }
-.wtw-day-3 { --wtw-day: var(--fill-wtw-day-3); fill: var(--wtw-day); }
-.wtw-day-4 { --wtw-day: var(--fill-wtw-day-4); fill: var(--wtw-day); }
-.wtw-day-5 { --wtw-day: var(--fill-wtw-day-5); fill: var(--wtw-day); }
-.wtw-day-6 { --wtw-day: var(--fill-wtw-day-6); fill: var(--wtw-day); }
-.wtw-legend-swatch circle { r: 40px; }
-#weektoweekcharts .wtw-sample { r: var(--report-sample-r); }
-#weektoweekcharts .wtw-sample.is-mbg { r: 4px; }
-#weektoweekcharts .wtw-sample.is-raw { fill: transparent; stroke: none; }
 
 /* d3 axis defaults, formerly written as SVG attributes by d3 (see lib/report/plain-axis.js).
    Kept at low specificity so each report's own axis rules still win. */
@@ -663,11 +633,6 @@ label {
 /* Period and CGM coverage, shown once above all reports. */
 .report-summary { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 12px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
 .report-summary:empty { display: none; }
-
-/* Week to week: the date stays at the left edge while the chart is scrolled sideways. */
-#weektoweekcharts .wtw-card { container-type: inline-size; }
-#weektoweekcharts .wtw-chart-date { position: sticky; left: 0; width: 100cqw; box-sizing: border-box; margin-bottom: 4px; }
-@media print { #weektoweekcharts .wtw-chart-date { position: static; width: auto; } }
 
 /* Day to day: display options grouped into a responsive grid, collapsible via <details>. */
 .daily-display-controls { margin-bottom: 16px; }

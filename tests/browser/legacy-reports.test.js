@@ -770,9 +770,9 @@ describe('legacy reports in a real browser', function () {
   it('should produce week to week report', async function () {
     await withReports(async page => {
       await page.locator('#weektoweek').click();
-      for (const scale of ['wrp_log', 'wrp_linear']) {
-        await page.locator('#' + scale).check(); await show(page);
-        const colors = await page.locator('#weektoweek-placeholder circle[cx][cy]').evaluateAll(nodes => nodes.filter(node => node.__data__.type === 'sgv').map(node => getComputedStyle(node).fill));
+      for (const scale of ['log', 'linear']) {
+        await page.selectOption('#wrp_scale', scale); await show(page);
+        const colors = await page.locator('#weektoweek-placeholder circle.wtw-sample').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fill));
         assert.equal(colors.length, 16);
         for (const color of ['31, 119, 180', '255, 127, 14', '44, 160, 44', '214, 39, 40', '148, 103, 189', '140, 86, 75', '23, 190, 207']) assert.ok(colors.includes('rgb(' + color + ')'));
       }

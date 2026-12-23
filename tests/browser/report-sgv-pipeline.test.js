@@ -15,7 +15,7 @@ const HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
   '<ul id="tabnav"></ul><div id="pluginchartplaceholders"></div>' +
   '<button id="rp_show">Show</button><input id="rp_from"><input id="rp_to">' +
   '<input id="rp_targetlow"><input id="rp_targethigh">' +
-  '<select id="rp_scale"><option value="linear">linear</option></select><input id="wrp_linear" type="radio">' +
+  '<select id="rp_scale"><option value="linear">linear</option></select>' +
   '<input id="rp_oldestontop" type="radio" checked>' +
   '<input id="rp_enabledate" type="checkbox" checked>' +
   '<input id="rp_mo" type="checkbox" checked><input id="rp_tu" type="checkbox" checked>' +
