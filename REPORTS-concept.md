@@ -22,7 +22,7 @@ Problems:
 1. Most plug-ins (`hourlystats`, `dailystats`, `percentile`, `success`, `treatments` …) mix calculation, HTML strings and DOM access in one file.
 2. Every report builds its own HTML, mostly with string concatenation and jQuery, the pentagon with DOM/SVG calls. lit-html is not used anywhere yet. The structure is not uniform.
 3. Layout rules often hang on IDs (`#daytodaycharts …`, `#profiles …`). This makes `report.css` long, and every new report needs new CSS.
-4. A new report needs changes in several places: `index.js` (require and entry) and `reportclient.js`, which contains a hard-coded list for lazy rendering (`daytoday`, `treatments`, `weektoweek`, `loopalyzer`).
+4. A new report needs changes in several places: `index.js` (require and entry) and `reportclient.js`, which contains a hard-coded list for lazy rendering (`dayToDay`, `treatments`, `weekToWeek`, `loopalyzer`).
 5. The presenters can only be tested with a browser, jQuery and `window.Nightscout`.
 
 ## 2. Target picture: MVP per report
@@ -250,7 +250,7 @@ The change is done in small steps that can each be verified, so the reports keep
 | 2 | Extend the plug-in contract (`order`, `lazy`) and replace the hard-coded name list in `reportclient.js`. | low |
 | 3 | Convert `hourlystats` to the structure in 4.2 (serves as the reference report; the pentagon is the model for the model/view split). | low |
 | 4 | Convert the simple reports one after another to model, view and presenter: `dailystats`, `percentile`, `success`, `glucosedistribution`, `calibrations`. | medium |
-| 5 | Large reports last: `treatments`, `profiles`, `agp`, `daytoday`, `weektoweek`, `loopalyzer`. Remove the ID selectors from `report.css` along the way. | high |
+| 5 | Large reports last: `treatments`, `profiles`, `agp`, `dayToDay`, `weekToWeek`, `loopalyzer`. Remove the ID selectors from `report.css` along the way. | high |
 | 6 | Automatic registration in `index.js` (section 3.2) and a test that checks all plug-in files. | low |
 
 For every step: existing tests (`tests/*report*.test.js`, `tests/modern-reports.test.js`) stay green, and every new model gets its own test.

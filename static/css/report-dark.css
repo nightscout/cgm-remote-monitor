@@ -52,6 +52,7 @@
   --text-daily-chart-legend: var(--color-blue-21);
   --text-daily-trend-pill: var(--color-blue-21);
   --text-daily-treatment-bolus: var(--color-blue-17);
+  --text-daily-treatment-carbs: var(--color-orange-14);
   --text-daily-option-insulin: var(--color-blue-17);
   --text-daily-option-carbs: var(--color-orange-14);
   --text-daily-option-basal: var(--color-blue-19);
@@ -178,9 +179,8 @@
   --fill-daily-note-text: var(--color-neutral-17);
   --fill-surface: var(--color-neutral-03);
   --fill-agp-axis-label: var(--color-blue-15);
-  --fill-target-band: var(--color-alpha-26);
+  --fill-target-band: var(--color-alpha-13);
   --fill-daily-target-band: var(--color-alpha-29);
-  --fill-percentile-target-band: var(--color-alpha-17);
   --fill-daytoday-sample-is-raw: var(--color-blue-15);
   --fill-daytoday-sample-is-prediction: var(--color-violet-06);
   --fill-tempbasalarea: var(--color-alpha-08);
@@ -200,7 +200,6 @@
   --stroke-basal: var(--color-blue-16);
   --stroke-halo: var(--color-neutral-03);
   --stroke-daily-bgcheck: var(--color-red-15);
-  --stroke-wtw-combo-hatch: var(--color-blue-19);
   --stroke-daily-iob-line: var(--color-blue-16);
   --stroke-daily-cob-line: var(--color-orange-14);
   --stroke-daily-carbs-bar: var(--color-orange-14);
@@ -211,7 +210,7 @@
   --stroke-gd-pentagon-patient: var(--color-amber-04);
   --stroke-sample: var(--color-neutral-03);
   --stroke-domain: var(--color-neutral-08);
-  --stroke-percentile-hover-line: var(--color-blue-21);
+  --stroke-hover-line: var(--color-blue-21);
   --stroke-daily-hover-guide: var(--color-blue-21);
 
   /* ---- Gradient stops / shadows / series / tables / profiles ---- */

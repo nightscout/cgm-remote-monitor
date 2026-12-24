@@ -22,7 +22,7 @@ Probleme:
 1. Die meisten Plug-ins (`hourlystats`, `dailystats`, `percentile`, `success`, `treatments` …) mischen Berechnung, HTML-Strings und DOM-Zugriffe in einer Datei.
 2. Jeder Report baut sein HTML selbst, meist mit String-Konkatenation und jQuery, das Pentagon mit DOM/SVG-Aufrufen. lit-html wird bisher nirgends verwendet. Die Struktur ist nicht einheitlich.
 3. Layout-Regeln hängen oft an IDs (`#daytodaycharts …`, `#profiles …`). Das macht `report.css` lang, und für neue Reports muss immer neues CSS her.
-4. Ein neuer Report braucht Änderungen an mehreren Stellen: `index.js` (require und Eintrag) und `reportclient.js`. Dort steht eine hartcodierte Liste für das Lazy-Rendering (`daytoday`, `treatments`, `weektoweek`, `loopalyzer`).
+4. Ein neuer Report braucht Änderungen an mehreren Stellen: `index.js` (require und Eintrag) und `reportclient.js`. Dort steht eine hartcodierte Liste für das Lazy-Rendering (`dayToDay`, `treatments`, `weekToWeek`, `loopalyzer`).
 5. Die Presenter sind nur mit Browser, jQuery und `window.Nightscout` testbar.
 
 ## 2. Zielbild: MVP pro Report
@@ -250,7 +250,7 @@ Die Umstellung geschieht in kleinen, einzeln prüfbaren Schritten, damit die Rep
 | 2 | Plug-in-Vertrag erweitern (`order`, `lazy`) und die hartcodierte Namensliste in `reportclient.js` ersetzen. | gering |
 | 3 | `hourlystats` auf die Struktur 4.2 umstellen (dient als Referenz-Report; für die Trennung von Model und View ist das Pentagon das Vorbild). | gering |
 | 4 | Einfache Reports nacheinander auf Model, View und Presenter umbauen: `dailystats`, `percentile`, `success`, `glucosedistribution`, `calibrations`. | mittel |
-| 5 | Große Reports zuletzt: `treatments`, `profiles`, `agp`, `daytoday`, `weektoweek`, `loopalyzer`. Dabei die ID-Selektoren aus `report.css` abbauen. | hoch |
+| 5 | Große Reports zuletzt: `treatments`, `profiles`, `agp`, `dayToDay`, `weekToWeek`, `loopalyzer`. Dabei die ID-Selektoren aus `report.css` abbauen. | hoch |
 | 6 | Automatische Registrierung in `index.js` (Abschnitt 3.2) und Test, der alle Plug-in-Dateien prüft. | gering |
 
 Pro Schritt gilt: vorhandene Tests (`tests/*report*.test.js`, `tests/modern-reports.test.js`) laufen grün, und für jedes neue Model gibt es einen eigenen Test.

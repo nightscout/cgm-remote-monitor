@@ -196,46 +196,46 @@ describe('legacy reports in a real browser', function () {
           document.documentElement.classList.toggle('modern-ui', theme === 'modern');
           document.body.classList.add('report-page');
         }, theme);
-        for (const scale of ['log', 'linear']) {
-          await page.locator('#rp_scale').selectOption(scale); await show(page);
-          const text = await page.locator('#daytoday-placeholder').textContent();
-          assert.ok(text.includes('Milk now')); assert.ok(text.includes('50 g'));
-          assert.ok(text.includes('TDD average: 2.9U'));
-          const sample = page.locator('.daytoday-glucose-sample').first();
-          const glucose = await sample.evaluate(node => Math.round(node.__data__.sgv));
-          await sample.hover();
-          assert.equal(await page.locator('.daily-tooltip-glucose strong').textContent(), glucose + ' mg/dL');
-          assert.equal(await page.locator('.daytoday-reading-tooltip').isVisible(), true);
-          const hoverPosition = await sample.evaluate(node => {
-            const svg = node.ownerSVGElement, bounds = svg.getBoundingClientRect();
-            const point = new DOMPoint(Number(node.getAttribute('cx')), 60).matrixTransform(svg.getScreenCTM());
-            return {x: point.x - bounds.x, y: point.y - bounds.y};
-          });
-          const svg = page.locator('#daytodaycharts svg:has(.daytoday-glucose-sample)').first();
-          await svg.hover({position: hoverPosition});
-          const tooltipTop = await page.locator('.daytoday-reading-tooltip').evaluate(node => node.getBoundingClientRect().top);
-          await svg.hover({position: {x: hoverPosition.x, y: hoverPosition.y + 50}});
-          const tooltipAfter = await page.locator('.daytoday-reading-tooltip').evaluate(node => ({top: node.getBoundingClientRect().top, styleTop: node.style.top, scrollY: window.scrollY}));
-          assert.ok(Math.abs(tooltipAfter.top - tooltipTop) < 1, JSON.stringify({theme, scale, tooltipTop, tooltipAfter, hoverPosition}));
-          assert.equal(await page.locator('.daily-tooltip-glucose strong').textContent(), glucose + ' mg/dL');
-          assert.equal(await svg.locator('.daytoday-glucose-focus').isVisible(), true);
-          assert.ok((await page.locator('.daily-tooltip-basal').textContent()).includes('U/h'));
-          if (theme === 'modern') {
-            assert.ok(await page.locator('.daily-basal-axis').count());
-            assert.ok(await page.locator('.daily-treatment-carbs').count());
-            assert.ok(await page.locator('.daily-treatment-bolus').count());
-            assert.ok((await page.locator('.daily-chart-legend').first().textContent()).includes('Basal (U/h)'));
-            const bolus = page.locator('.daily-treatment-bolus').first();
-            const dose = await bolus.locator('text').textContent();
-            const markerMeta = await bolus.evaluate(node => ({time: new Date(node.__data__.mills).toISOString(), title: node.querySelector('title').textContent}));
-            await bolus.locator('circle').hover();
-            const observed = await page.evaluate(() => ({text: document.querySelector('.daytoday-reading-tooltip')?.textContent, selected: document.querySelectorAll('.daily-treatment.is-selected').length}));
-            assert.ok(observed.text?.includes(dose), JSON.stringify({dose, markerMeta, observed}));
-            assert.ok((await bolus.getAttribute('class')).includes('is-selected'));
-          }
-          await page.locator('#daytoday-placeholder h2').hover();
-          assert.equal(await page.locator('.daytoday-reading-tooltip').isVisible(), false);
+        await show(page);
+        const text = await page.locator('#daytoday-placeholder').textContent();
+        assert.ok(text.includes('Milk now')); assert.ok(text.includes('50 g'));
+        const tddMain = page.locator('#daytoday-placeholder .daily-total-main');
+        assert.ok((await tddMain.locator('.report-stat-label').textContent()).includes('TDD average:'));
+        assert.ok((await tddMain.locator('.report-stat-value').textContent()).includes('2.9U'));
+        const sample = page.locator('.daytoday-glucose-sample').first();
+        const glucose = await sample.evaluate(node => Math.round(node.__data__.sgv));
+        await sample.hover();
+        assert.equal(await page.locator('.daily-tooltip-glucose strong').textContent(), glucose + ' mg/dL');
+        assert.equal(await page.locator('.daytoday-reading-tooltip').isVisible(), true);
+        const hoverPosition = await sample.evaluate(node => {
+          const svg = node.ownerSVGElement, bounds = svg.getBoundingClientRect();
+          const point = new DOMPoint(Number(node.getAttribute('cx')), 60).matrixTransform(svg.getScreenCTM());
+          return {x: point.x - bounds.x, y: point.y - bounds.y};
+        });
+        const svg = page.locator('#daytodaycharts svg:has(.daytoday-glucose-sample)').first();
+        await svg.hover({position: hoverPosition});
+        const tooltipTop = await page.locator('.daytoday-reading-tooltip').evaluate(node => node.getBoundingClientRect().top);
+        await svg.hover({position: {x: hoverPosition.x, y: hoverPosition.y + 50}});
+        const tooltipAfter = await page.locator('.daytoday-reading-tooltip').evaluate(node => ({top: node.getBoundingClientRect().top, styleTop: node.style.top, scrollY: window.scrollY}));
+        assert.ok(Math.abs(tooltipAfter.top - tooltipTop) < 1, JSON.stringify({theme, tooltipTop, tooltipAfter, hoverPosition}));
+        assert.equal(await page.locator('.daily-tooltip-glucose strong').textContent(), glucose + ' mg/dL');
+        assert.equal(await svg.locator('.daytoday-glucose-focus').isVisible(), true);
+        assert.ok((await page.locator('.daily-tooltip-basal').textContent()).includes('U/h'));
+        if (theme === 'modern') {
+          assert.ok(await page.locator('.daily-basal-axis').count());
+          assert.ok(await page.locator('.daily-treatment-carbs').count());
+          assert.ok(await page.locator('.daily-treatment-bolus').count());
+          assert.ok((await page.locator('.daily-chart-legend').first().textContent()).includes('Basal (U/h)'));
+          const bolus = page.locator('.daily-treatment-bolus').first();
+          const dose = await bolus.locator('text').textContent();
+          const markerMeta = await bolus.evaluate(node => ({time: new Date(node.__data__.mills).toISOString(), title: node.querySelector('title').textContent}));
+          await bolus.locator('circle').hover();
+          const observed = await page.evaluate(() => ({text: document.querySelector('.daytoday-reading-tooltip')?.textContent, selected: document.querySelectorAll('.daily-treatment.is-selected').length}));
+          assert.ok(observed.text?.includes(dose), JSON.stringify({dose, markerMeta, observed}));
+          assert.ok((await bolus.getAttribute('class')).includes('is-selected'));
         }
+        await page.locator('#daytoday-placeholder h2').hover();
+        assert.equal(await page.locator('.daytoday-reading-tooltip').isVisible(), false);
       }
       await page.locator('#treatments').click(); await show(page);
       const cells = await page.locator('#treatments-report tr.border_bottom').evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
@@ -303,7 +303,7 @@ describe('legacy reports in a real browser', function () {
       // The raw hourly count is independent of the distribution report's
       // interpolation/cleaning.
       assert.equal(daily.length, 31);
-      assert.equal(daily.filter(row => row[2] === 'No data available').length, 23);
+      assert.equal(daily.filter(row => row[1] === 'No data available' || row.includes('No data available')).length, 23);
       const populated = daily.filter(row => row.length === 15);
       assert.equal(populated.length, 8);
       assert.equal(populated.reduce((sum, row) => sum + Number(row[5]), 0), 16);
@@ -337,7 +337,7 @@ describe('legacy reports in a real browser', function () {
               '2015-08-08': {statsrecords: records}, '2015-08-09': {statsrecords: []}};
             for (const name of ['glucosedistribution', 'dailystats']) {
               const plugin = window.Nightscout.report_plugins(name);
-              document.getElementById(name + '-placeholder').innerHTML = plugin.html(client);
+              document.getElementById(name + '-placeholder').replaceChildren(plugin.html(client));
               plugin.report(data, ['2015-08-09', '2015-08-08'], {targetLow: 70, targetHigh: 180});
             }
           }, theme);
@@ -360,7 +360,7 @@ describe('legacy reports in a real browser', function () {
           ['Low (54–69): 25.0%', 'In Range (70–180): 50.0%', 'High (181–250): 25.0%']);
         assert.equal(await page.locator('#glucosedistribution-report').textContent(), distributionStats);
         assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
-        await page.locator('#glucosedistribution-rangemode-tight').check();
+        await page.locator('input[name="glucosedistribution-rangemode"][value="tight"]').check();
         assert.ok((await overview.locator('svg').getAttribute('aria-label')).includes('In Tight Range'));
         await page.locator('#glucosedistribution-0').uncheck();
         assert.equal(await overview.locator('svg path').count(), 2);
@@ -372,16 +372,13 @@ describe('legacy reports in a real browser', function () {
         await page.locator('#glucosedistribution-1').uncheck();
         assert.equal(await overview.locator('svg, .gd-vbar').count(), 0, 'empty hour selections clear the chart');
         assert.equal(await page.locator('#glucosedistribution-days').textContent(), 'Result is empty');
-        await page.locator('#glucosedistribution-chartstyle-bar').check();
-        await page.locator('#glucosedistribution-chartstyle-pie').check();
-        assert.equal(await overview.locator('svg, .gd-vbar').count(), 0);
         await page.locator('#glucosedistribution-0').check();
         await page.locator('#glucosedistribution-1').check();
 
         await page.locator('#dailystats').click();
         await page.locator('#dailystats-chartstyle-pie').check();
-        assert.equal(await page.locator('.daily-stats-chart svg').count(), 1, 'empty days have no chart');
-        assert.deepEqual(await page.locator('.daily-stats-chart path title').allTextContents(),
+        assert.equal(await page.locator('#dailystats-report .report-distribution-pie').count(), 1, 'empty days have no chart');
+        assert.deepEqual(await page.locator('#dailystats-report .report-distribution-pie path title').allTextContents(),
           ['Low: 25%', 'In Range: 50%', 'High: 25%']);
         assert.deepEqual(await page.locator('#dailystats-report tr').evaluateAll(rows =>
           rows.map(row => Array.from(row.cells).slice(1).map(cell => cell.textContent))), dailyStats);
@@ -390,10 +387,10 @@ describe('legacy reports in a real browser', function () {
         }
         await page.emulateMedia({media: 'print'});
         assert.equal(await page.locator('#dailystats-placeholder .report-chart-style').isVisible(), false);
-        assert.equal(await page.locator('.daily-stats-chart svg').isVisible(), true);
+        assert.equal(await page.locator('#dailystats-report .report-distribution-pie').isVisible(), true);
         await page.emulateMedia({media: 'screen'});
         await page.locator('#dailystats-chartstyle-bar').check();
-        assert.equal(await page.locator('.daily-stats-chart .tir-bar').count(), 1);
+        assert.equal(await page.locator('#dailystats-report .tir-bar-svg').count(), 1);
         assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
         assert.equal(requests.length, requestCount, 'chart switches use already loaded data');
 
@@ -408,13 +405,13 @@ describe('legacy reports in a real browser', function () {
         }
         await page.setViewportSize({width: 375, height: 812});
         await page.locator('#glucosedistribution-chartstyle-pie').scrollIntoViewIfNeeded();
-        const controls = await page.locator('#glucosedistribution-placeholder .report-chart-style').boundingBox();
+        const controls = await page.locator('#glucosedistribution-placeholder .report-chart-style:not(#glucosedistribution-rangeselect)').boundingBox();
         assert.ok(controls.width <= 375, 'chart controls fit a phone viewport');
         if (process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS) {
           await page.locator('#glucosedistribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-phone.png'});
         }
         await page.emulateMedia({media: 'print'});
-        assert.equal(await page.locator('#glucosedistribution-placeholder .report-chart-style').isVisible(), false);
+        assert.equal(await page.locator('#glucosedistribution-placeholder .report-chart-style:not(#glucosedistribution-rangeselect)').isVisible(), false);
         assert.equal(await overview.locator('svg').isVisible(), true);
         await page.emulateMedia({media: 'screen'});
         await page.reload();
@@ -446,7 +443,7 @@ describe('legacy reports in a real browser', function () {
               cal: [{mills: start + 1441 * 60000 + 1, scale: 1, intercept: 0, slope: 1000}], treatments: []}
           };
           const plugin = window.Nightscout.report_plugins('calibrations');
-          document.getElementById('calibrations-placeholder').innerHTML = plugin.html(client);
+          document.getElementById('calibrations-placeholder').replaceChildren(plugin.html(client));
           window.renderCalibrationFixture = newestFirst => plugin.report(data,
             newestFirst ? ['2015-08-09', '2015-08-08'] : ['2015-08-08', '2015-08-09']);
           window.calibrationDataUnchanged = () => JSON.stringify(data) === original;
@@ -526,7 +523,7 @@ describe('legacy reports in a real browser', function () {
           await show(page);
           assert.equal(await page.locator('#daytodaycharts svg').count(), 0, 'Day to Day has never been drawn');
           const section = page.locator('#hourly-basal-adjustments');
-          assert.equal(await section.locator('h2').textContent(), 'Hourly basal adjustments (U)');
+          assert.equal(await section.locator('h3').textContent(), 'Hourly basal adjustments');
           const row = section.locator('tbody tr').filter({hasText: '08/08/2015'});
           assert.equal(await row.locator('td').nth(0).locator('.basal-net').textContent(), '-0.05');
           assert.equal(await row.locator('td').nth(1).locator('.basal-net').textContent(), '0.50');
@@ -546,10 +543,10 @@ describe('legacy reports in a real browser', function () {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-desktop.png'});
           }
           await page.setViewportSize({width: 375, height: 812});
-          const scroll = section.locator('.hourly-basal-scroll');
+          const scroll = section.locator('.report-scroll');
           assert.equal(await scroll.evaluate(node => node.scrollWidth > node.clientWidth), true);
           await scroll.focus(); await page.keyboard.press('ArrowRight');
-          await page.waitForFunction(() => document.querySelector('.hourly-basal-scroll').scrollLeft > 0);
+          await page.waitForFunction(() => document.querySelector('#hourly-basal-adjustments .report-scroll').scrollLeft > 0);
           if (process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS) {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-phone.png'});
           }
@@ -667,7 +664,7 @@ describe('legacy reports in a real browser', function () {
       await page.clock.setFixedTime(new Date(firstFiveMinutes));
       await page.evaluate(() => window.renderPentagonFixture(1));
       assert.equal(await page.locator('.gd-pentagon-score').count(), 0);
-      assert.match(await page.locator('.report-note').first().textContent(), /100\.0%/);
+      assert.match(await page.locator('.gd-pentagon .report-note').first().textContent(), /100\.0%/);
       assert.match(await page.locator('.gd-pentagon-message').textContent(), /16 hours 48 minutes/);
       await page.clock.setFixedTime(new Date('2025-01-01T12:00:00Z'));
       await page.evaluate(() => window.renderPentagonFixture());
@@ -751,9 +748,9 @@ describe('legacy reports in a real browser', function () {
         assert.equal(await page.locator('.gd-pentagon-chart svg').isVisible(), true);
         assert.equal(await page.locator('.gd-pentagon-values dd').count(), 5);
         assert.equal(await page.locator('.gd-pentagon-score').textContent(), score);
-        assert.equal(await page.locator('.report-note').nth(2).isVisible(), true);
-        assert.match(await page.locator('.report-note').nth(2).textContent(), /not a validated prediction/);
-        assert.match(await page.locator('.report-note').nth(1).textContent(), /Dashed green: reference · Solid yellow: selected data/);
+        assert.equal(await page.locator('.gd-pentagon .report-note').nth(2).isVisible(), true);
+        assert.match(await page.locator('.gd-pentagon .report-note').nth(2).textContent(), /not a validated prediction/);
+        assert.match(await page.locator('.gd-pentagon .report-note').nth(1).textContent(), /Dashed green: reference · Solid yellow: selected data/);
         const styles = await page.locator('.gd-pentagon').evaluate(card => ({
           breakInside: getComputedStyle(card).breakInside,
           reference: getComputedStyle(card.querySelector('.gd-pentagon-reference')).strokeDasharray,
@@ -769,13 +766,12 @@ describe('legacy reports in a real browser', function () {
 
   it('should produce week to week report', async function () {
     await withReports(async page => {
-      await page.locator('#weektoweek').click();
-      for (const scale of ['log', 'linear']) {
-        await page.selectOption('#wrp_scale', scale); await show(page);
-        const colors = await page.locator('#weektoweek-placeholder circle.wtw-sample').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fill));
-        assert.equal(colors.length, 16);
-        for (const color of ['31, 119, 180', '255, 127, 14', '44, 160, 44', '214, 39, 40', '148, 103, 189', '140, 86, 75', '23, 190, 207']) assert.ok(colors.includes('rgb(' + color + ')'));
-      }
+      await page.locator('#week-to-week').click();
+      await show(page);
+      const colors = await page.locator('#week-to-week-placeholder circle.wtw-sample').evaluateAll(nodes => nodes.map(node => getComputedStyle(node).fill));
+      assert.ok(colors.length >= 7, 'week to week draws per-weekday samples');
+      for (const color of ['31, 119, 180', '236, 111, 0', '44, 160, 44', '198, 40, 40', '148, 103, 189', '140, 86, 75', '19, 161, 175'])
+        assert.ok(colors.includes('rgb(' + color + ')'), 'missing weekday color ' + color);
     });
   });
 

@@ -7,8 +7,8 @@
    * owns the DOM. The layout adapts to the card width (component-slot, via a
    * ResizeObserver with a clientWidth fallback) instead of viewport media queries.
    */
-  import * as d3 from '../d3.mjs';
-  import ChartAxes from './chart-axes.svelte';
+  import * as d3 from '../../d3.mjs';
+  import ChartAxes from '../../report/chart-axes.svelte';
 
   let {translate = (value) => value, format = {fixed: (value) => value}} = $props();
 
@@ -55,6 +55,12 @@
     hoverIndex = -1;
   }
 
+  // Lets the test harness (and any consumer) read back the same percentile
+  // series that are currently rendered, without depending on D3 __data__.
+  export function getSeries () {
+    return data ? data.series : null;
+  }
+
   const ready = $derived(!!(data && data.hasData));
   const series = $derived(data ? data.series : null);
   const high = $derived(data ? data.high : 0);
@@ -66,14 +72,14 @@
   let width = $state(720);
   const height = $derived(width * 9 / 16);
 
-  const x = $derived(d3.scaleLinear().domain([0, 1440]).range([0, width]));
+  const x = $derived(d3.scaleLinear().domain([0, 1440]).rangeRound([0, width]));
   const xTicks = d3.scaleLinear().domain([0, 24]).ticks(24).map(hour => hour * 60);
   function formatMinutes(minutes) {
     const hour = minutes / 60
     return hour % 2 === 0 ? ('0' + hour).slice(-2) + ':00' : undefined
   }
 
-  const y = $derived(d3.scaleLinear().domain([0, yMax]).range([height, 0]));
+  const y = $derived(d3.scaleLinear().domain([0, yMax]).rangeRound([height, 0]));
   const yTicks = $derived(y.ticks(8));
   function formatBG(value) {
     if (value === null || value === undefined || isNaN(value)) { return undefined; }
@@ -144,33 +150,34 @@
 </script>
 
 <section class="report" data-report="percentile">
-  <header>
-    <h2>{translate('Glucose Percentile report')}</h2>
-  </header>
+  <h2>{translate('Glucose Percentile report')}</h2>
   <div class="report-grid">
     <div class="report-card" data-span="full">
+      <h3>{translate('Percentile Chart')}</h3>
       {#if ready}
       <div class="report-scroll">
         <figure bind:clientWidth={width}>
-          <svg id="percentile-chart" {width} {height} viewBox="0 0 {width} {height}" role="img" aria-label={translate('Glucose Percentile report')}
+          <svg id="chart" {width} {height} viewBox="0 0 {width} {height}" role="figure" aria-label={translate('Glucose Percentile report')}
                bind:this={chartElement} onmousemove={onMove} onmouseleave={onLeave}>
+
+            {#if Number.isFinite(low) && Number.isFinite(high)}
+            <rect class="target-band" x={0} y={y(high)} width={width} height={Math.max(0, y(low) - y(high))} />
+            <line class="target-line target-high" x1={0} x2={width} y1={y(high)} y2={y(high)} />
+            <line class="target-line target-low" x1={0} x2={width} y1={y(low)} y2={y(low)} />
+            {/if}
 
             <ChartAxes
                 xScale={x} yScale={y}
                 {xTicks} {yTicks}
                 {width} {height}
-                xLabel={formatMinutes} yLabel={formatBG}
+                xTicksLabel={formatMinutes} yTicksLabel={formatBG}
             />
 
-            <rect class="percentile-target-band" x={0} y={y(high)} width={width} height={Math.max(0, y(low) - y(high))} />
-            <line class="percentile-target-line percentile-target-high" x1={0} x2={width} y1={y(high)} y2={y(high)} />
-            <line class="percentile-target-line percentile-target-low" x1={0} x2={width} y1={y(low)} y2={y(low)} />
+            <path class="band-outer" d={outerAreaD}/>
+            <path class="band-inner" d={innerAreaD}/>
+            <path class="median" d={medianD}/>
 
-            <path class="percentile-band-outer" d={outerAreaD}/>
-            <path class="percentile-band-inner" d={innerAreaD}/>
-            <path class="percentile-median" d={medianD}/>
-
-            <line class="percentile-hover-line" class:is-visible={hoverIndex >= 0}
+            <line class="hover-line" class:is-visible={hoverIndex >= 0}
                   x1={hoverIndex >= 0 ? x(series.p50[hoverIndex].t) : 0}
                   x2={hoverIndex >= 0 ? x(series.p50[hoverIndex].t) : 0}
                   y1={0}
@@ -192,28 +199,39 @@
           </div>
         </figure>
       </div>
+        <ul class="legend">
+          <li class="band-inner">{translate('Quantile') + ' 25% - 75%'}</li>
+          <li class="band-outer">{translate('Decile') + ' 10% - 90%'}</li>
+          <li class="median">{translate('Median')}</li>
+        </ul>
       {:else}
-      <p class="percentile-no-data">{translate('No data available')}</p>
+      <p class="no-data">{translate('No data available')}</p>
       {/if}
     </div>
   </div>
 </section>
 
 <style>
-  :is(.percentile-target-band, .percentile-band-outer, .percentile-band-inner) { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  :is(.target-band, .band-outer, .band-inner) { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 
-  .percentile-hover-line { opacity: 0; }
-  .percentile-hover-line.is-visible { opacity: 1; }
+  .hover-line { opacity: 0; }
+  .hover-line.is-visible { opacity: 1; }
 
-  :is(.percentile-median, .percentile-target-line, .percentile-hover-line) { fill: none; stroke-width: 1; }
-  .percentile-median { stroke: var(--stroke-basal); stroke-width: 2.5; }
-  .percentile-band-outer { fill: var(--fill-percentile-band-outer); }
-  .percentile-band-inner { fill: var(--fill-percentile-band-inner); }
+  :is(.median, .target-line, .hover-line) { fill: none; stroke-width: 1; }
+  .median { stroke: var(--stroke-basal); stroke-width: 2.5; }
+  .band-outer { fill: var(--fill-percentile-band-outer); }
+  .band-inner { fill: var(--fill-percentile-band-inner); }
 
-  .percentile-target-line { stroke-dasharray: 4, 3; }
-  .percentile-target-low { stroke: var(--stroke-percentile-target-low); }
-  .percentile-target-band { fill: var(--fill-target-band); }
-  .percentile-target-high { stroke: var(--stroke-percentile-target-high); }
+  .hover-line { stroke: var(--stroke-hover-line); stroke-dasharray: 3, 3; }
 
-  .percentile-hover-line { stroke: var(--stroke-percentile-hover-line); stroke-dasharray: 3, 3; }
+  .legend li { display: flex; align-items: center; gap: 6px; }
+  .legend li::before {
+    content: '';
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--legend-background);
+  }
+
+  .legend li.median { --legend-background: var(--stroke-basal); }
+  .legend li.band-outer { --legend-background: var(--fill-percentile-band-outer); }
+  .legend li.band-inner { --legend-background: var(--fill-percentile-band-inner); }
 </style>

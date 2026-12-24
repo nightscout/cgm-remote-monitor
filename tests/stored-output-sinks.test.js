@@ -31,7 +31,7 @@ describe('stored-data browser output encoding', function () {
       , '../lib/client/boluscalc'
       , '../lib/client/careportal'
       , '../lib/client/renderer'
-      , '../lib/report_plugins/daytoday'
+      , '../lib/report_plugins/day-to-day'
       , '../lib/report_plugins/treatments'
     ].forEach(function (moduleName) {
       delete require.cache[require.resolve(moduleName)];
@@ -329,14 +329,14 @@ describe('stored-data browser output encoding', function () {
       }
       , profilefunctions: {activeProfileToTime: function () { return ''; }}
       , sbx: {data: {profile: profile}}
-      , settings: {timeFormat: 24}
+      , settings: {timeFormat: 24, scaleY: 'linear'}
       , ticks: function () { return []; }
       , tooltip: d3.select(env.document.body).append('div')
       , translate: function (value) { return value; }
       , utils: {scaleMgdl: function (value) { return value; }, roundBGForDisplay: function (value) { return value; }}
     };
     var reportPlugins = {
-      consts: {SCALE_LOG: 'log'}
+      consts: {SCALE_LINEAR: 'linear', SCALE_LOG: 'log'}
       , utils: {
         localeDate: function (value) { return value; }
         , scaledTreatmentBG: function () { return 100; }
@@ -373,7 +373,7 @@ describe('stored-data browser output encoding', function () {
       , report_plugins: reportPlugins
     };
 
-    var daytoday = require('../lib/report_plugins/daytoday')();
+    var daytoday = require('../lib/report_plugins/day-to-day')();
     var wrapper = daytoday.html(client);
     env.window.$('body').append(wrapper);
     daytoday.report(data, [day], {
@@ -394,7 +394,6 @@ describe('stored-data browser output encoding', function () {
       , othertreatments: false
       , predicted: false
       , raw: false
-      , scale: 'linear'
       , targetHigh: 180
       , targetLow: 80
       , width: 800

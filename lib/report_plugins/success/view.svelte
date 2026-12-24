@@ -31,7 +31,7 @@
   </header>
   <div class="report-grid">
     <div class="report-card" data-span="full">
-      <div class="report-scroll">
+      <div class="report-scroll" id="success-grid">
         {#if empty}
           <p>{translate('There is not sufficient data to run this report. Select more days.')}</p>
         {:else}

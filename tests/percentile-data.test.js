@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const percentile = require('../lib/report/percentile');
+const percentile = require('../lib/report_plugins/percentile/percentile');
 
 const applyTimezone = value => value.tz('UTC');
 const ctx = {applyTimezone: applyTimezone, moment: moment};

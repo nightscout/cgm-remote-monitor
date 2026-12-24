@@ -1,10 +1,10 @@
 <script>
-  import daytodayStore from './daytoday-store';
-  import DaytodayChart from './daytoday-chart.svelte';
+  import daytodayStore from './store';
+  import DaytodayChart from './chart.svelte';
   import DailyDistribution from './daily-distribution.svelte';
 
   /**
-   * Day-to-day report view. The presenter (lib/report_plugins/daytoday.js)
+   * Day-to-day report view. The presenter (lib/report_plugins/dayToDay.js)
    * computes a per-day view-model and pushes it here via setData(); this view
    * owns the card grid, the daily chart/sub-chart layout, the optional
    * "Total insulin" summary card and the static "Display" option panel that
@@ -21,7 +21,7 @@
   let total = $state.raw(null);
 
   // The option panel is owned by this view and backed by the shared
-  // daytoday-store (a svelte/store writable). Checkbox/select state lives in
+  // dayToDay-store (a svelte/store writable). Checkbox/select state lives in
   // the store, which persists through reportstorage; the presenter and
   // reportclient read the same store instead of scraping the DOM.
   let opts = $state({ ...daytodayStore.snapshot() });
@@ -32,7 +32,6 @@
     daytodayStore.set('width', w);
     daytodayStore.set('height', h);
   };
-  const setScale = (e) => daytodayStore.set('scale', e.currentTarget.value);
   const isNarrowScreen = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 600px)').matches;
 
   let optionsOpen = $state(!isNarrowScreen());
@@ -63,7 +62,7 @@
   }
 </script>
 
-<section class="report" data-report="daytoday">
+<section class="report" data-report="dayToDay">
   <h2 class="no-print">{translate('Day to day')}</h2>
   <details class="daily-display-controls no-print" open={optionsOpen}>
     <summary>{translate('Display')}</summary>
@@ -102,11 +101,6 @@
           <option value="1200x400">1200x400px</option>
           <option value="1550x600">1550x600px</option>
           <option value="2400x800">2400x800px</option>
-        </select>
-        <label for="rp_scale">{translate('Scale')}</label>
-        <select id="rp_scale" value={opts.scale} onchange={setScale}>
-          <option value="linear">{translate('Linear')}</option>
-          <option value="log">{translate('Logarithmic')}</option>
         </select>
       </fieldset>
     </div>

@@ -155,7 +155,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         plugin.report(data, ['2025-01-01', '2025-01-02'], {order: 'oldest', units: 'mg/dl'});
       });
       const rows = () => page.locator('#treatments-report tr.border_bottom').count();
-      const headings = () => page.locator('#treatments-report td[colspan="12"]').allTextContents();
+      const headings = () => page.locator('#treatments-report td.treatments-classic-day').allTextContents();
       assert.equal(await rows(), 4); assert.equal((await headings()).length, 2);
       assert.equal(await page.locator('#treatments-eventtype option').count(), 4);
       assert.equal((await page.locator('#treatments-eventtype option').allTextContents()).filter(text => text === 'Note & More (1)').length, 1);
@@ -233,7 +233,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         const profile = window.NightscoutTestModules.profilefunctions([{startDate: '1980-01-01',
           defaultProfile: 'Default', store: {Default: {timezone: 'UTC'}}}], {moment});
         const client = {plugins: () => ({isDeviceStatusAvailable: () => false}), profilefunctions: {activeProfileToTime: () => ''},
-          sbx: {data: {profile}}, settings: {timeFormat: 24}, ticks: () => [], tooltip: d3.select('body').append('div'),
+          sbx: {data: {profile}}, settings: {timeFormat: 24, scaleY: 'linear'}, ticks: () => [], tooltip: d3.select('body').append('div'),
           translate: value => value, utils: {scaleMgdl: value => value, roundBGForDisplay: value => value}};
         window.Nightscout.client = client; window.Nightscout.predictions.offset = 0;
         window.sinkFixture.plugins.utils.scaledTreatmentBG = () => 100;
@@ -249,7 +249,7 @@ describe('stored-data browser output encoding in a real browser', function () {
         window.sinkFixture.plugins('daytoday').report(data, [day], {basal: false, bgcheck: false, carbs: true, cob: false,
           food: false, height: 250, insulin: false, insulindistribution: false, iob: false, maxCarbsValue: 20,
           maxDailyCarbsValue: 1, maxInsulinValue: 1, notes: true, openAps: true, othertreatments: false,
-          predicted: false, raw: false, scale: 'linear', targetHigh: 180, targetLow: 80, width: 800});
+          predicted: false, raw: false, targetHigh: 180, targetLow: 80, width: 800});
         const dot = document.querySelector('#daytodaycharts circle');
         dot.dispatchEvent(new MouseEvent('mouseover', {bubbles: true, clientX: 120, clientY: 80}));
         const result = {hover: client.tooltip.text(), left: client.tooltip.style('left'), top: client.tooltip.style('top'),

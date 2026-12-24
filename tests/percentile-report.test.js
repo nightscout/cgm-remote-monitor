@@ -41,17 +41,17 @@ describe('Percentile report', function () {
   it('draws the percentile SVG with bands, median and target range', async function () {
     plugin.report({allstatsrecords: records()}, [DAY], {units: 'mg/dl', targetLow: 80, targetHigh: 180});
     await flush();
-    assert.ok(env.document.querySelector('#percentile-chart'));
-    assert.ok(env.document.querySelector('.percentile-band-outer'));
-    assert.ok(env.document.querySelector('.percentile-band-inner'));
-    assert.ok(env.document.querySelector('.percentile-median'));
-    assert.ok(env.document.querySelector('.percentile-target-band'));
+    assert.ok(env.document.querySelector('#chart'));
+    assert.ok(env.document.querySelector('.band-outer'));
+    assert.ok(env.document.querySelector('.band-inner'));
+    assert.ok(env.document.querySelector('.median'));
+    assert.ok(env.document.querySelector('.target-band'));
   });
 
   it('shows a no-data message when there are no readings', async function () {
     plugin.report({allstatsrecords: []}, [DAY], {units: 'mg/dl', targetLow: 80, targetHigh: 180});
     await flush();
-    assert.ok(env.document.querySelector('.percentile-no-data'));
-    assert.equal(env.document.querySelector('#percentile-chart'), null);
+    assert.ok(env.document.querySelector('.no-data'));
+    assert.equal(env.document.querySelector('#chart'), null);
   });
 });

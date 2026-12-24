@@ -31,12 +31,12 @@
 }
 
 /* Breite Inhalte scrollen in der Karte, nicht die Seite */
-.report .report-scroll { max-width: 100%; overflow-x: auto; --plot-mt: 30px; --plot-mr: 30px; --plot-mb: 42px; --plot-ml: 42px;}
+.report .report-scroll { max-width: 100%; overflow-x: auto; --plot-mt: 30px; --plot-mr: 30px; --plot-mb: 42px; --plot-ml: 60px;}
 .report .report-scroll > figure { margin: 0; }
 .report .report-scroll > table, .report .report-scroll > figure { min-width: 800px; }
 
 .report .report-scroll figure { position: relative; }
-.report .report-scroll svg { overflow: visible; margin: var(--plot-mt) var(--plot-mr) var(--plot-mb) var(--plot-ml); width: calc(100% - var(--plot-ml) - var(--plot-mr)); height: auto; }
+.report .report-scroll svg[role="figure"] { overflow: visible; margin: var(--plot-mt) var(--plot-mr) var(--plot-mb) var(--plot-ml); width: calc(100% - var(--plot-ml) - var(--plot-mr)); height: auto; }
 
 /* Tabellen */
 .report table { border-collapse: collapse; width: 100%; }
@@ -61,3 +61,12 @@
 .report .tooltip-metrics dd {text-align: right;margin: 0;}
 
 .report .hover-target { fill: none; pointer-events: all; }
+
+.report .legend {color: var(--text-tooltip-detail);display: flex;flex-wrap: wrap;justify-content: left;gap: 0 14px;margin: 8px 0 0;padding: 0;font-size: 12px;}
+.report .legend li {display: flex;align-items: center;gap: 4px;}
+
+.report .target-band {fill: var(--fill-target-band); -webkit-print-color-adjust: exact; print-color-adjust: exact;}
+.report .target-line { stroke-dasharray: 4, 3; }
+.report .target-low { stroke: var(--stroke-percentile-target-low); }
+.report .target-band { fill: var(--fill-target-band); }
+.report .target-high { stroke: var(--stroke-percentile-target-high); }

@@ -1,5 +1,5 @@
 <script>
-  import StepChart from './profiles-step-chart.svelte';
+  import StepChart from './step-chart.svelte';
 
   /**
    * Profiles view. The presenter (lib/report_plugins/profiles.js) computes the

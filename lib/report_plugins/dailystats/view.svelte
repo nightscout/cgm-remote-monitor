@@ -1,6 +1,6 @@
 <script>
-  import DonutChart from './donut-chart.svelte';
-  import TirBar from './tir-bar.svelte';
+  import DonutChart from '../../report/donut-chart.svelte';
+  import TirBar from '../../report/tir-bar.svelte';
 
   /**
    * Daily Stats view. Renders the stats table and the per-day distribution
@@ -84,7 +84,7 @@
                   <td>{row.median.toFixed(1)}</td>
                   <td>{row.q75.toFixed(1)}</td>
                   <td>{row.a1cDCCT.toFixed(1)}%</td>
-                  <td>{row.a1cIFCC.toFixed(1)}</td>
+                  <td>{Math.round(row.a1cIFCC)}</td>
                 {/if}
               </tr>
             {/each}

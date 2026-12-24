@@ -57,4 +57,12 @@ describe('reportstorage unit tests', () => {
         should.exist(mockStorage.get('reportProperties'));
         should.not.exist(mockStorage.get('reportProperties').foo);
     });
+
+    it('reportstorage.saveProps merges instead of replacing stored properties', () => {
+        reportstorage.saveProps({insulin: false});
+        reportstorage.saveProps({carbs: false});
+        const props = mockStorage.get('reportProperties');
+        props.insulin.should.be.false();
+        props.carbs.should.be.false();
+    });
 });

@@ -48,7 +48,7 @@ describe('day-to-day report: events with a duration', function () {
   });
 
   afterEach(function () {
-    delete require.cache[require.resolve('../lib/report_plugins/daytoday')];
+    delete require.cache[require.resolve('../lib/report_plugins/day-to-day')];
     if (priorD3 === undefined) delete global.d3;
     else global.d3 = priorD3;
     domGlobals.restoreDomGlobals(state);
@@ -68,7 +68,7 @@ describe('day-to-day report: events with a duration', function () {
         plugins: () => ({ isDeviceStatusAvailable: () => false })
         , profilefunctions: profile
         , sbx: { data: { profile: profile } }
-        , settings: { timeFormat: 24, units: mmol ? 'mmol' : 'mg/dl', theme: options && options.theme }
+        , settings: { timeFormat: 24, units: mmol ? 'mmol' : 'mg/dl', theme: options && options.theme, scaleY: 'linear' }
         , ticks: () => []
         , tooltip: global.d3.select(env.document.body).append('div')
         , translate: value => value
@@ -76,7 +76,7 @@ describe('day-to-day report: events with a duration', function () {
       }
       , predictions: { offset: 0 }
       , report_plugins: {
-        consts: { SCALE_LOG: 'log' }
+        consts: { SCALE_LINEAR: 'linear', SCALE_LOG: 'log' }
         , utils: { localeDate: value => value, scaledTreatmentBG: () => 100 }
       }
     };
@@ -102,7 +102,7 @@ describe('day-to-day report: events with a duration', function () {
       };
     });
 
-    const plugin = require('../lib/report_plugins/daytoday')();
+    const plugin = require('../lib/report_plugins/day-to-day')();
     if (!env.document.querySelector('#daytodaycharts')) {
       const node = plugin.html(env.window.Nightscout.client);
       env.window.$('body').append(node);
@@ -110,7 +110,7 @@ describe('day-to-day report: events with a duration', function () {
     plugin.report(datastorage, days, Object.assign({
       basal: false, bgcheck: false, carbs: false, cob: false, food: false, height: 250, insulin: false
       , insulindistribution: false, iob: false, maxCarbsValue: 20, maxDailyCarbsValue: 1, maxInsulinValue: 1
-      , notes: true, openAps: false, othertreatments: false, predicted: false, raw: false, scale: 'linear'
+      , notes: true, openAps: false, othertreatments: false, predicted: false, raw: false
       , targetHigh: 180, targetLow: 80, width: WIDTH
     }, options));
     flushSvelte();
@@ -118,6 +118,16 @@ describe('day-to-day report: events with a duration', function () {
 
   function sensor (minutes, value = 120, fields = {}) {
     return Object.assign({type: 'sgv', color: 'green', sgv: value, date: new Date(START[DAY1] + minutes * 60000)}, fields);
+  }
+
+  // The summary cards render value (dd) before label (dl), so read a stat by its
+  // label text instead of relying on free-text ordering (day-to-day/view.svelte).
+  function dailyTotalValue (root, label) {
+    const item = Array.from(root.querySelectorAll('.daily-total-item')).find(node => {
+      const dl = node.querySelector('.report-stat-label');
+      return dl && dl.textContent === label;
+    });
+    return item ? item.querySelector('.report-stat-value').textContent : null;
   }
 
   it('smooths sensor readings without joining raw values, fingersticks or missing intervals', function () {
@@ -257,8 +267,9 @@ describe('day-to-day report: events with a duration', function () {
     for (const basal of [true, false]) {
       render([DAY1], [], {basal, tempBasalRate: 1, insulindistribution: true});
       assert.equal(env.document.querySelector('.daily-insulin-total').textContent, '24.0');
-      assert.match(env.document.querySelector('#daytodaycharts').textContent, /TDD average:\s*24\.0U/);
-      assert.match(env.document.querySelector('#daytodaycharts').textContent, /Basal average:\s*100%/);
+      const totals = env.document.querySelector('#daytodaycharts');
+      assert.equal(dailyTotalValue(totals, 'TDD average:'), '24.0U');
+      assert.equal(dailyTotalValue(totals, 'Basal average:'), '100%');
     }
   });
 
@@ -274,9 +285,9 @@ describe('day-to-day report: events with a duration', function () {
         const report = env.document.querySelector('#daytodaycharts');
         assert.equal(report.querySelector('.daily-insulin-total').textContent, '—');
         assert.ok(!report.textContent.includes('NaN'), report.textContent);
-        assert.match(report.textContent, /TDD average:\s*—/);
-        assert.match(report.textContent, /Basal average:\s*—/);
-        assert.match(report.textContent, /Carbs average:\s*0g/);
+        assert.equal(dailyTotalValue(report, 'TDD average:'), '—');
+        assert.equal(dailyTotalValue(report, 'Basal average:'), '—');
+        assert.equal(dailyTotalValue(report, 'Carbs average:'), '0g');
       }
     }
   });
@@ -310,13 +321,13 @@ describe('day-to-day report: events with a duration', function () {
   for (const theme of ['default', 'modern']) {
     it('keeps each day\'s chart and insulin distribution together and scalable for printing in ' + theme, function () {
       render([DAY1, DAY2], [], {theme, insulindistribution: true});
-      const cards = env.document.querySelectorAll('#daytodaycharts > div.daily-report-card.single-page');
+      const cards = env.document.querySelectorAll('#daytodaycharts > div.report-card.single-page');
       assert.equal(cards.length, 2, 'one print unit per day');
       cards.forEach(card => {
-        assert.ok(card.querySelector('svg.daily-chart-svg'), 'chart inside the print unit');
+        assert.ok(card.querySelector('[data-testid="day-chart"] svg'), 'chart inside the print unit');
         assert.ok(card.querySelector('.daily-insulin-card'), 'insulin distribution inside the print unit');
       });
-      env.document.querySelectorAll('svg.daily-chart-svg').forEach(svg => {
+      env.document.querySelectorAll('[data-testid="day-chart"] svg').forEach(svg => {
         assert.equal(svg.getAttribute('viewBox'), '0 0 ' + svg.getAttribute('width') + ' ' + svg.getAttribute('height'),
           'the viewBox lets the chart shrink to the page width');
       });
@@ -346,12 +357,12 @@ describe('day-to-day report: events with a duration', function () {
   }
 
   it('marks the report controls as screen only and defines the print rules', function () {
-    const plugin = require('../lib/report_plugins/daytoday')();
+    const plugin = require('../lib/report_plugins/day-to-day')();
     const markup = env.document.createElement('div');
     markup.appendChild(plugin.html({
       translate: value => value
     }));
-    for (const selector of ['h2', '.daily-report-hint', '.daily-display-controls']) {
+    for (const selector of ['h2', '.daily-display-controls']) {
       assert.ok(markup.querySelector(selector).classList.contains('no-print'), selector + ' is hidden when printing');
     }
     const css = require('fs').readFileSync(require('path').join(__dirname, '../static/css/report.css'), 'utf8');

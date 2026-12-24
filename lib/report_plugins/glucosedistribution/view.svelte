@@ -1,5 +1,5 @@
 <script>
-  import DonutChart from './donut-chart.svelte';
+  import DonutChart from '../../report/donut-chart.svelte';
 
   /**
    * Glucose distribution view (REPORTS-concept_DE.md, Abschnitt 4.2,
@@ -62,6 +62,7 @@
 
   export function toggleHour (hour) {
     enabledHours[hour] = !enabledHours[hour];
+    notify();
   }
 
   function notify () { onChange(); }

@@ -513,15 +513,11 @@ label {
 #agp-chart .percentile-target-band { fill: var(--fill-target-band); }
 #agp-chart .percentile-band-outer { fill: var(--fill-agp-chart-percentile-band-outer); }
 #agp-chart .percentile-band-inner { fill: var(--fill-agp-chart-percentile-band-inner); }
-#agp-daily .percentile-target-band { fill: var(--fill-percentile-target-band); }
+#agp-daily .percentile-target-band { fill: var(--fill-target-band); }
 #agp-daily .agp-daily-point { r: 1px; fill: var(--fill-basal); }
 
 /* Sample size grows with the selected chart width (2px at 800px, +1px per 400px). */
 :is(.daily-chart-svg, .wtw-chart-svg) { --report-sample-r: 3px; }
-:is(.daily-chart-svg, .wtw-chart-svg).chart-width-1000 { --report-sample-r: 3px; }
-:is(.daily-chart-svg, .wtw-chart-svg).chart-width-1200 { --report-sample-r: 3px; }
-:is(.daily-chart-svg, .wtw-chart-svg).chart-width-1550 { --report-sample-r: 3px; }
-:is(.daily-chart-svg, .wtw-chart-svg).chart-width-2400 { --report-sample-r: 3px; }
 
 /* Day to day samples: colour by reading type, hidden hover targets, highlight. */
 .daily-chart-svg .daytoday-sample { r: var(--report-sample-r); }
@@ -860,7 +856,7 @@ label {
   --fill-gd-pentagon-reference: var(--color-green-11);
   --fill-gd-pentagon-patient: var(--color-amber-06);
   --fill-gd-pentagon-overflow: var(--color-amber-02);
-  --fill-target-band: var(--color-alpha-33);
+  --fill-target-band: var(--color-alpha-28);
   --fill-daily-target-band: var(--color-neutral-20);
   --fill-daytoday-trace-label: var(--color-blue-10);
   --fill-basal: var(--color-blue-09);
@@ -883,10 +879,10 @@ label {
   --fill-percentile-band-inner: var(--color-alpha-12);
   --fill-agp-chart-percentile-band-outer: var(--color-alpha-21);
   --fill-agp-chart-percentile-band-inner: var(--color-alpha-10);
-  --fill-percentile-target-band: var(--color-alpha-28);
   --fill-daytoday-sample-glucose-in-range: var(--color-green-03);
   --fill-daytoday-sample-is-raw: var(--color-neutral-14);
   --fill-daytoday-sample-is-prediction: var(--color-indigo-02);
+
   --fill-wtw-day-0: var(--color-cyan-01);
   --fill-wtw-day-1: var(--color-orange-11);
   --fill-wtw-day-2: var(--color-green-08);
@@ -894,6 +890,7 @@ label {
   --fill-wtw-day-4: var(--color-violet-04);
   --fill-wtw-day-5: var(--color-red-04);
   --fill-wtw-day-6: var(--color-cyan-03);
+
   --fill-daily-axis-label: var(--color-blue-10);
 
   /* SVG strokes */
@@ -913,10 +910,9 @@ label {
   --stroke-daily-insulin-bar: var(--color-blue-07);
   --stroke-daily-bgcheck: var(--color-red-01);
   --stroke-daily-hover-guide: var(--color-blue-15);
-  --stroke-wtw-combo-hatch: var(--color-cyan-04);
   --stroke-percentile-target-low: var(--color-red-11);
   --stroke-percentile-target-high: var(--color-orange-08);
-  --stroke-percentile-hover-line: var(--color-blue-15);
+  --stroke-hover-line: var(--color-blue-15);
   --stroke-axis-path: var(--color-blue-18);
   --stroke-domain: var(--color-neutral-16);
 

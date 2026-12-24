@@ -33,7 +33,7 @@ describe('week-to-week report', function () {
       client: {
         profilefunctions: profile
         , sbx: { data: { profile: profile } }
-        , settings: { timeFormat: 24, units: 'mg/dl' }
+        , settings: { timeFormat: 24, units: 'mg/dl', scaleY: 'linear' }
         , ticks: () => []
         , tooltip: {}
         , translate: value => value
@@ -57,13 +57,12 @@ describe('week-to-week report', function () {
       };
     });
 
-    plugin = require('../lib/report_plugins/weektoweek')();
+    plugin = require('../lib/report_plugins/week-to-week')();
   });
 
   afterEach(function (done) {
     setTimeout(function () {
-      delete require.cache[require.resolve('../lib/report_plugins/weektoweek')];
-      delete require.cache[require.resolve('../lib/report/weektoweek-store')];
+      delete require.cache[require.resolve('../lib/report_plugins/week-to-week')];
       domGlobals.restoreDomGlobals(state);
       done();
     }, 10);
@@ -73,7 +72,7 @@ describe('week-to-week report', function () {
     const node = plugin.html(env.window.Nightscout.client);
     env.window.$('body').append(node);
     plugin.report(datastorage, DAYS, Object.assign({
-      targetHigh: 180, targetLow: 80, units: 'mg/dl', weekscale: 0
+      targetHigh: 180, targetLow: 80, units: 'mg/dl'
     }, options || {}));
     flushSvelte();
     return node.svelteInstance;
@@ -82,15 +81,15 @@ describe('week-to-week report', function () {
   const all = selector => Array.from(env.document.querySelectorAll(selector));
 
   it('exposes plugin metadata', function () {
-    assert.equal(plugin.name, 'weektoweek');
+    assert.equal(plugin.name, 'week-to-week');
     assert.equal(plugin.pluginType, 'report');
   });
 
   it('groups the shown days into one card per week and draws the samples', function () {
     render();
-    const cards = all('#weektoweekcharts .wtw-card');
+    const cards = all('#weektoweekcharts .report-card');
     assert.equal(cards.length, 2, 'two calendar weeks');
-    assert.equal(all('#weektoweekcharts .wtw-chart-date').length, 2);
+    assert.equal(all('#weektoweekcharts .report-card h3').length, 2);
     assert.match(cards[0].textContent, /2025-01-01-2025-01-07/);
     assert.match(cards[1].textContent, /2025-01-08-2025-01-08/);
     const circles = all('#weektoweekcharts .wtw-sample');
@@ -104,15 +103,18 @@ describe('week-to-week report', function () {
 
   it('renders the weekday legend with all seven day colours', function () {
     render();
-    const swatches = all('.wtw-legend-swatch circle');
+    const legend = env.document.querySelector('#weektoweekcharts .report-card .legend');
+    assert.ok(legend, 'week-to-week legend is present');
+    const swatches = Array.from(legend.querySelectorAll('li'));
     assert.equal(swatches.length, 7);
     const classes = swatches.map(c => c.getAttribute('class'));
-    for (let i = 0; i < 7; i++) assert.ok(classes.includes('wtw-day-' + i));
+    for (let i = 0; i < 7; i++) assert.ok(classes.some(name => name && name.includes('wtw-day-' + i)));
   });
 
-  it('exposes the scale control (chart width is responsive, no size control)', function () {
+  it('has no option panel (scale comes from the main view settings, width is responsive)', function () {
     render();
-    assert.equal(env.document.querySelector('#wrp_scale').tagName, 'SELECT');
+    assert.equal(env.document.querySelector('.daily-display-controls'), null);
+    assert.equal(env.document.querySelector('#wrp_scale'), null);
     assert.equal(env.document.querySelector('#wrp_size'), null);
   });
 });

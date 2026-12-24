@@ -51,7 +51,7 @@ Diese Schritte wurden beim ersten Migrations-Commit (`a22f9ae99`, „migrate to 
 Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark ausgedünnten) Plug-in in neue Dateien gewandert sind.
 
 ### 3.1 Calibrations
-- **View**: Neue `lib/report/calibrations-view.svelte` übernimmt das responsive HTML-Gerüst.
+- **View**: Neue `lib/report_plugins/calibrations/calibrations-view.svelte` übernimmt das responsive HTML-Gerüst.
 - **Im Plug-in verblieben** (`lib/report_plugins/calibrations.js`): Datenaufbereitung, SQL/Listen-Bau und die D3-SVG-Zeichnung (drawmbg etc.).
 - **Wanderung der Referenzen** (IDs, die der View anbietet und der Presenter weiterhin befüllt):
   - `#calibrations-list`, `#calibrations-chart`, `#calibrations-status`, `#calibrations-chart-panel` → liegen jetzt in `calibrations-view.svelte`, werden vom Presenter aber unverändert befüllt.
@@ -60,7 +60,7 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 - Commit: `a22f9ae99`.
 
 ### 3.2 Daily Stats
-- **View**: `lib/report/dailystats-view.svelte` rendert Tabelle und Donut/Bar komplett.
+- **View**: `lib/report_plugins/dailystats/dailystats-view.svelte` rendert Tabelle und Donut/Bar komplett.
 - **Neue gemeinsame Komponenten**: `lib/report/donut-chart.svelte` (Donut-Kringel), `lib/report/tir-bar.svelte` (Zeit-im-Ziel-Balken).
 - **Wanderung der Referenzen**:
   - Tabelle-Zeilen, Donut/Bar → werden von `dailystats-view.svelte` gezeichnet.
@@ -70,7 +70,7 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 - Commits: `a22f9ae99`, `c87a2100d` (Ausbau).
 
 ### 3.3 Hourly Stats
-- **View**: `lib/report/hourlystats-view.svelte` (große Komponente, mehrere Karten/Charts).
+- **View**: `lib/report_plugins/hourlystats/hourlystats-view.svelte` (große Komponente, mehrere Karten/Charts).
 - **Model**: `lib/report/basal-adjustments.js` (Berechnung der stündlichen Basal-Anpassungen; schon beim Pentagon-Vorläufer eingeführt).
 - **Gemeinsame Komponenten**: `donut-chart.svelte`, `tir-bar.svelte`.
 - **Wanderung der Referenzen**: Der Großteil des bisherigen `hourlystats.js`-HTML/DOM (rund 300+ Zeilen) ist in die View gewandert; der Presenter `lib/report_plugins/hourlystats.js` wurde stark reduziert (rund 334 Zeilen entfernt).
@@ -78,7 +78,7 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 - Commits: `a22f9ae99`, `c87a2100d`.
 
 ### 3.4 Glucose Distribution
-- **View**: `lib/report/glucosedistribution-view.svelte` – kompletter Report in Svelte (Chart-Style-/Range-/Stunden-Controls, Zusammenfassungs- und Verteilungstabellen, Stabilitäts-Kacheln, Donut/Bar, Glukose-Pentagon). Signalisiert Control-Änderungen über `onChange` an den Presenter.
+- **View**: `lib/report_plugins/glucosedistribution/glucosedistribution-view.svelte` – kompletter Report in Svelte (Chart-Style-/Range-/Stunden-Controls, Zusammenfassungs- und Verteilungstabellen, Stabilitäts-Kacheln, Donut/Bar, Glukose-Pentagon). Signalisiert Control-Änderungen über `onChange` an den Presenter.
 - **Modelle/Daten**:
   - `lib/report/pentagon.js` – reine Pentagon-Berechnung (`calculate(prepared, profile, now)`), kein DOM.
   - `lib/report/agp-data.js` – Datenaufbereitung und Abdeckung.
@@ -91,7 +91,7 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 - Commits: `a22f9ae99`, `0b7403efc`, `4f17711f0` (Test-Fixes).
 
 ### 3.5 Weekly Distribution (success)
-- **View**: `lib/report/success-view.svelte` rendert das Vierteljahres-Raster (`.good`/`.bad`-Zellen).
+- **View**: `lib/report_plugins/success/success-view.svelte` rendert das Vierteljahres-Raster (`.good`/`.bad`-Zellen).
 - **Wanderung der Referenzen**:
   - Tabellen-`<th>`/Zellen → View; `.bad`/`.good`-Stile → `static/css/report-colors.css` (unter `:global`, siehe Abschnitt 6) oder im `<style>`-Block der View (`#success-placeholder .bad` etc.).
   - Zahlenformatierung → `number-format.js`.
@@ -99,15 +99,15 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 - Commits: `a22f9ae99`, `4d3a0f7d2`.
 
 ### 3.6 Percentile
-- **View**: `lib/report/percentile-view.svelte` zeichnet den kompletten D3-Chart als SVG direkt im Template (D3 nur für Skalen/Shape-Generatoren; responsive über `ResizeObserver`).
-- **Model**: `lib/report/percentile.js` – reine Perzentil-Serien-Berechnung über 30‑Minuten-Bins (`buildSeries(data, ctx)`), ohne DOM.
+- **View**: `lib/report_plugins/percentile/percentile-view.svelte` zeichnet den kompletten D3-Chart als SVG direkt im Template (D3 nur für Skalen/Shape-Generatoren; responsive über `ResizeObserver`).
+- **Model**: `lib/report_plugins/percentile/percentile.js` – reine Perzentil-Serien-Berechnung über 30‑Minuten-Bins (`buildSeries(data, ctx)`), ohne DOM.
 - **Wanderung der Referenzen**: Chart-DOM/SVG raus aus `lib/report_plugins/percentile.js`; dieser berechnet nur noch das View-Model und pusht es per `viewInstance.setData()`. Rund 200 Zeilen CSS wurden aus `report.css` entfernt.
 - **Tests**: `tests/percentile-data.test.js` (Model), `tests/percentile-report.test.js` (View).
 - Commits: `a22f9ae99`, `f4132a53d`.
 
 ### 3.7 Profiles
-- **Views**: `lib/report/profiles-view.svelte` (Hauptansicht) und `lib/report/profiles-step-chart.svelte` (Treppendiagramm für Boli).
-- **Model**: `lib/report/profiles-math.js` – reine Helfer (z. B. `toHours`) für die View, leicht unit-testbar.
+- **Views**: `lib/report_plugins/profiles/profiles-view.svelte` (Hauptansicht) und `lib/report_plugins/profiles/profiles-step-chart.svelte` (Treppendiagramm für Boli).
+- **Model**: `lib/report_plugins/profiles/profiles-math.js` – reine Helfer (z. B. `toHours`) für die View, leicht unit-testbar.
 - **Wanderung der Referenzen**:
   - Analyten-/Bolus-/Profil-Tabellen und Treppen-Chart → in die Views.
   - Active-Profile-Liste & Zeitbereich-Steuerung → `profiles-view.svelte`.
@@ -118,15 +118,15 @@ Für jeden Report sind die **Referenzen markiert**, die aus dem (jetzt stark aus
 
 ### 3.8 Day-to-day (letzter Schritt)
 - **Views**:
-  - `lib/report/daytoday-view.svelte` – Karten-Grid, Tages-Chart-Layout und optionale „Total insulin“-Zusammenfassung. Exponierte `setData({days, total})`.
-  - `lib/report/daytoday-chart.svelte` – D3-Zeichnung pro Tag.
-  - `lib/report/daily-distribution.svelte` – ersetzt den bisherigen jQuery/D3-Renderer `lib/report/daily-distribution.js` (Insulin-Verteilung + Nährwertkarten).
-- **Model/Draw**: `lib/report/daytoday-draw.js` – der bisher im Presenter verschachtelte D3-Zeichencode ist hierher gewandert.
+  - `lib/report/dayToDay-view.svelte` – Karten-Grid, Tages-Chart-Layout und optionale „Total insulin“-Zusammenfassung. Exponierte `setData({days, total})`.
+  - `lib/report/dayToDay-chart.svelte` – D3-Zeichnung pro Tag.
+  - `lib/report_plugins/day-to-day/daily-distribution.svelte` – ersetzt den bisherigen jQuery/D3-Renderer `lib/report_plugins/day-to-day/daily-distribution.js` (Insulin-Verteilung + Nährwertkarten).
+- **Model/Draw**: `lib/report/dayToDay-draw.js` – der bisher im Presenter verschachtelte D3-Zeichencode ist hierher gewandert.
 - **Wanderung der Referenzen**:
-  - `#daytodaycharts`-Container, `.daily-report-card`, `.daily-chart-main`, `.daily-chart-aside`, `.daily-distribution`, `.daily-total-card` → liegen jetzt in `daytoday-view.svelte`.
-  - Layout-/Responsive-CSS (u. a. `@media (max-width: 1100px)`) → in den `<style>`-Block von `daytoday-view.svelte` unter `:global(#daytodaycharts …)`.
-  - Der Presenter `lib/report_plugins/daytoday.js` wurde von ~1073 auf wenige hundert Zeilen reduziert (Commit `d853381da`): er komponiert nur noch das View-Model und ruft `viewInstance.setData()`.
-- **Tests**: `tests/report-daytoday-durations.test.js`, `tests/stored-output-sinks.test.js` und `tests/profiles-report.test.js` wurden angepasst.
+  - `#daytodaycharts`-Container, `.daily-report-card`, `.daily-chart-main`, `.daily-chart-aside`, `.daily-distribution`, `.daily-total-card` → liegen jetzt in `dayToDay-view.svelte`.
+  - Layout-/Responsive-CSS (u. a. `@media (max-width: 1100px)`) → in den `<style>`-Block von `dayToDay-view.svelte` unter `:global(#daytodaycharts …)`.
+  - Der Presenter `lib/report_plugins/dayToDay.js` wurde von ~1073 auf wenige hundert Zeilen reduziert (Commit `d853381da`): er komponiert nur noch das View-Model und ruft `viewInstance.setData()`.
+- **Tests**: `tests/report-dayToDay-durations.test.js`, `tests/stored-output-sinks.test.js` und `tests/profiles-report.test.js` wurden angepasst.
 - Commits: `a22f9ae99` (Beginn), `d853381da` (Abschluss).
 
 ---
@@ -142,16 +142,16 @@ Hier sind die **wiederverwendbaren** Verschiebungen zusammengefasst, die bei meh
 | Reine Berechnung (Pentagon) | `lib/report/pentagon.js` | Modell, testbar ohne DOM |
 | AGP-Daten/-Abdeckung | `lib/report/agp-data.js` | Datenaufbereitung |
 | Stündliche Basal-Anpassung | `lib/report/basal-adjustments.js` | Modell |
-| Perzentil-Serien | `lib/report/percentile.js` | Modell, `buildSeries` |
-| Profil-Helfer | `lib/report/profiles-math.js` | z. B. `toHours` |
-| D3-Tageszeichnung (Day-to-day) | `lib/report/daytoday-draw.js` | aus dem Presenter extrahiert |
+| Perzentil-Serien | `lib/report_plugins/percentile/percentile.js` | Modell, `buildSeries` |
+| Profil-Helfer | `lib/report_plugins/profiles/profiles-math.js` | z. B. `toHours` |
+| D3-Tageszeichnung (Day-to-day) | `lib/report/dayToDay-draw.js` | aus dem Presenter extrahiert |
 | Donut-Grafik | `lib/report/donut-chart.svelte` | gemeinsame Komponente |
 | Zeit-im-Ziel-Balken | `lib/report/tir-bar.svelte` | gemeinsame Komponente |
 | HTML-Scaffolds/Views | `lib/report/*-view.svelte` | je Report |
 | Datumsformatierung (`date-format`) | `lib/report/date-format.js` | wird von `report_plugins/utils.js` und Tests genutzt |
 | Achsen-Beschriftung (D3, Loopalyzer/andere Charts) | `lib/report/plain-axis.js` | gemeinsamer Achsen-Helfer |
 | Fortschrittsbalken | `lib/report/progress-bar.js` | gemeinsame Komponente/Helfer, Tests in `tests/report-progress-bar.test.js` |
-| D3-Loopalyzer-Chart | `lib/report/loopalyzer-chart.js` | aus dem Loopalyzer-Presenter extrahiert, Tests in `tests/loopalyzer-chart.test.js` |
+| D3-Loopalyzer-Chart | `lib/report_plugins/loopalyzer/loopalyzer-chart.js` | aus dem Loopalyzer-Presenter extrahiert, Tests in `tests/loopalyzer-chart.test.js` |
 | Gemeinsame SVG-Fixture für Chart-Tests | `tests/fixtures/svg-coordinates.js` | geteilter Test-Fixture |
 | CSS aus `static/css/report.css` usw. | `<style>`-Blöcke der Komponenten (`:global`) | siehe Abschnitt 6 |
 | Report-eigene Farben | `static/css/report-colors.css` | exportiert, von Komponenten importiert |
@@ -163,7 +163,7 @@ Hier sind die **wiederverwendbaren** Verschiebungen zusammengefasst, die bei meh
 
 ## 5. Registrierung der Reports (Referenzen, die NICHT gewandert sind)
 
-`lib/report_plugins/index.js` registriert weiterhin alle Plug-ins von Hand in `allPlugins` (`agp`, `daytoday`, `weektoweek`, `dailystats`, `glucosedistribution`, `hourlystats`, `percentile`, `success`, `calibrations`, `treatments`, `profiles`, `loopalyzer`). Der Reportclient `lib/report/reportclient.js` ruft `report_plugins.addHtmlFromPlugins(client)` (wodurch u. a. `#<name>-placeholder` und der Tab entstehen) und pro Plug-in `report()` auf. Diese Stellen blieben während der Svelte-Migration unangetastet; nur weil `html()` weiterhin einen mountbaren Knoten zurückgibt, funktioniert der bestehende Lazy-Rendering-/Tab-Mechanismus unverändert.
+`lib/report_plugins/index.js` registriert weiterhin alle Plug-ins von Hand in `allPlugins` (`agp`, `dayToDay`, `weekToWeek`, `dailystats`, `glucosedistribution`, `hourlystats`, `percentile`, `success`, `calibrations`, `treatments`, `profiles`, `loopalyzer`). Der Reportclient `lib/report/reportclient.js` ruft `report_plugins.addHtmlFromPlugins(client)` (wodurch u. a. `#<name>-placeholder` und der Tab entstehen) und pro Plug-in `report()` auf. Diese Stellen blieben während der Svelte-Migration unangetastet; nur weil `html()` weiterhin einen mountbaren Knoten zurückgibt, funktioniert der bestehende Lazy-Rendering-/Tab-Mechanismus unverändert.
 
 ---
 
@@ -208,5 +208,5 @@ node bin/with-env.js ./my.test.env node_modules/mocha/bin/mocha.js \
 5. `bf9605228` – profiles auf Svelte (`profiles-view.svelte`, `profiles-step-chart.svelte`, `profiles-math.js`).
 6. `f4132a53d` – percentile auf Svelte (`percentile.js`, View + Tests).
 7. `4f17711f0` – Tests für die Svelte-Views repariert (jsdom/`svelte-mount`).
-8. `d853381da` – day-to-day auf Svelte (`daytoday-view.svelte`, `daytoday-chart.svelte`, `daily-distribution.svelte`, `daytoday-draw.js`).
+8. `d853381da` – day-to-day auf Svelte (`dayToDay-view.svelte`, `dayToDay-chart.svelte`, `daily-distribution.svelte`, `dayToDay-draw.js`).
 

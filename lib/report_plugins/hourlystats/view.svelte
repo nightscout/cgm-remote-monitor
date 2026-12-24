@@ -7,8 +7,8 @@
      * (d3-scale/d3-axis), the same division of labour as in
      * datavisualizationwithsvelte.com/basics/svelte-5-d3-example.
      */
-    import * as d3 from '../d3.mjs';
-    import ChartAxes from './chart-axes.svelte';
+    import * as d3 from '../../d3.mjs';
+    import ChartAxes from '../../report/chart-axes.svelte';
     import BasalCell from './basal-cell.svelte';
 
     let {translate = (value) => value, format = {fixed: v => v, rounded: v => v}} = $props();
@@ -38,6 +38,12 @@
         }
     }
 
+    // Lets the test harness read back the computed per-hour rows so it can
+    // assert the box-plot data without depending on the rendered HTML.
+    export function getRows() {
+        return rows;
+    }
+
     export function setBasal(data) {
         basalRows = data.rows || [];
         hasTempBasals = !!data.hasTempBasals;
@@ -53,7 +59,7 @@
 
     let xScale = $derived(d3.scaleLinear()
         .domain([0, 24])
-        .range([0, width]));
+        .rangeRound([0, width]));
     let xTicks = $derived(xScale.ticks(24));
     let basalHours = $derived(xTicks.filter(hour => hour < 24));
 
@@ -64,7 +70,7 @@
     let yMax = $derived(isMmol ? 22 : 400);
     let yScale = $derived(d3.scaleLinear()
         .domain([0, yMax])
-        .range([height, 0]));
+        .rangeRound([height, 0]));
     let yTicks = $derived(yScale.ticks(8));
 
     function formatBG(value) {
@@ -165,14 +171,24 @@
     </header>
     <div class="report-grid">
         <div class="report-card" data-span="full">
+            <h3>{translate('Candlestick Chart')}</h3>
             <div id="hourlystats-overviewchart" class="report-scroll">
                 <figure bind:clientWidth={width}>
-                    <svg {width} {height} viewBox="0 0 {width} {height}" bind:this={chartElement}>
+                    <svg {width} {height} viewBox="0 0 {width} {height}" bind:this={chartElement} role="figure">
+
+                        {#if Number.isFinite(targetLow) && Number.isFinite(targetHigh)}
+                        <rect class="target-band" x={0} y={yScale(targetHigh)} {width} height={Math.max(0, yScale(targetLow) - yScale(targetHigh))} />
+                        <line class="target-line target-high" x1={0} x2={width} y1={yScale(targetHigh)} y2={yScale(targetHigh)} />
+                        <line class="target-line target-low" x1={0} x2={width} y1={yScale(targetLow)} y2={yScale(targetLow)} />
+                        {/if}
+
                         <ChartAxes
                                 {xScale} {yScale}
                                 {xTicks} {yTicks}
                                 {width} {height}
-                                xLabel={formatHour} yLabel={formatBG}
+                                xTicksLabel={formatHour} yTicksLabel={formatBG}
+                                xLabel={translate('Time')}
+                                yLabel={translate('Blood Glucose')}
                         />
                         {#each rows as row}
                         {#if row.count > 0}
@@ -235,7 +251,7 @@
 
         <div class="report-card" data-span="full">
             <h3>{translate('Data')}</h3>
-            <div class="report-scroll">
+            <div class="report-scroll" id="hourlystats-report">
                 <table class="report-table">
                     <thead>
                     <tr>
@@ -317,7 +333,7 @@
 </section>
 
 <style>
-    .hover-line {opacity: 0;fill: none;stroke-width: 1;stroke: var(--stroke-percentile-hover-line);stroke-dasharray: 3, 3;}
+    .hover-line {opacity: 0;fill: none;stroke-width: 1;stroke: var(--stroke-hover-line);stroke-dasharray: 3, 3;}
     .hover-line.is-visible {opacity: 1;}
 
     .box {-webkit-print-color-adjust: exact;print-color-adjust: exact;}

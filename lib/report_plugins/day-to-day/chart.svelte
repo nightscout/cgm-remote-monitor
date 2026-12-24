@@ -1,5 +1,5 @@
 <script>
-  import drawDayChart from './daytoday-draw';
+  import drawDayChart from './draw';
 
   /**
    * Daily glucose / treatment chart. The presenter computes a plain view-model

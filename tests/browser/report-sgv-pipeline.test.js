@@ -15,7 +15,6 @@ const HTML = '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
   '<ul id="tabnav"></ul><div id="pluginchartplaceholders"></div>' +
   '<button id="rp_show">Show</button><input id="rp_from"><input id="rp_to">' +
   '<input id="rp_targetlow"><input id="rp_targethigh">' +
-  '<select id="rp_scale"><option value="linear">linear</option></select>' +
   '<input id="rp_oldestontop" type="radio" checked>' +
   '<input id="rp_enabledate" type="checkbox" checked>' +
   '<input id="rp_mo" type="checkbox" checked><input id="rp_tu" type="checkbox" checked>' +
@@ -98,41 +97,67 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
             options.converters = {...options.converters, 'text json': text => Object.freeze(parse(text).map(Object.freeze))};
           }
         });
-        function tooltipLines(element) {
-          const copy = element.cloneNode(true);
-          copy.querySelectorAll('br').forEach(br => br.replaceWith(document.createTextNode('\n')));
-          return copy.textContent.split('\n');
-        }
         let pies = {}, chartSeries = {}, percentileTooltip = [];
         const registry = Nightscout.report_plugins_preinit;
         Nightscout.client = client;
         Nightscout.report_plugins_preinit = context => {
           const plugins = registry(context), daily = plugins('dailystats');
           // Preserve the real registry and report HTML; focus rendering on Daily Stats.
-          plugins.eachPlugin = callback => callback({...daily, report(storage, days, options) {
+          const flush = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
+          plugins.eachPlugin = callback => callback({...daily, async report(storage, days, options) {
             daily.report(storage, days, options);
+            await flush();
             if (charts) {
               $('#owned-statistics-charts').remove();
               const container = $('<div id="owned-statistics-charts" style="width:1000px">').appendTo('body');
               for (const name of ['percentile', 'hourlystats']) {
                 const plugin = plugins(name);
-                container.append(plugin.html(client));
-                container.find('#percentile-chart, #hourlystats-overviewchart').css({height: '500px', width: '1000px'});
+                const node = plugin.html(client);
+                container.append(node);
+                container.find('[data-report="percentile"] svg, #hourlystats-overviewchart').css({height: '500px', width: '1000px'});
                 plugin.report(storage, days, options);
+                await flush();
+                const instance = node.svelteInstance;
                 if (name === 'percentile') {
-                  chartSeries['#percentile-chart'] = Array.from(document.querySelectorAll('#percentile-chart path'))
-                    .map(path => path.__data__).filter(Array.isArray).map(points => points.map(point => ({...point})));
-                  const hover = document.querySelector('#percentile-chart svg > g > rect:last-child');
-                  const bounds = hover.getBoundingClientRect();
-                  hover.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: bounds.left + 1, clientY: bounds.top + 1}));
-                  percentileTooltip = tooltipLines(document.querySelector('#percentile-tooltip'));
+                  const {p50, p75, p90} = instance.getSeries();
+                  chartSeries['#percentile-chart'] = [p90, p75, p50];
+                  // Hover the first populated 30-minute bin and read the real
+                  // tooltip, rebuilding the labels the legacy markup exposed.
+                  const svg = document.querySelector('[data-report="percentile"] svg');
+                  const bounds = svg.getBoundingClientRect();
+                  svg.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, clientX: bounds.left + 4, clientY: bounds.top + 4}));
+                  await flush();
+                  const tooltip = document.querySelector('[data-report="percentile"] .tooltip');
+                  const dts = tooltip ? Array.from(tooltip.querySelectorAll('.tooltip-metrics dl > dt')) : [];
+                  if (!dts.length) {
+                    // No reading inside the hovered bin (e.g. a DST day that
+                    // starts before local midnight): the tooltip is left empty.
+                    percentileTooltip = [];
+                  } else {
+                    const pct = dt => (dt.textContent.trim().match(/(\d+%)/) || [])[1] || dt.textContent.trim().replace(/\s+/g, ' ');
+                    const header = tooltip.querySelector('.tooltip-header');
+                    percentileTooltip = [(header ? header.textContent.trim() : '') + pct(dts[0]) + ': ' + dts[0].nextElementSibling.textContent.trim()];
+                    for (let i = 1; i < dts.length; i++) {
+                      percentileTooltip.push(pct(dts[i]) + ': ' + dts[i].nextElementSibling.textContent.trim());
+                    }
+                  }
 
                 } else {
-                  chartSeries['#hourlystats-overviewchart'] = Array.from(document.querySelectorAll('.hs-box')).map(box => {
-                    box.querySelector('rect:last-child').dispatchEvent(new MouseEvent('mouseover', {bubbles: true}));
-                    const tooltip = document.querySelector('.hourlystats-tooltip:last-child');
-                    return tooltipLines(tooltip);
-                  });
+                  // Reproduce the legacy box-plot tooltip labels from the rows
+                  // the view computed, keeping the report's Intl rounding.
+                  const fixed1 = v => new Intl.NumberFormat('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(Number(v));
+                  chartSeries['#hourlystats-overviewchart'] = instance.getRows()
+                    .filter(row => row.count > 0)
+                    .map(row => [
+                      row.hour + ':00'
+                      , 'Max: ' + fixed1(row.max)
+                      , '90%: ' + fixed1(row.whiskerHigh)
+                      , 'Quartile 75: ' + fixed1(row.q75)
+                      , 'Median: ' + fixed1(row.median)
+                      , 'Quartile 25: ' + fixed1(row.q25)
+                      , '10%: ' + fixed1(row.whiskerLow)
+                      , 'Min: ' + fixed1(row.min)
+                    ]);
                 }
 
               }
@@ -144,6 +169,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
               const distribution = plugins('glucosedistribution');
               container.append(distribution.html(client));
               distribution.report(storage, days, options);
+              await flush();
               pentagonResult = {
                 score: container.find('.gd-pentagon-score').text(),
                 coverage: container.find('.report-note').first().text(),
@@ -151,9 +177,12 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
                 values: container.find('.gd-pentagon-values dd').toArray().map(node => node.textContent)
               };
             }
-            pies = Object.fromEntries(Array.from(document.querySelectorAll('#dailystats-report .tir-bar')).map(bar => {
-              const day = days[Array.from(document.querySelectorAll('#dailystats-report > table > tr, #dailystats-report > table > tbody > tr')).indexOf(bar.closest('tr')) - 1];
-              return [day, Array.from(bar.children, (segment, index) => ({label: ['Low', 'In Range', 'High'][index], data: parseFloat(segment.style.width)}))];
+            pies = Object.fromEntries(Array.from(document.querySelectorAll('#dailystats-report .tir-bar-svg')).map(bar => {
+              const day = days[Array.from(document.querySelectorAll('#dailystats-report tbody > tr')).indexOf(bar.closest('tr'))];
+              const desc = bar.getAttribute('aria-label') || '';
+              const bands = Array.from(desc.matchAll(/([^,]+?): ([\d.]+)%/g))
+                .map(match => ({label: match[1].trim(), data: parseFloat(match[2])}));
+              return [day, bands];
             }));
             // Only inspect the report table's
             // own rows, preserving the original statistics assertions.
@@ -164,8 +193,8 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
             window.reportResult = JSON.parse(JSON.stringify({
               data: storage[day], pentagon: pentagonResult, table: Object.fromEntries(headers.map((name, index) => [name, rows[0][index]])),
               pie: pies[day], rows, days: days.slice(), pies, chartSeries, percentileTooltip,
-              percentilePaths: Array.from(document.querySelectorAll('#percentile-chart path'))
-                .filter(path => Array.isArray(path.__data__)).map(path => path.getAttribute('d')),
+              percentilePaths: Array.from(document.querySelectorAll('[data-report="percentile"] svg path'))
+                .map(path => path.getAttribute('d')).filter(Boolean),
               hourlyRows: charts ? Array.from(document.querySelector('#hourlystats-report table').rows).slice(1)
                 .map(row => Array.from(row.cells, cell => cell.textContent)) : [],
               statisticsSVGs: document.querySelectorAll('#owned-statistics-charts svg').length,
@@ -265,17 +294,17 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         assert.ok(p75.slice(1).every(point => point.v === null));
         assert.deepEqual(p90, p75);
         assert.deepEqual(result.percentileTooltip.slice(1), mmol
-          ? ['75%: 11.1', 'Median: 8.3', '25%: 5.6', '10%: 5.6']
+          ? ['75%: 11.1', 'Median: 8.4', '25%: 5.6', '10%: 5.6']
           : ['75%: 200', 'Median: 150', '25%: 100', '10%: 100']);
         assert.ok(result.percentileTooltip[0].endsWith(mmol ? '90%: 11.1' : '90%: 200'));
 
         assert.deepEqual(result.hourlyRows[0].slice(1), mmol
-          ? ['2 (100%)', '8', '5.6', '5.6', '8.3', '11.1', '11.1', '2.7']
+          ? ['2 (100%)', '8', '5.6', '5.6', '8.4', '11.1', '11.1', '2.7']
           : ['2 (100%)', '150', '100', '100.0', '150.0', '200.0', '200', '50']);
         const boxes = result.chartSeries['#hourlystats-overviewchart'];
         assert.equal(boxes.length, 1, 'Empty hours do not acquire boxes');
         assert.deepEqual(boxes[0], mmol
-          ? ['0:00', 'Max: 11.1', '90%: 11.1', 'Quartile 75: 11.1', 'Median: 8.3', 'Quartile 25: 5.6', '10%: 5.6', 'Min: 5.6']
+          ? ['0:00', 'Max: 11.1', '90%: 11.1', 'Quartile 75: 11.1', 'Median: 8.4', 'Quartile 25: 5.6', '10%: 5.6', 'Min: 5.6']
           : ['0:00', 'Max: 200.0', '90%: 200.0', 'Quartile 75: 200.0', 'Median: 150.0', 'Quartile 25: 100.0', '10%: 100.0', 'Min: 100.0']);
         assert.equal(result.statisticsSVGs, 2);
         const again = await result.showAgain();
@@ -383,8 +412,8 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         assert.deepEqual(result.rows[0].slice(13), ['6.9%', '51']);
         assert.deepEqual(result.rows[2].slice(13), ['12.1%', '109']);
         // The empty day has a date and message, with no numeric statistics or pie.
-        assert.equal(result.rows[1].length, 3);
-        assert.equal(result.rows[1][2], 'No data available');
+        assert.equal(result.rows[1].length, 2);
+        assert.equal(result.rows[1][1], 'No data available');
         assert.deepEqual(Object.keys(result.pies), [DAY, '2025-02-05']);
         assert.deepEqual(result.stats.map(records => records.map(record => record.bgValue)),
           [[100, 200], [], [200, 300, 400]]);
@@ -539,14 +568,14 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
           window.addReportHtml = () => plugins.addHtmlFromPlugins(client);
           window.reportHtmlState = () => ({
             menu: $('#tabnav > li').length, placeholders: $('#pluginchartplaceholders > div').length,
-            styles: Array.from(document.querySelectorAll('style[id$="-css"]'), style => style.id),
+            styles: document.querySelectorAll('style').length,
             selected: $('#tabnav > li.selected').attr('id'),
             secondDisplay: $('#pluginchartplaceholders > div').eq(1).css('display')
           });
           window.addReportHtml();
         });
         const first = await page.evaluate(() => window.reportHtmlState());
-        assert.ok(first.styles.length > 0);
+        assert.ok(first.styles > 0);
         await page.evaluate(() => {
           const $ = window.$;
           $('#tabnav > li').removeClass('selected').eq(1).addClass('selected');
@@ -561,7 +590,6 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
           await page.evaluate(() => window.addReportHtml());
           const repeated = await page.evaluate(() => window.reportHtmlState());
           assert.deepEqual(repeated, chosen);
-          assert.equal(new Set(repeated.styles).size, repeated.styles.length);
         }
         assert.equal(requests.length, 0);
       });

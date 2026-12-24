@@ -60,7 +60,7 @@ describe('daily insulin and carbohydrate summaries', function () {
   });
   afterEach(function () {globals.restoreDomGlobals(state); env.cleanup();});
   function render(values) {
-    require('../lib/report/daily-distribution')(host, values, text => text, require('../lib/d3.mjs'));
+    require('../lib/report_plugins/day-to-day/daily-distribution')(host, values, text => text, require('../lib/d3.mjs'));
   }
   it('shows the actual insulin split and makes the carbs comparison explicit', function () {
     const values = {basal: 18, bolus: 12, carbs: 45, maxCarbs: 180};

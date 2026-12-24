@@ -12,7 +12,7 @@ describe('Loopalyzer d3 chart', function () {
   beforeEach(function () {
     env = createSecureDOM('<div id="holder"></div>');
     state = globals.installDomGlobals(env);
-    draw = require('../lib/report/loopalyzer-chart').draw;
+    draw = require('../lib/report_plugins/loopalyzer/chart').draw;
   });
 
   afterEach(function () {
