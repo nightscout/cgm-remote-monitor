@@ -745,4 +745,5 @@
     ,"The minimum-data guard does not guarantee a representative result.":"The minimum-data guard does not guarantee a representative result."
     ,"PGR is a research metric and is not a validated prediction of individual complications.":"PGR is a research metric and is not a validated prediction of individual complications."
     ,"Glucose Pentagon: original study":"Glucose Pentagon: original study"
+    ,"This change was not made: a row would have no start time left before midnight.":"This change was not made: a row would have no start time left before midnight."
 }
