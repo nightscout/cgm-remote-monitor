@@ -274,6 +274,14 @@ describe('Profile schedule start times are stored in sync', function () {
     normalize({ store: { A: { basal: 1, sens: null }, B: null } }, 'profile').should.eql([]);
   });
 
+  it('an entry already in sync is stored as sent, seconds in decimal text included', () => {
+    // oref0-upload-profile sends the seconds as text and compares what it reads
+    // back strictly: a rewritten entry would make it upload again on every run.
+    const doc = { store: { Default: { basal: [row('00:00', '0'), row('06:30', '23400'), row('6:30', '23400')] } } };
+    normalize(doc, 'profile', { api1: true }).should.eql([]);
+    assert.deepStrictEqual(starts(doc.store.Default.basal), [['00:00', '0'], ['06:30', '23400'], ['06:30', 23400]]);
+  });
+
   it('archive and restore keep the stored times, and other collections are not read', () => {
     for (const [collection, options] of [['profile', { transfer: true }], ['treatments', {}]]) {
       const doc = { store: { A: { basal: [row(7), row('6:00', 0)] } } }, before = structuredClone(doc);
