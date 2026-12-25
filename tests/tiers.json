@@ -770,6 +770,7 @@
         "tests/views-equality.test.js",
         "tests/websocket*.test.js",
         "tests/read-only-guard.test.js",
+        "tests/profile-schedule-times.test.js",
         "tests/start-paths.test.js",
         "tests/headless-test-server.test.js",
         "tests/subject-admin-postgres.integration.test.js",
