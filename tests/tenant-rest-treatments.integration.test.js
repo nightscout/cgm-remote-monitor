@@ -319,6 +319,29 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       } finally { if (mode !== undefined) scope.setTenancyMode(mode); }
     });
 
+    it('refuses a write that reaches a read-only treatment and stores the batch\'s other item, on both backends', async function () {
+      const message = 'Trying to modify read-only document';
+      const mongoHttp = (method, path) => request(referenceApp)[method](path).set('Accept', 'application/json');
+      for (const [backend, send, stored] of [['PostgreSQL', http, rows], ['MongoDB', mongoHttp, () => mongoCollection.find().toArray()]]) {
+        await seed([treatment({ isReadOnly: true })]);
+        const before = normalized(await stored());
+        const single = await send('post', '/api/v1/treatments').send(submitted());
+        assert.deepEqual([single.status, single.body.message], [400, message], backend);
+        for (const reply of [await send('post', '/api/v3/treatments').send(submitted({ date: BASE }))
+          , await send('delete', '/api/v1/treatments/' + SAME_ID)
+          , await send('put', '/api/v1/treatments').send(submitted({ _id: SAME_ID }))]) {
+          assert.deepEqual([reply.status, reply.body.message], [422, message], backend);
+        }
+        assert.deepEqual(normalized(await stored()), before, backend);
+        const mixed = await send('post', '/api/v1/treatments').send([submitted(), submitted({ identifier: 'other', eventType: 'Note' })]);
+        assert.equal(mixed.status, 200, backend);
+        assert.equal(mixed.body[0].refused.status, 422, backend);
+        assert(mixed.body[1]._id && !mixed.body[1].refused, backend);
+        await send('delete', '/api/v1/treatments?find[app]=synthetic&count=10').expect(200);
+        assert.deepEqual(normalized(await stored()), before, backend);
+      }
+    });
+
     it('bounds canonical treatment pages and their ties on the Profile Switch HTTP query', async function () {
       await seed([]);
       const keys = storageKeys.functions();

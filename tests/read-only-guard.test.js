@@ -4,16 +4,17 @@
 // a stored record marked read-only (isReadOnly, readOnly or readonly true),
 // whoever the caller. It protects read-only records only: an ordinary record
 // is changed by a re-send as before. The check is the write step's read-only guard
-// (lib/storage/write-intent.js guardOf, guardedStorage, settleGuarded); API v3
-// decides it in its routes and in v3ResendAction.
+// (lib/storage/write-intent.js guardOf, guardedStorage, refuseGuarded); API v3
+// decides it in its routes.
 //
-// What each path answers (maintainer default, 2026-12-21):
-//   - a create that matches one (API v1 POST by identifier, _id or dedupe
-//     key; the socket's dbAdd; API v3's deduplicating POST) leaves it as it
-//     is and is answered with that path's usual success, naming the stored
-//     record: an idempotent re-send;
-//   - an edit (API v1 PUT) and a delete by _id are refused, 422, API v3's
-//     wording; API v3 PUT, PATCH and DELETE keep their 422;
+// What each path answers (maintainer, 2026-12-25: reject), with API v3's
+// wording and 422:
+//   - API v3 POST, PUT, PATCH and DELETE, API v1 PUT and DELETE by id: 422;
+//   - API v1 POST by identifier, _id or dedupe key, and in-process creates:
+//     that item is refused in its slot (refused.status 422), the others are
+//     stored; the reply's own status is the batch rules' (400 when every item
+//     is refused: lib/api/shared/batch-reply.js);
+//   - the socket's dbAdd: the refused slot dbUpdate uses, the others stored;
 //   - a delete by query passes read-only records by and removes the rest.
 // Each case has a control: the same write to a record that is not read-only
 // changes it.
@@ -72,14 +73,39 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
     plain(now).should.eql(plain(seeded));
   }
 
-  // The slot answered for a re-send left unchanged is the stored record (its
-  // _id and its values), not the values sent. Every shape a client reads still
-  // holds: 200, one slot per item, a string-able _id.
-  function shouldBeStored (slot, seeded, field, sent) {
+  // One refused slot: the item as sent without _id, naming no stored record.
+  function shouldBeRefusedSlot (slot) {
     should.exist(slot);
-    String(slot._id).should.equal(String(seeded._id));
-    plain(slot)[field].should.eql(plain(seeded)[field]);
-    plain(slot)[field].should.not.eql(sent);
+    slot.refused.should.eql({ status: 422, message: READ_ONLY_MESSAGE, rules: [{ rule: 'read-only', field: 'isReadOnly' }] });
+    assert.equal(slot._id, undefined);
+  }
+
+  // A v1 POST whose every item is refused: the batch rules' 400, API v3's wording.
+  function shouldBeRefused (res) {
+    res.status.should.equal(400);
+    res.body.message.should.equal(READ_ONLY_MESSAGE);
+  }
+
+  // A v1 POST of a refused item and an ordinary one: 200, one slot each.
+  function shouldBeMixed (res) {
+    res.status.should.equal(200);
+    res.body.length.should.equal(2);
+    shouldBeRefusedSlot(res.body[0]);
+    res.headers.warning.should.match(/1 of 2 \w+ refused/);
+    res.headers.warning.should.not.match(/WRITE_VALIDATION/);
+    should.exist(res.body[1]._id);
+    should.not.exist(res.body[1].refused);
+  }
+
+  // The bus events `act` caused.
+  async function eventsOf (act) {
+    const seen = [ ];
+    const bus = self.instance.ctx.bus;
+    const names = ['data-update', 'data-received', 'storage-socket-create', 'storage-socket-update'];
+    const listeners = names.map((name) => (payload) => seen.push({ name, payload }));
+    names.forEach((name, i) => bus.on(name, listeners[i]));
+    try { await act(); } finally { names.forEach((name, i) => bus.removeListener(name, listeners[i])); }
+    return seen;
   }
 
   async function storedNow (name, seeded) {
@@ -158,16 +184,13 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
   });
 
   // ------------------------------------------------------------------ API v1 POST
-  describe('API v1 POST: a re-send that matches a read-only record leaves it unchanged, 200', function ( ) {
+  describe('API v1 POST: an item that matches a read-only record is refused in its slot', function ( ) {
     for (const field of ['isReadOnly', 'readOnly', 'readonly']) {
       it(`treatments by identifier (${field}); the control is replaced`, async ( ) => {
         const identifier = uuid();
         const locked = await seed('treatments', treatment({ identifier }), field);
         const res = await v1('post', 'treatments/').send(treatment({ identifier, created_at: locked.created_at, notes: 'changed' }));
-        res.status.should.equal(200);
-        res.body.length.should.equal(1);
-        String(res.body[0]._id).should.equal(String(locked._id));
-        shouldBeStored(res.body[0], locked, 'notes', 'changed');
+        shouldBeRefused(res);
         await shouldBeUnchanged('treatments', locked);
 
         const open = await seed('treatments', treatment({ identifier: uuid() }));
@@ -177,15 +200,11 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       });
     }
 
-    it('treatments batch: the read-only one by its dedupe key unchanged, the new one stored, one slot each', async ( ) => {
+    it('treatments batch: the read-only one by its dedupe key refused, the new one stored, one slot each', async ( ) => {
       const locked = await seed('treatments', treatment({ }), true);
       const fresh = treatment({ notes: tag() });
       const res = await v1('post', 'treatments/').send([treatment({ created_at: locked.created_at, notes: 'changed' }), fresh]);
-      res.status.should.equal(200);
-      res.body.length.should.equal(2);
-      String(res.body[0]._id).should.equal(String(locked._id));
-      shouldBeStored(res.body[0], locked, 'notes', 'changed');
-      should.exist(res.body[1]._id);
+      shouldBeMixed(res);
       await shouldBeUnchanged('treatments', locked);
       (await col('treatments').findOne({ notes: fresh.notes })).should.be.ok();
 
@@ -197,17 +216,16 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
     it('treatments by _id', async ( ) => {
       const locked = await seed('treatments', treatment({ }), true);
       const res = await v1('post', 'treatments/').send(treatment({ _id: String(locked._id), notes: 'changed' }));
-      res.status.should.equal(200);
-      String(res.body[0]._id).should.equal(String(locked._id));
-      shouldBeStored(res.body[0], locked, 'notes', 'changed');
+      shouldBeRefused(res);
       await shouldBeUnchanged('treatments', locked);
     });
 
     it('entries by sysTime and type; the control is merged', async ( ) => {
       const locked = await seed('entries', entry({ }), true);
-      const res = await v1('post', 'entries/').send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]);
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'sgv', 199);
+      shouldBeRefused(await v1('post', 'entries/').send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]));
+      const fresh = entry({ });
+      shouldBeMixed(await v1('post', 'entries/').send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 }), fresh]));
+      should.exist(await col('entries').findOne({ date: fresh.date }));
       await shouldBeUnchanged('entries', locked);
 
       const open = await seed('entries', entry({ }));
@@ -217,9 +235,10 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
     it('devicestatus by identifier; the control is replaced', async ( ) => {
       const locked = await seed('devicestatus', status({ identifier: uuid() }), true);
-      const res = await v1('post', 'devicestatus/').send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]);
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'pump', { reservoir: 1 });
+      shouldBeRefused(await v1('post', 'devicestatus/').send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]));
+      const fresh = status({ });
+      shouldBeMixed(await v1('post', 'devicestatus/').send([status({ identifier: locked.identifier, pump: { reservoir: 1 } }), fresh]));
+      should.exist(await col('devicestatus').findOne({ created_at: fresh.created_at }));
       await shouldBeUnchanged('devicestatus', locked);
 
       const open = await seed('devicestatus', status({ identifier: uuid() }));
@@ -229,9 +248,10 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
     it('food by _id; the control is merged', async ( ) => {
       const locked = await seed('food', food({ }), true);
-      const res = await v1('post', 'food/').send([food({ _id: String(locked._id), name: locked.name, carbs: 99 })]);
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'carbs', 99);
+      shouldBeRefused(await v1('post', 'food/').send([food({ _id: String(locked._id), name: locked.name, carbs: 99 })]));
+      const fresh = food({ });
+      shouldBeMixed(await v1('post', 'food/').send([food({ _id: String(locked._id), name: locked.name, carbs: 99 }), fresh]));
+      should.exist(await col('food').findOne({ name: fresh.name }));
       await shouldBeUnchanged('food', locked);
 
       const open = await seed('food', food({ }));
@@ -241,9 +261,10 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
     it('activity by identifier; the control is merged', async ( ) => {
       const locked = await seed('activity', activity({ identifier: uuid() }), true);
-      const res = await v1('post', 'activity/').send([activity({ identifier: locked.identifier, created_at: locked.created_at, steps: 5 })]);
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'steps', 5);
+      shouldBeRefused(await v1('post', 'activity/').send([activity({ identifier: locked.identifier, created_at: locked.created_at, steps: 5 })]));
+      const fresh = activity({ });
+      shouldBeMixed(await v1('post', 'activity/').send([activity({ identifier: locked.identifier, created_at: locked.created_at, steps: 5 }), fresh]));
+      should.exist(await col('activity').findOne({ created_at: fresh.created_at }));
       await shouldBeUnchanged('activity', locked);
 
       const open = await seed('activity', activity({ identifier: uuid() }));
@@ -253,14 +274,85 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
 
     it('profile by _id; the control is merged', async ( ) => {
       const locked = await seed('profile', profile({ }), true);
-      const res = await v1('post', 'profile/').send([profile({ _id: String(locked._id), startDate: locked.startDate, units: 'mmol' })]);
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'units', 'mmol');
+      shouldBeRefused(await v1('post', 'profile/').send([profile({ _id: String(locked._id), startDate: locked.startDate, units: 'mmol' })]));
+      const fresh = profile({ });
+      shouldBeMixed(await v1('post', 'profile/').send([profile({ _id: String(locked._id), startDate: locked.startDate, units: 'mmol' }), fresh]));
+      should.exist(await col('profile').findOne({ startDate: fresh.startDate }));
       await shouldBeUnchanged('profile', locked);
 
       const open = await seed('profile', profile({ }));
       await v1('post', 'profile/').send([profile({ _id: String(open._id), startDate: open.startDate, units: 'mmol' })]).expect(200);
       (await storedNow('profile', open)).units.should.equal('mmol');
+    });
+  });
+
+  describe('API v1 POST, further cases', function ( ) {
+    it('per-item results (?results=items): the item is refused, 422, API v3\'s wording', async ( ) => {
+      const locked = await seed('treatments', treatment({ identifier: uuid() }), true);
+      const res = await v1('post', 'treatments/?results=items').send([treatment({ identifier: locked.identifier, notes: 'changed' }), treatment({ })]);
+      res.status.should.equal(200);
+      res.body.items[0].outcome.should.equal('refused');
+      res.body.items[0].status.should.equal(422);
+      res.body.items[0].reason.should.equal(READ_ONLY_MESSAGE);
+      res.body.items[1].outcome.should.equal('inserted');
+      await shouldBeUnchanged('treatments', locked);
+    });
+
+    // 15.0.6 and earlier stored a 24-hex _id as the string itself; a write by
+    // that id replaces the record under the ObjectId and removes the string one.
+    for (const [name, make, path] of [['treatments', treatment, 'treatments/'], ['food', food, 'food/']
+      , ['activity', activity, 'activity/'], ['profile', profile, 'profile/']]) {
+      it(`${name}: POST and PUT by _id of a read-only record stored with a string _id are refused, no copy beside it`, async ( ) => {
+        const hex = crypto.randomBytes(12).toString('hex');
+        const locked = await seed(name, make({ _id: hex }), true);
+        const { ObjectId } = require('mongodb');
+        const body = Object.assign(plain(locked), { note: 'changed' });
+        delete body.isReadOnly;
+        shouldBeRefused(await v1('post', path).send([body]));
+        await v1('put', path).send(body).expect(422);
+        assert.equal(await col(name).findOne({ _id: new ObjectId(hex) }), null);
+        await shouldBeUnchanged(name, locked);
+      });
+    }
+
+    it('a refused item is announced to no one; the others are', async ( ) => {
+      const locked = await seed('treatments', treatment({ identifier: uuid() }), true);
+      const changed = ( ) => treatment({ identifier: locked.identifier, created_at: locked.created_at, notes: 'refused' });
+      const updates = (seen) => seen.filter((e) => e.name === 'data-update');
+      updates(await eventsOf(( ) => v1('post', 'treatments/').send([changed()]))).should.eql([ ]);
+      const lockedEntry = await seed('entries', entry({ }), true);
+      updates(await eventsOf(( ) => v1('post', 'entries/')
+        .send([entry({ date: lockedEntry.date, dateString: lockedEntry.dateString, sgv: 199 })]))).should.eql([ ]);
+      const mixed = updates(await eventsOf(( ) => v1('post', 'treatments/').send([changed(), treatment({ })])));
+      mixed.length.should.equal(1);
+      mixed[0].payload.changes.length.should.equal(1);
+      mixed[0].payload.changes[0].notes.should.not.equal('refused');
+    });
+
+    it('a pre-bolus whose derived carbs match a read-only record: the parent is stored, the derived one neither written nor announced', async ( ) => {
+      const sent = treatment({ eventType: 'Meal Bolus', preBolus: 15, carbs: 30, insulin: 1 });
+      const later = new Date(new Date(sent.created_at).getTime() + 15 * 60000).toISOString();
+      const locked = await seed('treatments', treatment({ eventType: 'Meal Bolus', created_at: later, carbs: 5 }), true);
+      const seen = (await eventsOf(( ) => v1('post', 'treatments/').send([sent]).expect(200))).filter((e) => e.name === 'data-update');
+      seen.length.should.equal(1);
+      seen[0].payload.changes.length.should.equal(1);
+      await shouldBeUnchanged('treatments', locked);
+    });
+
+    it('in-process creates answer the same refused slot, the other item stored', async ( ) => {
+      const { ctx } = self.instance;
+      const locked = await seed('treatments', treatment({ identifier: uuid() }), true);
+      const slots = await new Promise((resolve, reject) => ctx.treatments.create(
+        [treatment({ identifier: locked.identifier, notes: 'changed' }), treatment({ })]
+        , (err, docs) => err ? reject(err) : resolve(docs)));
+      shouldBeRefusedSlot(slots[0]);
+      should.exist(slots[1]._id);
+      await shouldBeUnchanged('treatments', locked);
+      const lockedEntry = await seed('entries', entry({ }), true);
+      const entries = await ctx.entries.create([entry({ date: lockedEntry.date, dateString: lockedEntry.dateString, sgv: 199 }), entry({ })]);
+      shouldBeRefusedSlot(entries[0]);
+      should.exist(entries[1]._id);
+      await shouldBeUnchanged('entries', lockedEntry);
     });
   });
 
@@ -293,14 +385,30 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       assert.equal(await storedNow('food', open), null);
     });
 
-    it('DELETE treatments by query (and by id, which v1 sends as a query): read-only records are kept, the rest removed', async ( ) => {
+    for (const [name, make] of [['treatments', treatment], ['entries', entry], ['devicestatus', status]]) {
+      it(`DELETE ${name} by id: a read-only record is refused, 422, no event; the control is removed`, async ( ) => {
+        const locked = await seed(name, make({ }), true);
+        const seen = await eventsOf(async ( ) => {
+          const res = await v1('delete', name + '/' + locked._id);
+          res.status.should.equal(422);
+          res.body.message.should.equal(READ_ONLY_MESSAGE);
+        });
+        seen.should.eql([ ]);
+        await shouldBeUnchanged(name, locked);
+        const open = await seed(name, make({ }));
+        await v1('delete', name + '/' + open._id).expect(200);
+        assert.equal(await storedNow(name, open), null);
+      });
+    }
+
+    it('DELETE treatments by query, or with * for the id: read-only records are kept, the rest removed', async ( ) => {
       const locked = await seed('treatments', treatment({ }), true);
-      const open = await seed('treatments', treatment({ }));
-      await v1('delete', 'treatments/' + locked._id).expect(200);
-      await shouldBeUnchanged('treatments', locked);
-      await v1('delete', 'treatments/?find[enteredBy]=' + TAG + '&count=1000').expect(200);
-      await shouldBeUnchanged('treatments', locked);
-      assert.equal(await storedNow('treatments', open), null);
+      for (const path of ['treatments/', 'treatments/*']) {
+        const open = await seed('treatments', treatment({ }));
+        await v1('delete', path + '?find[enteredBy]=' + TAG + '&count=1000').expect(200);
+        await shouldBeUnchanged('treatments', locked);
+        assert.equal(await storedNow('treatments', open), null);
+      }
     });
 
     it('DELETE entries by query: read-only entries are kept, the rest removed', async ( ) => {
@@ -313,13 +421,13 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
   });
 
   // ----------------------------------------------------------------- the socket
-  describe('the socket\'s dbAdd: a re-send that matches a read-only record leaves it unchanged', function ( ) {
-    it('treatments by identifier: answered with the stored record; the control is replaced', async ( ) => {
+  describe('the socket\'s dbAdd: a document that matches a read-only record is refused in its slot', function ( ) {
+    it('treatments by identifier; the control is replaced', async ( ) => {
       const locked = await seed('treatments', treatment({ identifier: uuid() }), true);
       const reply = await emit('dbAdd', { collection: 'treatments', data: treatment({ identifier: locked.identifier, created_at: locked.created_at, notes: 'changed' }) });
       assert(Array.isArray(reply), JSON.stringify(reply));
-      String(reply[0]._id).should.equal(String(locked._id));
-      reply[0].isReadOnly.should.equal(true);
+      reply.length.should.equal(1);
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('treatments', locked);
 
       const open = await seed('treatments', treatment({ identifier: uuid() }));
@@ -327,11 +435,11 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       (await storedNow('treatments', open)).notes.should.equal('changed');
     });
 
-    it('treatments by the similar match (created_at within 2 s): unchanged; the control moves', async ( ) => {
+    it('treatments by the similar match (created_at within 2 s); the control moves', async ( ) => {
       const locked = await seed('treatments', treatment({ eventType: 'Correction Bolus', insulin: 1.5 }), true);
       const moved = new Date(new Date(locked.created_at).getTime() + 1000).toISOString();
       const reply = await emit('dbAdd', { collection: 'treatments', data: treatment({ eventType: 'Correction Bolus', insulin: 1.5, created_at: moved }) });
-      String(reply[0]._id).should.equal(String(locked._id));
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('treatments', locked);
 
       const open = await seed('treatments', treatment({ eventType: 'Correction Bolus', insulin: 2.5 }));
@@ -343,14 +451,14 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
     it('devicestatus by identifier', async ( ) => {
       const locked = await seed('devicestatus', status({ identifier: uuid() }), true);
       const reply = await emit('dbAdd', { collection: 'devicestatus', data: status({ identifier: locked.identifier, created_at: locked.created_at, pump: { reservoir: 1 } }) });
-      String(reply[0]._id).should.equal(String(locked._id));
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('devicestatus', locked);
     });
 
     it('profile by startDate; the control is merged', async ( ) => {
       const locked = await seed('profile', profile({ }), true);
       const reply = await emit('dbAdd', { collection: 'profile', data: profile({ startDate: locked.startDate, units: 'mmol' }) });
-      String(reply[0]._id).should.equal(String(locked._id));
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('profile', locked);
 
       const open = await seed('profile', profile({ }));
@@ -361,26 +469,69 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
     it('food by identifier', async ( ) => {
       const locked = await seed('food', food({ identifier: uuid() }), true);
       const reply = await emit('dbAdd', { collection: 'food', data: food({ identifier: locked.identifier, carbs: 99 }) });
-      String(reply[0]._id).should.equal(String(locked._id));
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('food', locked);
     });
+
+    for (const [name, make, change] of [['treatments', treatment, { notes: 'changed' }], ['devicestatus', status, { pump: { reservoir: 1 } }]
+      , ['food', food, { carbs: 99 }], ['entries', entry, { sgv: 199 }]]) {
+      it(`${name}, an array of a refused document and an ordinary one: one slot each, only the ordinary one stored and announced`, async ( ) => {
+        const locked = await seed(name, make({ identifier: uuid() }), true);
+        const time = locked.created_at ? { created_at: locked.created_at } : { };
+        const fresh = make({ identifier: uuid() });
+        let reply;
+        const seen = await eventsOf(async ( ) => {
+          reply = await emit('dbAdd', { collection: name, data: [make(Object.assign({ identifier: locked.identifier }, time, change)), fresh] });
+        });
+        reply.length.should.equal(2);
+        shouldBeRefusedSlot(reply[0]);
+        should.exist(reply[1]._id);
+        should.exist(await col(name).findOne({ identifier: fresh.identifier }));
+        seen.filter((e) => e.name === 'data-update').length.should.equal(1);
+        await shouldBeUnchanged(name, locked);
+      });
+    }
   });
 
   // -------------------------------------------------------------------- API v3
   describe('API v3', function ( ) {
-    it('POST that matches a read-only record by identifier: 200, isDeduplication, unchanged; the control is merged', async ( ) => {
+    it('POST that matches a read-only record by identifier: 422, no event; the control is replaced', async ( ) => {
       const locked = await seed('treatments', treatment({ identifier: uuid(), date: Date.now() - 7200000, utcOffset: 0, app: TAG }), true);
-      const res = await v3('post', 'treatments').send({ identifier: locked.identifier, date: locked.date, utcOffset: 0, app: TAG
-        , eventType: 'Note', notes: 'changed', enteredBy: TAG, isReadOnly: false });
-      res.status.should.equal(200);
-      res.body.isDeduplication.should.equal(true);
-      res.body.identifier.should.equal(locked.identifier);
+      const seen = await eventsOf(async ( ) => {
+        const res = await v3('post', 'treatments').send({ identifier: locked.identifier, date: locked.date, utcOffset: 0, app: TAG
+          , eventType: 'Note', notes: 'changed', enteredBy: TAG, isReadOnly: false });
+        res.status.should.equal(422);
+        res.body.message.should.equal(READ_ONLY_MESSAGE);
+      });
+      seen.should.eql([ ]);
       await shouldBeUnchanged('treatments', locked);
 
       const open = await seed('treatments', treatment({ identifier: uuid(), date: Date.now() - 7300000, utcOffset: 0, app: TAG }));
       await v3('post', 'treatments').send({ identifier: open.identifier, date: open.date, utcOffset: 0, app: TAG
         , eventType: 'Note', notes: 'changed', enteredBy: TAG }).expect(function (r) { assert.equal(r.status, 200, JSON.stringify(r.body)); });
       (await storedNow('treatments', open)).notes.should.equal('changed');
+    });
+
+    it('POST that loses the identifier race to a read-only record: 422, as the route answers a match', async ( ) => {
+      const Collection = require('mongodb').Collection;
+      const locked = treatment({ identifier: uuid(), date: Date.now() - 7350000, utcOffset: 0, app: TAG });
+      const orig = Collection.prototype.insertOne;
+      let seeded;
+      Collection.prototype.insertOne = async function raced (doc) {
+        if (!seeded && doc.identifier === locked.identifier) {
+          seeded = Object.assign({ _id: new (require('mongodb').ObjectId)(), srvCreated: OLD, srvModified: OLD, isReadOnly: true }, locked);
+          await orig.call(this, seeded);
+        }
+        return orig.apply(this, arguments);
+      };
+      try {
+        const res = await v3('post', 'treatments').send({ identifier: locked.identifier, date: locked.date, utcOffset: 0, app: TAG
+          , eventType: 'Note', notes: 'changed', enteredBy: TAG });
+        should.exist(seeded);
+        res.status.should.equal(422);
+        res.body.message.should.equal(READ_ONLY_MESSAGE);
+      } finally { Collection.prototype.insertOne = orig; }
+      await shouldBeUnchanged('treatments', seeded);
     });
 
     it('PUT, PATCH and DELETE of a read-only record keep their 422', async ( ) => {
@@ -400,7 +551,7 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
   // careportal, devicestatus-upload and activity roles re-send); a read-only
   // record stays as it is for that caller too.
   describe('API v1 POST from a caller with create but not update permission', function ( ) {
-    it('treatments: a re-send merges into an ordinary record; a read-only one is left unchanged, 200', async ( ) => {
+    it('treatments: a re-send merges into an ordinary record; a read-only one is refused', async ( ) => {
       const open = await seed('treatments', treatment({ identifier: uuid() }));
       await v1('post', 'treatments/', self.jwt.create)
         .send(treatment({ identifier: open.identifier, created_at: open.created_at, notes: 'changed' })).expect(200);
@@ -409,30 +560,29 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       const locked = await seed('treatments', treatment({ identifier: uuid() }), true);
       const res = await v1('post', 'treatments/', self.jwt.create)
         .send(treatment({ identifier: locked.identifier, created_at: locked.created_at, notes: 'changed' }));
-      res.status.should.equal(200);
-      shouldBeStored(res.body[0], locked, 'notes', 'changed');
+      shouldBeRefused(res);
       await shouldBeUnchanged('treatments', locked);
     });
 
-    it('entries: a re-sent reading merges into an ordinary one; a read-only one is left unchanged', async ( ) => {
+    it('entries: a re-sent reading merges into an ordinary one; a read-only one is refused', async ( ) => {
       const open = await seed('entries', entry({ }));
       await v1('post', 'entries/', self.jwt.create).send([entry({ date: open.date, dateString: open.dateString, sgv: 199 })]).expect(200);
       (await storedNow('entries', open)).sgv.should.equal(199);
 
       const locked = await seed('entries', entry({ }), true);
-      const res = await v1('post', 'entries/', self.jwt.create).send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]).expect(200);
-      shouldBeStored(res.body[0], locked, 'sgv', 199);
+      const res = await v1('post', 'entries/', self.jwt.create).send([entry({ date: locked.date, dateString: locked.dateString, sgv: 199 })]);
+      shouldBeRefused(res);
       await shouldBeUnchanged('entries', locked);
     });
 
-    it('devicestatus: a re-send by identifier replaces an ordinary status; a read-only one is left unchanged', async ( ) => {
+    it('devicestatus: a re-send by identifier replaces an ordinary status; a read-only one is refused', async ( ) => {
       const open = await seed('devicestatus', status({ identifier: uuid() }));
       await v1('post', 'devicestatus/', self.jwt.create).send([status({ identifier: open.identifier, pump: { reservoir: 1 } })]).expect(200);
       (await storedNow('devicestatus', open)).pump.reservoir.should.equal(1);
 
       const locked = await seed('devicestatus', status({ identifier: uuid() }), true);
-      const res = await v1('post', 'devicestatus/', self.jwt.create).send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]).expect(200);
-      shouldBeStored(res.body[0], locked, 'pump', { reservoir: 1 });
+      const res = await v1('post', 'devicestatus/', self.jwt.create).send([status({ identifier: locked.identifier, pump: { reservoir: 1 } })]);
+      shouldBeRefused(res);
       await shouldBeUnchanged('devicestatus', locked);
     });
   });
@@ -477,38 +627,49 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       await shouldBeLockedUnchanged('treatments', stored);
     });
 
-    it('API v1 POST treatments by identifier: left unchanged, 200, the flag kept', async ( ) => {
+    it('API v1 POST treatments by identifier: refused, the flag kept', async ( ) => {
       const stored = await seed('treatments', treatment({ identifier: uuid() }));
       const res = await interleaved('treatments', stored, ( ) => v1('post', 'treatments/')
         .send(treatment({ identifier: stored.identifier, created_at: stored.created_at, notes: 'raced' })));
-      res.status.should.equal(200);
+      shouldBeRefused(res);
       await shouldBeLockedUnchanged('treatments', stored);
     });
 
-    it('API v1 POST treatments batch: the raced record is left, the others are stored', async ( ) => {
+    it('API v1 POST treatments batch: the raced record is refused, the others are stored', async ( ) => {
       const stored = await seed('treatments', treatment({ identifier: uuid() }));
       const fresh = treatment({ });
       const res = await interleaved('treatments', stored, ( ) => v1('post', 'treatments/')
         .send([treatment({ identifier: stored.identifier, created_at: stored.created_at, notes: 'raced' }), fresh]));
-      res.status.should.equal(200);
-      res.body.length.should.equal(2);
+      shouldBeMixed(res);
       await shouldBeLockedUnchanged('treatments', stored);
       (await col('treatments').findOne({ notes: fresh.notes })).should.be.ok();
     });
 
-    it('API v1 POST entries: a re-sent reading is left, the flag kept', async ( ) => {
+    it('API v1 POST entries by identifier: refused, the flag kept', async ( ) => {
+      const stored = await seed('entries', entry({ identifier: uuid() }));
+      const res = await interleaved('entries', stored, ( ) => v1('post', 'entries/')
+        .send([entry({ identifier: stored.identifier, date: stored.date, dateString: stored.dateString, sgv: 199 })]));
+      shouldBeRefused(res);
+      await shouldBeLockedUnchanged('entries', stored);
+    });
+
+    // No unique index holds a time key (sysTime and type), so the conditioned
+    // upsert that no longer matches the record stores a new one, and says so.
+    it('API v1 POST entries by sysTime and type: the record is kept as it is, the sent entry is stored as its own', async ( ) => {
       const stored = await seed('entries', entry({ }));
       const res = await interleaved('entries', stored, ( ) => v1('post', 'entries/')
         .send([entry({ date: stored.date, dateString: stored.dateString, sgv: 199 })]));
       res.status.should.equal(200);
+      String(res.body[0]._id).should.not.equal(String(stored._id));
+      (await col('entries').findOne({ sgv: 199, date: stored.date })).should.be.ok();
       await shouldBeLockedUnchanged('entries', stored);
     });
 
-    it('API v1 POST devicestatus by identifier: left unchanged, 200', async ( ) => {
+    it('API v1 POST devicestatus by identifier: refused', async ( ) => {
       const stored = await seed('devicestatus', status({ identifier: uuid() }));
       const res = await interleaved('devicestatus', stored, ( ) => v1('post', 'devicestatus/')
         .send([status({ identifier: stored.identifier, pump: { reservoir: 1 } })]));
-      res.status.should.equal(200);
+      shouldBeRefused(res);
       await shouldBeLockedUnchanged('devicestatus', stored);
     });
 
@@ -519,11 +680,11 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       await shouldBeLockedUnchanged('food', stored);
     });
 
-    it('the socket\'s dbAdd by identifier: left unchanged', async ( ) => {
+    it('the socket\'s dbAdd by identifier: refused', async ( ) => {
       const stored = await seed('treatments', treatment({ identifier: uuid() }));
       const reply = await interleaved('treatments', stored, ( ) => emit('dbAdd', { collection: 'treatments'
         , data: treatment({ identifier: stored.identifier, created_at: stored.created_at, notes: 'raced' }) }));
-      Array.isArray(reply).should.equal(true);
+      shouldBeRefusedSlot(reply[0]);
       await shouldBeLockedUnchanged('treatments', stored);
     });
 
