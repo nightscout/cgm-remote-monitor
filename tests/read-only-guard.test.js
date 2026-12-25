@@ -329,14 +329,65 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       mixed[0].payload.changes[0].notes.should.not.equal('refused');
     });
 
-    it('a pre-bolus whose derived carbs match a read-only record: the parent is stored, the derived one neither written nor announced', async ( ) => {
-      const sent = treatment({ eventType: 'Meal Bolus', preBolus: 15, carbs: 30, insulin: 1 });
-      const later = new Date(new Date(sent.created_at).getTime() + 15 * 60000).toISOString();
-      const locked = await seed('treatments', treatment({ eventType: 'Meal Bolus', created_at: later, carbs: 5 }), true);
-      const seen = (await eventsOf(( ) => v1('post', 'treatments/').send([sent]).expect(200))).filter((e) => e.name === 'data-update');
-      seen.length.should.equal(1);
-      seen[0].payload.changes.length.should.equal(1);
+    // An item sent by the _id of a read-only record removes nothing: not the
+    // string-form record beside it either (each other item still removes its own).
+    for (const [name, make, path] of [['treatments', treatment, 'treatments/'], ['food', food, 'food/'], ['activity', activity, 'activity/']]) {
+      it(`${name}: POST by _id of a read-only record leaves an ordinary string-form twin; the control's twin is removed`, async ( ) => {
+        const { ObjectId } = require('mongodb');
+        const pair = async (readOnly) => {
+          const hex = crypto.randomBytes(12).toString('hex');
+          return [await seed(name, make({ _id: new ObjectId(hex) }), readOnly), await seed(name, make({ _id: hex }))];
+        };
+        const resend = (doc) => Object.assign(plain(doc), { isReadOnly: undefined, note: 'changed' });
+        const [locked, twin] = await pair(true);
+        shouldBeRefused(await v1('post', path).send(resend(locked)));
+        shouldBeRefused(await v1('post', path).send([resend(locked)]));
+        await shouldBeUnchanged(name, twin);
+        const [open, openTwin] = await pair(false);
+        shouldBeMixed(await v1('post', path).send([resend(locked), resend(open)]));
+        await shouldBeUnchanged(name, locked);
+        await shouldBeUnchanged(name, twin);
+        (await storedNow(name, open)).note.should.equal('changed');
+        assert.equal(await storedNow(name, openTwin), null);
+      });
+    }
+
+    for (const form of ['ObjectId', 'string']) {
+      it(`devicestatus by _id (stored as ${form}): refused, the other stored; the control is answered as stored`, async ( ) => {
+        const hex = crypto.randomBytes(12).toString('hex');
+        const _id = form === 'string' ? hex : new (require('mongodb').ObjectId)(hex);
+        const locked = await seed('devicestatus', status({ _id }), true);
+        const sent = ( ) => status({ _id: hex, pump: { reservoir: 1 } });
+        shouldBeRefused(await v1('post', 'devicestatus/').send(sent()));
+        const fresh = status({ });
+        shouldBeMixed(await v1('post', 'devicestatus/').send([sent(), fresh]));
+        should.exist(await col('devicestatus').findOne({ created_at: fresh.created_at }));
+        const res = await v1('post', 'devicestatus/?results=items').send([sent(), status({ })]);
+        res.body.items[0].outcome.should.equal('refused');
+        res.body.items[0].status.should.equal(422);
+        await shouldBeUnchanged('devicestatus', locked);
+
+        const open = await seed('devicestatus', status({ }));
+        const ok = await v1('post', 'devicestatus/').send([status({ _id: String(open._id), pump: { reservoir: 1 } })]).expect(200);
+        ok.body[0]._id.should.equal(String(open._id));
+        should.not.exist(ok.body[0].refused);
+        await shouldBeUnchanged('devicestatus', open);
+      });
+    }
+
+    it('a pre-bolus whose derived carbs match a read-only record is refused whole; the control stores both', async ( ) => {
+      const later = (doc) => new Date(new Date(doc.created_at).getTime() + 15 * 60000).toISOString();
+      const meal = ( ) => treatment({ eventType: 'Meal Bolus', preBolus: 15, carbs: 30, insulin: 1 });
+      const sent = meal();
+      const locked = await seed('treatments', treatment({ eventType: 'Meal Bolus', created_at: later(sent), carbs: 5 }), true);
+      const seen = await eventsOf(async ( ) => shouldBeRefused(await v1('post', 'treatments/').send(sent)));
+      seen.filter((e) => e.name === 'data-update').should.eql([ ]);
+      const other = meal();
+      shouldBeMixed(await v1('post', 'treatments/').send([sent, other]));
+      assert.equal(await col('treatments').findOne({ notes: sent.notes }), null);
       await shouldBeUnchanged('treatments', locked);
+      const both = await col('treatments').find({ notes: other.notes }).sort({ created_at: 1 }).toArray();
+      both.map((doc) => [doc.created_at, doc.insulin, doc.carbs]).should.eql([[other.created_at, 1, undefined], [later(other), undefined, 30]]);
     });
 
     it('in-process creates answer the same refused slot, the other item stored', async ( ) => {
@@ -454,6 +505,30 @@ describe('read-only records on every write path (BF-250, the write step\'s guard
       shouldBeRefusedSlot(reply[0]);
       await shouldBeUnchanged('devicestatus', locked);
     });
+
+    // These matches write nothing for any record, so the refusal is decided on
+    // the record the match read; an ordinary one is answered as stored.
+    for (const [name, make, change] of [['treatments', treatment, { notes: 'changed' }], ['devicestatus', status, { pump: { reservoir: 1 } }]]) {
+      for (const by of ['NSCLIENT_ID', 'created_at', '_id']) {
+        it(`${name} by ${by}: refused; the control is answered with the stored record`, async ( ) => {
+          const own = by === 'NSCLIENT_ID' ? ( ) => ({ NSCLIENT_ID: tag() }) : ( ) => ({ });
+          const sent = (doc) => make(Object.assign({ created_at: doc.created_at }, by === 'created_at' ? { } : { [by]: String(doc[by]) }, change));
+          const locked = await seed(name, make(own()), true);
+          const fresh = make({ created_at: minutesAgo(90) });
+          const reply = await emit('dbAdd', { collection: name, data: [sent(locked), fresh] });
+          reply.length.should.equal(2);
+          shouldBeRefusedSlot(reply[0]);
+          should.exist(await col(name).findOne({ created_at: fresh.created_at }));
+          await shouldBeUnchanged(name, locked);
+
+          const open = await seed(name, make(own()));
+          const ok = await emit('dbAdd', { collection: name, data: sent(open) });
+          String(ok[0]._id).should.equal(String(open._id));
+          should.not.exist(ok[0].refused);
+          await shouldBeUnchanged(name, open);
+        });
+      }
+    }
 
     it('profile by startDate; the control is merged', async ( ) => {
       const locked = await seed('profile', profile({ }), true);

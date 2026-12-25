@@ -337,6 +337,11 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
         assert.equal(mixed.status, 200, backend);
         assert.equal(mixed.body[0].refused.status, 422, backend);
         assert(mixed.body[1]._id && !mixed.body[1].refused, backend);
+        // A pre-bolus whose carbs record would reach the read-only one, 15 minutes on.
+        const meal = submitted({ identifier: 'meal', preBolus: 15, carbs: 30, created_at: new Date(BASE - 900000).toISOString() });
+        const preBolus = await send('post', '/api/v1/treatments').send(meal);
+        assert.deepEqual([preBolus.status, preBolus.body.message], [400, message], backend);
+        assert.equal((await stored()).filter(doc => doc.identifier === 'meal').length, 0, backend);
         await send('delete', '/api/v1/treatments?find[app]=synthetic&count=10').expect(200);
         assert.deepEqual(normalized(await stored()), before, backend);
       }
