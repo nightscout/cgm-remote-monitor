@@ -107,3 +107,43 @@ describe('adminnotifies', function ( ) {
 */
 
 });
+describe('adminnotifies bound', function ( ) {
+  function fresh () {
+    const bus = { on () {} };
+    return require('../lib/adminnotifies')({ bus, settings: { adminNotifiesEnabled: true } });
+  }
+
+  it('keeps one notice per kind with a count and a capped sample of addresses', function () {
+    const store = fresh();
+    for (let i = 0; i < 5000; i++) {
+      store.addNotify({ title: 'Failed authentication', message: 'A device at IP address 2001:db8::' + i.toString(16), aggregateKey: 'failed-authentication', sample: '2001:db8::' + i.toString(16) });
+    }
+    const notifies = store.getNotifies();
+    notifies.length.should.equal(1);
+    notifies[0].count.should.equal(5000);
+    notifies[0].samples.length.should.equal(store.MAX_SAMPLES);
+    notifies[0].samples[store.MAX_SAMPLES - 1].should.equal('2001:db8::' + (4999).toString(16));
+    notifies[0].message.should.containEql('2001:db8::' + (4999).toString(16));
+    notifies[0].should.not.have.property('aggregateKey');
+  });
+
+  it('hard-caps distinct messages, evicting the least recently recorded and keeping persistent notices', function () {
+    const store = fresh();
+    store.addNotify({ title: 'Security issue', message: 'persistent one', persistent: true });
+    for (let i = 0; i < store.MAX_NOTIFIES * 5; i++) store.addNotify({ title: 't', message: 'distinct ' + i });
+    const notifies = store.getNotifies();
+    notifies.length.should.equal(store.MAX_NOTIFIES);
+    notifies.some(n => n.persistent).should.equal(true);
+    notifies.some(n => n.message === 'distinct 0').should.equal(false);
+    notifies.some(n => n.message === 'distinct ' + (store.MAX_NOTIFIES * 5 - 1)).should.equal(true);
+  });
+
+  it('looks a repeat up without scanning: many distinct messages stay fast', function () {
+    const store = fresh();
+    const start = process.hrtime.bigint();
+    for (let i = 0; i < 100000; i++) store.addNotify({ title: 't', message: 'distinct ' + i });
+    const ms = Number(process.hrtime.bigint() - start) / 1e6;
+    store.getNotifies().length.should.equal(store.MAX_NOTIFIES);
+    ms.should.be.below(2000);
+  });
+});

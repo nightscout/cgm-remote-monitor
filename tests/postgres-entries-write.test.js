@@ -380,6 +380,34 @@ suite('PostgreSQL document write differential (requires disposable PostgreSQL an
     }
   });
 
+  // The read-only guard's condition (write-intent.js withNotReadOnly): the write's own filter leaves a
+  // read-only record out, on PostgreSQL as on MongoDB.
+  it('a filter with the not-read-only condition leaves a read-only record untouched, as MongoDB does', async function () {
+    await admin.query(`UPDATE ${relation} SET doc = doc || '{"isReadOnly": true}' WHERE tenant_id = $1 AND doc ->> '_id' = 'custom'`, [A]);
+    await mongo.db().collection(name).updateOne({ _id: 'custom' }, { $set: { isReadOnly: true } });
+    const open = fields => and(cmp('eq', '_id', 'custom'), ...fields.map(field => cmp('ne', field, true)));
+    const filter = open(['isReadOnly', 'readOnly', 'readonly']);
+    const before = await sameStored();
+    assert.equal((await inA(() => reader.findOne('custom', {}, { normalize: false })))[0].isReadOnly, true);
+    const replaced = await same('replaceFiltered', filter, { identifier: 'named', sgv: 999 });
+    assert.equal(replaced.matchedCount, 0);
+    await same('updateMany', filter, { set: { sgv: 998 } });
+    const removed = await same('deleteMany', filter);
+    assert.equal(removed.deletedCount, 0);
+    // An upsert that the condition leaves without its record becomes an insert of a held key: the same
+    // duplicate-key refusal on both, at the same operation (the guard reads again and answers it).
+    const ops = [{ filter, doc: { sgv: 997 } }];
+    const failure = async run => { try { await run(); } catch (error) { return error; } };
+    const expected = await failure(() => mongoA('bulkUpsert', ops, { mode: 'merge', ordered: true }));
+    const actual = await failure(() => inA(() => writer.bulkUpsert(ops, { mode: 'merge', ordered: true })));
+    assert.equal(actual.code, 11000);
+    assert.equal(actual.code, expected.code);
+    assert.deepEqual(actual.writeErrors.map(error => error.index), expected.writeErrors.map(error => error.index));
+    await sameStored();
+    assert.equal((await inA(() => reader.findOne('custom', {}, { normalize: false })))[0].sgv, 103);
+    return before;
+  });
+
   async function uniqueIdentifiers () {
     await admin.query(`CREATE UNIQUE INDEX identifier_unique ON ${relation} (tenant_id, identifier)` +
       " WHERE jsonb_typeof(doc -> 'identifier') = 'string' AND identifier <> ''");

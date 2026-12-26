@@ -19,13 +19,13 @@ const srvDates = require('../lib/server/srv-dates');
 // happened to it.
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
-const { isReadOnlyRead } = require('./lib/read-only-read');
+const { isReadOnlyRead, withoutReadOnlyCondition } = require('./lib/read-only-read');
 const { unmerge } = require('./lib/merge-on-match');
 
 // A driver collection that records every call and answers from `stored`.
 function driver (calls, stored, upserted) {
   const record = name => function (...args) {
-    calls.push([name, ...args]);
+    calls.push([name, ...args.map(withoutReadOnlyCondition)]);
     if (name === 'bulkWrite') {
       const upsertedIds = { };
       (upserted || [ ]).forEach(function (index) {
@@ -62,7 +62,7 @@ function driver (calls, stored, upserted) {
         toArray: () => Promise.resolve([ ]) };
       return none;
     }
-    calls.push(['find', filter, options]);
+    calls.push(['find', withoutReadOnlyCondition(filter), options]);
     if (driver.failFind) throw driver.failFind;
     const cursor = { sort: () => cursor, skip: () => cursor, limit: () => cursor, project: () => cursor,
       toArray: () => Promise.resolve(stored.slice()) };
