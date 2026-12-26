@@ -178,6 +178,10 @@ on, and both may change in a later release. See
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.
   Reading highlights and OpenAPS tooltips remain available on hover.
+- **Decimal commas in dose fields:** `7,5` is read as 7.5 in the Careportal,
+  the Loop remote forms and the Bolus Wizard. Some browsers turned it into 75
+  or left the value out. Text that is not clearly one number, such as `1,000`,
+  is refused with a message.
 
 ### Testing and builds
 
