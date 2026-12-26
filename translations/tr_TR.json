@@ -743,5 +743,6 @@
     "Missing data may bias these estimates and PGR; coverage today excludes future hours.": "Eksik veriler bu tahminlerde ve PGR değerinde sapmaya yol açabilir; güncel kapsam, gelecekteki saatleri içermemektedir.",
     "The minimum-data guard does not guarantee a representative result.": "Minimum veri koruması temsili bir sonuç garanti etmez.",
     "PGR is a research metric and is not a validated prediction of individual complications.": "PGR bir araştırma metriğidir ve bireysel komplikasyonlara dair doğrulanmış bir öngörü niteliği taşımaz.",
-    "Glucose Pentagon: original study": "Glikoz Beşgeni: özgün çalışma"
+    "Glucose Pentagon: original study": "Glikoz Beşgeni: özgün çalışma",
+    "This change was not made: a row would have no start time left before midnight.": "This change was not made: a row would have no start time left before midnight."
 }
