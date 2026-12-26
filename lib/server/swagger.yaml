@@ -2167,12 +2167,16 @@ components:
         time:
           type: string
           example: '00:00'
-          description: Start time, `HH:MM`.
+          description: >-
+            Start time, `HH:MM`. A write stores it and `timeAsSeconds` equal: readable text decides,
+            otherwise `timeAsSeconds` does.
         value:
           type: number
         timeAsSeconds:
           type: number
-          description: Start time in seconds after midnight.
+          description: >-
+            Start time in seconds after midnight, in whole minutes. A profile with an entry whose start
+            neither field gives is refused.
     ProfileSettings:
       type: object
       description: >-

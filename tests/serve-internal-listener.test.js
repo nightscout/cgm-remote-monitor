@@ -10,6 +10,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+const net = require('node:net');
 const path = require('node:path');
 const vm = require('node:vm');
 const Module = require('node:module');
@@ -80,6 +81,24 @@ describe('serve.internal: one private listener per role process', function () {
       await running.stop();
       assert.equal(fs.existsSync(peer.socketPath), false, 'listener closed and unlinked on stop');
     } finally { r.cleanup(); }
+  });
+  it('logs one warning at boot, and still listens, on a non-loopback bind without the acknowledgement; the acknowledgement silences it', async function () {
+    const free = await new Promise(resolve => { const probe = net.createServer().listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
+    const roles = { async api () { return { internal: { 'socket-authority': { create: () => ({ async authorizeSocket () { return authority; }, async executeSocketMutation () { throw new Error('unused'); } }) } }, close: async () => {} }; } };
+    const warned = async ack => {
+      const original = console.warn, lines = [];
+      console.warn = (...args) => lines.push(args.join(' '));
+      const source = { NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: String(free), ...(ack ? { ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true' } : {}) };
+      try {
+        const running = await serve(roles).start(['api'], {}, null, {}, { internal: listenerConfig.resolve(['api'], source), preview: { writeClock: true, socketForwarding: BOUNDS } });
+        await running.stop();
+      } finally { console.warn = original; }
+      return lines.filter(line => line.includes('Internal listener'));
+    };
+    const unacknowledged = await warned(false);
+    assert.equal(unacknowledged.length, 1, 'one warning');
+    assert.match(unacknowledged[0], /no credential/);
+    assert.deepEqual(await warned(true), [], 'acknowledged: no warning');
   });
   it('opens no private listener when the process serves no internal contract', async function () {
     const running = await serve({ async evaluator () { return { close: async () => {} }; } }).start(['evaluator'], {}, null, {}, { evaluatorPreview: {} });

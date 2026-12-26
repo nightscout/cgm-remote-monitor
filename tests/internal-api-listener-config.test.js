@@ -21,16 +21,46 @@ describe('serve.internal listener configuration', function () {
   it('takes host/port or socket from config, each key overridden from the environment', function () {
     assert.deepEqual(config.resolve(['api'], {}, { socket: '/srv/ipc/api.sock' }).listen, { socketPath: '/srv/ipc/api.sock' });
     assert.deepEqual(config.resolve(['api'], { NS_SERVE_INTERNAL_SOCKET: '/srv/env/api.sock' }, { socket: '/srv/ipc/api.sock' }).listen, { socketPath: '/srv/env/api.sock' });
-    const network = config.resolve(['api'], { NS_SERVE_INTERNAL_PORT: '7001' }, { host: '10.0.0.5', port: 6001 });
+    const network = config.resolve(['api'], { ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true', NS_SERVE_INTERNAL_PORT: '7001' }, { host: '10.0.0.5', port: 6001 });
     assert.deepEqual(network.listen, { url: 'http://10.0.0.5:7001/', trust: 'network', bindHost: '10.0.0.5' });
     assert.equal(network.defaultSocket, false);
-    const wildcard = config.resolve(['api'], { NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: '7001' });
+    const wildcard = config.resolve(['api'], { ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true', NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: '7001' });
     assert.deepEqual(wildcard.listen, { url: 'http://0.0.0.0:7001/', trust: 'network', bindHost: '0.0.0.0' });
     assert.deepEqual(wildcard.peer('api', LIMITS), { url: 'http://127.0.0.1:7001/', trust: 'network', ...LIMITS }, 'co-resident caller dials loopback');
-    const v6 = config.resolve(['api'], { NS_SERVE_INTERNAL_HOST: '::', NS_SERVE_INTERNAL_PORT: '7001' });
+    const v6 = config.resolve(['api'], { ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true', NS_SERVE_INTERNAL_HOST: '::', NS_SERVE_INTERNAL_PORT: '7001' });
     assert.equal(v6.peer('api', LIMITS).url, 'http://[::1]:7001/');
     assert.equal(config.resolve(['api'], { NS_SERVE_INTERNAL_SHUTDOWN_TIMEOUT_MS: '2500' }).shutdownTimeoutMs, 2500);
     assert.equal(config.resolve(['api'], {}, { shutdownTimeoutMs: 0 }).shutdownTimeoutMs, 0);
+  });
+  it('warns once, and still starts, when a wildcard or non-loopback bind is not acknowledged; the acknowledgement and loopback are silent', function () {
+    const bind = host => ({ NS_SERVE_INTERNAL_HOST: host, NS_SERVE_INTERNAL_PORT: '7001' });
+    for (const host of ['0.0.0.0', '::', '10.0.0.5', 'api.internal']) {
+      for (const ack of [undefined, '', 'false', 'yes']) {
+        const source = bind(host);
+        if (ack !== undefined) source.ADMIN_INSECURE_BIND_ACKNOWLEDGED = ack;
+        const resolved = config.resolve(['api'], source);
+        assert.equal(resolved.listen.bindHost, host, 'the process starts: ' + host);
+        for (const part of ['no credential', 'alarm delivery', 'socket authority', 'NetworkPolicy', 'firewall', 'private network', 'ADMIN_INSECURE_BIND_ACKNOWLEDGED=true']) {
+          assert.ok(resolved.warning.includes(part), 'warning says ' + part);
+        }
+      }
+      assert.ok(config.resolve(['api'], {}, { host, port: 7001 }).warning, 'config-file host warns too');
+      assert.equal(config.resolve(['api'], { ...bind(host), ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'TRUE' }).warning, null, 'acknowledged: silent');
+    }
+    for (const host of ['127.0.0.1', '127.1.2.3', 'localhost', '::1', '[::1]']) {
+      assert.equal(config.resolve(['api'], bind(host)).warning, null, 'loopback is silent ' + host);
+    }
+    assert.equal(config.resolve(['api'], {}).warning, null, 'the default unix socket is silent');
+  });
+  it('keeps the refusal reachable behind one internal value, for a later 16.0.x to flip', function () {
+    const source = { NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: '7001' };
+    assert.equal(config.policy.unacknowledgedBind, 'warn');
+    config.policy.unacknowledgedBind = 'refuse';
+    try {
+      assert.throws(() => config.resolve(['api'], source), /ADMIN_INSECURE_BIND_ACKNOWLEDGED=true/);
+      assert.equal(config.resolve(['api'], { ...source, ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true' }).warning, null);
+      assert.doesNotThrow(() => config.resolve(['api'], { NS_SERVE_INTERNAL_HOST: '127.0.0.1', NS_SERVE_INTERNAL_PORT: '7001' }));
+    } finally { config.policy.unacknowledgedBind = 'warn'; }
   });
   it('refuses partial or mixed listener settings and unknown keys', function () {
     for (const [source, value] of [
@@ -75,7 +105,7 @@ describe('serve.internal listener configuration', function () {
     for (const moved of [{ NS_API_INTERNAL_SOCKET: '/srv/ipc/api.sock' }, { NS_REALTIME_INTERNAL_URL: 'http://realtime-internal:1402' }]) {
       assert.throws(() => config.resolve(['api', 'realtime'], { ...source, ...moved }), /serves on its own serve\.internal/, 'INTERNAL_CONTRACT_NOT_MOVED_BY_CONFIG');
     }
-    const network = { NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: '7001' };
+    const network = { ADMIN_INSECURE_BIND_ACKNOWLEDGED: 'true', NS_SERVE_INTERNAL_HOST: '0.0.0.0', NS_SERVE_INTERNAL_PORT: '7001' };
     assert.equal(config.resolve(['api'], { ...network, NS_API_INTERNAL_URL: 'http://api:7001' }).peer('api', LIMITS).url, 'http://127.0.0.1:7001/',
       'a shared peer list may name this process by service name; co-resident calls still use the own listener');
     for (const moved of [{ NS_API_INTERNAL_URL: 'http://api:7002' }, { NS_API_INTERNAL_SOCKET: '/srv/ipc/api.sock' }]) {

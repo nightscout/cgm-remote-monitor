@@ -79,7 +79,11 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // Daily combo bolus intervals add 132 gzip bytes to reports (76,402 to
 // 76,534 on Node 22.24.0). Apply the room rule only to this page. The
 // combined bundle stays within its existing limit.
-const limits = {app: 349000, reports: 76600, admin: 8500, profile: 7100, food: 5700, clock: 63043};
+// Profile editor rows off the half hour, the no-start-left notice and the
+// server's message on a failed save add 370 gzip bytes to profile (7,012 to
+// 7,382; total 429,207 to 429,577 on Node 22.24.0). By the room rule the page
+// limit moves to 7,500 and the total to 429,700.
+const limits = {app: 349000, reports: 76600, admin: 8500, profile: 7500, food: 5700, clock: 63043};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
@@ -105,9 +109,9 @@ describe('Production page bundle resource budgets', function () {
   // multitenant layers add 383 more (total 428,570 -> 428,953 on Node 22.24.0, over slice F).
   // With D's Move insulin / Move carbs retry and undo: E 427,201, F 428,900, this slice
   // 429,314 (+414 over F); limit 429,400 by the room rule above.
-  it('keeps the total for visiting every application page within 429400 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 429400,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 429400');
+  it('keeps the total for visiting every application page within 429700 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 429700,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 429700');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {

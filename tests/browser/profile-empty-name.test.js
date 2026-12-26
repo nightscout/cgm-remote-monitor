@@ -10,7 +10,7 @@ const {buildModules} = require('./modules');
 const fixture = require('../fixtures/unnamed-profile.json');
 
 describe('Unnamed profile editor in a real browser', function () {
-  let server, origin, form, record, writes;
+  let server, origin, form, record, writes, refusal;
   before(async function () {
     const root = path.resolve(__dirname, '../..');
     form = fs.readFileSync(path.join(root, 'views/profileindex.html'), 'utf8').match(/<form id="pe_form">[\s\S]*?<\/form>/)[0];
@@ -32,7 +32,8 @@ describe('Unnamed profile editor in a real browser', function () {
         for await (const chunk of req) body += chunk;
         writes.push(JSON.parse(body));
         res.setHeader('Content-Type', 'application/json');
-        return res.end(JSON.stringify({_id: fixture._id}));
+        if (refusal) res.statusCode = 400;
+        return res.end(JSON.stringify(refusal ? {status: 400, message: refusal} : {_id: fixture._id}));
       }
       if (url.pathname === '/') {
         res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -46,9 +47,11 @@ describe('Unnamed profile editor in a real browser', function () {
   });
   after(async function () { if (server) await new Promise(resolve => server.close(resolve)); });
 
-  async function openEditor(run, pointer = '') {
+  async function openEditor(run, pointer = '', fields = {}) {
     record = structuredClone(fixture);
     record.defaultProfile = pointer;
+    Object.assign(record.store[''], fields);
+    refusal = undefined;
     writes = [];
     await withPage(origin, async ({page}) => {
       await page.goto(origin);
@@ -147,5 +150,22 @@ describe('Unnamed profile editor in a real browser', function () {
       assert.equal(await page.locator('#pe_dia').inputValue(), '6');
       assert.equal(await page.locator('#pe_form button').first().isDisabled(), false);
     }, 'Missing');
+  });
+  it('keeps a row at 06:15 when later rows are moved and added, and shows why a save was refused', async function () {
+    const rows = () => [{time: '00:00', value: 1}, {time: '06:15', value: 2}, {time: '09:00', value: 3}];
+    await openEditor(async page => {
+      for (const [id, add, value] of [['pe_basal', 'addsingle', '#pe_basal_val_2'], ['pe_targetbg', 'addtargetbg', '#pe_targetbg_low_2']]) {
+        assert.equal(await page.locator('#' + id + '_from_1 option:checked').textContent(), '06:15');
+        await page.locator('#' + id + '_from_2').selectOption('10:30');
+        await page.locator('#' + id + '_placeholder .' + add + '[pos="2"]').click();
+        await page.locator(value).fill('4');
+      }
+      refusal = 'store.<b>A</b>.basal[1] needs a start';
+      const saved = (await save(page)).store[''];
+      for (const name of ['basal', 'target_low']) {
+        assert.deepEqual(saved[name].map(row => [row.time, row.value]), [['00:00', 1], ['06:15', 2], ['06:30', 4], ['10:30', 3]]);
+      }
+      assert.equal(await page.locator('.pe_status').first().textContent(), refusal);
+    }, '', {basal: rows(), target_low: rows(), target_high: rows()});
   });
 });

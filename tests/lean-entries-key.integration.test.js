@@ -68,6 +68,24 @@ optInSuite(!!uri, 'NS_TEST_POSTGRES_ADMIN_URI')('round-3 entries resend key', fu
     assert.equal((await rows()).length, 2);
   });
 
+  it('keeps the keyed merge on its key under the read-only guard\'s condition, and leaves a read-only holder as it is', async function () {
+    const t = Date.UTC(2026, 0, 4);
+    const guarded = { isReadOnly: { $ne: true }, readOnly: { $ne: true }, readonly: { $ne: true } };
+    const merge = (fields) => write('entries').bulkUpsert([keyedOp(t, 'sgv', fields, guarded)], { mode: 'merge' });
+    const inserted = await tx(() => merge({ sgv: 100 }));
+    assert.equal(inserted.upsertedCount, 1);
+    const open = await tx(() => merge({ sgv: 101 }));
+    assert.equal(open.matchedCount, 1);
+    assert.equal((await rows()).length, 1, 'one row per (date, type)');
+    await tx(() => conn.query("UPDATE nightscout.entries_rows SET extras = coalesce(extras, '{}') || '{\"isReadOnly\": true}'::jsonb WHERE date = $1", [t]));
+    const locked = await tx(() => merge({ sgv: 102 }));
+    assert.equal(locked.matchedCount, 0);
+    assert.equal(locked.upsertedCount, 0);
+    assert.equal((await rows()).length, 1);
+    const doc = (await tx(() => conn.query('SELECT doc FROM ' + logical('entries')))).rows.map(r => r.doc).find(d => d.date === t);
+    assert.equal(doc.sgv, 101, 'the read-only holder is not merged into');
+  });
+
   it('revives a deleted holder of the key rather than storing a second row', async function () {
     const t = Date.UTC(2026, 0, 2);
     await tx(() => write('entries').bulkUpsert([keyedOp(t, 'sgv', { sgv: 100, isValid: false })], { mode: 'merge' }));

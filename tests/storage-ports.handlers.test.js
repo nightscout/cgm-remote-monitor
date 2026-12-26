@@ -29,7 +29,8 @@ function v1 (name, classify, seen) {
   require('../lib/middleware/configure-request')(app);
   app.enable('api'); app.enable('careportal');
   const env = { settings: { } };
-  const failing = (...args) => { args[args.length - 1](failure()); };
+  // The callback is the function given: remove(query, fn, { byId }) has options after it.
+  const failing = (...args) => { args.find((arg) => typeof arg === 'function')(failure()); };
   const ctx = {
     authorization: { isPermitted: () => (req, res, next) => next() },
     cache: { treatments: [], devicestatus: [] },

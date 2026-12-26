@@ -89,7 +89,7 @@ function snap (value) {
 function baseStorage (calls, state) {
   const record = function (name, answer) {
     return async function (...args) {
-      calls.push([name].concat(snap(args)));
+      calls.push([name].concat(snap(args.map(withoutReadOnlyCondition))));
       return answer(...args);
     };
   };
@@ -462,16 +462,16 @@ function socketStorage (stored) {
         deletedReads.push(ast);
         return stored.filter(function (doc) { return doc.isValid === false; }).map(snap);
       }
-      calls.push(['findFiltered', ast, opts]);
+      calls.push(['findFiltered', withoutReadOnlyCondition(ast), opts]);
       return stored.map(snap);
     },
-    updateMany: async function (ast, changes, opts) { calls.push(['updateMany', ast, changes, opts]); return { matchedCount: 1 }; },
-    deleteMany: async function (ast, opts) { calls.push(['deleteMany', ast, opts]); return { deletedCount: stored.length }; }
+    updateMany: async function (ast, changes, opts) { calls.push(['updateMany', withoutReadOnlyCondition(ast), changes, opts]); return { matchedCount: 1 }; },
+    deleteMany: async function (ast, opts) { calls.push(['deleteMany', withoutReadOnlyCondition(ast), opts]); return { deletedCount: stored.length }; }
   };
 }
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
-const { isReadOnlyRead } = require('./lib/read-only-read');
+const { isReadOnlyRead, withoutReadOnlyCondition } = require('./lib/read-only-read');
 const A_ID = new ObjectId('5f00000000000000000000d1');
 const B_ID = new ObjectId('5f00000000000000000000d2');
 const A = { _id: A_ID, identifier: ID, created_at: '2019-05-11T07:40:00.000Z', notes: 'a' };
