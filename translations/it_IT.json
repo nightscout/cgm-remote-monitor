@@ -743,5 +743,6 @@
     "Missing data may bias these estimates and PGR; coverage today excludes future hours.": "I dati mancanti possono pretendere queste stime e PGR; la copertura oggi esclude le ore future.",
     "The minimum-data guard does not guarantee a representative result.": "La protezione minima dei dati non garantisce un risultato rappresentativo.",
     "PGR is a research metric and is not a validated prediction of individual complications.": "La PGR è una metrica di ricerca e non è una previsione convalidata di complicazioni individuali.",
-    "Glucose Pentagon: original study": "Glucosio Pentagono: studio originale"
+    "Glucose Pentagon: original study": "Glucosio Pentagono: studio originale",
+    "This change was not made: a row would have no start time left before midnight.": "This change was not made: a row would have no start time left before midnight."
 }
