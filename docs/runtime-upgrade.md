@@ -266,6 +266,11 @@ HTTP 400 means the filter was refused. Check the field and simplify the pattern
 before retrying. HTTP 503 with `Query took too long` means MongoDB stopped the
 query. Narrow the date range or use an equality filter. The default MongoDB time
 limit for user regex queries is 5,000 ms (`MONGO_USER_REGEX_MAX_TIME_MS`).
+At most two such queries run at once in a process
+(`MONGO_USER_REGEX_MAX_CONCURRENT`); another answers HTTP 503 with
+`Retry-After: 1` straight away, and a client should retry after a pause.
+Only the flags `i` and `m` are accepted on a pattern; any other flag is refused
+with HTTP 400.
 Screening cannot predict every query's cost. If an existing report needs a
 temporary exception, `QUERY_REGEX_REFUSE_UNSAFE=false` (or `off`) disables
 complexity screening site-wide. The length, field and time limits still apply.

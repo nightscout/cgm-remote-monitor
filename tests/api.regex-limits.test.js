@@ -162,6 +162,47 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  describe('sequential unbounded quantifiers', function () {
+    const LIMIT = safeRegex.MAX_UNBOUNDED_QUANTIFIERS;
+    const accepted = [
+      '^Correction'
+      , '^2017-11.*T[0-9]*'
+      , '^[sm]+'
+      , 'Temp.*'
+      , 'a.*b.*c'
+      , '.*'.repeat(LIMIT) + '[!#]'
+      , 'a{1,50}b{1,50}c{1,50}d{1,50}e{1,50}'
+      , 'x{2,}y.*z'
+      , '.{0,99}'.repeat(LIMIT + 1) + '[!#]'
+      , 'a{1,50}b{1,99}'.repeat(5)
+    ];
+    const refusedPatterns = [
+      '.*'.repeat(LIMIT + 1) + '[!#]'
+      , '.*'.repeat(8) + '[!#]'
+      , 'a+b+c+d+e'
+      , '[a-z]*[0-9]*[a-z]*[0-9]*x'
+      , '.{0,}'.repeat(LIMIT + 1) + '[!#]'
+      , 'a{1000}'.repeat(1) + '.*.*.*'
+      , '.{0,100}'.repeat(LIMIT + 1) + '[!#]'
+    ];
+
+    it('validate accepts and refuses by the table', function () {
+      for (const p of accepted) safeRegex.validate(p).should.equal(p);
+      for (const p of refusedPatterns) (() => safeRegex.validate(p)).should.throw(HEURISTIC_MESSAGE, { code: 'UNSAFE_REGEX' });
+    });
+
+    it('answers 400 over API v1 (entries, count) and API v3 for the refused class, 200 for the accepted', async function () {
+      for (const p of refusedPatterns.slice(0, 3)) {
+        await v1('/entries.json').query({ 'find[device][$regex]': p }).expect(400);
+        await v1('/count/entries/where.json').query({ 'find[device][$regex]': p }).expect(400);
+        await self.instance.get('/api/v3/entries', self.jwt.read).query({ 'device$re': p }).expect(400);
+      }
+      for (const p of accepted.slice(0, 6)) {
+        await v1('/entries.json').query({ 'find[device][$regex]': p }).expect(200);
+      }
+    });
+  });
+
   describe('with screening explicitly disabled', function () {
     screenPatterns(false);
     it('lets a caller-written pattern through to the time limit', async function () {
@@ -266,16 +307,44 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  describe('caller regular-expression flags', function () {
+    const FLAG_MESSAGE = 'Regular expression flag not supported';
+
+    it('validate allows i and m and refuses any other flag', function () {
+      for (const f of ['', 'i', 'm', 'im', 'mi']) safeRegex.validate('^Temp', f).should.equal('^Temp');
+      for (const f of ['x', 'ix', 's', 'u', 'g', 'imx']) {
+        (() => safeRegex.validate('^Temp', f)).should.throw(FLAG_MESSAGE, { code: 'UNSAFE_REGEX' });
+      }
+    });
+
+    it('answers 400 for $options x on API v1 and 200 for i', async function () {
+      const q = { 'find[device][$regex]': '^Sensor', count: DOCS };
+      const res = await v1('/entries.json').query(Object.assign({ 'find[device][$options]': 'x' }, q)).expect(400);
+      res.body.message.should.equal(FLAG_MESSAGE);
+      await v1('/entries.json').query(Object.assign({ 'find[device][$options]': 'i' }, q)).expect(200);
+    });
+
+    it('answers 400 for the slash form with flag x on API v1 treatments', async function () {
+      const res = await v1('/treatments.json').query({ 'find[notes]': '/^a/x' }).expect(400);
+      res.body.message.should.equal(FLAG_MESSAGE);
+      await v1('/treatments.json').query({ 'find[notes]': '/^a/i' }).expect(200);
+    });
+  });
+
+  // The time limit is the control; the screen is defence. These cases opt out
+  // of the screen so the time limit is what stops the query.
   describe('a pattern stopped at the time limit', function () {
+    screenPatterns(false);
     before(function () { process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1'; });
     after(function () { delete process.env.MONGO_USER_REGEX_MAX_TIME_MS; });
 
-    it('is one the length limit and the check both allow', function () {
-      process.env[safeRegex.REFUSE_UNSAFE_ENV] = 'true';
+    it('is one the length limit allows and the unbounded-quantifier limit refuses', function () {
+      const name = safeRegex.REFUSE_UNSAFE_ENV, saved = process.env[name];
+      process.env[name] = 'true';
       try {
-        safeRegex.validate(timed).should.equal(timed);
+        (() => safeRegex.validate(timed)).should.throw(HEURISTIC_MESSAGE);
       } finally {
-        delete process.env[safeRegex.REFUSE_UNSAFE_ENV];
+        process.env[name] = saved;
       }
     });
 
@@ -300,7 +369,208 @@ describe('regular-expression query limits', function () {
     });
   });
 
+  // At most MONGO_USER_REGEX_MAX_CONCURRENT caller-regex queries run at once;
+  // the next is answered 503 with Retry-After at once. A slot is held by a
+  // read still running, so the test holds slots with reads stopped by a slow
+  // stub of the slot's work rather than by timing the database.
+  describe('the concurrency limit on caller-regex queries', function () {
+    screenPatterns(false);
+    before(function () { process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '2'; });
+    after(function () { delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT; });
+
+    function hold (query) {
+      let release;
+      const held = safeRegex.withRegexSlot(query, () => new Promise(resolve => { release = resolve; }));
+      return { held, release: () => release() };
+    }
+    const query = { notes: { $regex: '^a' } };
+
+    it('refuses the query past the limit at once and frees the slot when one finishes', async function () {
+      const a = hold(query), b = hold(query);
+      const start = Date.now();
+      await safeRegex.withRegexSlot(query, async () => 'ran').should.be.rejectedWith({ code: 'REGEX_BUSY' });
+      (Date.now() - start).should.be.below(100);
+      a.release(); await a.held;
+      (await safeRegex.withRegexSlot(query, async () => 'ran')).should.equal('ran');
+      b.release(); await b.held;
+    });
+
+    it('never limits a plain query', async function () {
+      const a = hold(query), b = hold(query);
+      (await safeRegex.withRegexSlot({ device: 'x' }, async () => 'ran')).should.equal('ran');
+      a.release(); b.release(); await Promise.all([a.held, b.held]);
+    });
+
+    it('answers 503 with Retry-After on API v1 and API v3 while the slots are held', async function () {
+      const a = hold(query), b = hold(query);
+      try {
+        let res = await v1('/entries.json').query({ 'find[device][$regex]': '^Sensor', count: DOCS }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        res.body.status.should.equal(503);
+        res = await v1('/count/entries/where.json').query({ 'find[device][$regex]': '^Sensor' }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        res = await self.instance.get('/api/v3/entries', self.jwt.read).query({ 'device$re': '^Sensor' }).expect(503);
+        res.headers['retry-after'].should.equal('1');
+        await v1('/entries.json').query({ count: 1 }).expect(200);
+      } finally {
+        a.release(); b.release(); await Promise.all([a.held, b.held]);
+      }
+      await v1('/entries.json').query({ 'find[device][$regex]': '^Sensor', count: DOCS }).expect(200);
+    });
+  });
+
+  // A DELETE by query resolves the records it will remove with a read of its
+  // own, so a caller regex there has the same screen, time limit and
+  // concurrency limit as a read. Each case checks that nothing was deleted.
+  describe('a caller regex on a DELETE', function () {
+    screenPatterns(false);
+    const RESOLVE_CAP = require('../lib/storage/write-limits').RESOLVE_CAP;
+    const COLLECTIONS = { entries: 'entries_collection', treatments: 'treatments_collection'
+      , devicestatus: 'devicestatus_collection' };
+
+    function v1del (path) {
+      return self.instance.delete('/api/v1' + path).set('api-secret', apiSecretHash);
+    }
+    function field (name) { return { 'find[notes][$regex]': name }; }
+    function stored (name) { return self.ctx.store.collection(self.env[COLLECTIONS[name]]); }
+
+    before(async function () {
+      const now = Date.now();
+      const rows = [];
+      for (let i = 0; i < DOCS; i++) {
+        rows.push({ created_at: new Date(now - i * 60000).toISOString(), notes: slowText, eventType: 'Note'
+          , device: 'Meter-C' });
+      }
+      await stored('treatments').insertMany(rows.map(r => Object.assign({ }, r)));
+      await stored('devicestatus').insertMany(rows.map(r => Object.assign({ }, r)));
+    });
+
+    Object.keys(COLLECTIONS).forEach(function (name) {
+      describe('on /api/v1/' + name, function () {
+        before(function () { process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1'; });
+        after(function () { delete process.env.MONGO_USER_REGEX_MAX_TIME_MS; });
+
+        it('is stopped at the time limit with 503 and deletes nothing', async function () {
+          const before = await stored(name).countDocuments({ notes: slowText });
+          before.should.be.above(0);
+          const res = await v1del('/' + name + '/').query(field(timed)).expect(503);
+          res.body.should.eql({ status: 503, message: 'Query took too long' });
+          noDriverText(res.body);
+          (await stored(name).countDocuments({ notes: slowText })).should.equal(before);
+        });
+      });
+
+      it('on /api/v1/' + name + ' is refused with 503 and Retry-After while the slots are held', async function () {
+        const query = { notes: { $regex: '^a' } };
+        process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '1';
+        let release;
+        const held = safeRegex.withRegexSlot(query, () => new Promise(resolve => { release = resolve; }));
+        try {
+          const before = await stored(name).countDocuments({ notes: slowText });
+          const res = await v1del('/' + name + '/').query(field('^' + slowText.slice(0, 4))).expect(503);
+          res.headers['retry-after'].should.equal('1');
+          (await stored(name).countDocuments({ notes: slowText })).should.equal(before);
+        } finally {
+          release(); await held;
+          delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT;
+        }
+      });
+
+      it('on /api/v1/' + name + ' answers 400 for a pattern the screen refuses', async function () {
+        const name2 = safeRegex.REFUSE_UNSAFE_ENV, saved = process.env[name2];
+        process.env[name2] = 'true';
+        try {
+          await v1del('/' + name + '/').query(field(refused)).expect(400);
+        } finally {
+          process.env[name2] = saved;
+        }
+      });
+    });
+
+    describe('naming more than RESOLVE_CAP records', function () {
+      const MANY = RESOLVE_CAP + 100;
+      before(async function () {
+        const now = Date.now();
+        const rows = [];
+        for (let i = 0; i < MANY; i++) {
+          rows.push({ created_at: new Date(now - i * 1000).toISOString(), notes: 'bulk-' + slowText, eventType: 'Note' });
+        }
+        await stored('treatments').insertMany(rows);
+      });
+
+      it('is stopped at the time limit with 503 and deletes nothing', async function () {
+        process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1';
+        try {
+          await v1del('/treatments/').query(field('^bulk-' + timed)).expect(503);
+        } finally {
+          delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+        }
+        (await stored('treatments').countDocuments({ notes: 'bulk-' + slowText })).should.equal(MANY);
+      });
+
+      it('deletes them all in batches of resolved _ids and reports the count', async function () {
+        const proto = require('mongodb').Collection.prototype, original = proto.deleteMany, filters = [];
+        proto.deleteMany = function (filter, ...rest) { filters.push(filter); return original.call(this, filter, ...rest); };
+        let res;
+        try {
+          res = await v1del('/treatments/').query(field('^bulk-')).expect(200);
+        } finally {
+          proto.deleteMany = original;
+        }
+        res.body.deletedCount.should.equal(MANY);
+        filters.length.should.equal(2);
+        // no write carries the caller's pattern without the _ids it is limited to
+        filters.forEach(f => JSON.stringify(f).should.match(/"_id":\{"\$in"/));
+        (await stored('treatments').countDocuments({ notes: 'bulk-' + slowText })).should.equal(0);
+      });
+    });
+
+    describe('with a pattern that names few records', function () {
+      it('still deletes the records a plain pattern names', async function () {
+        const res = await v1del('/treatments/').query(field('^a{24}cb$')).expect(200);
+        res.body.deletedCount.should.equal(DOCS);
+        (await stored('treatments').countDocuments({ notes: slowText })).should.equal(0);
+      });
+    });
+  });
+
+  describe('the reads a write makes for a caller regex', function () {
+    const reads = require('../lib/server/storage-reads');
+    function recorder () {
+      const seen = [];
+      return { seen, findFiltered: async (ast, opts) => { seen.push(opts); return [ ]; } };
+    }
+
+    it('carry the caller time limit and the slot (findOne and findAll)', async function () {
+      process.env.MONGO_USER_REGEX_MAX_TIME_MS = '1234';
+      try {
+        const store = recorder();
+        await reads.findOne(store, { notes: { $regex: '^a' } });
+        await reads.findAll(store, { notes: { $regex: '^a' } });
+        store.seen.map(o => o.maxTimeMS).should.eql([1234, 1234]);
+        const plain = recorder();
+        await reads.findOne(plain, { notes: 'a' });
+        await reads.findAll(plain, { notes: 'a' });
+        plain.seen.forEach(o => should.not.exist(o.maxTimeMS));
+      } finally {
+        delete process.env.MONGO_USER_REGEX_MAX_TIME_MS;
+      }
+      process.env.MONGO_USER_REGEX_MAX_CONCURRENT = '1';
+      let release;
+      const held = safeRegex.withRegexSlot({ a: { $regex: 'x' } }, () => new Promise(resolve => { release = resolve; }));
+      try {
+        await reads.findOne(recorder(), { notes: { $regex: '^a' } }).should.be.rejectedWith({ code: 'REGEX_BUSY' });
+        await reads.findAll(recorder(), { notes: { $regex: '^a' } }).should.be.rejectedWith({ code: 'REGEX_BUSY' });
+        await reads.findAll(recorder(), { notes: 'a' });
+      } finally {
+        release(); await held;
+        delete process.env.MONGO_USER_REGEX_MAX_CONCURRENT;
+      }
+    });
+  });
+
   describe('with the default time limit', function () {
+    screenPatterns(false);
     it('answers the same query with its results', async function () {
       should.not.exist(process.env.MONGO_USER_REGEX_MAX_TIME_MS);
       const res = await v1('/entries.json').query({ 'find[notes][$regex]': timed, count: DOCS }).expect(200);

@@ -462,6 +462,18 @@ optInSuite(process.env.NS_REST_DEVICE_ACTIVITY_TEST === '1' &&
       assert.equal(stored._id, ID);
     });
 
+    it('refuses a device status sent by the _id of a read-only one and stores the other item, as on MongoDB', async function () {
+      const locked = require('./support/object-id').toObjectId('read-only-status');
+      const created = new Date(Date.now() - 600000).toISOString();
+      await seed('devicestatus', [{ _id: locked, device: 'synthetic', created_at: created, isReadOnly: true }]);
+      const sent = { _id: String(locked), device: 'changed', created_at: created };
+      const single = await same('post', '/api/v1/devicestatus', sent, 400);
+      assert.equal(single.body.message, 'Trying to modify read-only document');
+      const mixed = await same('post', '/api/v1/devicestatus', [sent, { _id: ID, device: 'other', created_at: created }]);
+      assert.equal(mixed.body[0].refused.status, 422);
+      assert.equal((await rows('devicestatus')).filter(doc => doc.device === 'synthetic' && doc.isReadOnly).length, 1);
+    });
+
     // Device status takes an ObjectId identity only (C1(8)); the typed twin exists for activity.
     it('matches typed identity twins and permanently removes both forms through the legacy paths', async function () {
       for (const domain of domains.filter(name => name !== 'devicestatus')) {

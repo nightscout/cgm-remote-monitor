@@ -292,6 +292,7 @@ To learn more about the Nightscout API, visit https://YOUR-SITE.com/api-docs/ or
 
   * `QUERY_REGEX_REFUSE_UNSAFE` (`true`) - Refuses search patterns that could take the database a long time, with HTTP 400. `false` or `off` turns the check off for the whole site; the 512-character and time limits still apply. See [regular expression filters](docs/runtime-upgrade.md#regular-expression-filters).
   * `MONGO_USER_REGEX_MAX_TIME_MS` (`5000`) - How long, in milliseconds, the database may spend on a search with a pattern a client wrote. After that the request answers HTTP 503.
+  * `MONGO_USER_REGEX_MAX_CONCURRENT` (`2`) - How many searches with a pattern a client wrote may run at once in one Nightscout process. A further one is answered at once with HTTP 503 and `Retry-After: 1`, without waiting. Searches without a pattern are never limited.
   * `MONGO_SERVER_REGEX_MAX_TIME_MS` (`30000`) - The same limit for patterns Nightscout builds itself, for `/times` and `/slice`.
   * `API3_REGEX_EXTRA_FIELDS` (unset) - Extra text fields that API v3 pattern searches may use, as a comma-separated list such as `entries.vendor.model`. Grants no read access.
 

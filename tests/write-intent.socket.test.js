@@ -53,7 +53,7 @@ function copy (value) {
 }
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
-const { isReadOnlyRead } = require('./lib/read-only-read');
+const { isReadOnlyRead, withoutReadOnlyCondition } = require('./lib/read-only-read');
 
 // The storage interface (lib/api3/storage/mongoCollection) as the socket's
 // rules use it, recording every call. Each read answers the next of `reads`
@@ -62,7 +62,7 @@ function recorder (reads, failAt, failure, matchedCount) {
   const calls = [ ];
   const queue = reads.map(copy);
   const step = function (name, args) {
-    calls.push(norm([name].concat(args)));
+    calls.push(norm([name].concat(args.map(withoutReadOnlyCondition))));
     if (calls.length - 1 === failAt) throw failure;
   };
   const storage = {

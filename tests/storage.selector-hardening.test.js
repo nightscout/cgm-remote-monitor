@@ -109,6 +109,8 @@ function assertGeneratedIdFilter (filter, document) {
   document._id.should.be.instanceof(ObjectId);
 }
 
+const { withoutReadOnlyCondition } = require('./lib/read-only-read');
+
 describe('legacy storage selector hardening', function () {
   it('does not reuse activity or food documents as fallback selectors', async function () {
     for (const name of ['activity', 'food']) {
@@ -118,7 +120,7 @@ describe('legacy storage selector hardening', function () {
         // identifier) before it writes; none are stored here.
         find: function () { return cursorOf([]); },
         bulkWrite: async function (operations) {
-          capturedOperations = operations;
+          capturedOperations = withoutReadOnlyCondition(operations);
           return {upsertedIds: {}};
         }
       };
@@ -139,7 +141,7 @@ describe('legacy storage selector hardening', function () {
     var capturedOperations;
     var collection = {
       bulkWrite: async function (operations) {
-        capturedOperations = operations;
+        capturedOperations = withoutReadOnlyCondition(operations);
         return {upsertedIds: {}};
       },
       // ID-FIRST-MATCH slice 3: the on-deleted read before the write; nothing stored.
@@ -188,7 +190,7 @@ describe('legacy storage selector hardening', function () {
     var capturedOperations;
     var collection = {
       bulkWrite: async function (operations) {
-        capturedOperations = operations;
+        capturedOperations = withoutReadOnlyCondition(operations);
         return {upsertedIds: {}};
       },
       find: function () { return cursorOf([]); }
@@ -211,7 +213,7 @@ describe('legacy storage selector hardening', function () {
     var capturedOperations;
     var collection = {
       bulkWrite: async function (operations) {
-        capturedOperations = operations;
+        capturedOperations = withoutReadOnlyCondition(operations);
         return {upsertedIds: {}};
       },
       find: function () {
@@ -254,7 +256,7 @@ describe('legacy storage selector hardening', function () {
     var capturedOperations;
     var collection = {
       bulkWrite: async function (operations) {
-        capturedOperations = operations;
+        capturedOperations = withoutReadOnlyCondition(operations);
         return {upsertedIds: {}};
       },
       find: function () {
@@ -309,7 +311,7 @@ describe('legacy storage selector hardening', function () {
     var collection = {
       find: function () { return cursor; },
       deleteMany: async function (filter) {
-        capturedFilter = filter;
+        capturedFilter = withoutReadOnlyCondition(filter);
         return {deletedCount: 1};
       }
     };

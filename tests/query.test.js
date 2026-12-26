@@ -520,14 +520,14 @@ describe('query', function ( ) {
     query.withRegexTimeout(cursor, { date: { $gte: 1 } }, true).should.equal(cursor);
   });
 
-  it('allows sequential quantified patterns to reach the bounded query path', function () {
-    var pattern = shapes.optionalRun('a', 6, 'b');
+  it('allows a few sequential quantified patterns to reach the bounded query path', function () {
+    var pattern = shapes.optionalRun('a', safeRegex.MAX_UNBOUNDED_QUANTIFIERS, 'b');
     safeRegex.validate(pattern);
     query.hasRegex({ notes: { $regex: pattern } }).should.equal(true);
   });
 
   it('detects native regular expressions in user-controlled queries', function () {
-    var pattern = query.parseRegEx('/' + shapes.optionalRun('a', 6, 'b') + '/');
+    var pattern = query.parseRegEx('/' + shapes.optionalRun('a', safeRegex.MAX_UNBOUNDED_QUANTIFIERS, 'b') + '/');
     pattern.should.be.instanceof(RegExp);
     query.hasRegex({ notes: pattern }).should.equal(true);
     query.hasRegex({ nested: [{ notes: pattern }] }).should.equal(true);

@@ -170,13 +170,10 @@ optInSuite(enabled(), 'disposable NS_TEST_POSTGRES_ADMIN_URI and NS_VAULT_DOCKER
     assert.equal((await provisioning.provision(request)).outcome, 'created', 'the same request completes once the colliding window is gone');
   });
 
-  it('PO_STORE_UNPREPARED: a registry function without its pinned search_path, or a missing table grant, is refused as an unprepared store (not a retryable failure); nothing admitted; completes once prepared', async function () {
-    const request = spec(), touch = 'nightscout.tenant_registry_touch()', settings = 'nightscout.tenant_settings';
-    await lab.admin.query(`ALTER FUNCTION ${touch} RESET search_path`);
-    try {
-      assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_STORE_UNPREPARED' });
-      await nothingAdmitted(request.id);
-    } finally { await lab.admin.query(`ALTER FUNCTION ${touch} SET search_path = nightscout, pg_catalog`); }
+  it('PO_STORE_UNPREPARED: a missing table grant is refused as an unprepared store (not a retryable failure); nothing admitted; completes once prepared', async function () {
+    // The registry functions name every table with its schema (migration 0011), so a missing search_path setting no
+    // longer makes them fail; the grant is the preparation the provisioner can still find missing.
+    const request = spec(), settings = 'nightscout.tenant_settings';
     await lab.admin.query(`REVOKE INSERT ON ${settings} FROM nightscout_admin`);
     try {
       assert.deepEqual(await provisioning.provision(request), { id: request.id, outcome: 'refused', code: 'TENANT_PROVISION_STORE_UNPREPARED' });

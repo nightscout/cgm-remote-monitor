@@ -22,6 +22,7 @@ const writeIntent = require('../lib/storage/write-intent');
 const OWN_LOG = /lib\/server\/(treatments|entries|devicestatus|profile)\.js|fixtures\/write-intent\/|lib\/storage\/write-intent\.js/;
 
 const { isOnDeletedRead } = require('./lib/on-deleted-read');
+const { isReadOnlyRead, withoutReadOnlyExclusion, withoutReadOnlyCondition } = require('./lib/read-only-read');
 const { unmerge } = require('./lib/merge-on-match');
 
 const FIXED = /^(aaaa|bbbb|cccc|dddd|eeee|0000)/;
@@ -35,7 +36,9 @@ function driver (calls, cfg) {
   const madeId = ( ) => new ObjectId((++made).toString(16).padStart(24, '0'));
   const replaceUpserts = (cfg.replaceUpserts || [ ]).slice();
   const answer = name => function (...args) {
-    calls.push([name, ...args]);
+    // A delete by query's read-only exclusion (BF-250) is left out of the
+    // calls compared (tests/lib/read-only-read.js).
+    calls.push([name, ...(name === 'deleteMany' || name === 'deleteOne' ? [withoutReadOnlyExclusion(args[0])].concat(args.slice(1).map(withoutReadOnlyCondition)) : args.map(withoutReadOnlyCondition))]);
     if (cfg.fail && cfg.fail[name]) return Promise.reject(cfg.fail[name]);
     if (name === 'bulkWrite') {
       const upsertedIds = { };
@@ -69,12 +72,14 @@ function driver (calls, cfg) {
   col.find = function (filter, options) {
     // ID-FIRST-MATCH slice 3: the on-deleted read, new since the frozen
     // copies; it finds no deleted record here (tests/lib/on-deleted-read.js).
-    if (isOnDeletedRead(filter)) {
+    // The read-only guard's read (BF-250) is new too and finds no read-only
+    // record here (tests/lib/read-only-read.js).
+    if (isOnDeletedRead(filter) || isReadOnlyRead(filter)) {
       const none = { sort: () => none, skip: () => none, limit: () => none, project: () => none,
         batchSize: () => none, toArray: () => Promise.resolve([ ]) };
       return none;
     }
-    calls.push(['find', filter, options]);
+    calls.push(['find', withoutReadOnlyExclusion(filter), options]);
     if (cfg.fail && cfg.fail.find) throw cfg.fail.find;
     if (cfg.failFindAt !== undefined && calls.filter(c => c[0] === 'find').length - 1 === cfg.failFindAt) {
       throw new Error('find down');

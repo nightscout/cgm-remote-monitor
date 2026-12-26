@@ -377,7 +377,9 @@ describe('storage filter AST', function ( ) {
 
     // query.js refuses these itself, before a query document exists: a
     // $regex that is not a string is a 400 (lib/server/safe-regex.js).
-    const REFUSED_BY_QUERY = ['find[device][$regex][]=x'];
+    // Flags other than i and m are refused (lib/server/safe-regex.js).
+    const REFUSED_BY_QUERY = ['find[device][$regex][]=x', 'find[device][$regex]=x&find[device][$options]=g'
+      , 'find[eventType]=/a.b/g', 'find[notes]=/x/s'];
 
     it('reproduces every query document query.js builds from a real query string', function ( ) {
       const walker = { sgv: parseInt, date: parseInt, mbg: parseInt, eventType: queryCreate.parseRegEx
