@@ -373,10 +373,11 @@ describe('ID-FIRST-MATCH slice 3: a deleted record stays deleted, on every path'
           update.should.eql({ result: 'success' });
           unset.should.eql({ result: 'success' });
         } else {
-          update.length.should.equal(1);
-          update[0].refused.status.should.equal(410);
-          update[0].refused.message.should.equal(writeIntent.DELETED_RECORD_MESSAGE);
-          unset[0].refused.status.should.equal(410);
+          update.result.should.equal('Refused');
+          update.refused.status.should.equal(410);
+          update.refused.message.should.equal(writeIntent.DELETED_RECORD_MESSAGE);
+          unset.result.should.equal('Refused');
+          unset.refused.status.should.equal(410);
         }
         await shouldStayDeleted('treatments', seeded);
       });

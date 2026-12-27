@@ -150,7 +150,7 @@ describe('treatmenttime: moving a treatment from the chart', function () {
   describe('unwritten (a failure the server made before writing)', function () {
     it('refusals before the write, nothing stored and a match to the original wrote nothing', function () {
       [{ result: 'Not permitted' }, { result: 'Not authorized' }, { result: 'Invalid data' }, { result: 'Missing or invalid _id' },
-        { result: 'Wrong collection' }, [{ refused: { message: 'x' } }], [], [{ _id: '65a000000000000000000001' }]]
+        { result: 'Wrong collection' }, [{ refused: { message: 'x' } }], { result: 'Refused', refused: { message: 'x' } }, [], [{ _id: '65a000000000000000000001' }]]
         .forEach(function (reply) { treatmentTime.unwritten(reply).should.equal(true, JSON.stringify(reply)); });
     });
 
@@ -174,6 +174,7 @@ describe('treatmenttime: moving a treatment from the chart', function () {
         .should.equal('record: insulin must be a finite decimal number');
       treatmentTime.writeFailure([{ failed: { status: 500, message: 'Treatment write could not be confirmed' } }], original)
         .should.equal('Treatment write could not be confirmed');
+      treatmentTime.writeFailure({ result: 'Refused', refused: { status: 410, message: 'record is deleted' } }, original).should.equal('record is deleted');
       treatmentTime.writeFailure({ result: 'Not permitted' }, original).should.equal('Not permitted');
       treatmentTime.writeFailure([], original).should.equal('no record stored');
       treatmentTime.writeFailure(undefined, original).should.equal('no record stored');

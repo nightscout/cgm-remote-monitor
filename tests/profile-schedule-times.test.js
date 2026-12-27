@@ -122,7 +122,7 @@ describe('Profile schedule start times are stored in sync', function () {
 
   // What each transport does with one whole record: the stored record, or the refusal's text.
   const answer = (res, ok = [200, 201]) => ok.includes(res.status) ? null : (res.status.should.equal(400), res.body.message);
-  const slot = reply => reply[0].refused ? (reply[0].refused.status.should.equal(400), reply[0].refused.message) : null;
+  const slot = ([reply]) => reply.refused ? (reply.refused.status.should.equal(400), reply.refused.message) : null;
   const transports = {
     'v1 POST': async doc => answer(await v1('post').send(doc)),
     'v1 PUT': async doc => {
@@ -147,7 +147,7 @@ describe('Profile schedule start times are stored in sync', function () {
     'socket dbUpdate': async doc => {
       const kept = await seed(undefined, { notes: doc.notes });
       const reply = await emit('dbUpdate', { _id: kept._id, data: { store: doc.store } });
-      return Array.isArray(reply) ? slot(reply) : null;
+      return slot([reply]);
     }
   };
 
@@ -235,7 +235,7 @@ describe('Profile schedule start times are stored in sync', function () {
     for (const data of [{ 'store.Default.basal.0.time': '06:00' }, { 'store.Default.basal.0.timeAsSeconds': 21600 }
       , { 'basal.0.time': '06:00' }, { 'store.Default.basal.0': { value: 2 } }, { 'store.Default.basal': [row(6)] }]) {
       const kept = await seed();
-      slot(await emit('dbUpdate', { _id: kept._id, data })).should.match(/needs a start/);
+      slot([await emit('dbUpdate', { _id: kept._id, data })]).should.match(/needs a start/);
       const res = await v3('patch', '/' + kept.identifier).send(data);
       res.status.should.equal(400);
       plain((await stored(kept))[0]).should.eql(plain(kept));

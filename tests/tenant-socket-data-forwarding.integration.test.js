@@ -215,7 +215,8 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
         const expected = await send(reference, event, body);
         const actual = await send(forwarded, event, body);
         assert.deepEqual(actual, expected);
-        assert.deepEqual(actual[0][0].refused, refusal);
+        const [reply] = actual;
+        assert.deepEqual((event === 'dbAdd' ? reply[0] : reply).refused, refusal);
       }
       assert.deepEqual(await rows(), before);
       assert.deepEqual(norm(before), norm(await mongo.db(database).collection('treatments').find({}).toArray()));
@@ -237,8 +238,9 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       for (const [event, body] of [['dbAdd', add], ['dbUpdate', { collection: 'treatments', _id: stored.data._id, data: { eventType: long } }]]) {
         const actual = await send(forwarded, event, body);
         assert.equal(actual.length, 1, event + ' answers once');
-        assert.deepEqual(actual[0][0].refused, refused, event + ' typed refusal');
-        assert.equal(actual[0][0]._id, undefined, event + ' names no stored record');
+        const answer = event === 'dbAdd' ? actual[0][0] : actual[0];
+        assert.deepEqual(answer.refused, refused, event + ' typed refusal');
+        assert.equal(answer._id, undefined, event + ' names no stored record');
       }
       assert.deepEqual(await rows(), before, 'nothing written');
       assert.equal(await lab.floor(lab.A), floor, 'no clock advance');

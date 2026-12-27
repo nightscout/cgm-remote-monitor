@@ -184,7 +184,7 @@ describe('clinical field write contract', function ( ) {
     const added = await emit('dbAdd', { collection: 'treatments', data: bad });
     assert.deepEqual(added[0].refused, refusal);
     const updated = await emit('dbUpdate', { collection: 'treatments', _id: id, data: { syncIdentifier: bad.syncIdentifier } });
-    assert.deepEqual(updated[0].refused, refusal);
+    assert.deepEqual(updated, { result: 'Refused', refused: refusal });
     assert.deepEqual(await stored('treatments', good.wc), before);
     assert.deepEqual(await stored('treatments', bad.wc), []);
   });
@@ -507,8 +507,8 @@ describe('clinical field write contract', function ( ) {
       const before = (await stored('food', doc.wc))[0];
       String(added[0]._id).should.equal(String(before._id));
       const reply = await emit('dbUpdate', { collection: 'food', _id: String(before._id), data: { created_at: SHAPES.number(T0) } });
-      assert(Array.isArray(reply) && reply.length === 1, JSON.stringify(reply));
-      reply[0].refused.message.should.equal('record: created_at must be an ISO 8601 date string');
+      reply.result.should.equal('Refused');
+      reply.refused.message.should.equal('record: created_at must be an ISO 8601 date string');
       (await stored('food', doc.wc))[0].created_at.should.equal(before.created_at);
     });
   });

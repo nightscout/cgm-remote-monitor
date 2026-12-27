@@ -179,6 +179,11 @@ on, and both may change in a later release. See
   basal rate of `0,85` was saved as 0. Text that is not clearly one number, such
   as `5 x` or `1,000`, is no longer cut to a number: the save stops, names the
   value and leaves it in the field.
+- **Refused live updates:** Over the live connection, a refused `dbUpdate`,
+  `dbUpdateUnset` or `dbRemove` is answered with one object,
+  `{ result: 'Refused', refused: { status, message, rules } }`. It was a list,
+  which AndroidAPS 3.4 cannot read. `dbAdd` still answers with a list, one
+  object per item.
 - **Day to Day OpenAPS markers:** Keep the connected glucose line's hover
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.
