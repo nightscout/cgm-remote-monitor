@@ -180,6 +180,10 @@ on, and both may change in a later release. See
   basal rate of `0,85` was saved as 0. Text that is not clearly one number, such
   as `5 x` or `1,000`, is no longer cut to a number: the save stops, names the
   value and leaves it in the field.
+- **Mistyped `WRITE_*` settings:** The server log now names the setting and the
+  values it takes when the server starts. The site answers every page and upload
+  with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
+  still runs as `off`, and the log says so.
 - **Refused live updates:** Over the live connection, a refused `dbUpdate`,
   `dbUpdateUnset` or `dbRemove` is answered with one object,
   `{ result: 'Refused', refused: { status, message, rules } }`. It was a list,
