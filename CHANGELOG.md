@@ -174,6 +174,11 @@ on, and both may change in a later release. See
   date order, excluding derived readings and missing or stale signals. Explain
   automatic chart selection, label meter values and missing raw data, and use
   colour swatches with a responsive table and chart layout.
+- **Decimal commas in the profile editor:** `0,85` is saved as 0.85 in the basal,
+  carb ratio, ISF, target and DIA fields. The value was cut at the comma, so a
+  basal rate of `0,85` was saved as 0. Text that is not clearly one number, such
+  as `5 x` or `1,000`, is no longer cut to a number: the save stops, names the
+  value and leaves it in the field.
 - **Day to Day OpenAPS markers:** Keep the connected glucose line's hover
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.
