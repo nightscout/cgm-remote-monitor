@@ -76,6 +76,8 @@ Before upgrading, identify which followers need settings updates. On the test si
 | Settings read without settings admin | HTTP 404, as for a missing document | AAPSClient 4.0.0 continues syncing without refreshing settings. Check glucose, treatments and device status separately. |
 | Neither permission | HTTP 403 | Check the assigned role if this client needs settings. |
 
+**An AAPSClient given a read-only token by hand needs pairing again.** It keeps receiving glucose and treatments, but no longer the main phone's pump type, synced preferences and active scene. What it shows for those can be out of date. Its log says only `no doc yet`. Pair it again from the main phone.
+
 Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
 
 If a client needs temporary compatibility, review the [settings and follower guide](runtime-upgrade.md#api-v3-settings-and-followers) first. Setting `API3_SETTINGS_STRICT_READ_ENABLED=false` and restarting restores reads by ID for **every** client with settings read permission. Remove the override and restart after updating affected clients.
@@ -276,5 +278,11 @@ Use an isolated test site with synthetic data and notification delivery disabled
 For a single site on MongoDB, rolling back the application normally leaves the database in place. A database restore is a separate recovery step.
 
 Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
+
+Three effects of going back to 15.0.9:
+
+- **`TRUST_PROXY=private` stops 15.0.9 from starting.** Put back the value you used before, a hop count or an address list, before you start the old version.
+- **AndroidAPS insulin and carbs can be counted twice.** If AndroidAPS sends a bolus (other than an SMB) or carbs of 12 g or more again around the switch, for example because it never saw the reply, 15.0.9 can store a second copy. Insulin on board (IOB) and carbs on board (COB) in Nightscout then read too high. Let uploads finish before you switch. Afterwards compare the last day's boluses and carbs with the pump or AndroidAPS before relying on IOB or COB in Nightscout, and delete any second copy.
+- **The identifier indexes stay in the database, and that is normally fine.** They also stop some duplicates. Remove them only if the 15.0.9 log names `identifier_unique`: an upload is then being refused, and new readings from that uploader can stop arriving. To remove them, start v16 once with `WRITE_IDENTIFIER_INDEX=drop`, check the log, then return to 15.0.9.
 
 If database recovery is needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.
