@@ -448,6 +448,125 @@ describe('Q1b: a null on a merge removes the field (RFC 7386)', function () {
     });
   });
 
+  // BF-309: a number field is cleared by an update's null as any other field is.
+  // '' and false are not a clear, and a re-send's null is left out as a create's is.
+  describe('a null for a number field', function () {
+    var v3Url = '/api/v3/';
+
+    async function createdV3 (collection, extra) {
+      var date = nextDate();
+      var doc = Object.assign({ date: date, utcOffset: 0, app: DEVICE, device: DEVICE + date }, extra);
+      var reply = await self.instance.post(v3Url + collection, self.jwt.all).send(doc).expect(201);
+      return { id: reply.body.identifier, doc: doc };
+    }
+
+    function patch (collection, id, body) {
+      return self.instance.patch(v3Url + collection + '/' + id, self.jwt.all).send(body).expect(200);
+    }
+
+    async function storedV3 (collection, id) {
+      var docs = await col(collection).find({ identifier: id }).toArray();
+      docs.length.should.equal(1);
+      return docs[0];
+    }
+
+    var FIELDS = [
+      ['treatments', { eventType: 'Meal Bolus', insulin: 2, carbs: 20, protein: 5, fat: 4, notes: 'kept' }, ['insulin', 'carbs', 'protein', 'fat']]
+      , ['food', { type: 'food', name: 'kept', carbs: 10, fat: 9, protein: 8, energy: 700, gi: 2, portion: 100 }, ['fat', 'protein', 'energy', 'gi']]
+      , ['entries', { type: 'sgv', sgv: 120, noise: 1, filtered: 1000, direction: 'Flat' }, ['noise', 'filtered']]
+    ];
+
+    FIELDS.forEach(function ([collection, body, cleared]) {
+      var nulls = Object.fromEntries(cleared.map(function (field) { return [field, null]; }));
+
+      function check (doc) {
+        cleared.forEach(function (field) { doc.should.not.have.property(field); });
+        Object.keys(body).filter(function (field) { return !cleared.includes(field); })
+          .forEach(function (field) { doc.should.have.property(field, body[field]); });
+      }
+
+      it('API v3 PATCH removes ' + cleared.join(', ') + ' from ' + collection, async function () {
+        var made = await createdV3(collection, body);
+        await patch(collection, made.id, nulls);
+        check(await storedV3(collection, made.id));
+      });
+
+      it('socket dbUpdate removes ' + cleared.join(', ') + ' from ' + collection, async function () {
+        var made = await createdV3(collection, body);
+        var row = await storedV3(collection, made.id);
+        var reply = await emit('dbUpdate', { collection: collection, _id: String(row._id), data: nulls });
+        reply.result.should.equal('success');
+        check(await storedV3(collection, made.id));
+      });
+    });
+
+    it('the cleared field is missing from the storage socket event, the read and the history', async function () {
+      var made = await createdV3('treatments', { eventType: 'Note', carbs: 20, notes: 'kept' });
+      var before = await storedV3('treatments', made.id);
+      var seen = new Promise(function (resolve) { self.ctx.bus.once('storage-socket-update', resolve); });
+      await patch('treatments', made.id, { carbs: null });
+      var read = await self.instance.get(v3Url + 'treatments/' + made.id, self.jwt.all).expect(200);
+      var history = await self.instance.get(v3Url + 'treatments/history/' + before.srvModified, self.jwt.all).expect(200);
+      var changed = history.body.result.filter(function (doc) { return doc.identifier === made.id; });
+      changed.length.should.equal(1);
+      [(await seen).doc, read.body.result, changed[0]].forEach(function (doc) {
+        doc.should.not.have.property('carbs');
+        doc.should.have.property('notes', 'kept');
+      });
+    });
+
+    it('a dbUpdate tells the cache about the record without the field', async function () {
+      var made = await createdV3('treatments', { eventType: 'Note', carbs: 20 });
+      var row = await storedV3('treatments', made.id);
+      var updates = [];
+      function listen (change) { if (change.op === 'update') updates.push(change); }
+      self.ctx.bus.on('data-update', listen);
+      try {
+        await emit('dbUpdate', { collection: 'treatments', _id: String(row._id), data: { carbs: null } });
+      } finally {
+        self.ctx.bus.removeListener('data-update', listen);
+      }
+      updates.length.should.equal(1);
+      updates[0].changes[0].identifier.should.equal(made.id);
+      updates[0].changes[0].should.not.have.property('carbs');
+    });
+
+    it('a null leaves the record\'s own times and offset as they are', async function () {
+      var made = await createdV3('treatments', { eventType: 'Note', mills: base });
+      var before = await storedV3('treatments', made.id);
+      var nulls = { date: null, mills: null, utcOffset: null, srvCreated: null, srvModified: null };
+      function check (doc) {
+        ['date', 'mills', 'utcOffset', 'srvCreated'].forEach(function (field) { doc[field].should.equal(before[field]); });
+        doc.srvModified.should.be.a.Number().and.be.above(before.srvModified);
+      }
+      await patch('treatments', made.id, nulls);
+      check(await storedV3('treatments', made.id));
+      await emit('dbUpdate', { collection: 'treatments', _id: String(before._id), data: nulls });
+      check(await storedV3('treatments', made.id));
+    });
+
+    // The duration fields are derived from one another (lib/treatmentDuration.js), as on 15.0.9.
+    it('PATCH duration: null leaves a record that lasts no time', async function () {
+      var made = await createdV3('treatments', { eventType: 'Exercise', duration: 30 });
+      await patch('treatments', made.id, { duration: null });
+      var doc = await storedV3('treatments', made.id);
+      [doc.duration, doc.durationInMilliseconds, doc.endmills].should.eql([0, 0, made.doc.date]);
+    });
+
+    it('control: a re-sent entry with a null number keeps the stored number', async function () {
+      var date = nextDate();
+      function post (extra) {
+        return v1().post('/api/entries/').set('api-secret', known)
+          .send([Object.assign({ type: 'sgv', sgv: 120, date: date, dateString: new Date(date).toISOString(), device: DEVICE }, extra)]).expect(200);
+      }
+      await post({ noise: 1 });
+      await post({ noise: null });
+      var docs = await col('entries').find({ sysTime: new Date(date).toISOString(), type: 'sgv' }).toArray();
+      docs.length.should.equal(1);
+      docs[0].noise.should.equal(1);
+    });
+  });
+
   describe('v1 treatments (replace on match: out of scope)', function () {
 
     it('control: a re-sent treatment replaces the stored one; nothing is merged', async function () {

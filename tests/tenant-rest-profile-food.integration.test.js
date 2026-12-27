@@ -405,6 +405,13 @@ optInSuite(process.env.NS_PROFILE_FOOD_HTTP_TEST === '1' &&
         await same('patch', `/api/v3/${logical}/${ID}`, { extension: { removed: null, added: 3 } });
         assert.equal((await rows(logical))[0].modifiedBy, 'Renamed Exact Subject');
         assert.deepEqual((await rows(logical))[0].extension, { retained: doc.extension.retained, added: 3 });
+        if (logical === 'food') {
+          await same('patch', `/api/v3/food/${ID}`, { fat: 9, gi: 2 });
+          assert.deepEqual([(await rows(logical))[0].fat, (await rows(logical))[0].gi], [9, 2]);
+          await same('patch', `/api/v3/food/${ID}`, { fat: null, gi: null });
+          const cleared = (await rows(logical))[0];
+          assert(!('fat' in cleared) && !('gi' in cleared), 'a null number is removed');
+        }
         const replace = {
           identifier: ID, created_at: created.created_at, app: 'synthetic', utcOffset: 0,
           type: 'food', name: 'replacement', extra: { unknown: true }
