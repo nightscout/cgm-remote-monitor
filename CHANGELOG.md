@@ -160,7 +160,10 @@ on, and both may change in a later release. See
   Check refused ambiguous uploads against the uploader history.
 - **Dependency security updates:** Update the MongoDB driver, Engine.IO,
   Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
-  the build tools, semver and DOMPurify.
+  the build tools, semver and DOMPurify. Update Axios to 1.23.0, sanitize-html
+  to 2.19.0 and domutils to 4.1.2; `npm audit --omit=dev` then reports no
+  advisories. In stored text, a `<![CDATA[` section is now read up to its first
+  `>`, and text after more than 1000 unclosed HTML elements is discarded.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.

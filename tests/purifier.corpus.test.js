@@ -7,7 +7,7 @@
 //
 // The inputs are plain notes and markup shapes already used publicly by
 // tests/security.test.js and tests/browser/sanitizer-differential.test.js.
-// Expected outputs are those of sanitize-html 2.18.1 with htmlparser2 12.
+// Expected outputs are those of sanitize-html 2.19.0 with htmlparser2 12.
 
 require('should');
 
@@ -61,19 +61,34 @@ const CORPUS = [
   // following image is parsed as an element: img is allowed, so its harmless
   // shell and src are kept, and the onerror handler is still removed.
   ['textarea closed by an end tag with a trailing solidus', '<textarea></textarea/><img src=x onerror=alert(1)>', '<img src="x" />'],
+
+  // Changed in sanitize-html 2.19.0: outside SVG and MathML, `<![CDATA[` is
+  // read as a browser reads it, a comment ending at the first `>`. With 2.18.1
+  // the parser read to `]]>` and the first value below was stored as 'a  b'.
+  ['CDATA section containing a greater-than sign', 'a <![CDATA[ 1 > 0 ]]> b', 'a  0 ]]&gt; b'],
+  ['CDATA section without a greater-than sign', '<![CDATA[x]]>after', 'after'],
 ];
 
 describe('purifier stored-text corpus', function() {
   const purifier = require('../lib/server/purifier')({}, {});
 
   it('has the expected corpus size', function() {
-    CORPUS.length.should.equal(35);
+    CORPUS.length.should.equal(37);
   });
 
   CORPUS.forEach(function([label, input, expected]) {
     it('stores ' + label + ' as expected', function() {
       purifier.sanitizeString(input).should.equal(expected);
     });
+  });
+
+  // Added in sanitize-html 2.19.0: parsing stops at 1000 open elements and
+  // the rest of the text is discarded. 2.18.1 had no limit.
+  it('discards text after more than 1000 open elements', function() {
+    purifier.sanitizeString('<b>'.repeat(1000) + 'kept').should.equal('<b>'.repeat(1000) + 'kept' + '</b>'.repeat(1000));
+    purifier.sanitizeString('<b>'.repeat(1001) + 'dropped').should.equal('<b>'.repeat(1000) + '</b>'.repeat(1000));
+    // Void and implicitly closed elements do not accumulate.
+    purifier.sanitizeString('a<br>'.repeat(1500) + 'end').should.endWith('end');
   });
 
   it('stores the same text through purifyObject as through sanitizeString', function() {
