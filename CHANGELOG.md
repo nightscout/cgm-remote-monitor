@@ -184,6 +184,9 @@ on, and both may change in a later release. See
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
   still runs as `off`, and the log says so.
+- **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
+  log and README name when stored records share an identifier. Run it with
+  `docker exec <container> node tools/identifier-duplicates.js report`.
 - **Refused live updates:** Over the live connection, a refused `dbUpdate`,
   `dbUpdateUnset` or `dbRemove` is answered with one object,
   `{ result: 'Refused', refused: { status, message, rules } }`. It was a list,
