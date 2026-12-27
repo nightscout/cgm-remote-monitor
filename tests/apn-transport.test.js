@@ -49,11 +49,12 @@ describe('Loop APNs HTTP/2 transport', function () {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const keys = generateKeyPairSync('ec', {namedCurve: 'prime256v1'});
     publicKey = keys.publicKey;
-    const sandbox = {module: {exports: {}}, console: {log() {}, error() {}}, require(name) {
+    const sandbox = {module: {exports: {}}, console: {log() {}, error() {}}, setTimeout, clearTimeout, require(name) {
+      if (name === 'node:net' || name === 'node:tls') return require(name);
       assert.equal(name, '@parse/node-apn');
       return {...apn, Provider: function (options) {
         const provider = new apn.Provider({...options, address: '127.0.0.1', port: server.address().port,
-          ca: trustFixture ? cert : undefined, rejectUnauthorized: true, connectionRetryLimit: 1, requestTimeout: 1000});
+          ca: trustFixture ? cert : undefined, rejectUnauthorized: true, requestTimeout: 1000});
         clients.push(provider.client);
         return provider;
       }};
@@ -130,21 +131,18 @@ describe('Loop APNs HTTP/2 transport', function () {
     } finally { trustFixture = true; }
   });
 
-  it('reports rejected tokens and retries transient failure without changing the payload', async function () {
+  it('reports rejected tokens and sends a command once when APNs is briefly unavailable', async function () {
     for (let cycle = 0; cycle < 2; cycle++) {
       reply = () => ({status: 400, reason: 'BadDeviceToken'});
       const count = requests.length;
       assert.equal(await send({eventType: 'Temporary Override Cancel'}), 'APNs delivery failed: BadDeviceToken');
       assert.equal(requests.length, count + 1);
+      // One command is one push (maintainer decision, 2026-12-27): it can dose
+      // insulin, so the caregiver decides whether to send it again.
       let attempts = 0;
       reply = () => ++attempts === 1 ? {status: 503, reason: 'ServiceUnavailable'} : {status: 200};
-      assert.equal(await send({eventType: 'Temporary Override Cancel'}), undefined);
-      assert.equal(attempts, 2);
-      assert.deepEqual(requests.at(-1).body, requests.at(-2).body);
-      attempts = 0;
-      reply = () => { attempts++; return {status: 503, reason: 'ServiceUnavailable'}; };
       assert.equal(await send({eventType: 'Temporary Override Cancel'}), 'APNs delivery failed: ServiceUnavailable');
-      assert.equal(attempts, 2, 'Provider must stop after its configured retry limit');
+      assert.equal(attempts, 1, 'the library must not resend the command');
     }
   });
 });

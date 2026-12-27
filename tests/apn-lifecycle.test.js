@@ -7,7 +7,8 @@ const vm = require('vm');
 
 function loadLoop(loadProvider) {
   const filename = path.resolve(__dirname, '../lib/server/loop.js');
-  const sandbox = {module: {exports: {}}, console: {log() {}, error() {}}, require(name) {
+  const sandbox = {module: {exports: {}}, console: {log() {}, error() {}}, setTimeout, clearTimeout, require(name) {
+    if (name === 'node:net' || name === 'node:tls') return require(name);
     assert.strictEqual(name, '@parse/node-apn');
     return loadProvider();
   }};
@@ -68,7 +69,7 @@ describe('APN provider loading and lifecycle', function () {
             this.send = async (notification, tokens) => {
               sent.push({notification, tokens});
               if (scenario === 'rejected') throw new Error('fixture transport failure');
-              return scenario === 'sent' ? {sent: [{}]} : {failed: [{response: {reason: 'BadDeviceToken'}}]};
+              return scenario === 'sent' ? {sent: [{}]} : {failed: [{status: 400, response: {reason: 'BadDeviceToken'}}]};
             };
           }
         };
