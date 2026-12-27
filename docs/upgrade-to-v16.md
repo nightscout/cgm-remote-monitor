@@ -78,6 +78,8 @@ Before upgrading, identify which followers need settings updates. On the test si
 
 **An AAPSClient given a read-only token by hand needs pairing again.** It keeps receiving glucose and treatments, but no longer the main phone's pump type, synced preferences and active scene. What it shows for those can be out of date. Its log says only `no doc yet`. Pair it again from the main phone.
 
+**An AndroidAPS main phone needs settings admin too.** AndroidAPS uploads only when `GET /api/v3/status` shows full access (`crud`) to every collection, or while its live connection is up. A role made by hand with read, create, update and delete but without `api:settings:admin` now shows `cud` for settings, so uploads wait whenever the live connection is down, and stop if it is turned off in the app. The app's log then says `No write permission`. Before upgrading, add `api:settings:admin` to that role. The built-in `admin` role and `api:*:*` already include it.
+
 Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
 
 If a client needs temporary compatibility, review the [settings and follower guide](runtime-upgrade.md#api-v3-settings-and-followers) first. Setting `API3_SETTINGS_STRICT_READ_ENABLED=false` and restarting restores reads by ID for **every** client with settings read permission. Remove the override and restart after updating affected clients.
