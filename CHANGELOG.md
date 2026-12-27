@@ -107,8 +107,9 @@ on, and both may change in a later release. See
 ### Fixed
 
 - **Treatment and activity timestamps** from older xDrip+ versions can contain
-  Persian or Arabic-Indic digits. API v1 accepts those digits in `created_at`
-  and still requires an explicit UTC offset. A response that used this
+  the digits of the phone's language, such as Persian, Arabic-Indic, Bengali,
+  Devanagari or Burmese. API v1 accepts those digits in `created_at` and still
+  requires an explicit UTC offset. A response that used this
   compatibility setting includes `Deprecation: true`. Set
   `V1_LOCALIZED_TIMESTAMP_DIGITS=false` to require ASCII digits.
 - **Glucose uploads** return the correct record ID when a later reading in

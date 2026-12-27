@@ -3,6 +3,7 @@
 // Synthetic transport regressions for clinical writes, including BF-249.
 require('should');
 const assert = require('node:assert/strict');
+const clinicalFields = require('../lib/server/clinical-fields');
 
 describe('clinical field write contract', function ( ) {
   const self = this
@@ -118,6 +119,60 @@ describe('clinical field write contract', function ( ) {
     const [row] = await stored('activity', activity.wc);
     assert.equal(row.created_at, canonical);
     assert.equal(row.utcOffset, 210);
+  });
+
+  // Every numbering system the runtime's Unicode data writes with ten decimal
+  // digits, so the expected digits do not come from the code under test.
+  const digitSets = Intl.supportedValuesOf('numberingSystem').map(system => {
+    const format = new Intl.NumberFormat('en-u-nu-' + system, { useGrouping: false });
+    return { system, used: format.resolvedOptions().numberingSystem, digits: Array.from({ length: 10 }, (_, n) => format.format(n)) };
+  }).filter(({ system, used, digits }) => used === system && system !== 'latn' && digits.every(digit => /^\p{Nd}$/u.test(digit)));
+  const written = (digits, text) => text.replace(/[0-9]/g, digit => digits[digit]);
+  const digitsOf = system => digitSets.find(set => set.system === system).digits;
+
+  it('BF-275 reads every decimal digit script as the same instant', function () {
+    for (const system of ['arab', 'arabext', 'beng', 'deva', 'mymr', 'thai', 'cakm', 'mathsans', 'fullwide']) assert.ok(digitsOf(system), system);
+    // Two texts that together hold every digit, one with an offset.
+    for (const { system, digits } of digitSets) {
+      for (const [text, instant, offset] of [['2024-12-18T09:57:36.450Z', '2024-12-18T09:57:36.450Z', 0], ['2024-12-18T13:29:05+0330', canonical, 210]]) {
+        for (const sent of [written(digits, text), written(digits, text.slice(0, 19)) + text.slice(19)]) {
+          const doc = { created_at: sent };
+          assert.deepEqual(clinicalFields.normalize(doc, 'treatments', { api1: true }), [], system);
+          assert.deepEqual(doc, { created_at: instant, utcOffset: offset }, system);
+        }
+      }
+    }
+  });
+
+  for (const system of ['beng', 'deva', 'mymr']) {
+    it('BF-275 stores a ' + system + '-digit v1 treatment and activity at the right instant, and honors the opt-out', async function () {
+      const created_at = written(digitsOf(system), '2024-12-18T13:29:05+0330');
+      for (const [method, name] of [['put', 'treatments'], ['post', 'treatments'], ['post', 'activity']]) {
+        const doc = record(name, { created_at });
+        const reply = await v1(method, name, doc);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.equal(reply.headers.deprecation, 'true');
+        const [row] = await stored(name, doc.wc);
+        assert.equal(row.created_at, canonical);
+        assert.equal(row.utcOffset, 210);
+      }
+      self.instance.env.v1LocalizedTimestampDigits = false;
+      const refused = record('treatments', { created_at });
+      assert.equal((await v1('put', 'treatments', refused)).status, 400);
+      assert.deepEqual(await stored('treatments', refused.wc), []);
+    });
+  }
+
+  it('BF-275 refuses digits of two scripts and numerals that are not decimal digits', async function () {
+    const beng = written(digitsOf('beng'), canonical), deva = written(digitsOf('deva'), canonical);
+    for (const created_at of [beng.slice(0, 10) + deva.slice(10), persianUtc.slice(0, 10) + arabicOffset.slice(10),
+      canonical.replace('1', '\u00b9'), canonical.replace('2', '\u2461'), canonical.replace('2024', '\u4e8c\u3007\u4e8c\u56db'), beng.replace('T', 'x')]) {
+      const doc = record('treatments', { created_at });
+      const reply = await v1('put', 'treatments', doc);
+      assert.equal(reply.status, 400, created_at);
+      assert.match(reply.body.message, /created_at must be/);
+      assert.deepEqual(await stored('treatments', doc.wc), []);
+    }
   });
 
   it('BF-275 rejects missing or invalid offsets and keeps other fields and transports strict', async function () {

@@ -262,7 +262,7 @@ describe('Profile schedule start times are stored in sync', function () {
     for (const text of ['9:00', '09:00', '09:00:00', '09:00:30', '0:05', '9:5', '23:59']) {
       start(text, 60)[1].should.equal(profilefunctions.timeStringToSeconds(text), text);
     }
-    for (const text of [' 09:00 ', '\u0660\u0669:\u0660\u0660', '\u06f0\u06f9:\u06f0\u06f0']) start(text, 60).should.eql(['09:00', 32400]);
+    for (const text of [' 09:00 ', '\u0660\u0669:\u0660\u0660', '\u06f0\u06f9:\u06f0\u06f0', '\u09e6\u09ef:\u09e6\u09e6']) start(text, 60).should.eql(['09:00', 32400]);
     for (const text of [undefined, null, '', 9, 32400, '9', '6:00 PM', '24:00', '09:60', '-1:00', 'noon', {}]) {
       start(text, 21600).should.eql(['06:00', 21600]);
       start(text).should.equal('refused');
