@@ -112,6 +112,9 @@ on, and both may change in a later release. See
   requires an explicit UTC offset. A response that used this
   compatibility setting includes `Deprecation: true`. Set
   `V1_LOCALIZED_TIMESTAMP_DIGITS=false` to require ASCII digits.
+- **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
+  differ by up to one second. DiaBLE rounds the two differently, so some
+  readings differ by exactly that. A larger difference is refused.
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.

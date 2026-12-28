@@ -370,7 +370,7 @@ describe('clinical field write contract', function ( ) {
     }
   });
 
-  it('canonicalizes entry time text and requires a difference strictly under one second', async function () {
+  it('canonicalizes entry time text and allows a difference of at most one second', async function () {
     const instant = '2026-02-28T15:18:27.045+05:30';
     const time = Date.parse(instant);
     const doc = record('entries', { date: time - 999, dateString: instant });
@@ -380,10 +380,10 @@ describe('clinical field write contract', function ( ) {
     assert.deepEqual([row.date, row.dateString, row.sysTime, row.utcOffset],
       [time - 999, iso(time), iso(time), 330]);
 
-    const mismatch = record('entries', { date: time + 1000, dateString: instant });
+    const mismatch = record('entries', { date: time + 1001, dateString: instant });
     const refused = await v1('post', 'entries', mismatch);
     assert.equal(refused.status, 400);
-    assert.match(refused.body.message, /dateString and date must differ by less than one second/);
+    assert.match(refused.body.message, /dateString and date must not differ by more than one second/);
     assert.deepEqual(await stored('entries', mismatch.wc), []);
 
     const noZone = record('entries', { date: time, dateString: instant.slice(0, -6) });
@@ -395,6 +395,35 @@ describe('clinical field write contract', function ( ) {
     const [socketRow] = await stored('entries', textOnly.wc);
     assert.deepEqual([socketRow.date, socketRow.dateString, socketRow.utcOffset],
       [time, iso(time), 330]);
+  });
+
+  // BF-276: DiaBLE sends date rounded to the millisecond and dateString cut to
+  // the whole second, so a reading at .9995 s or later differs by exactly 1000 ms.
+  it('BF-276 stores a reading whose date and whole-second dateString differ by exactly one second', async function () {
+    for (const transport of ['v1', 'v3', 'socket']) {
+      const doc = record('entries', { });
+      const second = Math.floor(doc.date / 1000) * 1000;
+      Object.assign(doc, { date: second + 1000, dateString: iso(second).replace('.000Z', 'Z') });
+      if (transport === 'v1') {
+        const reply = await v1('post', 'entries', doc);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      } else if (transport === 'v3') {
+        const reply = await self.instance.post('/api/v3/entries', self.jwt.all).send(Object.assign({ app: 'cashape' }, doc));
+        assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      } else {
+        await emit('dbAdd', { collection: 'entries', data: doc });
+      }
+      const rows = await stored('entries', doc.wc);
+      assert.equal(rows.length, 1, transport);
+      // date is stored as sent; dateString keeps its own instant.
+      assert.deepEqual([rows[0].date, rows[0].dateString], [second + 1000, iso(second)], transport);
+    }
+    for (const difference of [1001, -1001]) {
+      const doc = record('entries', { });
+      doc.date += difference;
+      assert.equal((await v1('post', 'entries', doc)).status, 400, String(difference));
+      assert.deepEqual(await stored('entries', doc.wc), []);
+    }
   });
 
   it('omits empty, false and null numbers on v1, v3 and socket writes and keeps stored amounts on merge', async function () {
