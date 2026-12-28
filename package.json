@@ -118,7 +118,7 @@
     "@eslint-community/regexpp": "4.12.2",
     "@parse/node-apn": "8.2.0",
     "@prometheus-io/client": "0.16.1",
-    "axios": "1.20.0",
+    "axios": "1.23.0",
     "braces": "^3.0.2",
     "compression": "^1.8.2",
     "csv-parse": "^7.0.3",
@@ -152,7 +152,7 @@
     "process": "^0.11.10",
     "proxy-addr": "^2.0.8",
     "qs": "6.17.2",
-    "sanitize-html": "2.18.1",
+    "sanitize-html": "2.19.0",
     "semver": "^7.8.6",
     "shiro-trie": "^0.4.9",
     "socket.io": "~4.8.3",
@@ -216,7 +216,7 @@
     },
     "terser-webpack-plugin": "5.6.0",
     "nightscout-connect": {
-      "axios": "1.20.0"
+      "axios": "1.23.0"
     },
     "brace-expansion@^1.0.0": "1.1.21",
     "brace-expansion@^2.0.0": "2.1.7",
