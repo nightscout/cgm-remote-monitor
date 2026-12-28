@@ -168,7 +168,7 @@ describe('careportal in a real browser', function () {
       });
       await submit(page);
       assert.deepEqual(dialogs.map(d => d.type), ['confirm']);
-      for (const line of ['Event Type: Snack Bolus', 'Blood Glucose: 100', 'Carbs Given: 10', 'Insulin Given: 0.60', 'Carb Time: 15 mins', 'Notes: Testing', 'Entered By: Dad']) {
+      for (const line of ['Event Type: Snack Bolus', 'Blood Glucose: 100', 'Carbs Given: 10', 'Insulin Given: 0.6', 'Carb Time: 15 mins', 'Notes: Testing', 'Entered By: Dad']) {
         assert.ok(dialogs[0].message.indexOf(line + '\n') > 0, line);
       }
       const posts = requests.filter(r => r.path === '/api/v1/treatments/');
@@ -249,8 +249,8 @@ describe('careportal in a real browser', function () {
     {name: 'a Combo Bolus with a 0 duration', eventType: 'Combo Bolus',
       typed: {'#insulinGiven': '4', '#insulinSplitNow': '50', '#duration': '0'},
       expected: {insulin: '2', enteredinsulin: '4', duration: '0'}, absent: ['relative']},
-    {name: 'number inputs typed as .5 and 1e1', eventType: 'Meal Bolus',
-      typed: {'#insulinGiven': '.5', '#carbsGiven': '1e1'}, expected: {insulin: '0.5', carbs: '10'}},
+    {name: 'numbers typed as .5 and 10,0', eventType: 'Meal Bolus',
+      typed: {'#insulinGiven': '.5', '#carbsGiven': '10,0'}, expected: {insulin: '0.5', carbs: '10'}},
     {name: 'a Temp Basal percent typed as 20%', eventType: 'Temp Basal Start',
       typed: {'#percent': '20%', '#duration': '30'}, expected: {percent: '20', duration: '30'}},
     {name: 'a Temp Basal percent typed as +20', eventType: 'Temp Basal Start',
@@ -306,7 +306,8 @@ describe('careportal in a real browser', function () {
   for (const testCase of [
     {eventType: 'Meal Bolus', typed: {'#insulinGiven': '7,5', '#carbsGiven': '12,5', '#proteinGiven': '3,5', '#fatGiven': '1,5'},
       expected: {insulin: '7.5', carbs: '12.5', protein: '3.5', fat: '1.5'}, confirm: ['Insulin Given: 7.5', 'Carbs Given: 12.5']},
-    {eventType: 'Correction Bolus', typed: {'#insulinGiven': '0,5'}, expected: {insulin: '0.5'}, confirm: ['Insulin Given: 0.5']},
+    {eventType: 'Correction Bolus', typed: {'#insulinGiven': ',5'}, expected: {insulin: '0.5'}, confirm: ['Insulin Given: 0.5']},
+    {eventType: 'Correction Bolus', typed: {'#insulinGiven': '\u09ed,\u09eb'}, expected: {insulin: '7.5'}, confirm: ['Insulin Given: 7.5']},
     {eventType: 'BG Check', units: 'mmol', typed: {'#glucoseValue': '7,5'}, expected: {glucose: '7.5'}, confirm: ['Blood Glucose: 7.5']},
     {eventType: 'Temp Basal Start', typed: {'#absolute': '0,85', '#duration': '30'}, expected: {absolute: '0.85'}, confirm: ['Basal value: 0.85']},
     {eventType: 'Temporary Target', units: 'mmol', typed: {'#targetTop': '7,5', '#targetBottom': '5,5', '#duration': '60'},
@@ -328,11 +329,33 @@ describe('careportal in a real browser', function () {
     });
   }
 
+  for (const [selector, label, typed, field, value, unclear] of [
+    ['#duration', 'Duration', '1,5 hours', 'duration', '90', ['1,000', '1,000 min', '1h 30', '30s', 'abc']],
+    ['#percent', 'Percent', '-20,5 %', 'percent', '-20.5', ['1,000', '20 x']]
+  ]) {
+    it('reads ' + typed + ' in ' + label + ' and names unclear text', async function () {
+      await withApp(async ({page, dialogs}) => {
+        await openCareportal(page);
+        await page.locator('#eventType').selectOption('Temp Basal Start');
+        for (const text of unclear) {
+          await type(page, selector, text);
+          await submit(page);
+          assert.deepEqual(dialogs.splice(0), [{type: 'alert', message: label + ': ' + text + ' is not a valid number'}]);
+        }
+        await type(page, selector, typed);
+        await submit(page);
+        assert.ok(dialogs[0].message.includes(label + ': ' + value), dialogs[0].message);
+        const posts = requests.filter(r => r.path === '/api/v1/treatments/');
+        assert.deepEqual(posts.map(r => r.data[field]), [value]);
+      });
+    });
+  }
+
   it('refuses text that is not clearly one number and keeps the form', async function () {
     await withApp(async ({page, dialogs}) => {
       await openCareportal(page);
       await page.locator('#eventType').selectOption('Meal Bolus');
-      for (const text of ['1,000', '7,5,']) {
+      for (const text of ['1,000', '1.000', '1e3', '7,5,']) {
         await type(page, '#insulinGiven', text);
         dialogs.length = 0;
         await submit(page);
@@ -408,13 +431,17 @@ describe('careportal in a real browser', function () {
     });
   }
 
-  it('adds half a portion typed as 0,5 to the bolus food list', async function () {
-    await withApp(async ({page}) => {
+  it('adds half a portion typed as 0,5 to the bolus food list, and refuses 1,000', async function () {
+    await withApp(async ({page, dialogs}) => {
       await page.evaluate(() => window.Nightscout.client.dataUpdate({food: [{_id: '000000000000000000000001', type: 'food',
         name: 'Oats', category: 'Owned', subcategory: '', carbs: 10, portion: 25, unit: 'g'}]}));
       await page.locator('#boluscalcDrawerToggle').click();
       await page.locator('#bc_addfromdatabase').click();
       await page.locator('#bc_data').selectOption('0');
+      await type(page, '#bc_addportions', '1,000');
+      await page.getByRole('dialog').getByRole('button', {name: 'Add', exact: true}).click();
+      assert.deepEqual(dialogs.map(d => d.message), ['Portions: 1,000 is not a valid number']);
+      assert.equal(await page.locator('#bc_food tr').count(), 0);
       await type(page, '#bc_addportions', '0,5');
       await page.getByRole('dialog').getByRole('button', {name: 'Add', exact: true}).click();
       assert.ok((await page.locator('#bc_food tr').allTextContents())[0].includes('(5.0 g)'));

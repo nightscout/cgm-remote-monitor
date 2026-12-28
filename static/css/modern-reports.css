@@ -47,7 +47,7 @@
 .modern-ui .report-page .report-filter-table td:first-child:not([colspan]) { width: 32px; }
 .modern-ui .report-page .report-filter-table label { display: inline-flex; gap: 5px; margin: 4px 8px 4px 0; color: #43566f; }
 .modern-ui .report-page .report-filter-table :is(input, select) { margin-bottom: 4px; }
-.modern-ui .report-page .report-filter-table input[type="number"] { width: 84px; }
+.modern-ui .report-page .report-filter-table input[inputmode="decimal"] { width: 84px; }
 .modern-ui .report-page .report-filter-table input[type="checkbox"] { margin-top: 13px; }
 .modern-ui .report-page .report-filter-table label input[type="checkbox"] { margin-top: 0; }
 .modern-ui .report-page .report-date-presets { display: inline-flex; flex-wrap: wrap; gap: 6px; max-width: 100%; margin: 0; vertical-align: middle; }
@@ -125,7 +125,7 @@
   .modern-ui .report-page #tabnav .menutab { min-height: 40px; padding: 9px 10px; font-size: 12px; }
   .modern-ui .report-page .report-filters { padding: 12px; }
   .modern-ui .report-page .report-filter-table td { padding: 6px 2px; }
-  .modern-ui .report-page .report-filter-table :is(select, input[type="text"]) { width: 100%; }
+  .modern-ui .report-page .report-filter-table :is(select, input[type="text"]:not([inputmode])) { width: 100%; }
   .modern-ui .report-page .report-filter-table input[type="date"] { width: min(100%, 160px); }
   .modern-ui .report-page #rp_show { width: 100%; }
   .modern-ui .report-page .tabplaceholder { padding: 16px; }
@@ -156,7 +156,7 @@
 .modern-ui .report-page #info { margin-top: 6px; }
 .modern-ui .report-page #info:empty { display: none; }
 @media (max-width: 600px) {
-  .modern-ui .report-page .report-filter-table :is(select, input[type="text"]) { width: auto; max-width: 100%; }
+  .modern-ui .report-page .report-filter-table :is(select, input[type="text"]:not([inputmode])) { width: auto; max-width: 100%; }
 }
 
 /* Report dialogs and hover details follow the same light canvas. */

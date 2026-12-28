@@ -91,7 +91,12 @@ const {entries, output, measure} = require('../tools/measure-page-bundles');
 // gzip bytes to clock (63,037 to 63,085; total 429,842 to 429,930 with the
 // absorption rate and dependency updates, on Node 22.24.0). By the room rule the
 // clock limit moves to 63,200 and the total to 430,000.
-const limits = {app: 349000, reports: 76600, admin: 8500, profile: 7700, food: 5700, clock: 63200};
+// One reader for typed numbers on every page, and the digits of every script
+// (about 400 bytes where the page had none), add 653 gzip bytes to app
+// (332,750 to 333,403), 86 to reports (76,581 to 76,667) and 32 to food, and
+// take 119 from profile; total 430,249 to 430,901 on Node 22.24.0. By the room
+// rule the reports limit moves to 76,800 and the total to 431,000.
+const limits = {app: 349000, reports: 76800, admin: 8500, profile: 7700, food: 5700, clock: 63200};
 
 describe('Production page bundle resource budgets', function () {
   let measurements;
@@ -117,9 +122,9 @@ describe('Production page bundle resource budgets', function () {
   // multitenant layers add 383 more (total 428,570 -> 428,953 on Node 22.24.0, over slice F).
   // With D's Move insulin / Move carbs retry and undo: E 427,201, F 428,900, this slice
   // 429,314 (+414 over F); limit 429,400 by the room rule above.
-  it('keeps the total for visiting every application page within 430000 gzip bytes', function () {
-    assert.ok(measurements.allApplicationGzipBytes <= 430000,
-      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 430000');
+  it('keeps the total for visiting every application page within 431000 gzip bytes', function () {
+    assert.ok(measurements.allApplicationGzipBytes <= 431000,
+      'All application entries: ' + measurements.allApplicationGzipBytes + ' gzip bytes exceeds 431000');
   });
   it('emits report modules only in the reports entry', function () {
     for (const entry of entries) {
