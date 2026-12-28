@@ -71,6 +71,9 @@ on, and both may change in a later release. See
 - **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
   The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
   An app-only upgrade can keep the operator's database image unchanged.
+  If your database was first set up with MongoDB 4.4, MongoDB 6 will not start
+  until you prepare it, even if you run 5.0.32 now:
+  [check before moving to MongoDB 6](docs/upgrade-to-v16.md#compose-database-check-before-moving-to-mongodb-6).
   Identifier indexes created at startup persist after an app rollback.
 - **Slow Pushover answers:** Nightscout waits up to 30 seconds for Pushover to
   answer. The answer is what lets an acknowledgement on your phone snooze the
