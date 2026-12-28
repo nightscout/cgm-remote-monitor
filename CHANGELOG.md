@@ -118,6 +118,10 @@ on, and both may change in a later release. See
 - **Refused treatments:** When API v1 refuses a treatment for a wrongly typed
   field or date, the `Warning` header no longer says `WRITE_VALIDATION` refused
   it.
+- **Admin Tools deletion texts** in Bulgarian, Chinese (Simplified), Dutch,
+  French, Hebrew, Italian, Portuguese (Brazil) and Spanish now name the data
+  the task deletes. Several named another collection, so a confirmation could
+  delete treatments while asking about device status or glucose entries.
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.
