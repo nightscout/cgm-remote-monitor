@@ -192,11 +192,15 @@ on, and both may change in a later release. See
   date order, excluding derived readings and missing or stale signals. Explain
   automatic chart selection, label meter values and missing raw data, and use
   colour swatches with a responsive table and chart layout.
-- **Decimal commas in the profile editor:** `0,85` is saved as 0.85 in the basal,
-  carb ratio, ISF, target and DIA fields. The value was cut at the comma, so a
-  basal rate of `0,85` was saved as 0. Text that is not clearly one number, such
-  as `5 x` or `1,000`, is no longer cut to a number: the save stops, names the
-  value and leaves it in the field.
+- **Decimal commas:** `7,5` and `7.5` are now both read as 7.5 wherever a dose,
+  carbs, glucose, a target or a profile value is typed: the Careportal, the Loop
+  remote forms, the Bolus Wizard, the profile editor, the treatment editor and
+  target range in reports, and the food editor. Before, some browsers turned
+  `7,5` into 75, and the profile editor saved a basal rate of `0,85` as 0. Text
+  that is not clearly one number, such as `1,000`, `1.000` or `5 x`, is refused:
+  the message names the field, and nothing is saved. The Careportal and Bolus
+  Wizard confirmation shows the number as it was understood; check it before
+  you confirm. The food editor keeps decimals (7.5 g was saved as 7 g).
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
@@ -219,10 +223,6 @@ on, and both may change in a later release. See
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.
   Reading highlights and OpenAPS tooltips remain available on hover.
-- **Decimal commas in dose fields:** `7,5` is read as 7.5 in the Careportal,
-  the Loop remote forms and the Bolus Wizard. Some browsers turned it into 75
-  or left the value out. Text that is not clearly one number, such as `1,000`,
-  is refused with a message.
 
 ### Testing and builds
 

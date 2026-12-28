@@ -140,4 +140,61 @@ describe('Food editor widget interactions', function () {
       });
     } finally {await new Promise(resolve => fixture.io.close(resolve));}
   });
+
+  it('reads a decimal comma in a food record and a portion, and refuses text that is not clearly one number', async function () {
+    const foodId = '000000000000000000000001', pickId = '000000000000000000000002';
+    const food = {_id: foodId, type: 'food', name: 'Owned oats', carbs: 10, portion: 25, unit: 'g', category: 'Owned', subcategory: '', gi: 2};
+    const fixture = await createPageFixture({apiData: {'/api/v1/food.json': [food,
+      {_id: pickId, type: 'quickpick', name: 'Meal a', position: 0, foods: [{...food, portions: 1}], hidden: 'false', hideafteruse: 'true'}]}});
+    const writes = [], alerts = [];
+    try {
+      await withPage(fixture.origin, async ({page}) => {
+        await page.setViewportSize({width: 1800, height: 1200});
+        await page.addInitScript(value => localStorage.setItem('apisecrethash', value), hash);
+        await page.route(fixture.origin + '/api/v1/food/', async route => {
+          if (route.request().method() !== 'PUT') return route.fallback();
+          writes.push(qs.parse(route.request().postData()));
+          await route.fulfill({status: 200, contentType: 'application/json', body: '{}'});
+        });
+        page.on('dialog', async dialog => {alerts.push(dialog.message()); await dialog.accept();});
+        // Key by key: a number input dropped the comma, so 7,5 became 75.
+        const type = async (locator, text) => {await locator.fill(''); await locator.pressSequentially(text);};
+        try {
+          await page.goto(fixture.origin + '/food');
+          await page.waitForFunction(() => document.querySelector('#fe_status').textContent === 'Database loaded');
+          await page.waitForFunction(() => window.Nightscout.client.hashauth.isAuthenticated());
+          await page.locator('.fe_editimg').click();
+          const fields = [['portion', '37,5', '37.5', 'Portion'], ['carbs', '7,5', '7.5', 'Carbs'], ['fat', '1,5', '1.5', 'Fat [g]'],
+            ['protein', '3,5', '3.5', 'Protein [g]'], ['energy', '99,5', '99.5', 'Energy [kJ]']];
+          for (const [id, typed, , label] of fields) {
+            await type(page.locator('#fe_' + id), '1,000');
+            await page.locator('#fe_editcreate').click();
+            assert.deepEqual(alerts.splice(0), [label + ': 1,000 is not a valid number']);
+            await type(page.locator('#fe_' + id), typed);
+          }
+          assert.equal(writes.length, 0);
+          await page.locator('#fe_editcreate').click();
+          await page.waitForFunction(() => window.$.active === 0);
+          assert.equal(writes.length, 1);
+          for (const [id, , value] of fields) assert.equal(writes[0][id], value, id);
+          assert.deepEqual(clinicalFields.normalize(writes[0], 'food', {api1: true}), []);
+
+          const portions = page.locator('.fe_qpportions'), legend = page.locator('.sortablequickpick legend');
+          await type(portions, '2,5'); await portions.press('Tab');
+          assert.equal(await portions.inputValue(), '2.5');
+          assert.ok((await legend.textContent()).includes('Carbs: 25 g'));
+          assert.deepEqual(alerts, []);
+          await type(portions, '1,000'); await portions.press('Tab');
+          assert.deepEqual(alerts, ['Portions: 1,000 is not a valid number']);
+          assert.equal(await portions.inputValue(), '2.5');
+        } finally {
+          await page.evaluate(() => {
+            const client = window.Nightscout && window.Nightscout.client;
+            if (client && client.socket) client.socket.disconnect();
+            if (client && client.alarmSocket) client.alarmSocket.disconnect();
+          });
+        }
+      });
+    } finally {await new Promise(resolve => fixture.io.close(resolve));}
+  });
 });
