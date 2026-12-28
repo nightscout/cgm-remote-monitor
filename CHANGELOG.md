@@ -115,6 +115,9 @@ on, and both may change in a later release. See
 - **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
   differ by up to one second. DiaBLE rounds the two differently, so some
   readings differ by exactly that. A larger difference is refused.
+- **Refused treatments:** When API v1 refuses a treatment for a wrongly typed
+  field or date, the `Warning` header no longer says `WRITE_VALIDATION` refused
+  it.
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.

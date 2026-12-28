@@ -426,6 +426,26 @@ describe('clinical field write contract', function ( ) {
     }
   });
 
+  it('BF-265 does not blame WRITE_VALIDATION for a clinical field refusal', async function () {
+    const generic = '299 - "1 of 2 treatments refused; see the refused member of each"';
+    for (const mode of ['off', 'log', 'reject']) {
+      setMode(mode);
+      const good = record('treatments'), bad = record('treatments', { created_at: '2026-02-28T15:18:27' });
+      const reply = await v1('post', 'treatments', [good, bad]);
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      assert.equal(reply.headers.warning, generic, mode);
+      const alone = await v1('post', 'treatments', record('treatments', { insulin: 'x' }));
+      assert.equal(alone.status, 400);
+      assert.equal(alone.headers.warning, '299 - "1 of 1 treatments refused; see the refused member of each"', mode);
+    }
+    // Beside a refusal that is WRITE_VALIDATION's, the count covers both.
+    setMode('reject');
+    const target = record('treatments', { eventType: 'Temporary Target', duration: -1, targetTop: 100, targetBottom: 100 });
+    const mixed = await v1('post', 'treatments', [target, record('treatments', { insulin: 'x' }), record('treatments')]);
+    assert.equal(mixed.status, 200, JSON.stringify(mixed.body));
+    assert.equal(mixed.headers.warning, '299 - "2 of 3 treatments refused; see the refused member of each"');
+  });
+
   it('omits empty, false and null numbers on v1, v3 and socket writes and keeps stored amounts on merge', async function () {
     const treatment = record('treatments', { carbs: '', duration: null, absolute: false, insulin: '1.25' });
     assert.equal((await v1('post', 'treatments', treatment)).status, 200);
