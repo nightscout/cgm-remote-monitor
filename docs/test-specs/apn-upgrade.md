@@ -33,8 +33,8 @@ Over two cycles, the tests verify:
 - JWT ES256 signature, issuer and key ID; request method, device path, topic and
   priority; temporary override/cancel, carbs/absorption and bolus payloads;
   notes, origin and the five-minute payload expiration interval.
-- BadDeviceToken rejection, transient 503 retry with identical payload,
-  exhausted retry limits and one completion per notification.
+- BadDeviceToken rejection, no resend after a transient 503 (one command is one
+  push, decided 2026-12-27) and one completion per notification.
 - An untrusted certificate prevents any notification request reaching the server.
 - HTTP/2 sessions close and both heartbeat timers are cleared after success
   and failure. The new SDK has separate normal/broadcast heartbeat timers.

@@ -228,6 +228,7 @@
         "tests/log-colors.test.js",
         "tests/loop-apns-connections.test.js",
         "tests/loop.test.js",
+        "tests/loop-single-send.test.js",
         "tests/loopalyzer-sgv.test.js",
         "tests/maker-delivery.test.js",
         "tests/maker-level-names.test.js",
