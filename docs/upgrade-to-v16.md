@@ -375,10 +375,15 @@ The four palettes and browser controls are described in [Display settings](moder
 
 A mistyped glucose threshold can remove or weaken an alarm, in v16 as in earlier
 releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with the
-unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **v16 alarms exactly as
-v15.0.9 did, but now tells you.** After the first start, sign in as an admin and open
-the admin notices, or look in the server log, for **Check your glucose alarm
-thresholds**. It names each setting, what is used, and what that does to the alarm.
+unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **The thresholds in
+use are the same as in v15.0.9, but v16 now tells you when one cannot be right.**
+One low alarm does change: a reading of 39 mg/dL (2.2 mmol/L), which the
+dashboard shows as LOW, now raises the low alarm (the urgent low alarm with the
+usual thresholds). v15.0.9 skipped it.
+
+After the first start, sign in as an admin and open the admin notices, or look in
+the server log, for **Check your glucose alarm thresholds**. It names each
+setting, what is used, and what that does to the alarm.
 
 - Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
   They must be numbers, in that order from low to high, from 30 to 600 mg/dL. On a
