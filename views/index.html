@@ -337,17 +337,17 @@
           <legend class="translate">Targets</legend>
           <label for="targetTop" class="left-column">
             <span class="translate">Top</span>
-            <input type="number" step="any" id="targetTop">
+            <input type="text" inputmode="decimal" id="targetTop">
           </label>
           <label for="targetBottom" class="left-column">
             <span class="translate">Bottom</span>
-            <input type="number" step="any" id="targetBottom">
+            <input type="text" inputmode="decimal" id="targetBottom">
           </label>
         </fieldset>
 
         <fieldset id="bg">
           <legend class="translate">Glucose Reading</legend>
-          <input type="number" step="any" id="glucoseValue" pattern="[0-9.,]*">
+          <input type="text" inputmode="decimal" id="glucoseValue">
           <label><br><span class="translate">Measurement Method</span><br></label>
           <label for="meter">
             <input type="radio" name="glucoseType" id="meter" value="Finger">
@@ -360,15 +360,15 @@
         </fieldset>
         <label id="remoteCarbsLabel" for="remoteCarbs" class="left-column short-label">
              <span class="translate">Carbs</span>
-             <input type="number" step="any" min="0" id="remoteCarbs" placeholder="Amount in grams" class="titletranslate" pattern="[0-9.,]*" />
+             <input type="text" inputmode="decimal" pattern="[^\-]*" id="remoteCarbs" placeholder="Amount in grams" class="titletranslate" />
          </label>
          <label id="remoteAbsorptionLabel" for="remoteAbsorption" class="left-column short-label">
              <span class="translate">Absorption</span>
-             <input type="number" step="any" min="0" id="remoteAbsorption" placeholder="Time in hours" class="titletranslate" pattern="[0-9.,]*" />
+             <input type="text" inputmode="decimal" pattern="[^\-]*" id="remoteAbsorption" placeholder="Time in hours" class="titletranslate" />
          </label>
          <label id="remoteBolusLabel" for="remoteBolus" class="left-column short-label">
              <span class="translate">Bolus</span>
-             <input type="number" step="any" min="0" id="remoteBolus" placeholder="Amount in units" class="titletranslate" pattern="[0-9.,]*" />
+             <input type="text" inputmode="decimal" pattern="[^\-]*" id="remoteBolus" placeholder="Amount in units" class="titletranslate" />
          </label>
          <label id="otpLabel" for="otp" class="left-column short-label">
              <span class="translate">OTP</span>
@@ -378,15 +378,15 @@
         <fieldset id="nutrition" >
           <label id="carbsGivenLabel" for="carbsGiven" class="left-column short-label">
             <span class="translate">Carbs Given</span>
-            <input type="number" step="any" min="0" id="carbsGiven" placeholder="Amount in grams" class="titletranslate" pattern="\d*">
+            <input type="text" inputmode="decimal" pattern="[^\-]*" id="carbsGiven" placeholder="Amount in grams" class="titletranslate">
           </label>
           <label id="proteinGivenLabel" for="proteinGiven" class="left-column short-label">
             <span class="translate">Protein</span>
-            <input type="number" step="any" min="0" id="proteinGiven" placeholder="Amount in grams" class="titletranslate" pattern="\d*">
+            <input type="text" inputmode="decimal" pattern="[^\-]*" id="proteinGiven" placeholder="Amount in grams" class="titletranslate">
           </label>
           <label id="fatGivenLabel" for="fatGiven" class="left-column short-label">
             <span class="translate">Fat</span>
-            <input type="number" step="any" min="0" id="fatGiven" placeholder="Amount in grams" class="titletranslate" pattern="\d*">
+            <input type="text" inputmode="decimal" pattern="[^\-]*" id="fatGiven" placeholder="Amount in grams" class="titletranslate">
           </label>
         </fieldset>
 
@@ -404,7 +404,7 @@
 
         <label id="insulinGivenLabel" for="insulinGiven" class="left-column short-label">
           <span class="translate">Insulin Given</span>
-          <input type="number" step="any" min="0" id="insulinGiven" placeholder="Amount in units" class="titletranslate" pattern="[0-9.,]*">
+          <input type="text" inputmode="decimal" pattern="[^\-]*" id="insulinGiven" placeholder="Amount in units" class="titletranslate">
         </label>
         <label id="insulinSplitLabel" for="insulinSplit" class="left-column short-label">
           <span class="translate">Split</span>
@@ -426,7 +426,7 @@
         </label>
         <label id="absoluteLabel" for="absolute" class="left-column short-label">
           <span class="translate">Basal value</span>
-          <input type="number" step="0.025" id="absolute" placeholder="Absolute basal value" class="titletranslate">
+          <input type="text" inputmode="decimal" id="absolute" placeholder="Absolute basal value" class="titletranslate">
         </label>
         <label id="preBolusLabel" for="preBolus" class="left-column short-label extra-space">
           <span class="translate">Carb Time</span>
@@ -486,7 +486,7 @@
             <td>
               <span class="translate">BG</span>:
               <span style="float:right;">
-                <input type="number" size="3" step="any" id="bc_bg" class="insulincalculationpart" pattern="[0-9.]*">
+                <input type="text" inputmode="decimal" id="bc_bg" class="insulincalculationpart">
               </span>
             </td>
             <td>
@@ -542,7 +542,7 @@
             <td>
               <span class="translate">Carbs</span>:
               <span style="float:right;">
-                <input type="number" size="3" id="bc_carbs" value="0" class="insulincalculationpart" pattern="\d*"> g
+                <input type="text" inputmode="decimal" id="bc_carbs" value="0" class="insulincalculationpart"> g
               </span>
             </td>
             <td id="bc_inzulincarbstd" class="insulincalculation">
@@ -739,7 +739,7 @@
       <select id="bc_data" style="width:100%;"></select>
       <br>
       <br>
-      <span class="translate">Portions</span>: <input type="number" step="0.1" min="0" value="1" size="3" id="bc_addportions">
+      <span class="translate">Portions</span>: <input type="text" inputmode="decimal" value="1" pattern="[^\-]*" id="bc_addportions">
     </div>
   </div>
 
