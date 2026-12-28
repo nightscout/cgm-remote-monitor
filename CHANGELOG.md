@@ -72,6 +72,10 @@ on, and both may change in a later release. See
   The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
   An app-only upgrade can keep the operator's database image unchanged.
   Identifier indexes created at startup persist after an app rollback.
+- **Slow Pushover answers:** Nightscout waits up to 30 seconds for Pushover to
+  answer. The answer is what lets an acknowledgement on your phone snooze the
+  alarm. If no answer arrives in that time, the alarm may keep sounding in
+  Nightscout after you acknowledge it on the phone, and may be sent again.
 - **Uploader migration:** Dexcom Share and MiniMed CareLink use Connect.
   Verify the selected source, credentials and region. CareLink requires
   `CONNECT_COUNTRY_CODE` and the Connect plugin.
