@@ -329,6 +329,28 @@ describe('careportal in a real browser', function () {
     });
   }
 
+  for (const [selector, label, typed, field, value, unclear] of [
+    ['#duration', 'Duration', '1,5 hours', 'duration', '90', ['1,000', '1,000 min', '1h 30', '30s', 'abc']],
+    ['#percent', 'Percent', '-20,5 %', 'percent', '-20.5', ['1,000', '20 x']]
+  ]) {
+    it('reads ' + typed + ' in ' + label + ' and names unclear text', async function () {
+      await withApp(async ({page, dialogs}) => {
+        await openCareportal(page);
+        await page.locator('#eventType').selectOption('Temp Basal Start');
+        for (const text of unclear) {
+          await type(page, selector, text);
+          await submit(page);
+          assert.deepEqual(dialogs.splice(0), [{type: 'alert', message: label + ': ' + text + ' is not a valid number'}]);
+        }
+        await type(page, selector, typed);
+        await submit(page);
+        assert.ok(dialogs[0].message.includes(label + ': ' + value), dialogs[0].message);
+        const posts = requests.filter(r => r.path === '/api/v1/treatments/');
+        assert.deepEqual(posts.map(r => r.data[field]), [value]);
+      });
+    });
+  }
+
   it('refuses text that is not clearly one number and keeps the form', async function () {
     await withApp(async ({page, dialogs}) => {
       await openCareportal(page);

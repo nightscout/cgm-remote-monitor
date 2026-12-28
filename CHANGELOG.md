@@ -201,6 +201,8 @@ on, and both may change in a later release. See
   the message names the field, and nothing is saved. The Careportal and Bolus
   Wizard confirmation shows the number as it was understood; check it before
   you confirm. The food editor keeps decimals (7.5 g was saved as 7 g).
+  A Careportal duration of `1,5 hours` is 1.5 hours; it was read as 15. A duration
+  or percent that is not clear, such as `1h 30`, is refused in the same way.
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
