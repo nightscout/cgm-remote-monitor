@@ -45,14 +45,149 @@ Try them on a test site, not your only site. Settings and behaviour may change i
 | Starting point | Deployment steps |
 | --- | --- |
 | Existing Compose database, app-only upgrade | Keep the current `mongo.image` and volume mapping. Set `nightscout.image` to the desired published version or digest. Check the rendered service images with `docker compose config --images`. With MongoDB already running, run `docker compose pull nightscout` then `docker compose up -d --no-deps nightscout`. Verify the database image and mount stayed the same. |
-| Existing MongoDB 5.0 standalone, upgrading the database too | Check the [MongoDB 5 to 6 prerequisites](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt), including FCV 5.0. Stop application writes, shut down the server cleanly and follow the standalone procedure. Select `mongo:6.0.27` in Compose, retaining the exact data mount. Verify logs, data and FCV before restarting Nightscout. Treat raising FCV as a separate decision after validation. |
+| Existing MongoDB 5.0 standalone, upgrading the database too | Check the [MongoDB 5 to 6 prerequisites](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt), including FCV 5.0. Stop application writes, shut down the server cleanly and follow the standalone procedure. Select `mongo:6.0.27` in Compose, retaining the exact data mount. Verify logs, data and FCV before restarting Nightscout. Treat raising FCV as a separate decision after validation. On Docker Compose, follow [check before moving to MongoDB 6](#compose-database-check-before-moving-to-mongodb-6). |
 | Existing MongoDB 6, 7 or 8, or externally managed database | Keep the operator's database version and connection settings for the app upgrade. Use your topology's procedure for a separate server upgrade. Never point the example's older binary at a newer data directory. |
-| Existing 4.4 installation | Single-site compatibility is best effort outside the supported test matrix. Follow the vendor's successive major upgrades, first 4.4 to 5.0, then 5.0 to 6.0, then 6.0 to 7.0 and 7.0 to 8.0 as needed. Check the prerequisites and FCV at every step. |
+| Existing 4.4 installation | Single-site compatibility is best effort outside the supported test matrix. Follow the vendor's successive major upgrades, first 4.4 to 5.0, then 5.0 to 6.0, then 6.0 to 7.0 and 7.0 to 8.0 as needed. Check the prerequisites and FCV at every step. Keeping your 4.4 server and updating only Nightscout is also possible. On Docker Compose, see [check before moving to MongoDB 6](#compose-database-check-before-moving-to-mongodb-6). |
 | New deployment | Use an empty data directory and a supported MongoDB release. The example uses 6.0.27. MongoDB 5 and 6 are past upstream support. Choose a release still supported by its vendor within the Nightscout support matrix. Replace example secrets and hostnames before starting. |
 
 The operator chooses the database image directly in Compose. No new Nightscout setting is required. Preserve the existing Compose project and the resolved host path for `/data/db`, including any `NS_MONGO_DATA_DIR` override. Moving the Compose file can change the meaning of a relative path. If an existing database looks empty, stop writes and check the mount first.
 
 See [database support and version-specific steps](runtime-upgrade.md#mongodb-support-during-modernization) for supported patch levels, Atlas authentication and upgrade references.
+
+### Compose database: check before moving to MongoDB 6
+
+This section is for you if you run the database with this project's
+`docker-compose.yml` (the `mongo` service on your own server) and you are changing
+it to `mongo:6.0.27`. The v16 `docker-compose.yml` selects that image, so
+replacing your old file with the new one makes this change.
+
+**You are not affected if:**
+
+- you keep your current `mongo` image line and update only Nightscout. This
+  includes an unchanged MongoDB 4.4 server: Nightscout 16 works with it as best
+  effort. The problem below is only about upgrading the database server itself;
+- your database is run by a provider such as MongoDB Atlas, or is a separate
+  server that `docker-compose.yml` does not manage;
+- you are starting a new, empty site.
+
+**What the problem is.** MongoDB stores a setting with your data called the
+*feature compatibility version* (FCV): the MongoDB release the data is set up
+for. Installing a newer MongoDB does not change it. MongoDB 6 starts only if the
+FCV is 5.0 or higher. Nightscout's `docker-compose.yml` used MongoDB 4.4 up to
+version 15.0.7. If your database was first set up with it, the FCV is probably
+still `4.4`, even if you now run MongoDB 5.0.32. Your data is not damaged if you
+miss this, but the database will not start until you fix it.
+
+**Before you start**
+
+- While the database or Nightscout is stopped, Nightscout shows no readings and
+  sends no alarms, to you or to followers. Keep another way to see glucose and
+  get alarms, such as the sensor's own app or receiver, and tell your followers.
+  If you are not sure how to stay safe without Nightscout, ask your care team.
+  This is not medical advice.
+- Run the commands in the folder that holds your `docker-compose.yml`. A warning
+  that `version` is obsolete is harmless.
+- The commands assume your database is named `nightscout`, as in the example's
+  `MONGO_CONNECTION`. If yours ends in another name, use that name.
+
+#### 1. Check your FCV
+
+While the database runs MongoDB 4.4 or 5.0:
+
+```sh
+docker compose exec mongo mongo --quiet --eval 'printjson(db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}))'
+```
+
+The answer contains `"version" : "4.4"` or `"version" : "5.0"`. With `5.0`, you
+do not need step 3. Still make the backup in step 2.
+
+#### 2. Back up
+
+Stop Nightscout so that nothing changes during the backup, then copy the database
+to a file:
+
+```sh
+docker compose stop nightscout
+cp docker-compose.yml docker-compose.yml.before-upgrade
+docker compose exec -T mongo mongodump --db nightscout --archive --gzip > nightscout-before-upgrade.archive.gz
+```
+
+Look for a line like `done dumping nightscout.entries (12 documents)`. Your
+number will be larger. If it is missing or says `0`, stop: the backup does not
+hold your readings. Keep a copy of the file on another computer or drive. It
+holds your health data, so keep it private.
+
+#### 3. Set the FCV to 5.0, while still on MongoDB 5.0
+
+In `docker-compose.yml`, make the image line under `mongo:` read
+`image: mongo:5.0.32`. Then start the database:
+
+```sh
+docker compose up -d mongo
+```
+
+Wait half a minute, then run:
+
+```sh
+docker compose exec mongo mongo --quiet --eval 'printjson(db.adminCommand({setFeatureCompatibilityVersion: "5.0"}))'
+```
+
+It should answer `{ "ok" : 1 }`. Run step 1 again and check that it shows `5.0`.
+After this change a MongoDB 4.4 server can no longer start on this data.
+
+#### 4. Move to MongoDB 6
+
+Change the image line to `image: mongo:6.0.27`, or put in the new
+`docker-compose.yml` with your own settings copied into it. Then:
+
+```sh
+docker compose up -d mongo
+```
+
+Wait a minute, then check that `STATUS` starts with `Up`:
+
+```sh
+docker compose ps -a mongo
+docker compose exec mongo mongosh --quiet --eval 'db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1})'
+docker compose up -d
+```
+
+Open Nightscout and check that your history is there and that new readings
+arrive. Readings from the time it was stopped may or may not be filled in by
+your uploader. Leave the FCV at `5.0` for now.
+
+#### If MongoDB 6 does not start
+
+What you see: the Nightscout page does not load, or shows no data, and
+`docker compose ps -a mongo` shows `Restarting (62)`. This command prints a line
+that mentions `featureCompatibilityVersion` and `4.4`:
+
+```sh
+docker compose logs mongo | grep -m 1 "UPGRADE PROBLEM"
+```
+
+**Do not delete the database folder.** Stop, then go back to MongoDB 5.0 on the
+same data:
+
+```sh
+docker compose stop
+```
+
+Make the image line read `image: mongo:5.0.32`, run `docker compose up -d mongo`,
+wait half a minute, then follow steps 1 to 4 above. If step 2 already gave you a
+good backup, skip it. The data is kept.
+
+#### Restoring the backup
+
+Only if your data is missing or wrong after these steps. This **replaces** the
+Nightscout database with the backup, so anything uploaded after the backup is
+lost. Ask for help first if you can. With the database running:
+
+```sh
+docker compose stop nightscout
+docker compose exec -T mongo mongorestore --archive --gzip --drop < nightscout-before-upgrade.archive.gz
+docker compose up -d
+```
 
 ### Check persistent identifier indexes
 
@@ -240,10 +375,15 @@ The four palettes and browser controls are described in [Display settings](moder
 
 A mistyped glucose threshold can remove or weaken an alarm, in v16 as in earlier
 releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with the
-unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **v16 alarms exactly as
-v15.0.9 did, but now tells you.** After the first start, sign in as an admin and open
-the admin notices, or look in the server log, for **Check your glucose alarm
-thresholds**. It names each setting and what is wrong with it.
+unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **The thresholds in
+use are the same as in v15.0.9, but v16 now tells you when one cannot be right.**
+One low alarm does change: a reading of 39 mg/dL (2.2 mmol/L), which the
+dashboard shows as LOW, now raises the low alarm (the urgent low alarm with the
+usual thresholds). v15.0.9 skipped it.
+
+After the first start, sign in as an admin and open the admin notices, or look in
+the server log, for **Check your glucose alarm thresholds**. It names each
+setting and what is wrong with it.
 
 - Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
   They must be numbers from 40 to 600 mg/dL, with `BG_LOW` the lowest and `BG_HIGH`

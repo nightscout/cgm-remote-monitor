@@ -71,7 +71,14 @@ on, and both may change in a later release. See
 - **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
   The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
   An app-only upgrade can keep the operator's database image unchanged.
+  If your database was first set up with MongoDB 4.4, MongoDB 6 will not start
+  until you prepare it, even if you run 5.0.32 now:
+  [check before moving to MongoDB 6](docs/upgrade-to-v16.md#compose-database-check-before-moving-to-mongodb-6).
   Identifier indexes created at startup persist after an app rollback.
+- **Slow Pushover answers:** Nightscout waits up to 30 seconds for Pushover to
+  answer. The answer is what lets an acknowledgement on your phone snooze the
+  alarm. If no answer arrives in that time, the alarm may keep sounding in
+  Nightscout after you acknowledge it on the phone, and may be sent again.
 - **Uploader migration:** Dexcom Share and MiniMed CareLink use Connect.
   Verify the selected source, credentials and region. CareLink requires
   `CONNECT_COUNTRY_CODE` and the Connect plugin.
@@ -217,8 +224,8 @@ on, and both may change in a later release. See
 - **Glucose alarm thresholds that cannot be right:** When the server starts, one
   admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
   `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL
-  (2.3 to 33.3 mmol/L) or is out of order. The thresholds and alarms themselves
-  are unchanged. See
+  (2.3 to 33.3 mmol/L) or is out of order. The thresholds in use are
+  unchanged. See
   [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
 - **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
   log and README name when stored records share an identifier. Run it with

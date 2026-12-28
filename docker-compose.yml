@@ -9,6 +9,7 @@ x-logging: &default-logging
 services:
   mongo:
     # Existing data: follow docs/runtime-upgrade.md before changing MongoDB majors.
+    # MongoDB 6 will not start on data still set to 4.4: docs/upgrade-to-v16.md, "check before moving to MongoDB 6".
     image: mongo:6.0.27
     restart: always
     # Docker's default of 1024 open files is too low for MongoDB, which can then
