@@ -114,7 +114,20 @@ docker compose exec -T mongo mongodump --db nightscout --archive --gzip > nights
 
 Look for a line like `done dumping nightscout.entries (12 documents)`. Your
 number will be larger. If it is missing or says `0`, stop: the backup does not
-hold your readings. Keep a copy of the file on another computer or drive. It
+hold your readings.
+
+Then check that the file is whole:
+
+```sh
+gunzip -t nightscout-before-upgrade.archive.gz
+```
+
+No answer means that it is. If it prints an error, stop: the backup cannot be
+used. Never use the same file name twice: the backup command empties an existing
+file before it starts. If you make another backup, change the name, for example
+to `nightscout-before-upgrade-2.archive.gz`.
+
+Keep a copy of the file on another computer or drive. It
 holds your health data, so keep it private.
 
 #### 3. Set the FCV to 5.0, while still on MongoDB 5.0
@@ -181,7 +194,16 @@ good backup, skip it. The data is kept.
 
 Only if your data is missing or wrong after these steps. This **replaces** the
 Nightscout database with the backup, so anything uploaded after the backup is
-lost. Ask for help first if you can. With the database running:
+lost. Ask for help first if you can.
+
+First check the file, with its own name if you changed it:
+
+```sh
+gunzip -t nightscout-before-upgrade.archive.gz
+```
+
+If it prints an error, stop: a damaged file would replace your data with only
+part of it. If it prints nothing, go on, with the database running:
 
 ```sh
 docker compose stop nightscout
@@ -388,7 +410,8 @@ setting and what is wrong with it.
 - Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
   They must be numbers from 40 to 600 mg/dL, with `BG_LOW` the lowest and `BG_HIGH`
   the highest. On a site with `DISPLAY_UNITS=mmol` you can write them in mmol/L,
-  from 2.3 to 33.3. The lowest reading is 39, shown as LOW, so a low alarm never
+  from 2.3 to 29.9. A number of 30 or more is read as mg/dL there too, so write a
+  higher threshold in mg/dL: `BG_HIGH=33` means 33 mg/dL. The lowest reading is 39, shown as LOW, so a low alarm never
   sounds with a threshold of 39 mg/dL (2.2 mmol/L) or less.
 - To switch an alarm off on purpose, for example where you now use `BG_LOW=0` or
   `BG_HIGH=1000`, set `ALARM_URGENT_LOW`, `ALARM_LOW`, `ALARM_HIGH` or

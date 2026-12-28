@@ -210,9 +210,12 @@ on, and both may change in a later release. See
   that is not clearly one number, such as `1,000`, `1.000` or `5 x`, is refused:
   the message names the field, and nothing is saved. The Careportal and Bolus
   Wizard confirmation shows the number as it was understood; check it before
-  you confirm. The food editor keeps decimals (7.5 g was saved as 7 g).
+  you confirm. In the food editor the portion keeps decimals. Carbs, fat, protein
+  and energy are still cut to whole numbers, as before (7,5 g is saved as 7 g),
+  because AndroidAPS 3.4 cannot load a food list with decimals there.
   A Careportal duration of `1,5 hours` is 1.5 hours; it was read as 15. A duration
-  or percent that is not clear, such as `1h 30`, is refused in the same way.
+  or percent that is not clear, such as `1h 30` or `1,440 min`, is refused in the
+  same way: type `1440 min`.
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
@@ -224,8 +227,8 @@ on, and both may change in a later release. See
 - **Glucose alarm thresholds that cannot be right:** When the server starts, one
   admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
   `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL
-  (2.3 to 33.3 mmol/L) or is out of order. The thresholds in use are
-  unchanged. See
+  (2.3 to 29.9 when written in mmol/L) or is out of order. The thresholds in
+  use are unchanged. See
   [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
 - **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
   log and README name when stored records share an identifier. Run it with
