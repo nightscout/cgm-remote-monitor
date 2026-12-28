@@ -116,9 +116,10 @@ on, and both may change in a later release. See
 - **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
   differ by up to one second. DiaBLE rounds the two differently, so some
   readings differ by exactly that. A larger difference is refused.
-- **Refused treatments:** When API v1 refuses a treatment for a wrongly typed
-  field or date, the `Warning` header no longer says `WRITE_VALIDATION` refused
-  it.
+- **Refused treatments:** When API v1 refuses a treatment, the `Warning` header
+  gives the number refused and no longer blames `WRITE_VALIDATION`. The reason is
+  in the `refused` member of each treatment, or in the reply's message when all
+  of them are refused.
 - **Admin Tools deletion texts** in Bulgarian, Chinese (Simplified), Dutch,
   French, Hebrew, Italian, Portuguese (Brazil) and Spanish now name the data
   the task deletes. Several named another collection, so a confirmation could
@@ -129,6 +130,8 @@ on, and both may change in a later release. See
 - **Low alarms** now sound for a reading of 39, which the dashboard shows as
   LOW. Simple and predictive alarms skipped it, and a low alarm that was
   already active ended with "All Clear".
+  A treatment entered beside such a reading also takes its place on the graph
+  from it, not only from the higher readings around it.
 - **Reports** retry a full page of 1,000 treatments. If a day contains more
   than 10,000 treatments or the request fails, the report identifies the day
   and withholds partial results. Day to Day and Week to Week calculate the
@@ -201,11 +204,15 @@ on, and both may change in a later release. See
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
   still runs as `off`, and the log says so.
+- **Mistyped on/off settings:** `INSECURE_USE_HTTP`, `SECURE_CSP`,
+  `UUID_HANDLING` and other settings that take only `on`, `off`, `true` or
+  `false` were ignored silently when set to anything else, such as `yes` or `1`.
+  They are still ignored, and the server log now names them, without the value.
 - **Glucose alarm thresholds that cannot be right:** When the server starts, one
   admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
-  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 30 to 600 mg/dL
-  or is out of order, and say what is used and what that does to the alarm. The
-  thresholds and alarms themselves are unchanged. See
+  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL
+  (2.3 to 33.3 mmol/L) or is out of order. The thresholds and alarms themselves
+  are unchanged. See
   [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
 - **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
   log and README name when stored records share an identifier. Run it with
