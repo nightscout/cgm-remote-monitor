@@ -12,6 +12,7 @@ on:
     branches:
       - master
       - dev
+  workflow_dispatch:
 
 jobs:
   test:
@@ -189,7 +190,7 @@ jobs:
     name: Publish fork image to GHCR
     needs: [test, npm12-build]
     if: >-
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       github.repository == 'chadlavoie/cgm-remote-monitor' &&
       github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
