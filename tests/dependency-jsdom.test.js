@@ -13,6 +13,20 @@ describe('jsdom dependency compatibility', function () {
   let env;
   afterEach(function () { if (env) env.cleanup(); env = null; });
 
+  it('locks a patched parse5 version in the jsdom dependency tree', function () {
+    const semver = require('semver');
+    const packages = require('../package-lock.json').packages;
+    const parser = packages['node_modules/jsdom/node_modules/parse5'] || packages['node_modules/parse5'];
+    assert.ok(parser && semver.gte(parser.version, '8.1.1'));
+  });
+
+  it('preserves ordinary Unicode text and attributes across HTML parsing', function () {
+    env = createSecureDOM('<p title="Café 💉">BG &lt; 70 💉</p>');
+    const paragraph = env.document.querySelector('p');
+    assert.strictEqual(paragraph.title, 'Café 💉');
+    assert.strictEqual(paragraph.textContent, 'BG < 70 💉');
+  });
+
   it('keeps scripted window prototypes inside their own realm', function () {
     env = createSecureDOM('', {runScripts: 'outside-only'});
     assert.strictEqual(Object.getPrototypeOf(env.window.EventTarget.prototype), env.window.Object.prototype);
