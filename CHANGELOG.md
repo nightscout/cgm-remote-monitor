@@ -129,6 +129,8 @@ on, and both may change in a later release. See
 - **Low alarms** now sound for a reading of 39, which the dashboard shows as
   LOW. Simple and predictive alarms skipped it, and a low alarm that was
   already active ended with "All Clear".
+  A treatment entered beside such a reading also takes its place on the graph
+  from it, not only from the higher readings around it.
 - **Reports** retry a full page of 1,000 treatments. If a day contains more
   than 10,000 treatments or the request fails, the report identifies the day
   and withholds partial results. Day to Day and Week to Week calculate the

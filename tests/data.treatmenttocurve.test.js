@@ -63,4 +63,15 @@ describe('Data', function ( ) {
     });
   });
 
+  // 39 is shown as LOW and is a reading; anything lower is a sensor error code (BF-321)
+  it('places a treatment beside a LOW reading at that reading, and ignores an error code', function() {
+    [[39, 39], [38, 110]].forEach(function ([latest, expected]) {
+      var ddata = require('../lib/data/ddata')();
+      ddata.sgvs = [{mgdl: 110, mills: before},{mgdl: latest, mills: now}];
+      ddata.treatments = [{_id: 'low_1', mills: now + 60000, eventType: 'Announcement'}];
+      fitTreatmentsToBGCurve(ddata, { settings: settings }, { language: require('../lib/language')() });
+      ddata.treatments[0].mgdl.should.equal(expected);
+    });
+  });
+
 });
