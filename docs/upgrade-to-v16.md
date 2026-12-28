@@ -243,11 +243,13 @@ releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with t
 unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **v16 alarms exactly as
 v15.0.9 did, but now tells you.** After the first start, sign in as an admin and open
 the admin notices, or look in the server log, for **Check your glucose alarm
-thresholds**. It names each setting, what is used, and what that does to the alarm.
+thresholds**. It names each setting and what is wrong with it.
 
 - Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
-  They must be numbers, in that order from low to high, from 30 to 600 mg/dL. On a
-  site with `DISPLAY_UNITS=mmol` you can write them in mmol/L.
+  They must be numbers from 40 to 600 mg/dL, with `BG_LOW` the lowest and `BG_HIGH`
+  the highest. On a site with `DISPLAY_UNITS=mmol` you can write them in mmol/L,
+  from 2.3 to 33.3. The lowest reading is 39, shown as LOW, so a low alarm never
+  sounds with a threshold of 39 mg/dL (2.2 mmol/L) or less.
 - To switch an alarm off on purpose, for example where you now use `BG_LOW=0` or
   `BG_HIGH=1000`, set `ALARM_URGENT_LOW`, `ALARM_LOW`, `ALARM_HIGH` or
   `ALARM_URGENT_HIGH` to `off` and give the threshold a normal value. The notice

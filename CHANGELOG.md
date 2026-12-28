@@ -205,9 +205,9 @@ on, and both may change in a later release. See
   still runs as `off`, and the log says so.
 - **Glucose alarm thresholds that cannot be right:** When the server starts, one
   admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
-  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 30 to 600 mg/dL
-  or is out of order, and say what is used and what that does to the alarm. The
-  thresholds and alarms themselves are unchanged. See
+  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL
+  (2.3 to 33.3 mmol/L) or is out of order. The thresholds and alarms themselves
+  are unchanged. See
   [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
 - **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
   log and README name when stored records share an identifier. Run it with

@@ -51,24 +51,25 @@ describe('threshold notice at start', function () {
 
   // [environment, parts of the notice]
   const reported = [
-    [{ BG_TARGET_BOTTOM: '3.9' }, ['BG_TARGET_BOTTOM is 3.9 mg/dL, outside 30 to 600 mg/dL. It is used as it is. The low alarm never sounds.'
-      , 'BG_LOW (not set, so the default) is 55 mg/dL, which is not below BG_TARGET_BOTTOM. 2.9 mg/dL is used instead. The urgent low alarm never sounds.'
-      , 'set DISPLAY_UNITS to mmol']]
-    , [{ BG_TARGET_BOTTOM: '0' }, ['BG_TARGET_BOTTOM is 0 mg/dL', 'BG_LOW (not set']]
-    , [{ BG_TARGET_BOTTOM: '-5' }, ['BG_TARGET_BOTTOM is -5 mg/dL', 'BG_LOW (not set']]
-    , [{ BG_LOW: '3.9' }, ['BG_LOW is 3.9 mg/dL, outside 30 to 600 mg/dL. It is used as it is. The urgent low alarm never sounds.']]
-    , [{ BG_LOW: '0' }, ['BG_LOW is 0 mg/dL', 'ALARM_URGENT_LOW']]
-    , [{ BG_HIGH: '1000' }, ['BG_HIGH is 1000 mg/dL', 'The urgent high alarm never sounds.', 'ALARM_URGENT_HIGH']]
-    , [{ BG_HIGH: '14' }, ['BG_HIGH is 14 mg/dL, outside 30 to 600 mg/dL. 181 mg/dL is used instead. The urgent high alarm is for readings above 181 mg/dL.']]
-    , [{ BG_LOW: '90' }, ['BG_LOW is 90 mg/dL, which is not below BG_TARGET_BOTTOM. 79 mg/dL is used instead. The urgent low alarm is for readings below 79 mg/dL.']]
-    , [{ BG_TARGET_TOP: '10' }, ['BG_TARGET_TOP is 10 mg/dL', 'The high alarm applies to every reading.', '9 mg/dL is used instead', '8 mg/dL is used instead']]
-    , [{ BG_LOW: '55 mg/dl' }, ['BG_LOW is not a number. No value is used instead. The urgent low alarm never sounds.']]
-    , [{ BG_TARGET_BOTTOM: 'x' }, ['BG_TARGET_BOTTOM is not a number', 'The low alarm never sounds.']]
-    , [{ BG_TARGET_TOP: 'x', ALARM_TYPES: 'predict' }, ['Simple alarms are not enabled', 'Predictive alarms still sound, but can name the wrong direction or none.']]
-    , [{ BG_HIGH: 'x' }, ['BG_HIGH is not a number', 'The urgent high alarm never sounds.']]
-    , [{ BG_LOW: '0', ALARM_TYPES: 'simple predict' }, ['The urgent low alarm never sounds. Predictive alarms do not use it.']]
-    , [{ BG_LOW: '0', ALARM_URGENT_LOW: 'off' }, ['The urgent low alarm is switched off by ALARM_URGENT_LOW.']]
-    , [{ DISPLAY_UNITS: 'mmol', BG_LOW: '1.5' }, ['BG_LOW is 27 mg/dL (1.5 mmol/L)']]
+    [{ BG_TARGET_BOTTOM: '3.9' }, ['BG_LOW is 55 mg/dL, out of order; 2.9 mg/dL is used instead.'
+      , 'BG_TARGET_BOTTOM is 3.9 mg/dL, outside 40 mg/dL to 600 mg/dL.', 'set DISPLAY_UNITS to mmol'
+      , 'Correct them and restart Nightscout. Until then, rely on the alarms of your other devices.']]
+    , [{ BG_TARGET_BOTTOM: '0' }, ['BG_TARGET_BOTTOM is 0 mg/dL, outside', 'BG_LOW is 55 mg/dL, out of order']]
+    , [{ BG_TARGET_BOTTOM: '-5' }, ['BG_TARGET_BOTTOM is -5 mg/dL, outside']]
+    , [{ BG_LOW: '3.9' }, ['BG_LOW is 3.9 mg/dL, outside 40 mg/dL to 600 mg/dL.']]
+    , [{ BG_LOW: '0' }, ['BG_LOW is 0 mg/dL, outside', 'To switch an alarm off on purpose', 'ALARM_URGENT_LOW']]
+    , [{ BG_LOW: '39' }, ['BG_LOW is 39 mg/dL, outside', 'To switch an alarm off on purpose']]
+    , [{ BG_LOW: '35', BG_TARGET_BOTTOM: '39' }, ['BG_LOW is 35 mg/dL, outside', 'BG_TARGET_BOTTOM is 39 mg/dL, outside']]
+    , [{ BG_HIGH: '1000' }, ['BG_HIGH is 1000 mg/dL, outside', 'ALARM_URGENT_HIGH']]
+    , [{ BG_HIGH: '14' }, ['BG_HIGH is 14 mg/dL, outside 40 mg/dL to 600 mg/dL; 181 mg/dL is used instead.']]
+    , [{ BG_LOW: '90' }, ['BG_LOW is 90 mg/dL, out of order; 79 mg/dL is used instead.'
+      , 'From low to high they are BG_LOW, BG_TARGET_BOTTOM, BG_TARGET_TOP, BG_HIGH']]
+    , [{ BG_TARGET_TOP: '10' }, ['BG_TARGET_TOP is 10 mg/dL, outside', '9 mg/dL is used instead', '8 mg/dL is used instead']]
+    , [{ BG_LOW: '55 mg/dl' }, ['BG_LOW is not a number.']]
+    , [{ BG_TARGET_BOTTOM: 'x' }, ['BG_TARGET_BOTTOM is not a number.']]
+    , [{ BG_TARGET_TOP: 'x', ALARM_TYPES: 'predict' }, ['BG_TARGET_TOP is not a number.']]
+    , [{ BG_HIGH: 'x' }, ['BG_HIGH is not a number.']]
+    , [{ DISPLAY_UNITS: 'mmol', BG_LOW: '1.5' }, ['BG_LOW is 27 mg/dL (1.5 mmol/L), outside 41 mg/dL (2.3 mmol/L) to 600 mg/dL (33.3 mmol/L).']]
   ];
 
   reported.forEach(function ([source, parts]) {
@@ -85,7 +86,7 @@ describe('threshold notice at start', function () {
   const quiet = [
     {}
     , { BG_LOW: '55', BG_TARGET_BOTTOM: '80', BG_TARGET_TOP: '180', BG_HIGH: '260' }
-    , { BG_LOW: '30', BG_HIGH: '600' }
+    , { BG_LOW: '40', BG_HIGH: '600' }
     , { BG_LOW: '' }
     , { DISPLAY_UNITS: 'mmol', BG_LOW: '3,0', BG_TARGET_BOTTOM: '3.9', BG_TARGET_TOP: '10', BG_HIGH: '14' }
     , { DISPLAY_UNITS: 'mmol', BG_TARGET_BOTTOM: '3.9', BG_HIGH: '260' }
@@ -107,12 +108,33 @@ describe('threshold notice at start', function () {
 
   it('judges the thresholds IMPORT_CONFIG leaves in use', async function () {
     const bad = await start({}, settings => { settings.thresholds.bgLow = 3.9; });
-    bad.notices[0].message.should.containEql('BG_LOW (from IMPORT_CONFIG) is 3.9 mg/dL');
+    bad.notices[0].message.should.containEql('BG_LOW is 3.9 mg/dL, outside');
     const corrected = await start({ BG_HIGH: '14' }, settings => { settings.thresholds.bgHigh = 250; });
     corrected.notices.should.eql([]);
+    const disordered = await start({}, settings => { settings.thresholds.bgLow = 90; });
+    disordered.notices[0].message.should.containEql('BG_TARGET_BOTTOM is 80 mg/dL, out of order.');
   });
 
-  it('leaves the alarms as they were, and says what they do', async function () {
+  // 39 (LOW) is the lowest reading. A low threshold is reported exactly when its
+  // alarm stays silent for 39, by the alarm code itself.
+  ['mg/dl', 'mmol'].forEach(function (displayUnits) {
+    it('reports each low threshold no reading can get below, in ' + displayUnits, async function () {
+      const silent = [];
+      for (const [name, high] of [['BG_LOW', {}], ['BG_TARGET_BOTTOM', { ALARM_URGENT_LOW: 'off' }]]) {
+        for (let value = 37; value <= 43; value++) {
+          const site = await start({ DISPLAY_UNITS: displayUnits, BG_LOW: '37', ...high, [name]: String(value) });
+          const sounds = alarmAt(site.settings, 39) === (name === 'BG_LOW' ? 'low 2' : 'low 1');
+          const named = site.notices.length === 1 && site.notices[0].message.includes(name + ' is ');
+          named.should.equal(!sounds, name + '=' + value);
+          if (!sounds) silent.push(value);
+        }
+      }
+      const expected = displayUnits === 'mmol' ? [37, 38, 39, 40] : [37, 38, 39];
+      silent.should.eql(expected.concat(expected));
+    });
+  });
+
+  it('leaves the alarms as they were', async function () {
     // 45, 70, 120, 200 and 300 mg/dL; 1 is a warning, 2 is urgent.
     const cases = [
       [{ BG_TARGET_BOTTOM: '3.9' }, ['none', 'none', 'none', 'high 1', 'high 2']]
