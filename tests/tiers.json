@@ -184,6 +184,7 @@
         "tests/tenant-commit-clock.test.js",
         "tests/write-intent.event-payload.test.js",
         "tests/bootevent-readable-warning.test.js",
+        "tests/bootevent-threshold-notice.test.js",
         "tests/bridge-connect-compat.test.js",
         "tests/browser-utils.queryparms.test.js",
         "tests/bus.test.js",

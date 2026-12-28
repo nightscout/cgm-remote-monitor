@@ -236,6 +236,25 @@ The four palettes and browser controls are described in [Display settings](moder
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
+### Check your alarm thresholds
+
+A mistyped glucose threshold can remove or weaken an alarm, in v16 as in earlier
+releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with the
+unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **v16 alarms exactly as
+v15.0.9 did, but now tells you.** After the first start, sign in as an admin and open
+the admin notices, or look in the server log, for **Check your glucose alarm
+thresholds**. It names each setting, what is used, and what that does to the alarm.
+
+- Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
+  They must be numbers, in that order from low to high, from 30 to 600 mg/dL. On a
+  site with `DISPLAY_UNITS=mmol` you can write them in mmol/L.
+- To switch an alarm off on purpose, for example where you now use `BG_LOW=0` or
+  `BG_HIGH=1000`, set `ALARM_URGENT_LOW`, `ALARM_LOW`, `ALARM_HIGH` or
+  `ALARM_URGENT_HIGH` to `off` and give the threshold a normal value. The notice
+  then goes away.
+- Only an admin can read the notice. Other viewers see the notice icon and are asked
+  to sign in. With `ADMIN_NOTIFIES_ENABLED=off` it is only in the log.
+
 ### Check alarm snoozes
 
 **Reload every dashboard after upgrading.** A high snooze leaves low alarms
