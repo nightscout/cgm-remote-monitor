@@ -131,7 +131,7 @@
     "memory-cache": "^0.2.0",
     "mime": "^2.4.6",
     "minimed-connect-to-nightscout": "^1.5.8",
-    "moment": "^2.27.0",
+    "moment": "^2.31.0",
     "moment-locales-webpack-plugin": "^1.2.0",
     "moment-timezone": "^0.5.31",
     "moment-timezone-data-webpack-plugin": "^1.5.0",
@@ -187,8 +187,9 @@
     "follow-redirects": "1.16.3",
     "node-forge": "1.4.5",
     "lodash": "4.18.1",
-    "ip-address": "10.7.1",
+    "ip-address": "10.7.8",
     "postcss": "8.5.28",
+    "postcss-selector-parser@^7.0.0": "7.1.8",
     "qs": "6.17.2",
     "flatted": "3.4.2",
     "picomatch": "2.3.2",
@@ -220,16 +221,15 @@
       "axios": "1.23.0"
     },
     "request": {
-      "form-data": "2.5.6",
-      "qs": "6.17.2",
-      "tough-cookie": "4.1.4"
+      ".": "npm:@cypress/request@4.0.1",
+      "form-data": "4.0.6"
     },
     "brace-expansion@^1.0.0": "1.1.21",
     "brace-expansion@^2.0.0": "2.1.7",
     "brace-expansion@^5.0.0": "5.0.12",
     "js-yaml@^3.0.0": "3.15.2",
     "js-yaml@^4.0.0": "4.3.2",
-    "fast-uri@^3.0.0": "3.1.8",
+    "fast-uri@^3.0.0": "3.1.9",
     "glob@>=13 <15": "14.0.9",
     "minimatch@>=10 <12": "11.0.13"
   }

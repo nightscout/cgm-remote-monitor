@@ -38,7 +38,7 @@ describe('overridden dependency versions', function () {
     }
   });
 
-  const ajvConsumers = ['har-validator', 'style-loader/node_modules/schema-utils', 'eslint'];
+  const ajvConsumers = ['style-loader/node_modules/schema-utils', 'eslint'];
 
   ajvConsumers.forEach(function (parent) {
     it('resolves ajv 6 at or above 6.14.0 for ' + parent, function () {
@@ -54,17 +54,24 @@ describe('overridden dependency versions', function () {
     });
   });
 
-  it('resolves request\'s form-data at or above 2.5.6', function () {
-    const version = resolvedFrom('request', 'form-data');
-    assert.ok(semver.gte(version, '2.5.6'), 'request resolves form-data ' + version);
-  });
+  const requestConsumers = ['minimed-connect-to-nightscout', 'share2nightscout-bridge'];
 
-  it('escapes line breaks in multipart field names and filenames built through request', function () {
-    const FormData = createRequire(require.resolve('request/package.json'))('form-data');
-    const form = new FormData();
-    form.append('name\r\nX-Extra: 1', 'value', { filename: 'file\r\n.txt' });
-    const head = form.getBuffer().toString().split('\r\n')[1];
-    assert.strictEqual(head, 'Content-Disposition: form-data; name="name%0D%0AX-Extra: 1"; filename="file%0D%0A.txt"');
+  requestConsumers.forEach(function (bridge) {
+    it('loads the patched request fork and form-data for ' + bridge, function () {
+      const bridgeRequire = createRequire(require.resolve(bridge + '/package.json'));
+      const requestPath = bridgeRequire.resolve('request/package.json');
+      const requestPackage = bridgeRequire('request/package.json');
+      assert.strictEqual(requestPackage.name, '@cypress/request');
+      assert.ok(semver.gte(requestPackage.version, '4.0.1'));
+
+      const requestRequire = createRequire(requestPath);
+      assert.ok(semver.gte(requestRequire('form-data/package.json').version, '4.0.6'));
+      const FormData = requestRequire('form-data');
+      const form = new FormData();
+      form.append('name\r\nX-Extra: 1', 'value', { filename: 'file\r\n.txt' });
+      const head = form.getBuffer().toString().split('\r\n')[1];
+      assert.strictEqual(head, 'Content-Disposition: form-data; name="name%0D%0AX-Extra: 1"; filename="file%0D%0A.txt"');
+    });
   });
 });
 
@@ -72,14 +79,16 @@ describe('overridden dependency versions', function () {
 // version in the installed tree and any applicable floor.
 describe('advisory floors in the installed tree', function () {
   const floors = {
-    'ip-address': { 10: '10.7.1' },
-    'fast-uri': { 3: '3.1.8' },
+    'ip-address': { 10: '10.7.8' },
+    'fast-uri': { 3: '3.1.9' },
     'axios': { 0: '0.36.0', 1: '1.23.0' },
     'dompurify': { 3: '3.5.1' },
     'body-parser': { 1: '1.20.9' },
     'compression': { 1: '1.8.2' },
     'sanitize-html': { 2: '2.19.0' },
     'domutils': { 4: '4.1.2' },
+    'moment': { 2: '2.31.0' },
+    'postcss-selector-parser': { 7: '7.1.8' },
     'source-map-js': { 1: '1.2.2' },
     'cross-spawn': { 7: '7.1.2' },
     'engine.io': { 6: '6.6.13' },
