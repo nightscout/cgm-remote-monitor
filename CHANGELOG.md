@@ -12,7 +12,8 @@ on, and both may change in a later release. See
 
 - **Sign-in through an identity provider (OIDC), beta.** Add `oidc` to `ENABLE`
   and follow the [OIDC sign-in guide](docs/oidc-sign-in.md). The API secret and
-  tokens keep working.
+  tokens keep working. The site does not start if a role in
+  `OIDC_FALLBACK_ROLES` allows more than reading.
 - **Multitenant roles, beta.** `nightscout multitenant <role>` serves many sites
   from one PostgreSQL deployment. Not yet recommended for sites people rely on
   for alarms. The commands `admin`, `migrate`, `load`, `compare` and

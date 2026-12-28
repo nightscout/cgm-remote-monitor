@@ -414,4 +414,25 @@ describe('optional OIDC on a single site: boot error wording', function () {
       })().then(() => done(), done);
     });
   });
+
+  it('a fallback role that can write stops the start; the page names the setting and the server log names the role', function (done) {
+    const pem = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' });
+    const error = console.error, lines = [];
+    console.error = (...args) => { lines.push(args.join(' ')); };
+    bootSite('careportal oidc', { OIDC_ISSUER: 'https://identity.synthetic.invalid', OIDC_CLIENT_ID: 'nightscout-synthetic',
+      OIDC_CLIENT_SECRET: 'synthetic-client-secret', OIDC_ORIGIN: ORIGIN, OIDC_COOKIE_KEY: randomBytes(32).toString('base64'),
+      OIDC_ACCESS_SIGNING_KEY: pem, OIDC_FALLBACK_ROLES: 'readable careportal' }, (env, ctx) => {
+      console.error = error;
+      (async () => {
+        const errors = (ctx.bootErrors || []).filter(entry => entry.desc === 'Unable to setup optional OIDC');
+        assert.equal(errors.length, 1, JSON.stringify(ctx.bootErrors));
+        assert.match(errors[0].err, /OIDC_FALLBACK_ROLES names a role that allows more than reading/);
+        assert.equal(JSON.stringify(ctx.bootErrors).includes('careportal'), false);
+        assert.ok(lines.some(line => line.includes('OIDC_FALLBACK_ROLES') && line.includes('"careportal"') &&
+          line.includes('"api:treatments:create"')), 'the server log names the setting, the role and the permission');
+        assert.equal(ctx.humanSessions, undefined);
+        await wipe(ctx);
+      })().then(() => done(), done);
+    });
+  });
 });

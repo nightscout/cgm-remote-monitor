@@ -43,7 +43,7 @@ the boot error page, and the server log gives the cause. To recover, remove
 | `OIDC_ACCESS_SIGNING_KEY` or `OIDC_ACCESS_SIGNING_KEY_FILE` | yes, unless you use `OIDC_ACCESS_CONFIG` | One Ed25519 private key in PEM form, inline (`\n` for line breaks is accepted) or in a file. Not both. |
 | `OIDC_ACCESS_CONFIG` or `OIDC_ACCESS_CONFIG_FILE` | no | Advanced alternative to the signing key: signing through Vault. See the [technical reference](../lib/human-session/README.md). |
 | `OIDC_IDENTITIES` or `OIDC_IDENTITIES_FILE` | recommended | Who may sign in and which roles they get. Not both. |
-| `OIDC_FALLBACK_ROLES` | no | Roles for anyone the provider signs in who is not on your list. Unset, they are refused. |
+| `OIDC_FALLBACK_ROLES` | no | Roles for anyone the provider signs in who is not on your list. Only roles that read, such as `readable`. Unset, they are refused. |
 | `OIDC_SIGNING_ALGORITHM` | no | The provider's token algorithm: `RS256` (default), `PS256`, `ES256` or `EdDSA`. |
 
 Keep the secrets and keys private, as you do `API_SECRET`.
@@ -65,8 +65,19 @@ listed person is put back at the next start.
 
 **Be careful with `OIDC_FALLBACK_ROLES`.** It gives its roles to everyone the
 provider signs in who is not on your list. If anyone can open an account at the
-provider, that is anyone. Nightscout does not warn about a role that can write or
-administer. Use `readable` at most, or leave it unset.
+provider, that is anyone. Use `readable`, or leave it unset.
+
+A fallback role may only read. If a role named there can do more, the site does
+not start, and the server log names the role and the permission. Nightscout
+looks at what the role allows, not at its name: every permission must have
+`read` as its third part, as in `*:*:read` or `api:entries:read`. Adding
+records, administering and acknowledging alarms (`notifications:*:ack`) are all
+more than reading. To give someone more, put them on your list.
+
+This is checked when Nightscout starts. If you later give that role more
+permissions in Admin Tools, everyone who has the fallback gets them at once, and
+the next start is refused. To recover, remove the role from
+`OIDC_FALLBACK_ROLES` and restart.
 
 ## Before you rely on it
 

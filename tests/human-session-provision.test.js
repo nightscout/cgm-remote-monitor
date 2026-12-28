@@ -121,6 +121,20 @@ describe('single-site OIDC identity list, fallback role and current subject role
       await assert.rejects(s.login({ issuer: ISSUER, subject: 'stranger-1' }), { code: 'HUMAN_AUTHORITY_REFUSED' });
     });
 
+    it('a fallback role edited later to write applies at the next request, and the next start refuses it', async function () {
+      const storage = self.ctx.authorization.storage;
+      const save = role => new Promise((resolve, reject) => storage.saveRole(role, (error, saved) => error ? reject(error) : resolve(saved)));
+      const role = { _id: 'c'.repeat(24), name: 'visitor', permissions: ['api:*:read'] };
+      await save(role);
+      const s = await site({ fallback: 'visitor' });
+      const issued = await s.login({ issuer: ISSUER, subject: 'stranger-1' });
+      assert.equal((await s.auth(issued.token)).actor.allows('api:treatments:create'), false);
+      await save({ ...role, permissions: ['api:*:read', 'api:treatments:create'] });
+      assert.equal((await s.auth(issued.token)).actor.allows('api:treatments:create'), true);
+      await assert.rejects(site({ fallback: 'visitor' }), error => error.code === 'OIDC_CONFIGURATION_INVALID' &&
+        /OIDC_FALLBACK_ROLES/.test(error.message) && error.detail.includes('"visitor"'));
+    });
+
     it('strangers hold a bounded share of sessions and cannot exhaust capacity for listed people', async function () {
       const s = await site({ identities: 'sub:alice-1=readable', fallback: 'readable' });
       for (let i = 0; i < MAX_FALLBACK_SESSIONS + 8; i++) await s.login({ issuer: ISSUER, subject: 'stranger-' + i });
@@ -379,5 +393,61 @@ describe('single-site OIDC configuration sources', function () {
       error => /unknown role/.test(error.message) && !error.message.includes('readble') && error.detail.includes('readble'));
     await assert.rejects(provision({ collection, authorization, fallbackRoles: ['reader'] }),
       error => /unknown role/.test(error.message) && !error.message.includes('reader') && error.detail.includes('reader'));
+  });
+
+  describe('a fallback role may only read', function () {
+    // Every kind of permission the server checks that is not a data read.
+    const BEYOND = ['api:entries:create', 'api:treatments:create', 'api:treatments:update', 'api:treatments:delete',
+      'api:settings:admin', 'notifications:*:ack', 'notifications:loop:push', 'authorization:debug:test',
+      'admin:api:subjects:read', 'admin:api:permissions:read', 'admin:api:roles:create'];
+    const start = async (permissions, { fallbackRoles = ['custom'], entries = [], also = [] } = {}) => {
+      const reached = new Error('passed the role check');
+      const authorization = { roles: [...DEFAULTS, { name: 'custom', permissions }, ...also],
+        saveSubject: async () => { throw reached; }, removeSubject: async () => assert.fail('removed') };
+      const collection = { updateOne: async () => { throw reached; } };
+      try { await provision({ collection, authorization, entries, fallbackRoles }); } catch (error) { return error === reached ? null : error; }
+      return assert.fail('unreachable');
+    };
+    const refused = (error, role, permission) => {
+      assert.equal(error?.code, 'OIDC_CONFIGURATION_INVALID', 'refused ' + role + ' ' + permission);
+      assert.match(error.message, /^OIDC_FALLBACK_ROLES names a role that allows more than reading/);
+      assert.equal(error.message.includes(role), false, 'the page message holds no setting value');
+      assert.ok(error.detail.includes(JSON.stringify(role)) && error.detail.includes(JSON.stringify(permission)), error.detail);
+    };
+
+    it('accepts roles that only read, and roles that allow nothing', async function () {
+      for (const name of ['readable', 'status-only', 'denied']) assert.equal(await start([], { fallbackRoles: [name] }), null, name);
+      for (const permission of ['*:*:read', 'api:*:read', 'api:entries:read', 'api:entries,treatments:read']) {
+        assert.equal(await start([permission]), null, permission);
+        const trie = require('shiro-trie').new();
+        trie.add([permission]);
+        assert.deepEqual(BEYOND.filter(value => trie.check(value)), [], permission + ' grants reading only');
+      }
+    });
+
+    it('refuses the shipped roles that write or administer, before writing anything', async function () {
+      refused(await start([], { fallbackRoles: ['admin'] }), 'admin', '*');
+      refused(await start([], { fallbackRoles: ['careportal'] }), 'careportal', 'api:treatments:create');
+      refused(await start([], { fallbackRoles: ['devicestatus-upload'] }), 'devicestatus-upload', 'api:devicestatus:create');
+      refused(await start([], { fallbackRoles: ['activity'] }), 'activity', 'api:activity:create');
+    });
+
+    it('judges a custom role by its permissions, wildcards included', async function () {
+      for (const permission of [...BEYOND, '*', '*:*', '*:*:*', 'api', 'api:*', 'api:*:*', 'api:entries', 'api:entries:*',
+        'api:entries:read,create', '*:*:*:read', 'admin:*:*:read']) {
+        refused(await start([permission]), 'custom', permission);
+        refused(await start(['*:*:read', permission]), 'custom', permission);
+      }
+    });
+
+    it('checks each of several roles, and a stored role over the shipped name', async function () {
+      refused(await start(['api:food:create'], { fallbackRoles: ['readable', 'custom'] }), 'custom', 'api:food:create');
+      refused(await start([], { fallbackRoles: ['status-only'], also: [{ name: 'status-only', permissions: ['*'] }] }), 'status-only', '*');
+    });
+
+    it('leaves listed identities free to have any role', async function () {
+      assert.equal(await start(['*'], { fallbackRoles: ['readable'],
+        entries: [{ issuer: ISSUER, subject: 'a', roles: ['admin', 'custom'] }] }), null);
+    });
   });
 });
