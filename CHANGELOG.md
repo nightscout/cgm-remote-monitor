@@ -12,7 +12,8 @@ on, and both may change in a later release. See
 
 - **Sign-in through an identity provider (OIDC), beta.** Add `oidc` to `ENABLE`
   and follow the [OIDC sign-in guide](docs/oidc-sign-in.md). The API secret and
-  tokens keep working.
+  tokens keep working. The site does not start if a role in
+  `OIDC_FALLBACK_ROLES` allows more than reading.
 - **Multitenant roles, beta.** `nightscout multitenant <role>` serves many sites
   from one PostgreSQL deployment. Not yet recommended for sites people rely on
   for alarms. The commands `admin`, `migrate`, `load`, `compare` and
@@ -107,10 +108,21 @@ on, and both may change in a later release. See
 ### Fixed
 
 - **Treatment and activity timestamps** from older xDrip+ versions can contain
-  Persian or Arabic-Indic digits. API v1 accepts those digits in `created_at`
-  and still requires an explicit UTC offset. A response that used this
+  the digits of the phone's language, such as Persian, Arabic-Indic, Bengali,
+  Devanagari or Burmese. API v1 accepts those digits in `created_at` and still
+  requires an explicit UTC offset. A response that used this
   compatibility setting includes `Deprecation: true`. Set
   `V1_LOCALIZED_TIMESTAMP_DIGITS=false` to require ASCII digits.
+- **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
+  differ by up to one second. DiaBLE rounds the two differently, so some
+  readings differ by exactly that. A larger difference is refused.
+- **Refused treatments:** When API v1 refuses a treatment for a wrongly typed
+  field or date, the `Warning` header no longer says `WRITE_VALIDATION` refused
+  it.
+- **Admin Tools deletion texts** in Bulgarian, Chinese (Simplified), Dutch,
+  French, Hebrew, Italian, Portuguese (Brazil) and Spanish now name the data
+  the task deletes. Several named another collection, so a confirmation could
+  delete treatments while asking about device status or glucose entries.
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.
@@ -177,6 +189,29 @@ on, and both may change in a later release. See
   date order, excluding derived readings and missing or stale signals. Explain
   automatic chart selection, label meter values and missing raw data, and use
   colour swatches with a responsive table and chart layout.
+- **Decimal commas in the profile editor:** `0,85` is saved as 0.85 in the basal,
+  carb ratio, ISF, target and DIA fields. The value was cut at the comma, so a
+  basal rate of `0,85` was saved as 0. Text that is not clearly one number, such
+  as `5 x` or `1,000`, is no longer cut to a number: the save stops, names the
+  value and leaves it in the field.
+- **Mistyped `WRITE_*` settings:** The server log now names the setting and the
+  values it takes when the server starts. The site answers every page and upload
+  with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
+  still runs as `off`, and the log says so.
+- **Glucose alarm thresholds that cannot be right:** When the server starts, one
+  admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
+  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 30 to 600 mg/dL
+  or is out of order, and say what is used and what that does to the alarm. The
+  thresholds and alarms themselves are unchanged. See
+  [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
+- **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
+  log and README name when stored records share an identifier. Run it with
+  `docker exec <container> node tools/identifier-duplicates.js report`.
+- **Refused live updates:** Over the live connection, a refused `dbUpdate`,
+  `dbUpdateUnset` or `dbRemove` is answered with one object,
+  `{ result: 'Refused', refused: { status, message, rules } }`. It was a list,
+  which AndroidAPS 3.4 cannot read. `dbAdd` still answers with a list, one
+  object per item.
 - **Day to Day OpenAPS markers:** Keep the connected glucose line's hover
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.

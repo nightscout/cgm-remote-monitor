@@ -35,7 +35,7 @@ Nightscout 16 includes two beta features for preview and feedback. **You do not 
 
 | Feature | What to know |
 | --- | --- |
-| [Sign-in through an identity provider (OIDC)](oidc-sign-in.md) | Turned on by `oidc` in `ENABLE`. Wrong or missing settings stop the site from starting; remove `oidc` to recover. Keep the API secret working. Leave `OIDC_FALLBACK_ROLES` unset or read-only. |
+| [Sign-in through an identity provider (OIDC)](oidc-sign-in.md) | Turned on by `oidc` in `ENABLE`. Wrong or missing settings stop the site from starting; remove `oidc` to recover. Keep the API secret working. Leave `OIDC_FALLBACK_ROLES` unset or read-only; a role there that allows more than reading also stops the site from starting. |
 | [Multitenant roles](../README.md#multitenant-roles-nightscout-multitenant-beta) | A separate PostgreSQL deployment for organisations that run many sites. Not yet recommended for sites people rely on for alarms. An ordinary site is not converted by upgrading. |
 
 Try them on a test site, not your only site. Settings and behaviour may change in later releases. Please report what you find in the [issue tracker](https://github.com/nightscout/cgm-remote-monitor/issues), without keys, tokens or health data.
@@ -75,6 +75,10 @@ Before upgrading, identify which followers need settings updates. On the test si
 | Settings admin, including the standard AAPSClient 4.0.0 paired role | HTTP 200 | Confirm that the follower receives a settings update after reconnecting. |
 | Settings read without settings admin | HTTP 404, as for a missing document | AAPSClient 4.0.0 continues syncing without refreshing settings. Check glucose, treatments and device status separately. |
 | Neither permission | HTTP 403 | Check the assigned role if this client needs settings. |
+
+**An AAPSClient given a read-only token by hand needs pairing again.** It keeps receiving glucose and treatments, but no longer the main phone's pump type, synced preferences and active scene. What it shows for those can be out of date. Its log says only `no doc yet`. Pair it again from the main phone.
+
+**An AndroidAPS main phone needs settings admin too.** AndroidAPS uploads only when `GET /api/v3/status` shows full access (`crud`) to every collection, or while its live connection is up. A role made by hand with read, create, update and delete but without `api:settings:admin` now shows `cud` for settings, so uploads wait whenever the live connection is down, and stop if it is turned off in the app. The app's log then says `No write permission`. Before upgrading, add `api:settings:admin` to that role. The built-in `admin` role and `api:*:*` already include it.
 
 Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
 
@@ -232,6 +236,25 @@ The four palettes and browser controls are described in [Display settings](moder
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
+### Check your alarm thresholds
+
+A mistyped glucose threshold can remove or weaken an alarm, in v16 as in earlier
+releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with the
+unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **v16 alarms exactly as
+v15.0.9 did, but now tells you.** After the first start, sign in as an admin and open
+the admin notices, or look in the server log, for **Check your glucose alarm
+thresholds**. It names each setting, what is used, and what that does to the alarm.
+
+- Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
+  They must be numbers, in that order from low to high, from 30 to 600 mg/dL. On a
+  site with `DISPLAY_UNITS=mmol` you can write them in mmol/L.
+- To switch an alarm off on purpose, for example where you now use `BG_LOW=0` or
+  `BG_HIGH=1000`, set `ALARM_URGENT_LOW`, `ALARM_LOW`, `ALARM_HIGH` or
+  `ALARM_URGENT_HIGH` to `off` and give the threshold a normal value. The notice
+  then goes away.
+- Only an admin can read the notice. Other viewers see the notice icon and are asked
+  to sign in. With `ADMIN_NOTIFIES_ENABLED=off` it is only in the log.
+
 ### Check alarm snoozes
 
 **Reload every dashboard after upgrading.** A high snooze leaves low alarms
@@ -276,5 +299,11 @@ Use an isolated test site with synthetic data and notification delivery disabled
 For a single site on MongoDB, rolling back the application normally leaves the database in place. A database restore is a separate recovery step.
 
 Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
+
+Three effects of going back to 15.0.9:
+
+- **`TRUST_PROXY=private` stops 15.0.9 from starting.** Put back the value you used before, a hop count or an address list, before you start the old version.
+- **AndroidAPS insulin and carbs can be counted twice.** If AndroidAPS sends a bolus (other than an SMB) or carbs of 12 g or more again around the switch, for example because it never saw the reply, 15.0.9 can store a second copy. Insulin on board (IOB) and carbs on board (COB) in Nightscout then read too high. Let uploads finish before you switch. Afterwards compare the last day's boluses and carbs with the pump or AndroidAPS before relying on IOB or COB in Nightscout, and delete any second copy.
+- **The identifier indexes stay in the database, and that is normally fine.** They also stop some duplicates. Remove them only if the 15.0.9 log names `identifier_unique`: an upload is then being refused, and new readings from that uploader can stop arriving. To remove them, start v16 once with `WRITE_IDENTIFIER_INDEX=drop`, check the log, then return to 15.0.9.
 
 If database recovery is needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.

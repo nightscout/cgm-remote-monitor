@@ -58,7 +58,8 @@ describe('Unnamed profile editor in a real browser', function () {
       for (const name of ['app', 'profile', 'reports', 'modules']) await page.addScriptTag({url: origin + '/' + name + '.js'});
       await page.evaluate(() => {
         const ctx = {moment: window.moment, timezones: ['UTC']};
-        window.alert = () => {};
+        window.alerts = [];
+        window.alert = message => window.alerts.push(message);
         window.$.fx.off = true;
         window.Nightscout.client = {
           ctx, headers: () => ({}), init: callback => callback(),
@@ -66,7 +67,7 @@ describe('Unnamed profile editor in a real browser', function () {
           profilefunctions: window.NightscoutTestModules.profilefunctions(null, ctx),
           settings: {customTitle: 'Test', units: 'mmol', timeFormat: 24,
             extendedSettings: {profile: {history: true, multiple: true}}},
-          translate: value => value,
+          translate: (value, options) => options?.params ? value.replace('%1', options.params[0]) : value,
           utils: {cloneDeep: value => structuredClone(value), mergeInputTime: (time, date) => date + 'T' + time + ':00Z'}
         };
         window.Nightscout.profileclient();
@@ -150,6 +151,68 @@ describe('Unnamed profile editor in a real browser', function () {
       assert.equal(await page.locator('#pe_dia').inputValue(), '6');
       assert.equal(await page.locator('#pe_form button').first().isDisabled(), false);
     }, 'Missing');
+  });
+  // BF-308: parseFloat read each field up to the comma, so 0,85 was saved as 0.
+  const typedFields = [['#pe_dia', '5,5', 5.5, saved => saved.dia], ['#pe_basal_val_0', '0,85', 0.85, saved => saved.basal[0].value],
+    ['#pe_ic_val_0', '8,5', 8.5, saved => saved.carbratio[0].value], ['#pe_isf_val_0', '2,5', 2.5, saved => saved.sens[0].value],
+    ['#pe_targetbg_low_0', '4,5', 4.5, saved => saved.target_low[0].value], ['#pe_targetbg_high_0', '7,2', 7.2, saved => saved.target_high[0].value],
+    ['#pe_hr', '20,5', 20.5, saved => saved.carbs_hr]];
+  it('saves a decimal comma as the decimal in every rate, ratio, target, absorption and DIA field', async function () {
+    await openEditor(async page => {
+      for (const [selector, text] of typedFields) {
+        await page.locator(selector).fill('');
+        await page.locator(selector).pressSequentially(text);
+      }
+      assert.equal(await page.locator('#pe_basalTotal_placeholder').textContent(), '20.4');
+      const saved = (await save(page)).store[''];
+      for (const [selector, , value, read] of typedFields) assert.equal(read(saved), value, selector);
+    });
+  });
+  it('refuses text that is not clearly one number, names it and keeps it in the field', async function () {
+    await openEditor(async page => {
+      for (const [selector, , value] of typedFields) {
+        for (const text of ['5 x', '1,000', '0,']) {
+          await page.locator(selector).fill(text);
+          await page.evaluate(() => { window.alerts.length = 0; });
+          await page.locator('#pe_form button').first().click();
+          const alerts = await page.evaluate(() => window.alerts);
+          assert.equal(alerts.length, 1);
+          assert.ok(alerts[0].endsWith(': ' + text + ' is not a valid number'), alerts[0]);
+          assert.equal(await page.locator(selector).inputValue(), text);
+        }
+        await page.locator(selector).fill(String(value));
+      }
+      assert.equal(writes.length, 0);
+      await page.locator('#pe_basal_val_0').fill('');
+      await page.evaluate(() => { window.alerts.length = 0; });
+      await page.locator('#pe_form button').first().click();
+      assert.deepEqual(await page.evaluate(() => window.alerts), ['Enter every profile value before saving.']);
+      assert.equal(writes.length, 0);
+    });
+  });
+  // The absorption rate was a number field read with parseInt. 0 and no
+  // value are what profiles hold today (Loop uploads 0), so neither stops a save.
+  it('keeps decimals in the absorption rate and saves 0 or no value as before', async function () {
+    for (const [stored, text, expected] of [[20, '20.5', 20.5], [20, '', null], [null, '', null], ['', '', null], ['0', '0', 0]]) {
+      await openEditor(async page => {
+        const field = page.locator('#pe_hr');
+        if (String(stored ?? '') !== text) {
+          await field.fill('');
+          await field.pressSequentially(text);
+        }
+        assert.equal((await save(page)).store[''].carbs_hr, expected, JSON.stringify([stored, text]));
+        assert.deepEqual(await page.evaluate(() => window.alerts), []);
+      }, '', {carbs_hr: stored});
+    }
+  });
+  it('names the absorption rate when its text is not one number', async function () {
+    await openEditor(async page => {
+      await page.locator('#pe_hr').press('End');
+      await page.locator('#pe_hr').pressSequentially('g');
+      await page.locator('#pe_form button').first().click();
+      assert.deepEqual(await page.evaluate(() => window.alerts), ['Carbs activity / absorption rate: 20g is not a valid number']);
+      assert.equal(writes.length, 0);
+    }, '', {carbs_hr: 20});
   });
   it('keeps a row at 06:15 when later rows are moved and added, and shows why a save was refused', async function () {
     const rows = () => [{time: '00:00', value: 1}, {time: '06:15', value: 2}, {time: '09:00', value: 3}];

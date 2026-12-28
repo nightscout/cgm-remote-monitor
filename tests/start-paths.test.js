@@ -163,6 +163,19 @@ describe('start paths boot the same server (D21)', function () {
     assert.doesNotMatch(dockerfile, /^HEALTHCHECK/m);
   });
 
+  it('the image contains tools/identifier-duplicates.js, which the log names, and the files it requires', function () {
+    const copied = [...read('Dockerfile').split(/^FROM .* AS runtime$/m)[1].matchAll(/^COPY --chown=node:node (?!--from)(.+) \S+$/gm)]
+      .flatMap(match => match[1].split(' '));
+    const inImage = file => copied.some(source => source.endsWith('/') ? file.startsWith(source) : file === source);
+    const tool = 'tools/identifier-duplicates.js';
+    const local = [tool].concat([...read(tool).matchAll(/'\.\.\/(lib\/[^']+)'/g)].map(match => match[1] + '.js'));
+    assert.ok(local.length > 3);
+    for (const file of local) {
+      assert.ok(fs.existsSync(path.join(root, file)), file);
+      assert.ok(inImage(file), file + ' is not copied into the runtime image');
+    }
+  });
+
   for (const name of Object.keys(PATHS)) {
     it('boots through `' + name + '`, and healthcheck is green while it runs and red once it stops', async function () {
       const port = await freePort();

@@ -20,7 +20,7 @@ info:
     Writes refuse arrays and objects in fields declared as single values with HTTP 400. A number field accepts finite plain decimal text and stores it as a number. Empty strings, false and null in number fields are omitted.
 
 
-    Date text in created_at, dateString and sysTime requires an explicit UTC offset and is stored as UTC ISO 8601 with milliseconds. When an entry upload includes both date and dateString, the timestamps must differ by less than one second. A new entry with only dateString uses its instant as date. The date field on POST and PUT continues to accept seconds, milliseconds and ISO 8601 with an optional offset.
+    Date text in created_at, dateString and sysTime requires an explicit UTC offset and is stored as UTC ISO 8601 with milliseconds. When an entry upload includes both date and dateString, the timestamps must not differ by more than one second. A new entry with only dateString uses its instant as date. The date field on POST and PUT continues to accept seconds, milliseconds and ISO 8601 with an optional offset.
 
 
 tags:
