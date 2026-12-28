@@ -144,7 +144,7 @@
     "proxy-addr": "^2.0.8",
     "pushover-notifications": "^1.2.2",
     "random-token": "0.0.8",
-    "sanitize-html": "2.17.5",
+    "sanitize-html": "2.19.0",
     "semver": "^6.3.2",
     "share2nightscout-bridge": "^0.2.12",
     "shiro-trie": "^0.4.9",
@@ -163,7 +163,7 @@
   },
   "devDependencies": {
     "@types/tough-cookie": "^4.0.0",
-    "axios": "^0.34.0",
+    "axios": "^0.36.0",
     "babel-eslint": "^10.1.0",
     "csv-parse": "^4.12.0",
     "dompurify": "^3.5.1",
@@ -210,14 +210,14 @@
     },
     "terser-webpack-plugin": "5.6.0",
     "minimed-connect-to-nightscout": {
-      "axios": "0.34.0",
+      "axios": "0.36.0",
       "axios-cookiejar-support": {
-        "axios": "0.34.0"
+        "axios": "0.36.0"
       },
       "tough-cookie": "4.1.4"
     },
     "nightscout-connect": {
-      "axios": "1.20.0"
+      "axios": "1.23.0"
     },
     "request": {
       "form-data": "2.5.6",

@@ -68,17 +68,18 @@ describe('overridden dependency versions', function () {
   });
 });
 
-// Floors for the advisories published after 2026-09-27 (BF-153). Each locked
-// copy is read from the installed tree; a major with no floor is a separate
-// line (nightscout-connect's axios 1.x) and is not checked here.
+// Advisory floors by major version. Each locked copy is checked against the
+// version in the installed tree and any applicable floor.
 describe('advisory floors in the installed tree', function () {
   const floors = {
     'ip-address': { 10: '10.7.1' },
     'fast-uri': { 3: '3.1.8' },
-    'axios': { 0: '0.34.0' },
+    'axios': { 0: '0.36.0', 1: '1.23.0' },
     'dompurify': { 3: '3.5.1' },
     'body-parser': { 1: '1.20.9' },
     'compression': { 1: '1.8.2' },
+    'sanitize-html': { 2: '2.19.0' },
+    'domutils': { 4: '4.1.2' },
     'source-map-js': { 1: '1.2.2' },
     'cross-spawn': { 7: '7.1.2' },
     'engine.io': { 6: '6.6.13' },
