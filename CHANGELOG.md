@@ -203,6 +203,10 @@ on, and both may change in a later release. See
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
   still runs as `off`, and the log says so.
+- **Mistyped on/off settings:** `INSECURE_USE_HTTP`, `SECURE_CSP`,
+  `UUID_HANDLING` and other settings that take only `on`, `off`, `true` or
+  `false` were ignored silently when set to anything else, such as `yes` or `1`.
+  They are still ignored, and the server log now names them, without the value.
 - **Glucose alarm thresholds that cannot be right:** When the server starts, one
   admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
   `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL

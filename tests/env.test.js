@@ -270,6 +270,31 @@ describe('env', function () {
     env.secureHstsHeader.should.be.true();
   });
 
+  it( 'names a mistyped on/off setting once, without its value, and uses the default (BF-306)', function () {
+    var original = process.env.SECURE_CSP, warn = console.warn, warnings = [];
+    console.warn = function (message) { warnings.push(String(message)); };
+    function warningsFor (value) {
+      warnings = [];
+      if (value === undefined) delete process.env.SECURE_CSP;
+      else process.env.SECURE_CSP = value;
+      var env = require( '../lib/server/env' )();
+      env.secureCsp.should.equal(typeof value === 'string' && /^(on|true)$/i.test(value.trim()));
+      return warnings.filter(function (w) { return w.startsWith('SECURE_CSP '); });
+    }
+    try {
+      ['yes', '1', 'pasted-by-mistake'].forEach(function (value) {
+        warningsFor(value).should.eql(['SECURE_CSP is ignored: it must be on, off, true or false.']);
+      });
+      [undefined, '', ' ', 'on', 'off', 'true', 'false', 'True', 'OFF', ' on '].forEach(function (value) {
+        warningsFor(value).should.eql([], String(value));
+      });
+    } finally {
+      console.warn = warn;
+      if (original === undefined) delete process.env.SECURE_CSP;
+      else process.env.SECURE_CSP = original;
+    }
+  });
+
   it( 'tolerates the two real-client count shapes by default and supports opting out', function () {
     var names = ['API_V1_COUNT_LEADING_NUMBER', 'API_V1_COUNT_ZERO_WINDOW'];
     var original = names.map(function (name) { return process.env[name]; });
