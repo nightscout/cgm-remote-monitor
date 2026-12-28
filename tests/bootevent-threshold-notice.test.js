@@ -52,16 +52,16 @@ describe('threshold notice at start', function () {
   // [environment, parts of the notice]
   const reported = [
     [{ BG_TARGET_BOTTOM: '3.9' }, ['BG_LOW is 55 mg/dL, out of order; 2.9 mg/dL is used instead.'
-      , 'BG_TARGET_BOTTOM is 3.9 mg/dL, outside 40 mg/dL to 600 mg/dL.', 'set DISPLAY_UNITS to mmol'
+      , 'BG_TARGET_BOTTOM is 3.9 mg/dL, outside 40 to 600 mg/dL.', 'set DISPLAY_UNITS to mmol'
       , 'Correct them and restart Nightscout. Until then, rely on the alarms of your other devices.']]
     , [{ BG_TARGET_BOTTOM: '0' }, ['BG_TARGET_BOTTOM is 0 mg/dL, outside', 'BG_LOW is 55 mg/dL, out of order']]
     , [{ BG_TARGET_BOTTOM: '-5' }, ['BG_TARGET_BOTTOM is -5 mg/dL, outside']]
-    , [{ BG_LOW: '3.9' }, ['BG_LOW is 3.9 mg/dL, outside 40 mg/dL to 600 mg/dL.']]
+    , [{ BG_LOW: '3.9' }, ['BG_LOW is 3.9 mg/dL, outside 40 to 600 mg/dL.']]
     , [{ BG_LOW: '0' }, ['BG_LOW is 0 mg/dL, outside', 'To switch an alarm off on purpose', 'ALARM_URGENT_LOW']]
     , [{ BG_LOW: '39' }, ['BG_LOW is 39 mg/dL, outside', 'To switch an alarm off on purpose']]
     , [{ BG_LOW: '35', BG_TARGET_BOTTOM: '39' }, ['BG_LOW is 35 mg/dL, outside', 'BG_TARGET_BOTTOM is 39 mg/dL, outside']]
     , [{ BG_HIGH: '1000' }, ['BG_HIGH is 1000 mg/dL, outside', 'ALARM_URGENT_HIGH']]
-    , [{ BG_HIGH: '14' }, ['BG_HIGH is 14 mg/dL, outside 40 mg/dL to 600 mg/dL; 181 mg/dL is used instead.']]
+    , [{ BG_HIGH: '14' }, ['BG_HIGH is 14 mg/dL, outside 40 to 600 mg/dL; 181 mg/dL is used instead.']]
     , [{ BG_LOW: '90' }, ['BG_LOW is 90 mg/dL, out of order; 79 mg/dL is used instead.'
       , 'From low to high they are BG_LOW, BG_TARGET_BOTTOM, BG_TARGET_TOP, BG_HIGH']]
     , [{ BG_TARGET_TOP: '10' }, ['BG_TARGET_TOP is 10 mg/dL, outside', '9 mg/dL is used instead', '8 mg/dL is used instead']]
@@ -69,7 +69,9 @@ describe('threshold notice at start', function () {
     , [{ BG_TARGET_BOTTOM: 'x' }, ['BG_TARGET_BOTTOM is not a number.']]
     , [{ BG_TARGET_TOP: 'x', ALARM_TYPES: 'predict' }, ['BG_TARGET_TOP is not a number.']]
     , [{ BG_HIGH: 'x' }, ['BG_HIGH is not a number.']]
-    , [{ DISPLAY_UNITS: 'mmol', BG_LOW: '1.5' }, ['BG_LOW is 27 mg/dL (1.5 mmol/L), outside 41 mg/dL (2.3 mmol/L) to 600 mg/dL (33.3 mmol/L).']]
+    , [{ DISPLAY_UNITS: 'mmol', BG_LOW: '1.5' }, ['BG_LOW is 27 mg/dL (1.5 mmol/L), outside 41 to 600 mg/dL.']]
+    , [{ DISPLAY_UNITS: 'mmol', BG_HIGH: '33' }, ['BG_HIGH is 33 mg/dL (1.8 mmol/L), outside 41 to 600 mg/dL; 181 mg/dL (10.0 mmol/L) is used instead.'
+      , 'in mmol/L from 2.3 to 29.9, or in mg/dL from 41 to 600. A number of 30 or more is read as mg/dL.']]
   ];
 
   reported.forEach(function ([source, parts]) {
@@ -90,6 +92,7 @@ describe('threshold notice at start', function () {
     , { BG_LOW: '' }
     , { DISPLAY_UNITS: 'mmol', BG_LOW: '3,0', BG_TARGET_BOTTOM: '3.9', BG_TARGET_TOP: '10', BG_HIGH: '14' }
     , { DISPLAY_UNITS: 'mmol', BG_TARGET_BOTTOM: '3.9', BG_HIGH: '260' }
+    , { DISPLAY_UNITS: 'mmol', BG_LOW: '2.3', BG_HIGH: '29.9' }
     , { ALARM_LOW: 'off', ALARM_URGENT_LOW: 'off' }
   ];
 

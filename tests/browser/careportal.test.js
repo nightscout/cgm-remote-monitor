@@ -251,6 +251,8 @@ describe('careportal in a real browser', function () {
       expected: {insulin: '2', enteredinsulin: '4', duration: '0'}, absent: ['relative']},
     {name: 'numbers typed as .5 and 10,0', eventType: 'Meal Bolus',
       typed: {'#insulinGiven': '.5', '#carbsGiven': '10,0'}, expected: {insulin: '0.5', carbs: '10'}},
+    {name: 'a Combo Bolus with a duration of 0 min', eventType: 'Combo Bolus',
+      typed: {'#insulinGiven': '4', '#insulinSplitNow': '50', '#duration': '0 min'}, expected: {insulin: '2', duration: '0'}},
     {name: 'a Temp Basal percent typed as 20%', eventType: 'Temp Basal Start',
       typed: {'#percent': '20%', '#duration': '30'}, expected: {percent: '20', duration: '30'}},
     {name: 'a Temp Basal percent typed as +20', eventType: 'Temp Basal Start',
@@ -330,7 +332,7 @@ describe('careportal in a real browser', function () {
   }
 
   for (const [selector, label, typed, field, value, unclear] of [
-    ['#duration', 'Duration', '1,5 hours', 'duration', '90', ['1,000', '1,000 min', '1h 30', '30s', 'abc']],
+    ['#duration', 'Duration', '1,5 hours', 'duration', '90', ['1,440', '1,440 min', '1,000 min', '1h 30', '30s', 'abc']],
     ['#percent', 'Percent', '-20,5 %', 'percent', '-20.5', ['1,000', '20 x']]
   ]) {
     it('reads ' + typed + ' in ' + label + ' and names unclear text', async function () {

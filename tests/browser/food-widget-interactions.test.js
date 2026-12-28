@@ -164,8 +164,9 @@ describe('Food editor widget interactions', function () {
           await page.waitForFunction(() => document.querySelector('#fe_status').textContent === 'Database loaded');
           await page.waitForFunction(() => window.Nightscout.client.hashauth.isAuthenticated());
           await page.locator('.fe_editimg').click();
-          const fields = [['portion', '37,5', '37.5', 'Portion'], ['carbs', '7,5', '7.5', 'Carbs'], ['fat', '1,5', '1.5', 'Fat [g]'],
-            ['protein', '3,5', '3.5', 'Protein [g]'], ['energy', '99,5', '99.5', 'Energy [kJ]']];
+          // AndroidAPS 3.4 reads every amount but the portion as a whole number.
+          const fields = [['portion', '37,5', '37.5', 'Portion'], ['carbs', '7,5', '7', 'Carbs'], ['fat', '1,5', '1', 'Fat [g]'],
+            ['protein', '3,5', '3', 'Protein [g]'], ['energy', '99,5', '99', 'Energy [kJ]']];
           for (const [id, typed, , label] of fields) {
             await type(page.locator('#fe_' + id), '1,000');
             await page.locator('#fe_editcreate').click();

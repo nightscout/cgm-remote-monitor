@@ -12,9 +12,8 @@ function toCareportalDuration(value) {
 
 describe('client-core/careportal/duration', function () {
 
-  it('parses blank and invalid values as zero milliseconds', function () {
+  it('parses blank as zero milliseconds', function () {
     parseDuration('').should.equal(0);
-    parseDuration('not a duration').should.equal(0);
   });
 
   it('preserves the legacy unitless numeric behavior', function () {
@@ -52,7 +51,7 @@ describe('client-core/careportal/duration', function () {
   });
 
   it('does not guess at a number or unit that is not clear', function () {
-    ['1,000 min', '1.000 min', '1,000', '1,5,h', '2e3s', '1h 30', '30 foo', '1:30'].forEach(function (text) {
+    ['not a duration', '1,440 min', '1.440 min', '1,440', '24h 1,440m', '1,000 min', '1.000 min', '1,000', '1,5,h', '2e3s', '1h 30', '30 foo', '1:30'].forEach(function (text) {
       parseDuration(text).should.be.NaN();
     });
   });
