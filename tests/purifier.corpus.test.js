@@ -7,7 +7,7 @@
 //
 // The inputs are plain notes and markup shapes already used publicly by
 // tests/security.test.js and tests/browser/sanitizer-differential.test.js.
-// Expected outputs are those of sanitize-html 2.18.1 with htmlparser2 12.
+// Expected outputs are those of sanitize-html 2.19.0 with htmlparser2 12.
 
 require('should');
 
@@ -49,6 +49,7 @@ const CORPUS = [
   ['textarea inside svg', '<svg><textarea><img src=x onerror=alert(1)></textarea></svg>', ''],
   ['svg animate retargeting href', '<svg><animate attributeName="href" values="javascript:alert(1)"/></svg>', ''],
   ['svg link with an animate child', '<svg><a><animate attributeName="href" values="#safe;javascript:alert(\'XSS\')" dur=".01s" fill="freeze"></animate><text y="30">Click me</text></a></svg>', '<a>Click me</a>'],
+  ['svg animation with a namespaced attribute is removed', '<svg><a href="https://example.org"><animate attributeName="xlink:href:x" values="javascript:fixture()"/></a></svg>', '<a href="https://example.org"></a>'],
   ['option and xmp', '<option>a</option><xmp><b></xmp>', ''],
   ['unclosed tag', '<unclosed', ''],
   ['HTML comment', '<!-- comment -->text', 'text'],
@@ -67,7 +68,7 @@ describe('purifier stored-text corpus', function() {
   const purifier = require('../lib/server/purifier')({}, {});
 
   it('has the expected corpus size', function() {
-    CORPUS.length.should.equal(35);
+    CORPUS.length.should.equal(36);
   });
 
   CORPUS.forEach(function([label, input, expected]) {
