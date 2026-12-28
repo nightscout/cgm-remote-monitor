@@ -562,6 +562,7 @@
         "tests/legacy-move-comparator.test.js",
         "tests/authorization.resolve-no-address.test.js",
         "tests/pushover-log-redaction.test.js",
+        "tests/pushover-slow-answer.test.js",
         "tests/request-shapes.test.js",
         "tests/reading-dots.test.js"
       ],
