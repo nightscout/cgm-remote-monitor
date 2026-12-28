@@ -116,9 +116,10 @@ on, and both may change in a later release. See
 - **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
   differ by up to one second. DiaBLE rounds the two differently, so some
   readings differ by exactly that. A larger difference is refused.
-- **Refused treatments:** When API v1 refuses a treatment for a wrongly typed
-  field or date, the `Warning` header no longer says `WRITE_VALIDATION` refused
-  it.
+- **Refused treatments:** When API v1 refuses a treatment, the `Warning` header
+  gives the number refused and no longer blames `WRITE_VALIDATION`. The reason is
+  in the `refused` member of each treatment, or in the reply's message when all
+  of them are refused.
 - **Admin Tools deletion texts** in Bulgarian, Chinese (Simplified), Dutch,
   French, Hebrew, Italian, Portuguese (Brazil) and Spanish now name the data
   the task deletes. Several named another collection, so a confirmation could
