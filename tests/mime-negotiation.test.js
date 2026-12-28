@@ -43,6 +43,27 @@ describe('API extension negotiation contracts', function () {
       assert.deepEqual(result.body,{url:'/status.'+ext,accept:'text/plain'});
     }
   });
+  it('matches only an exact final configured suffix and preserves the original target', function () {
+    const middleware = extensions(['json', 'js']);
+    const cases = [
+      ['/status.json', '/status', 'application/json'],
+      ['/a.json/status.js', '/a.json/status', 'application/javascript'],
+      ['/a.json/status', '/a.json/status', 'text/plain'],
+      ['/status.JSON', '/status.JSON', 'text/plain'],
+      ['/status.json/extra', '/status.json/extra', 'text/plain'],
+      ['/status.json\n', '/status.json\n', 'text/plain']
+    ];
+    for (const [path, expected, accept] of cases) {
+      const query = '?tag=a%2Bb&tag=.json';
+      const req = { path, url: path + query, headers: { accept: 'text/plain' } };
+      let calls = 0;
+      middleware(req, {}, () => { calls++; });
+      assert.equal(calls, 1);
+      assert.equal(req.url, expected + query);
+      assert.equal(req.headers.accept, accept);
+      if (expected === path) assert.equal(req.extToAccept, undefined);
+    }
+  });
   it('preserves v3 rendering aliases, case handling and unsupported responses', async function () {
     const app=express();app.use(renderer.extension2accept);
     app.get('/entries',(req,res)=>renderer.render(res,[{sgv:123}]));
