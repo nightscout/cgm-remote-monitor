@@ -446,7 +446,7 @@ describe('clinical field write contract', function ( ) {
     assert.equal(mixed.headers.warning, '299 - "2 of 3 treatments refused; see the refused member of each"');
   });
 
-  it('omits empty, false and null numbers on v1, v3 and socket writes and keeps stored amounts on merge', async function () {
+  it('omits empty, false and null numbers on creates and keeps stored amounts when an update sends an empty text or false', async function () {
     const treatment = record('treatments', { carbs: '', duration: null, absolute: false, insulin: '1.25' });
     assert.equal((await v1('post', 'treatments', treatment)).status, 200);
     const [v1Row] = await stored('treatments', treatment.wc);
@@ -459,7 +459,8 @@ describe('clinical field write contract', function ( ) {
     assert.equal(create.status, 201, JSON.stringify(create.body));
     const [v3Row] = await stored('food', food.wc);
     assert.equal(Object.hasOwn(v3Row, 'portion'), false);
-    for (const value of ['', false, null]) {
+    // A null removes the number: tests/api.null-removes.test.js.
+    for (const value of ['', false]) {
       const patch = await self.instance.patch('/api/v3/food/' + create.body.identifier)
         .set('Authorization', auth).send({ carbs: value, name: 'updated' });
       assert.equal(patch.status, 200, JSON.stringify(patch.body));
