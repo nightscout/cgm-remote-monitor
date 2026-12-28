@@ -84,6 +84,33 @@ describe('simplealarms', function ( ) {
     done();
   });
 
+  it('should trigger a urgent alarm for 39, shown as LOW', function (done) {
+    ctx.notifications.initRequests();
+    ctx.ddata.sgvs = [{mills: earlier, mgdl: 42}, {mills: now, mgdl: 39}];
+
+    var sbx = require('../lib/sandbox')().serverInit(env, ctx);
+    bgnow.setProperties(sbx);
+    simplealarms.checkNotifications(sbx);
+    var highest = ctx.notifications.findHighestAlarm();
+    should.exist(highest);
+    highest.level.should.equal(ctx.levels.URGENT);
+    highest.eventName.should.equal('low');
+    highest.message.should.startWith('BG Now: LOW -');
+
+    done();
+  });
+
+  it('should not trigger an alarm for the error codes below 39', function () {
+    [1, 2, 3, 5, 6, 9, 10, 12, 38].forEach(function (code) {
+      ctx.notifications.initRequests();
+      ctx.ddata.sgvs = [{mills: earlier, mgdl: 100}, {mills: now, mgdl: code}];
+
+      var sbx = require('../lib/sandbox')().serverInit(env, ctx);
+      bgnow.setProperties(sbx);
+      simplealarms.checkNotifications(sbx);
+      should.not.exist(ctx.notifications.findHighestAlarm());
+    });
+  });
 
 });
 

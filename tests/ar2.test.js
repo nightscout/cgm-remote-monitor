@@ -70,6 +70,30 @@ describe('ar2', function ( ) {
     done();
   });
 
+  it('should trigger a urgent alarm for 39, shown as LOW', function (done) {
+    ctx.notifications.initRequests();
+    ctx.ddata.sgvs = [{mgdl: 100, mills: earlier}, {mgdl: 39, mills: now}];
+
+    var sbx = prepareSandbox();
+    ar2.checkNotifications(sbx);
+    var highest = ctx.notifications.findHighestAlarm();
+    should.exist(highest);
+    highest.level.should.equal(ctx.levels.URGENT);
+    highest.title.should.equal('Urgent, LOW');
+
+    done();
+  });
+
+  it('should not trigger an alarm for the error codes below 39', function () {
+    [1, 2, 3, 5, 6, 9, 10, 12, 38].forEach(function (code) {
+      ctx.notifications.initRequests();
+      ctx.ddata.sgvs = [{mgdl: 100, mills: earlier}, {mgdl: code, mills: now}];
+
+      ar2.checkNotifications(prepareSandbox());
+      should.not.exist(ctx.notifications.findHighestAlarm());
+    });
+  });
+
   it('should trigger a warning when going above target', function (done) {
     ctx.notifications.initRequests();
     ctx.ddata.sgvs = [{mgdl: 150, mills: earlier}, {mgdl: 170, mills: now}];
