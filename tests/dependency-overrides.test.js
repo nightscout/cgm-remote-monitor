@@ -94,7 +94,7 @@ describe('advisory floors in the installed tree', function () {
     'engine.io': { 6: '6.6.13' },
     'engine.io-client': { 6: '6.6.9' },
     'follow-redirects': { 1: '1.16.3' },
-    'node-forge': { 1: '1.4.5' },
+    'node-forge': { 1: '1.6.0' },
     'qs': { 6: '6.17.2' },
     'glob': { 14: '14.0.9' },
     'minimatch': { 11: '11.0.13' },
