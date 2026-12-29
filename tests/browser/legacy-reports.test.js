@@ -1302,7 +1302,8 @@ describe('legacy reports in a real browser', function () {
         await page.locator('.editTreatment[data*="decimal-comma"]').click();
         const fields = [['glucoseValue', 'glucose', '105,5', 105.5, 'Glucose Reading (mg/dL)'], ['carbsGiven', 'carbs', '12,5', 12.5, 'Carbs Given'],
           ['proteinGiven', 'protein', '3,5', 3.5, 'Protein'], ['fatGiven', 'fat', '1,5', 1.5, 'Fat'],
-          ['insulinGiven', 'insulin', '7,5', 7.5, 'Insulin Given'], ['absolute', 'absolute', '0,85', 0.85, 'Basal value']];
+          ['insulinGiven', 'insulin', '7,5', 7.5, 'Insulin Given'], ['absolute', 'absolute', '0,85', 0.85, 'Basal value'],
+          ['duration', 'duration', '1,5', 1.5, 'Duration'], ['percent', 'percent', '-12,5 %', -12.5, 'Percent']];
         for (const [id, , typed, , label] of fields) {
           await type(page, '#rped_' + id, '1,000');
           await save.click();
@@ -1310,12 +1311,38 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await page.locator('#rped_' + id).inputValue(), '1,000');
           await type(page, '#rped_' + id, typed);
         }
+        // One day in minutes, not 1.44.
+        await type(page, '#rped_duration', '1,440'); await save.click();
+        assert.deepEqual(alerts.splice(0), ['Duration: 1,440 is not a valid number']);
+        await type(page, '#rped_duration', '1,5');
         assert.equal(puts().length, 0);
         await save.click(); await idle(page);
         assert.deepEqual(alerts, []);
         assert.equal(puts().length, 1);
         for (const [, field, , value] of fields) assert.strictEqual(puts()[0].body[field], value, field);
         assert.deepEqual(clinicalFields.normalize(structuredClone(puts()[0].body), 'treatments', {api1: true}), []);
+      });
+    } finally {responses.set(key, previous);}
+  });
+
+  it('keeps a stored duration and percent that were not edited', async function () {
+    const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
+    const previous = responses.get(key);
+    responses.set(key, [{_id: 'stored-duration', eventType: 'Temp Basal', created_at: '2015-08-08T06:00:00.000Z', duration: 29.125, percent: '1e1'}]);
+    try {
+      await withReports(async page => {
+        await page.locator('#rp_to').fill('2015-08-08');
+        await page.locator('#treatments').click(); await show(page);
+        const alerts = [];
+        page.on('dialog', async dialog => {alerts.push(dialog.message()); await dialog.accept();});
+        await page.locator('.editTreatment[data*="stored-duration"]').click();
+        await page.locator('#rped_adnotes').fill('Synthetic note');
+        await page.getByRole('button', {name: 'Save', exact: true}).click(); await idle(page);
+        assert.deepEqual(alerts, []);
+        const puts = requests.filter(request => request.method === 'PUT');
+        assert.equal(puts.length, 1);
+        assert.strictEqual(puts[0].body.duration, 29.125);
+        assert.strictEqual(puts[0].body.percent, 10);
       });
     } finally {responses.set(key, previous);}
   });

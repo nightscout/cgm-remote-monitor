@@ -22,6 +22,10 @@ describe('client-core/typed-number', function () {
   it('answers null for an empty field', function () {
     for (const text of ['', '  ', null, undefined]) assert.equal(typedNumber(text), null);
   });
+  it('refuses three digits after the mark where a thousand is an ordinary value', function () {
+    for (const text of ['1,440', '1.440', '1,500', '-1,440', '1,000']) assert.ok(Number.isNaN(typedNumber(text, true)), text);
+    for (const [text, value] of [['1440', 1440], ['1,5', 1.5], ['1,44', 1.44], ['', null]]) assert.equal(typedNumber(text, true), value, text);
+  });
   it('does not guess when the text is not clearly one number', function () {
     for (const text of ['1,000', '1.000', '12,000', '12.000', '1,000.5', '1.000,5', '1,2,3', '7,5,', '7,', '5.', '7 5', '7,5 U', '5 x', '20%', 'abc', ',', '.', '-', '1e', '1e3', '1.5e-7',
       'NaN', 'Infinity', '0x10', '\u0661\u066c\u0660\u0660\u0660', '\u0667\u066b\u06f5']) {

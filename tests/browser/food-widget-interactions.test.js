@@ -173,6 +173,11 @@ describe('Food editor widget interactions', function () {
             assert.deepEqual(alerts.splice(0), [label + ': 1,000 is not a valid number']);
             await type(page.locator('#fe_' + id), typed);
           }
+          // A food can have 1500 kJ, so 1,500 is not read as 1.5.
+          await type(page.locator('#fe_energy'), '1,500');
+          await page.locator('#fe_editcreate').click();
+          assert.deepEqual(alerts.splice(0), ['Energy [kJ]: 1,500 is not a valid number']);
+          await type(page.locator('#fe_energy'), '99,5');
           assert.equal(writes.length, 0);
           await page.locator('#fe_editcreate').click();
           await page.waitForFunction(() => window.$.active === 0);

@@ -220,7 +220,9 @@ on, and both may change in a later release. See
   because AndroidAPS 3.4 cannot load a food list with decimals there.
   A Careportal duration of `1,5 hours` is 1.5 hours; it was read as 15. A duration
   or percent that is not clear, such as `1h 30` or `1,440 min`, is refused in the
-  same way: type `1440 min`.
+  same way: type `1440 min`. In the treatment editor in reports, the duration and
+  percent are read this way too; the duration there is in minutes (`1440`). A food's
+  energy such as `1,500` is refused: type `1500`.
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
