@@ -329,7 +329,7 @@
     "Clean Mongo treatments database": "Limpar banco de dados de tratamentos no Mongo",
     "Delete all documents from treatments collection older than 180 days": "Excluir todos os documentos da coleção de tratamentos mais antigos que 180 dias",
     "This task removes all documents from treatments collection that are older than 180 days. Useful when uploader battery status is not properly updated.": "Esta tarefa remove todos os documentos da coleção de tratamentos que são mais antigos do que 180 dias. Útil quando o status da bateria não é atualizado corretamente.",
-    "Delete old documents from treatments collection?": "Apagar todos os documentos da coleção devicestatus?",
+    "Delete old documents from treatments collection?": "Excluir documentos antigos da coleção de tratamentos?",
     "Admin Tools": "Ferramentas de administração",
     "Nightscout reporting": "Relatórios do Nightscout",
     "Cancel": "Cancelar",
