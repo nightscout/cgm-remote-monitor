@@ -47,7 +47,7 @@
         <div id="fe_data_header"></div>
         <div id="fe_data" style="width:100%;height:250px;overflow-x:hidden;overflow-y:scroll;"></div>
       </fieldset>
-      <fieldset class="browserSettings">
+      <fieldset class="browserSettings" id="fe_record">
         <legend><span class="translate">Record</span> (ID: <input type="text" id="fe_id">)</legend>
         <table>
           <tr>
@@ -55,14 +55,14 @@
               <span class="translate">Name</span>: <br><input type="text" id="fe_name">
             </td>
             <td>
-              <span class="translate">Portion</span>:<br><input type="text" id="fe_portion">
+              <label for="fe_portion" class="translate">Portion</label>:<br><input type="text" inputmode="decimal" id="fe_portion">
             </td>
             <td>
               <span class="translate">Unit</span>: <br><select id="fe_unit">
               </select>
             </td>
             <td>
-              <span class="translate">Carbs</span>: [g]<br><input type="number" id="fe_carbs">
+              <label for="fe_carbs" class="translate">Carbs</label>: [g]<br><input type="text" inputmode="decimal" id="fe_carbs">
             </td>
             <td>
               <span class="translate">GI</span>: <br><select id="fe_gi">
@@ -82,13 +82,13 @@
               <input type="text" id="fe_subcategory">
             </td>
             <td>
-              <span class="translate">Fat [g]</span>:<br><input type="number" id="fe_fat">
+              <label for="fe_fat" class="translate">Fat [g]</label>:<br><input type="text" inputmode="decimal" id="fe_fat">
             </td>
             <td>
-              <span class="translate">Protein [g]</span>:<br><input type="number" id="fe_protein">
+              <label for="fe_protein" class="translate">Protein [g]</label>:<br><input type="text" inputmode="decimal" id="fe_protein">
             </td>
             <td>
-              <span class="translate">Energy [kJ]</span>:<br><input type="number" id="fe_energy">
+              <label for="fe_energy" class="translate">Energy [kJ]</label>:<br><input type="text" inputmode="decimal" id="fe_energy">
             </td>
           </tr>
         </table>

@@ -6,9 +6,15 @@ All notable changes to cgm-remote-monitor are documented in this file.
 
 ### Fixed
 
-- **Decimal commas in dose fields:** Careportal, Loop remote forms and the
-  Bolus Wizard read `7,5` as 7.5 across browsers. Ambiguous entries such as
-  `1,000` are rejected. Backports nightscout/cgm-remote-monitor#9037.
+- **Decimal inputs:** The Careportal, Loop remote forms, Bolus Wizard, profile
+  editor, food editor, and reports share a decimal parser. A Careportal duration
+  of `1,5 hours` is 90 minutes, and `12,5%` is 12.5 percent. Ambiguous entries
+  such as `1,000` are rejected with the field name.
+- **Loop remote commands:** Send each command to Apple once with an eight-second
+  deadline. If delivery is uncertain, the error asks the user to check Loop
+  before resending.
+- **Treatments on the glucose chart:** Plot treatments at 39 mg/dL when their
+  matching glucose reading is LOW.
 - **Low alarms:** A reading of 39 mg/dL now triggers the urgent low alarm
   with both simple and predictive alarms. Values below 39 mg/dL still use
   the sensor error handling. Backports nightscout/cgm-remote-monitor#9031.

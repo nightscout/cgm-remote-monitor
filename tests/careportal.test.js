@@ -163,7 +163,7 @@ describe('careportal', function ( ) {
       containsLine('Event Type: Snack Bolus');
       containsLine('Blood Glucose: 100');
       containsLine('Carbs Given: 10');
-      containsLine('Insulin Given: 0.60');
+      containsLine('Insulin Given: 0.6');
       containsLine('Carb Time: 15 mins');
       containsLine('Notes: Testing');
       containsLine('Entered By: Dad');
@@ -177,6 +177,44 @@ describe('careportal', function ( ) {
 
     client.careportal.save();
 
+  });
+
+  it('names ambiguous durations and posts decimal hours and percent as intended', function () {
+    var client = window.Nightscout.client;
+    client.init();
+    client.careportal.prepare();
+    var mocks = mockTreatmentPost();
+    var alerts = [];
+
+    try {
+      window.alert = function (message) { alerts.push(message); };
+      $('#eventType').val('Temp Basal Start').trigger('change');
+      $('#duration').val('1,440 min');
+      client.careportal.save();
+      assert.equal(mocks.treatment, undefined);
+      assert.match(alerts[0], /^Duration: /);
+
+      $('#duration').val('1,5 hours');
+      $('#percent').val('1,000%').trigger('input');
+      client.careportal.save();
+      assert.equal(mocks.treatment, undefined);
+      assert.match(alerts[1], /^Percent: /);
+
+      $('#percent').val('-12,5 %').trigger('input');
+      client.careportal.save();
+      assert.equal(mocks.treatment.duration, 90);
+      assert.equal(mocks.treatment.percent, '-12.5');
+
+      $('#percent').val('').trigger('input');
+      $('#absolute').val('0,85').trigger('input');
+      client.careportal.save();
+      assert.equal(mocks.treatment.duration, 90);
+      assert.equal(mocks.treatment.absolute, 0.85);
+      assert.equal(mocks.treatment.percent, undefined);
+      assert.equal(alerts.length, 2);
+    } finally {
+      restoreTreatmentPost(mocks);
+    }
   });
 
   it('rejects malformed glucose and clears it when the next event hides the field', function () {

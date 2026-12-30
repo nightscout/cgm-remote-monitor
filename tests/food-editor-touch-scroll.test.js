@@ -98,11 +98,13 @@ function foodRecord (name, carbs) {
   };
 }
 
-describe('food editor: touch scrolling (#8192)', function () {
+describe('food editor', function () {
   let env;
   let state;
   let $;
   let priorOption;
+  let writes;
+  let alerts;
 
   beforeEach(function () {
     delete global.window;
@@ -114,6 +116,9 @@ describe('food editor: touch scrolling (#8192)', function () {
     delete require.cache[require.resolve('jquery-ui-bundle')];
     require('jquery-ui-bundle');
     $ = env.window.$;
+    writes = [];
+    alerts = [];
+    env.window.alert = function (message) { alerts.push(message); };
 
     const records = [foodRecord('Apple', 12), foodRecord('Banana', 23), foodRecord('Bread', 45)]
       .concat([0, 1].map(function quickpickRecord (position) {
@@ -124,6 +129,10 @@ describe('food editor: touch scrolling (#8192)', function () {
         };
       }));
     $.ajax = function foodAjax (url, options) {
+      if (typeof url !== 'string') {
+        writes.push({method: url.method, data: JSON.parse(JSON.stringify(url.data))});
+        return $.Deferred().resolve([{_id: 'created-food'}]).promise();
+      }
       assert.equal(url, '/api/v1/food.json');
       options.success(records);
       return { done: function done (callback) { callback(); return this; } };
@@ -132,6 +141,7 @@ describe('food editor: touch scrolling (#8192)', function () {
       client: {
         init: function init (callback) { callback(); }
         , headers: function headers () { return {}; }
+        , hashauth: {isAuthenticated: function () { return true; }}
         , translate: function translate (text) { return text; }
       }
     };
@@ -188,5 +198,40 @@ describe('food editor: touch scrolling (#8192)', function () {
     const winner = touchAction(handle, pageStylesheets());
     assert.equal(winner.value, 'none');
     assert.equal(winner.from, 'static/css/ui-darkness/jquery-ui.min.css .ui-draggable-handle');
+  });
+
+  it('rejects ambiguous food amounts and keeps whole nutrients when saving decimal portions', function () {
+    $('#fe_name').val('Soup');
+    $('#fe_portion').val('0,85');
+    $('#fe_carbs').val('12,5');
+    $('#fe_fat').val('2,2');
+    $('#fe_protein').val('0,5');
+    $('#fe_energy').val('1,500');
+    $('#fe_editcreate').trigger('click');
+    assert.equal(writes.length, 0);
+    assert.match(alerts[0], /^Energy \[kJ\]/);
+
+    $('#fe_energy').val('1500,5');
+    $('#fe_editcreate').trigger('click');
+    assert.equal(writes.length, 1);
+    const {method, data} = writes[0];
+    assert.equal(method, 'POST');
+    assert.equal(data.portion, 0.85);
+    assert.equal(data.carbs, 12);
+    assert.equal(data.fat, 2);
+    assert.equal(data.protein, 0);
+    assert.equal(data.energy, 1500);
+  });
+
+  it('keeps the previous quick-pick quantity until a clear amount is entered', function () {
+    const portion = '#fq_portions_qp-0_0';
+    $(portion).val('1,000').trigger('change');
+    assert.match(alerts[0], /^Portions/);
+    assert.match($('#fe_qpfieldset_0 legend').text(), /12 g/);
+
+    $(portion).val('1,5').trigger('change');
+    assert.match($('#fe_qpfieldset_0 legend').text(), /18 g/);
+    $('#fe_quickpick_save').trigger('click');
+    assert.equal(writes[0].data.foods[0].portions, 1.5);
   });
 });

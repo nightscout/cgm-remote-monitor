@@ -211,7 +211,7 @@ describe('profile-derived browser sinks', function () {
     should(env.window.profileInjected).equal(undefined);
   });
 
-  it('preserves treatment units, time and exact profile options when saving edits', function () {
+  it('preserves treatment units, time and exact profile options and reads decimal edits', function () {
     setupDom('<div id="treatments-report"></div>');
 
     let dialogButtons;
@@ -272,7 +272,8 @@ describe('profile-derived browser sinks', function () {
     const day = '2025-01-01';
     const createdAt = day + 'T00:12:34.567Z';
     const record = {_id: 'treatment-id', created_at: createdAt, utcOffset: -240,
-      eventType: 'Note', glucose: 180, units: 'mg/dl', date: Date.parse(createdAt)};
+      eventType: 'Note', glucose: 180, units: 'mg/dl', date: Date.parse(createdAt),
+      duration: 30.125, insulin: 0.25};
     function renderReports () {
       plugin.report({[day]: {treatments: [
         record,
@@ -303,6 +304,7 @@ describe('profile-derived browser sinks', function () {
     unchanged.notes.should.equal('edited note');
     unchanged.glucose.should.equal(record.glucose);
     unchanged.units.should.equal(record.units);
+    unchanged.duration.should.equal(record.duration);
     unchanged.created_at.should.equal('2024-12-31T20:12:34.567-04:00');
     unchanged.date.should.equal(record.date);
     refreshes.should.equal(0);
@@ -311,18 +313,42 @@ describe('profile-derived browser sinks', function () {
 
     renderReports();
     $('.editTreatment').first().trigger('click');
-    $('#rped_glucoseValue').val('11.2');
+    let warning;
+    env.window.alert = function (message) { warning = message; };
+    request = undefined;
+    $('#rped_duration').val('1,440');
+    dialogButtons[0].click.call($('#rp_edittreatmentdialog')[0]);
+    should(request).equal(undefined);
+    warning.should.startWith('Duration');
+    $('#rped_duration').val('12,5');
+    $('#rped_percent').val('%');
+    dialogButtons[0].click.call($('#rp_edittreatmentdialog')[0]);
+    should(request).equal(undefined);
+    warning.should.startWith('Percent');
+
+    $('#rped_glucoseValue').val('11,2');
+    $('#rped_percent').val('-12,5 %');
+    $('#rped_absolute').val('0,85');
+    $('#rped_proteinGiven').val('1,5');
+    $('#rped_insulinGiven').val(' ');
     $('#rped_eventTimeValue').val('01:32');
     dialogButtons[0].click.call($('#rp_edittreatmentdialog')[0]);
     const changed = JSON.parse(request.data);
     changed.glucose.should.equal(11.2);
     changed.units.should.equal('mmol');
+    changed.duration.should.equal(12.5);
+    changed.percent.should.equal(-12.5);
+    changed.absolute.should.equal(0.85);
+    changed.protein.should.equal(1.5);
+    should(changed.insulin).equal(undefined);
     changed.created_at.should.equal('2025-01-01T01:32:34.567+00:00');
     changed.date.should.equal(Date.parse('2025-01-01T01:32:34.567Z'));
   });
 
-  it('keeps profile editor option values exact while rendering names as text', function () {
+  it('renders profile names as text and saves decimal profile values as numbers', function () {
     setupDom(
+      '<form id="pe_form"><button type="submit">Save</button>' +
+      '<input id="pe_dia"><input id="pe_hr"><input id="pe_profile_name">' +
       '<select id="pe_profiles"></select>' +
       '<select id="pe_timezone"></select>' +
       '<select id="pe_databaserecords"></select>' +
@@ -330,7 +356,7 @@ describe('profile-derived browser sinks', function () {
       '<div id="pe_basal_placeholder"></div>' +
       '<div id="pe_ic_placeholder"></div>' +
       '<div id="pe_isf_placeholder"></div>' +
-      '<div id="pe_targetbg_placeholder"></div>'
+      '<div id="pe_targetbg_placeholder"></div></form>'
     );
 
     var store = {};
@@ -350,6 +376,7 @@ describe('profile-derived browser sinks', function () {
     var client = {
       ctx: {moment: moment, timezones: ['UTC']}
       , headers: function () { return {}; }
+      , hashauth: {isAuthenticated: function () { return true; }}
       , init: function (callback) { callback(); }
       , profilefunctions: profilefunctions
       , settings: {
@@ -358,11 +385,23 @@ describe('profile-derived browser sinks', function () {
         , timeFormat: 24
         , units: 'mg/dl'
       }
-      , translate: function (value) { return value; }
-      , utils: {cloneDeep: cloneDeep}
+      , translate: function (value, options) {
+        return options?.params ? value.replace('%1', options.params[0]) : value;
+      }
+      , utils: {cloneDeep: cloneDeep, mergeInputTime: function () { return record.startDate; }}
     };
     env.window.Nightscout = {client: client};
+    var saved;
+    var warning;
+    env.window.alert = function (message) { warning = message; };
     $.ajax = function (url, options) {
+      if (url.method === 'PUT') {
+        saved = JSON.parse(url.data).store[profileNames[0]];
+        return {
+          done: function () { return this; }
+          , fail: function () { return this; }
+        };
+      }
       options.success([record]);
       return {
         done: function (callback) {
@@ -376,5 +415,26 @@ describe('profile-derived browser sinks', function () {
 
     assertProfileOptions('#pe_profiles');
     $('#pe_profiles').val().should.equal(profileNames[0]);
+
+    $('#pe_basal_val_0').val('1,000');
+    $('#pe_form button').trigger('click');
+    should(saved).equal(undefined);
+    warning.should.match(/Basal rate: 1,000 is not a valid number/);
+    $('#pe_basal_val_0').val().should.equal('1,000');
+
+    $('#pe_basal_val_0').val('0,85');
+    $('#pe_dia').val('3,5');
+    $('#pe_hr').val('12,5');
+    $('#pe_isf_val_0').val('48,5');
+    $('#pe_ic_val_0').val('10,5');
+    $('#pe_targetbg_low_0').val('95,5');
+    $('#pe_form button').trigger('click');
+
+    saved.basal[0].value.should.equal(0.85);
+    saved.dia.should.equal(3.5);
+    saved.carbs_hr.should.equal(12.5);
+    saved.sens[0].value.should.equal(48.5);
+    saved.carbratio[0].value.should.equal(10.5);
+    saved.target_low[0].value.should.equal(95.5);
   });
 });

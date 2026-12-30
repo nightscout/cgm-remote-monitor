@@ -35,7 +35,8 @@ describe('report SGV loading and Daily Stats', function () {
       '<ul id="tabnav"></ul><div id="pluginchartplaceholders"></div>' +
       '<button id="rp_show">Show</button>' +
       '<input id="rp_from"><input id="rp_to">' +
-      '<input id="rp_targetlow"><input id="rp_targethigh">' +
+      '<div><label for="rp_targetlow">Target BG range bottom</label><input inputmode="decimal" id="rp_targetlow">' +
+      '<label for="rp_targethigh">top</label><input inputmode="decimal" id="rp_targethigh"></div>' +
       '<input id="rp_linear" type="radio"><input id="wrp_linear" type="radio">' +
       '<input id="rp_oldestontop" type="radio" checked>' +
       '<input id="rp_enabledate" type="checkbox" checked>' +
@@ -160,6 +161,20 @@ describe('report SGV loading and Daily Stats', function () {
     $('#rp_to').val(endDay);
     return show();
   }
+
+  it('refuses an ambiguous report target and uses decimal commas in the valid range', async function () {
+    const result = await renderReport([0, 300, 600], 'mmol');
+    let warning;
+    env.window.alert = function (message) { warning = message; };
+    $('#rp_targethigh').val('1,000');
+    $('#rp_show').trigger('click');
+    assert.match(warning, /^top/);
+
+    $('#rp_targetlow').val('2,7');
+    $('#rp_targethigh').val('11,2');
+    const updated = await result.showAgain();
+    assert.deepEqual([updated.table.Low, updated.table.Normal, updated.table.High], ['0%', '100%', '0%']);
+  });
 
   ['mg/dl', 'mmol'].forEach(function (units) {
     [
