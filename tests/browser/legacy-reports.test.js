@@ -1301,9 +1301,9 @@ describe('legacy reports in a real browser', function () {
         const save = page.getByRole('button', {name: 'Save', exact: true});
         await page.locator('.editTreatment[data*="decimal-comma"]').click();
         const fields = [['glucoseValue', 'glucose', '105,5', 105.5, 'Glucose Reading (mg/dL)'], ['carbsGiven', 'carbs', '12,5', 12.5, 'Carbs Given'],
-          ['proteinGiven', 'protein', '3,5', 3.5, 'Protein'], ['fatGiven', 'fat', '1,5', 1.5, 'Fat'],
+          ['proteinGiven', 'protein', '3,5', 4, 'Protein'], ['fatGiven', 'fat', '1,5', 2, 'Fat'],
           ['insulinGiven', 'insulin', '7,5', 7.5, 'Insulin Given'], ['absolute', 'absolute', '0,85', 0.85, 'Basal value'],
-          ['duration', 'duration', '1,5', 1.5, 'Duration'], ['percent', 'percent', '-12,5 %', -12.5, 'Percent']];
+          ['duration', 'duration', '1,5', 2, 'Duration'], ['percent', 'percent', '-12,5 %', -12.5, 'Percent']];
         for (const [id, , typed, , label] of fields) {
           await type(page, '#rped_' + id, '1,000');
           await save.click();

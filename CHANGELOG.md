@@ -223,6 +223,14 @@ on, and both may change in a later release. See
   same way: type `1440 min`. In the treatment editor in reports, the duration and
   percent are read this way too; the duration there is in minutes (`1440`). A food's
   energy such as `1,500` is refused: type `1500`.
+  Treatments an earlier version saved with a wrong amount are not corrected, and
+  reports still count them.
+- **Whole grams and minutes:** The Careportal and the treatment editor in reports
+  now round protein and fat to whole grams and a duration to whole minutes (at
+  least 1), because AndroidAPS 3.4 cannot load a treatment list with decimals
+  there. The Careportal confirmation shows the rounded number. Insulin, carbs,
+  glucose, targets, basal rates and percent keep their decimals. Stored values you
+  do not edit, and values other apps send, are not changed.
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`

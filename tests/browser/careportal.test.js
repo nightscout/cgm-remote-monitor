@@ -307,7 +307,8 @@ describe('careportal in a real browser', function () {
   }
   for (const testCase of [
     {eventType: 'Meal Bolus', typed: {'#insulinGiven': '7,5', '#carbsGiven': '12,5', '#proteinGiven': '3,5', '#fatGiven': '1,5'},
-      expected: {insulin: '7.5', carbs: '12.5', protein: '3.5', fat: '1.5'}, confirm: ['Insulin Given: 7.5', 'Carbs Given: 12.5']},
+      expected: {insulin: '7.5', carbs: '12.5', protein: '4', fat: '2'},
+      confirm: ['Insulin Given: 7.5', 'Carbs Given: 12.5', 'Protein Given: 4', 'Fat Given: 2']},
     {eventType: 'Correction Bolus', typed: {'#insulinGiven': ',5'}, expected: {insulin: '0.5'}, confirm: ['Insulin Given: 0.5']},
     {eventType: 'Correction Bolus', typed: {'#insulinGiven': '\u09ed,\u09eb'}, expected: {insulin: '7.5'}, confirm: ['Insulin Given: 7.5']},
     {eventType: 'BG Check', units: 'mmol', typed: {'#glucoseValue': '7,5'}, expected: {glucose: '7.5'}, confirm: ['Blood Glucose: 7.5']},
