@@ -48,6 +48,7 @@ describe('Loop notifications API v2', function () {
         calls.push({ notification: notification, tokens: tokens });
         return options.send ? options.send() : Promise.resolve({ sent: [{}], failed: [] });
       };
+      this.shutdown = function () {};
     };
     apn.Notification = function MockNotification () {};
 
@@ -84,10 +85,12 @@ describe('Loop notifications API v2', function () {
       .send(body || { eventType: 'Temporary Override Cancel' });
   }
 
-  function failedSend (reason) {
+  // As the library reports it: with the HTTP status APNs answered.
+  function failedSend (reason, status) {
     return function () {
       return Promise.resolve({ sent: [], failed: [{
         device: 'private-test-device-token',
+        status: status || 400,
         response: { reason: reason },
         error: { path: '/private/test/key.p8', token: 'private-test-token' }
       }] });
@@ -102,12 +105,11 @@ describe('Loop notifications API v2', function () {
     ['Unregistered', /no longer registered.*profile upload/],
     ['PayloadTooLarge', /too large.*Shorten the notes/],
     ['TooManyRequests', /too many requests.*rate limit/],
-    ['InternalServerError', /internal error.*service status/],
-    ['ServiceUnavailable', /temporarily unavailable.*service status/]
+    ['ServiceUnavailable', /temporarily unavailable.*service status/, 503]
   ].forEach(function (testCase) {
     var reason = testCase[0];
     it('shows the APNs headline for ' + reason + ' without exposing delivery details', async function () {
-      var fixture = makeApp({ send: failedSend(reason) });
+      var fixture = makeApp({ send: failedSend(reason, testCase[2]) });
       var response = await post(fixture);
       assert.equal(response.status, 500);
       assert(response.text.startsWith('Failed to send notification (APNs: ' + reason + '). '));
@@ -133,32 +135,43 @@ describe('Loop notifications API v2', function () {
     });
   });
 
-  it('keeps unexpected provider rejections opaque', async function () {
+  it('reports unconfirmed delivery without exposing unexpected provider rejections', async function () {
     var fixture = makeApp({ send: function () {
       return Promise.reject(new Error('private-test-token /private/test/key.p8'));
     } });
     var response = await post(fixture);
     assert.equal(response.status, 500);
-    assert.equal(response.text, unexpectedMessage);
+    assert.equal(response.text, 'Nightscout did not get a clear answer from Apple, so ' + notKnown);
     assert(logs.some(function (args) {
       return args[0] === 'Unexpected error during APNs delivery:' &&
         args[1].message === 'private-test-token /private/test/key.p8';
     }));
   });
 
-  it('explains when APNs provides no failure details', async function () {
+  // The command may have reached Loop, so neither a success nor a failure is claimed.
+  var notKnown = 'it is not known whether Loop received this command. It may still arrive. Check Loop before sending it again.';
+
+  it('says the outcome is not known when APNs provides no failure details', async function () {
     var fixture = makeApp({ send: function () { return Promise.resolve({ sent: [], failed: [] }); } });
     var response = await post(fixture);
     assert.equal(response.status, 500);
-    assert.equal(response.text, 'Failed to send notification: APNs did not provide failure details. Ask the Nightscout administrator to check the server logs for details.');
+    assert.equal(response.text, 'Nightscout did not get a clear answer from Apple, so ' + notKnown);
   });
 
   [undefined, null, ''].forEach(function (reason, index) {
-    it('explains an APNs response with no reason ' + index, async function () {
+    it('says the outcome is not known for an APNs response with no reason ' + index, async function () {
       var response = await post(makeApp({ send: failedSend(reason) }));
       assert.equal(response.status, 500);
-      assert.equal(response.text, 'Failed to send notification: APNs did not provide a failure reason. Ask the Nightscout administrator to check the server logs for details.');
+      assert.equal(response.text, 'Nightscout did not get a clear answer from Apple, so ' + notKnown);
     });
+  });
+
+  it('says the outcome is not known after an internal error at Apple', async function () {
+    var response = await post(makeApp({ send: function () {
+      return Promise.resolve({ sent: [], failed: [{ device: 'private-test-device-token', status: 500, error: new Error('private-test-token') }] });
+    } }));
+    assert.equal(response.status, 500);
+    assert.equal(response.text, 'Apple reported an error of its own (APNs: InternalServerError), so ' + notKnown);
   });
 
   [
