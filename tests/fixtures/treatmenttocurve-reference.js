@@ -1,4 +1,4 @@
-// Verbatim copy of lib/data/treatmenttocurve.js at e87db52b0 (linear scans), the oracle for data.treatmenttocurve.property.test.js and the microbench.
+// Linear-scan reference based on lib/data/treatmenttocurve.js at e87db52b0, with 39 counted as a reading (BF-321).
 'use strict';
 
 var consts = require('../../lib/constants');
@@ -17,7 +17,7 @@ module.exports = function fitTreatmentsToBGCurve (ddata, env, ctx) {
   function updateTreatmentBG(treatment) {    function mgdlByTime() {
 
       var withBGs = ddata.sgvs.filter(function(d) {
-        return d.mgdl > 39 || settings.isEnabled('rawbg');
+        return d.mgdl >= 39 || settings.isEnabled('rawbg');
       });      var beforeTreatment = withBGs.slice().reverse().find(function (d) {
         return d.mills <= treatment.mills;
       });

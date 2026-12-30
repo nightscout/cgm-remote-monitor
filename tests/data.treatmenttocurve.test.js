@@ -34,4 +34,16 @@ describe('Data', function ( ) {
     ddata.treatments[4].mgdl.should.equal(90);
   });
 
+  it('uses a LOW reading for treatment placement and skips a sensor error', function () {
+    [[39, 39], [38, 110]].forEach(function ([latest, expected]) {
+      var ddata = require('../lib/data/ddata')();
+      ddata.sgvs = [{mgdl: 110, mills: before}, {mgdl: latest, mills: now}];
+      ddata.treatments = [{_id: 'low_1', mills: now + 60000, eventType: 'Announcement'}];
+
+      fitTreatmentsToBGCurve(ddata, { settings: settings }, { language: require('../lib/language')() });
+
+      ddata.treatments[0].mgdl.should.equal(expected);
+    });
+  });
+
 });
