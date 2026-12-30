@@ -66,7 +66,9 @@
                 {:else}
                   <td>
                     {#if selectedStyle === 'pie'}
-                      <DonutChart bands={row.bands} size={64} label={translate('Glucose distribution')} innerRadius={0} />
+                      <div class="dailystats-pie">
+                        <DonutChart bands={row.bands} size={64} label={translate('Glucose distribution')} innerRadius={0} />
+                      </div>
                     {:else}
                       <TirBar bands={row.bands} />
                     {/if}
@@ -94,3 +96,9 @@
     </div>
   </div>
 </section>
+
+<style>
+  .dailystats-pie {
+    min-width: 64px;
+  }
+</style>
