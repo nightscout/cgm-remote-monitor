@@ -1,8 +1,8 @@
 'use strict';
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const agp = require('../lib/report/agp-data');
-const pentagon = require('../lib/report/pentagon');
+const agp = require('../lib/report_plugins/shared/agp-data');
+const pentagon = require('../lib/report_plugins/glucose-distribution/pentagon');
 const MIN = 60000;
 const profile = zone => ({parseInTimezone: day => moment.tz(day, zone), applyTimezone: value => value.tz(zone)});
 const record = (time, value) => ({displayTime: new Date(time), bgValue: value});

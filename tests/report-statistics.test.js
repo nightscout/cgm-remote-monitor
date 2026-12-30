@@ -1,6 +1,6 @@
 'use strict';
 const assert = require('node:assert/strict');
-const ss = require('../lib/report/statistics');
+const ss = require('../lib/report_plugins/shared/statistics');
 const oracle = require('./fixtures/report-statistics-oracle.json');
 
 describe('Local report statistics against recorded 0.7.0 results', function () {

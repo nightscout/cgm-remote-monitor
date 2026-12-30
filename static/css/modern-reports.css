@@ -131,7 +131,7 @@
 }
 
 /* Report dialogs and hover details follow the same light canvas. */
-.modern-ui .report-page :is(#percentile-tooltip, .hourlystats-tooltip) { background: var(--bg-surface); color: var(--text-body); border: 1px solid var(--border-percentile-tooltip); box-shadow: 0 4px 16px var(--shadow-percentile-tooltip-2); }
+.modern-ui .report-page :is(#percentile-tooltip, .hourly-stats-tooltip) { background: var(--bg-surface); color: var(--text-body); border: 1px solid var(--border-percentile-tooltip); box-shadow: 0 4px 16px var(--shadow-percentile-tooltip-2); }
 .modern-ui .report-page .ui-dialog { background: var(--bg-surface); color: var(--text-body); border-color: var(--border-percentile-tooltip); color-scheme: light; }
 .modern-ui .report-page .ui-dialog-titlebar { background: var(--bg-surface); color: var(--text-body); border-color: var(--border-subtle); }
 .modern-ui .report-page .ui-dialog-content { background: var(--bg-surface); color: var(--text-body); }

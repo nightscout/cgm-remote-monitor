@@ -1,7 +1,7 @@
 'use strict';
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const model = require('../lib/report/agp-data');
+const model = require('../lib/report_plugins/shared/agp-data');
 const profile = timezone => ({parseInTimezone: value => moment.tz(value, timezone), applyTimezone: value => value.tz(timezone)});
 const record = (date, bgValue = 120) => ({displayTime: new Date(date), bgValue});
 const minute = 60000;

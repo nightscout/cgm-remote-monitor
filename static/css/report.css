@@ -509,7 +509,7 @@ label {
 .treatment-action-icon { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Fill and size of chart elements that used to be set as SVG attributes. */
-:is(.daily-chart-svg, #weektoweekcharts, #calibrations-chart, #hourlystats-overviewchart) .daily-chart-background { fill: var(--fill-surface); }
+:is(.daily-chart-svg, #weektoweekcharts, #calibrations-chart, #hourly-stats-overviewchart) .daily-chart-background { fill: var(--fill-surface); }
 #agp-chart .percentile-target-band { fill: var(--fill-target-band); }
 #agp-chart .percentile-band-outer { fill: var(--fill-agp-chart-percentile-band-outer); }
 #agp-chart .percentile-band-inner { fill: var(--fill-agp-chart-percentile-band-inner); }
@@ -697,7 +697,7 @@ label {
   --text-daily-tooltip-basal-strong: var(--color-blue-09);
   --text-heading-muted: var(--color-blue-10);
   --text-gd-pentagon-coverage: var(--color-blue-10);
-  --text-hourlystats-tooltip: var(--color-neutral-09);
+  --text-hourly-stats-tooltip: var(--color-neutral-09);
   --text-inverse: var(--color-neutral-17);
   --text-loopalyzer: var(--color-neutral-07);
   --text-rp-loopalyzertimeshiftinput-is-disabled: var(--color-neutral-13);
@@ -815,7 +815,7 @@ label {
   --border-agp-daily-cell-hover: var(--color-blue-13);
   --border-daily-tooltip-header: var(--color-neutral-20);
   --border-table-classic: var(--color-neutral-15);
-  --border-hourlystats-tooltip: var(--color-neutral-15);
+  --border-hourly-stats-tooltip: var(--color-neutral-15);
   --border-td-table: var(--color-neutral-17);
   --border-report-bordered-table: var(--color-neutral-14);
   --border-subtle: var(--color-neutral-17);
@@ -923,7 +923,7 @@ label {
   --shadow-tooltip-daytoday-reading-tooltip: var(--color-alpha-14);
   --shadow-daytodaycharts-table: var(--color-alpha-34);
   --shadow-wtw-card: var(--color-alpha-27);
-  --shadow-hourlystats-tooltip: var(--color-alpha-11);
+  --shadow-hourly-stats-tooltip: var(--color-alpha-11);
   --shadow-percentile-tooltip: var(--color-alpha-06);
   --shadow-gd-vseg: var(--color-alpha-05);
   --shadow-agp-tir-seg-agp-band-target: var(--color-green-06);

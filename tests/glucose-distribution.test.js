@@ -10,7 +10,7 @@ const domGlobals = require('./fixtures/dom-globals');
 const svelteRoot = path.dirname(require.resolve('svelte/package.json'));
 const { flushSync: flushSvelte } = require(path.join(svelteRoot, 'src/index-client.js'));
 
-describe('glucosedistribution report', function distributionReportTests () {
+describe('glucose-distribution report', function distributionReportTests () {
   let env;
   let state;
   let $;
@@ -27,7 +27,7 @@ describe('glucosedistribution report', function distributionReportTests () {
   afterEach(function cleanupReportDOM (done) {
     // clean up after the mounted Svelte view is no longer needed
     setTimeout(function restoreReportDOM () {
-      delete require.cache[require.resolve('../lib/report_plugins/glucosedistribution')];
+      delete require.cache[require.resolve('../lib/report_plugins/glucose-distribution')];
       domGlobals.restoreDomGlobals(state);
       done();
     }, 10);
@@ -61,7 +61,7 @@ describe('glucosedistribution report', function distributionReportTests () {
       }
     };
 
-    const plugin = require('../lib/report_plugins/glucosedistribution')();
+    const plugin = require('../lib/report_plugins/glucose-distribution')();
     const node = plugin.html(client);
     $('body').append(node);
     const view = node.svelteInstance;
@@ -88,12 +88,12 @@ describe('glucosedistribution report', function distributionReportTests () {
   }
 
   function overallReadings () {
-    return parseInt($('#glucosedistribution-report table tr:last td').eq(2).text(), 10);
+    return parseInt($('#glucose-distribution-report table tr:last td').eq(2).text(), 10);
   }
 
   // Stability tiles: value and unit are separate elements
   function statValue (index) {
-    const tile = $('#glucosedistribution-stability .report-stat').eq(index);
+    const tile = $('#glucose-distribution-stability .report-stat').eq(index);
     return tile.find('.report-stat-value').contents().first().text() + ' ' + tile.find('.report-stat-unit').text();
   }
 
@@ -103,7 +103,7 @@ describe('glucosedistribution report', function distributionReportTests () {
 
   function rangeCells (label) {
     // Numerical regressions identify the band, independently of display order.
-    const row = $('#glucosedistribution-report table tr').filter(function () {
+    const row = $('#glucose-distribution-report table tr').filter(function () {
       const heading = $(this).find('td:first strong').text().trim();
       return heading === label + ':' || heading.startsWith(label + ' (');
     });
@@ -153,14 +153,14 @@ describe('glucosedistribution report', function distributionReportTests () {
       const cells = rangeCells(example.label);
       cells.eq(1).text().should.equal('0.3%');
       cells.eq(2).text().should.equal('1');
-      $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal(example.average);
+      $('#glucose-distribution-report table tr:last td').eq(3).text().should.equal(example.average);
     });
   });
 
   it('displays higher bands first and keeps Overall last', function () {
     renderReport([reading(0, 100)]);
 
-    $('#glucosedistribution-report table td:first-child strong').toArray().map(function (node) {
+    $('#glucose-distribution-report table td:first-child strong').toArray().map(function (node) {
       return node.textContent.trim();
     }).should.eql(['High (>=180):', 'In Range:', 'Low (<80):', 'Overall:']);
   });
@@ -174,7 +174,7 @@ describe('glucosedistribution report', function distributionReportTests () {
     records.length.should.equal(4);
     overallReadings().should.equal(5);
     inRangeReadings().should.equal(5);
-    $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('102.0');
+    $('#glucose-distribution-report table tr:last td').eq(3).text().should.equal('102.0');
     statValue(0).should.equal('288 mg/dl');
     statValue(3).should.equal('12 mg/dl');
   });
@@ -189,7 +189,7 @@ describe('glucosedistribution report', function distributionReportTests () {
 
     // 01:00 through 01:55 contains 12 readings and eleven five-minute intervals.
     overallReadings().should.equal(12);
-    $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal('117.5');
+    $('#glucose-distribution-report table tr:last td').eq(3).text().should.equal('117.5');
     statValue(0).should.equal('288 mg/dl');
     statValue(3).should.equal('12 mg/dl');
   });
@@ -216,7 +216,7 @@ describe('glucosedistribution report', function distributionReportTests () {
       renderReport(records, [1], profile);
 
       overallReadings().should.equal(12);
-      $('#glucosedistribution-report table tr:last td').eq(3).text().should.equal(example.average);
+      $('#glucose-distribution-report table tr:last td').eq(3).text().should.equal(example.average);
     });
   });
 

@@ -164,7 +164,7 @@
         "tests/clock-token-link.test.js",
         "tests/editor-navigation.test.js",
         "tests/food-editor-touch-scroll.test.js",
-        "tests/glucosedistribution.test.js",
+        "tests/glucose-distribution.test.js",
         "tests/hourly-basal-report.test.js",
         "tests/loopalyzer-report.test.js",
         "tests/modern-panels.test.js",

@@ -97,7 +97,7 @@
       "data": 0
     }
   ],
-  "hourlystats-overviewchart": [
+  "hourly-stats-overviewchart": [
     {
       "candle": true,
       "data": [
@@ -7158,7 +7158,7 @@
       ]
     }
   ],
-  "glucosedistribution-overviewchart": [
+  "glucose-distribution-overviewchart": [
     19,
     0,
     0

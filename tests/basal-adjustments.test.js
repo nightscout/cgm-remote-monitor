@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const adjustments = require('../lib/report/basal-adjustments');
+const adjustments = require('../lib/report_plugins/shared/basal-adjustments');
 const createProfile = require('../lib/profilefunctions');
 const HOUR = 3600000;
 const DAY = '2026-10-21';

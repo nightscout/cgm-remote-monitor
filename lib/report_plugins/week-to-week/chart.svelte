@@ -1,6 +1,6 @@
 <script>
   import * as d3 from '../../d3.mjs';
-  import ChartAxes from '../../report/chart-axes.svelte';
+  import ChartAxes from '../shared/chart-axes.svelte';
 
   /**
    * One week of the Week-to-week report (REPORTS-concept_DE.md, Abschnitt 9.4).

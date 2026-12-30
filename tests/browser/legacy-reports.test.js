@@ -297,8 +297,8 @@ describe('legacy reports in a real browser', function () {
         assert.equal(Object.hasOwn(body, 'created_at'), false);
         assert.equal(Object.hasOwn(body, 'mills'), false);
       }
-      await page.locator('#dailystats').click();
-      const daily = await page.locator('#dailystats-report > table').evaluate(table => Array.from(table.rows).slice(1).map(row => Array.from(row.cells, cell => cell.textContent)));
+      await page.locator('#daily-stats').click();
+      const daily = await page.locator('#daily-stats-report > table').evaluate(table => Array.from(table.rows).slice(1).map(row => Array.from(row.cells, cell => cell.textContent)));
       assert.ok(daily.some(row => row.slice(2, 6).join('|') === '0%|100%|0%|2'));
       // The raw hourly count is independent of the distribution report's
       // interpolation/cleaning.
@@ -307,11 +307,11 @@ describe('legacy reports in a real browser', function () {
       const populated = daily.filter(row => row.length === 15);
       assert.equal(populated.length, 8);
       assert.equal(populated.reduce((sum, row) => sum + Number(row[5]), 0), 16);
-      const distribution = await page.locator('#glucosedistribution-report tr').evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
+      const distribution = await page.locator('#glucose-distribution-report tr').evaluateAll(rows => rows.map(row => Array.from(row.cells, cell => cell.textContent)));
       // #8812 removed the duplicated first sample: ten of twenty are in range.
       assert.ok(distribution.some(row => row[0].trim() === 'In Range (70–180):' && row[1] === '50.0%' && row[2] === '10'), JSON.stringify(distribution));
       assert.equal(distribution.find(row => row[0].trim() === 'Overall:')[2], '20');
-      const hourly = await page.locator('#hourlystats-report td').allTextContents();
+      const hourly = await page.locator('#hourly-stats-report td').allTextContents();
       assert.ok(hourly.includes('16 (100%)'));
       assert.equal(await page.locator('#success-grid').count(), 1);
       assert.ok((await page.locator('#calibrations-placeholder').textContent()).includes('Calibration: Scale: 1.10 Intercept: 31102 Slope: 776.91'));
@@ -335,7 +335,7 @@ describe('legacy reports in a real browser', function () {
             }));
             const data = {alldays: 2, allstatsrecords: records,
               '2015-08-08': {statsrecords: records}, '2015-08-09': {statsrecords: []}};
-            for (const name of ['glucosedistribution', 'dailystats']) {
+            for (const name of ['glucose-distribution', 'daily-stats']) {
               const plugin = window.Nightscout.report_plugins(name);
               document.getElementById(name + '-placeholder').replaceChildren(plugin.html(client));
               plugin.report(data, ['2015-08-09', '2015-08-08'], {targetLow: 70, targetHigh: 180});
@@ -344,79 +344,79 @@ describe('legacy reports in a real browser', function () {
         }
         await renderCharts();
         const requestCount = requests.length;
-        const distributionStats = await page.locator('#glucosedistribution-report').textContent();
-        const dailyStats = await page.locator('#dailystats-report tr').evaluateAll(rows =>
+        const distributionStats = await page.locator('#glucose-distribution-report').textContent();
+        const dailyStats = await page.locator('#daily-stats-report tr').evaluateAll(rows =>
           rows.map(row => Array.from(row.cells).slice(1).map(cell => cell.textContent)));
-        assert.equal(await page.locator('#glucosedistribution-chartstyle-bar').isChecked(), true);
-        assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
-        await page.locator('#glucosedistribution').click();
-        await page.locator('#glucosedistribution-chartstyle-bar').focus();
+        assert.equal(await page.locator('#glucose-distribution-chartstyle-bar').isChecked(), true);
+        assert.equal(await page.locator('#daily-stats-chartstyle-bar').isChecked(), true);
+        await page.locator('#glucose-distribution').click();
+        await page.locator('#glucose-distribution-chartstyle-bar').focus();
         await page.keyboard.press('ArrowRight');
-        assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
-        const overview = page.locator('#glucosedistribution-overviewchart');
+        assert.equal(await page.locator('#glucose-distribution-chartstyle-pie').isChecked(), true);
+        const overview = page.locator('#glucose-distribution-overviewchart');
         assert.equal(await overview.locator('svg path').count(), 3);
         assert.equal(await overview.locator('.gd-vbar').count(), 0);
         assert.deepEqual(await overview.locator('path title').allTextContents(),
           ['Low (54–69): 25.0%', 'In Range (70–180): 50.0%', 'High (181–250): 25.0%']);
-        assert.equal(await page.locator('#glucosedistribution-report').textContent(), distributionStats);
-        assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
-        await page.locator('input[name="glucosedistribution-rangemode"][value="tight"]').check();
+        assert.equal(await page.locator('#glucose-distribution-report').textContent(), distributionStats);
+        assert.equal(await page.locator('#daily-stats-chartstyle-bar').isChecked(), true);
+        await page.locator('input[name="glucose-distribution-rangemode"][value="tight"]').check();
         assert.ok((await overview.locator('svg').getAttribute('aria-label')).includes('In Tight Range'));
-        await page.locator('#glucosedistribution-0').uncheck();
+        await page.locator('#glucose-distribution-0').uncheck();
         assert.equal(await overview.locator('svg path').count(), 2);
-        const filteredStats = await page.locator('#glucosedistribution-report').textContent();
-        await page.locator('#glucosedistribution-chartstyle-bar').check();
+        const filteredStats = await page.locator('#glucose-distribution-report').textContent();
+        await page.locator('#glucose-distribution-chartstyle-bar').check();
         assert.equal(await overview.locator('.gd-vbar').count(), 1);
-        assert.equal(await page.locator('#glucosedistribution-report').textContent(), filteredStats);
-        await page.locator('#glucosedistribution-chartstyle-pie').check();
-        await page.locator('#glucosedistribution-1').uncheck();
+        assert.equal(await page.locator('#glucose-distribution-report').textContent(), filteredStats);
+        await page.locator('#glucose-distribution-chartstyle-pie').check();
+        await page.locator('#glucose-distribution-1').uncheck();
         assert.equal(await overview.locator('svg, .gd-vbar').count(), 0, 'empty hour selections clear the chart');
-        assert.equal(await page.locator('#glucosedistribution-days').textContent(), 'Result is empty');
-        await page.locator('#glucosedistribution-0').check();
-        await page.locator('#glucosedistribution-1').check();
+        assert.equal(await page.locator('#glucose-distribution-days').textContent(), 'Result is empty');
+        await page.locator('#glucose-distribution-0').check();
+        await page.locator('#glucose-distribution-1').check();
 
-        await page.locator('#dailystats').click();
-        await page.locator('#dailystats-chartstyle-pie').check();
-        assert.equal(await page.locator('#dailystats-report .report-distribution-pie').count(), 1, 'empty days have no chart');
-        assert.deepEqual(await page.locator('#dailystats-report .report-distribution-pie path title').allTextContents(),
+        await page.locator('#daily-stats').click();
+        await page.locator('#daily-stats-chartstyle-pie').check();
+        assert.equal(await page.locator('#daily-stats-report .report-distribution-pie').count(), 1, 'empty days have no chart');
+        assert.deepEqual(await page.locator('#daily-stats-report .report-distribution-pie path title').allTextContents(),
           ['Low: 25%', 'In Range: 50%', 'High: 25%']);
-        assert.deepEqual(await page.locator('#dailystats-report tr').evaluateAll(rows =>
+        assert.deepEqual(await page.locator('#daily-stats-report tr').evaluateAll(rows =>
           rows.map(row => Array.from(row.cells).slice(1).map(cell => cell.textContent))), dailyStats);
         if (process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS) {
-          await page.locator('#dailystats-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-daily.png'});
+          await page.locator('#daily-stats-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-daily.png'});
         }
         await page.emulateMedia({media: 'print'});
-        assert.equal(await page.locator('#dailystats-placeholder .report-chart-style').isVisible(), false);
-        assert.equal(await page.locator('#dailystats-report .report-distribution-pie').isVisible(), true);
+        assert.equal(await page.locator('#daily-stats-placeholder .report-chart-style').isVisible(), false);
+        assert.equal(await page.locator('#daily-stats-report .report-distribution-pie').isVisible(), true);
         await page.emulateMedia({media: 'screen'});
-        await page.locator('#dailystats-chartstyle-bar').check();
-        assert.equal(await page.locator('#dailystats-report .tir-bar-svg').count(), 1);
-        assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
+        await page.locator('#daily-stats-chartstyle-bar').check();
+        assert.equal(await page.locator('#daily-stats-report .tir-bar-svg').count(), 1);
+        assert.equal(await page.locator('#glucose-distribution-chartstyle-pie').isChecked(), true);
         assert.equal(requests.length, requestCount, 'chart switches use already loaded data');
 
         // Recreate report controls as on a fresh visit, reading browser preferences.
         await renderCharts();
-        assert.equal(await page.locator('#glucosedistribution-chartstyle-pie').isChecked(), true);
-        assert.equal(await page.locator('#dailystats-chartstyle-bar').isChecked(), true);
+        assert.equal(await page.locator('#glucose-distribution-chartstyle-pie').isChecked(), true);
+        assert.equal(await page.locator('#daily-stats-chartstyle-bar').isChecked(), true);
         assert.equal(await overview.locator('svg path').count(), 3);
-        await page.locator('#glucosedistribution').click();
+        await page.locator('#glucose-distribution').click();
         if (process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS) {
-          await page.locator('#glucosedistribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-distribution.png'});
+          await page.locator('#glucose-distribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-distribution.png'});
         }
         await page.setViewportSize({width: 375, height: 812});
-        await page.locator('#glucosedistribution-chartstyle-pie').scrollIntoViewIfNeeded();
-        const controls = await page.locator('#glucosedistribution-placeholder .report-chart-style:not(#glucosedistribution-rangeselect)').boundingBox();
+        await page.locator('#glucose-distribution-chartstyle-pie').scrollIntoViewIfNeeded();
+        const controls = await page.locator('#glucose-distribution-placeholder .report-chart-style:not(#glucose-distribution-rangeselect)').boundingBox();
         assert.ok(controls.width <= 375, 'chart controls fit a phone viewport');
         if (process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS) {
-          await page.locator('#glucosedistribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-phone.png'});
+          await page.locator('#glucose-distribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_REPORT_STYLE_SCREENSHOTS + '/' + theme + '-phone.png'});
         }
         await page.emulateMedia({media: 'print'});
-        assert.equal(await page.locator('#glucosedistribution-placeholder .report-chart-style:not(#glucosedistribution-rangeselect)').isVisible(), false);
+        assert.equal(await page.locator('#glucose-distribution-placeholder .report-chart-style:not(#glucose-distribution-rangeselect)').isVisible(), false);
         assert.equal(await overview.locator('svg').isVisible(), true);
         await page.emulateMedia({media: 'screen'});
         await page.reload();
-        assert.deepEqual(await page.evaluate(() => [localStorage.getItem('reportChartStyle_glucosedistribution'),
-          localStorage.getItem('reportChartStyle_dailystats')]), ['pie', 'bar']);
+        assert.deepEqual(await page.evaluate(() => [localStorage.getItem('reportChartStyle_glucose-distribution'),
+          localStorage.getItem('reportChartStyle_daily-stats')]), ['pie', 'bar']);
       });
     });
   }
@@ -519,7 +519,7 @@ describe('legacy reports in a real browser', function () {
             document.getElementById('rp_optionsbasal').checked = false;
           }, theme);
           await page.locator('#rp_to').fill('2015-08-09');
-          await page.locator('#hourlystats').click();
+          await page.locator('#hourly-stats').click();
           await show(page);
           assert.equal(await page.locator('#daytodaycharts svg').count(), 0, 'Day to Day has never been drawn');
           const section = page.locator('#hourly-basal-adjustments');
@@ -531,13 +531,13 @@ describe('legacy reports in a real browser', function () {
           const requestCount = requests.length;
           await page.locator('#daytoday').click();
           await page.locator('#daytodaycharts svg').first().waitFor();
-          await page.locator('#hourlystats').click();
+          await page.locator('#hourly-stats').click();
           assert.deepEqual(await row.locator('td').allTextContents(), baseline);
           assert.equal(requests.length, requestCount, 'Tab changes use the loaded data');
           await page.locator('#daytoday').click();
           await page.locator('#rp_optionsbasal').check();
           await show(page);
-          await page.locator('#hourlystats').click();
+          await page.locator('#hourly-stats').click();
           assert.deepEqual(await row.locator('td').allTextContents(), baseline, 'Drawing basal charts leaves statistics unchanged');
           if (process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS) {
             await section.screenshot({path: process.env.NIGHTSCOUT_HOURLY_SCREENSHOTS + '/' + theme + '-desktop.png'});
@@ -581,7 +581,7 @@ describe('legacy reports in a real browser', function () {
           assert.equal(JSON.parse(await edit.getAttribute('data')).profile, 'Exercise');
           await page.locator('#daytoday').click();
           await page.locator('#rp_optionsbasal').check(); await show(page);
-          await page.locator('#hourlystats').click();
+          await page.locator('#hourly-stats').click();
           const hour = page.locator('#hourly-basal-adjustments tbody tr td').nth(6);
           assert.equal(await hour.locator('.basal-net').textContent(), '0.00');
           await page.locator('#loopalyzer').click(); await show(page);
@@ -613,9 +613,9 @@ describe('legacy reports in a real browser', function () {
         await withReports(async page => {
           await page.evaluate(theme => {window.Nightscout.client.settings.theme = theme;}, theme);
           await page.locator('#rp_to').fill('2015-08-08');
-          await page.locator('#glucosedistribution').click();
-          await page.locator('#glucosedistribution-0').uncheck(); await show(page);
-          const distribution = page.locator('#glucosedistribution-report');
+          await page.locator('#glucose-distribution').click();
+          await page.locator('#glucose-distribution-0').uncheck(); await show(page);
+          const distribution = page.locator('#glucose-distribution-report');
           const first = await distribution.textContent();
           assert.ok(first.includes('100.0%3'), first);
           assert.equal(await page.evaluate(() => window.Nightscout.client.sbx.data.profile.getTimezone()), 'UTC');
@@ -623,7 +623,7 @@ describe('legacy reports in a real browser', function () {
           assert.equal(await distribution.textContent(), first);
           await page.locator('#daytoday').click(); await show(page);
           await page.locator('#loopalyzer').click(); await idle(page);
-          await page.locator('#glucosedistribution').click();
+          await page.locator('#glucose-distribution').click();
           assert.equal(await distribution.textContent(), first);
           assert.equal(await page.evaluate(() => window.Nightscout.client.sbx.data.profile.getTimezone()), 'UTC');
           // Fetch another day after the historical calculation: query boundaries
@@ -639,7 +639,7 @@ describe('legacy reports in a real browser', function () {
   }
 
   async function renderPentagonFixture(page) {
-    await page.locator('#glucosedistribution').click();
+    await page.locator('#glucose-distribution').click();
     await page.evaluate(() => {
       window.renderPentagonFixture = (count = 288) => {
         const profile = window.Nightscout.client.sbx.data.profile;
@@ -647,7 +647,7 @@ describe('legacy reports in a real browser', function () {
         const records = Array.from({length: count}, (_, i) => ({
           displayTime: new Date(start + i * 300000), bgValue: i < 144 ? 60 : 200, sgv: i < 144 ? 60 : 200
         }));
-        window.Nightscout.report_plugins('glucosedistribution').report(
+        window.Nightscout.report_plugins('glucose-distribution').report(
           {allstatsrecords: records, alldays: 1}, ['2015-08-08'], {targetLow: 70, targetHigh: 180});
       };
       window.renderPentagonFixture();
@@ -668,10 +668,10 @@ describe('legacy reports in a real browser', function () {
       assert.match(await page.locator('.gd-pentagon-message').textContent(), /16 hours 48 minutes/);
       await page.clock.setFixedTime(new Date('2025-01-01T12:00:00Z'));
       await page.evaluate(() => window.renderPentagonFixture());
-      await page.locator('#glucosedistribution-0').uncheck();
+      await page.locator('#glucose-distribution-0').uncheck();
       assert.equal(await page.locator('.gd-pentagon-score').count(), 0);
       assert.match(await page.locator('.gd-pentagon-message').textContent(), /all 24 hours/);
-      await page.locator('#glucosedistribution-0').check();
+      await page.locator('#glucose-distribution-0').check();
       assert.match(await page.locator('.gd-pentagon-score').textContent(), /^PGR: /);
       if (process.env.NIGHTSCOUT_PENTAGON_SCREENSHOT) await page.locator('.gd-pentagon').screenshot({path: process.env.NIGHTSCOUT_PENTAGON_SCREENSHOT});
       await page.addStyleTag({url: origin + '/css/modern-reports.css'});
@@ -693,7 +693,7 @@ describe('legacy reports in a real browser', function () {
         assert.ok(bounds.left >= 0 && bounds.right >= 0 && bounds.labelsFit, name + ' chart and labels fit within the card');
         if (process.env.NIGHTSCOUT_PENTAGON_SCREENSHOTS) {
           await page.locator('.gd-pentagon').screenshot({path: process.env.NIGHTSCOUT_PENTAGON_SCREENSHOTS + '/modern-' + name + '.png'});
-          if (name === 'desktop') await page.locator('#glucosedistribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_PENTAGON_SCREENSHOTS + '/modern-report-desktop.png'});
+          if (name === 'desktop') await page.locator('#glucose-distribution-placeholder').screenshot({path: process.env.NIGHTSCOUT_PENTAGON_SCREENSHOTS + '/modern-report-desktop.png'});
         }
       }
     });
@@ -781,13 +781,13 @@ describe('legacy reports in a real browser', function () {
         await page.evaluate(units => {window.Nightscout.client.settings.units = units;}, units);
         await page.locator('#rp_from').fill('2025-01-01');
         await page.locator('#rp_to').fill('2025-01-01');
-        await page.locator('#hourlystats').click();
+        await page.locator('#hourly-stats').click();
         let count;
         for (let cycle = 0; cycle < 2; cycle++) {
           await show(page);
           // CHANGED at the cut 5 merge: dev draws this chart with D3 (#8542),
           // so the repeated render is checked on its SVG rather than a canvas.
-          const next = await page.locator('#hourlystats-overviewchart svg').count();
+          const next = await page.locator('#hourly-stats-overviewchart svg').count();
           assert.ok(next > 0);
           if (count !== undefined) assert.equal(next, count, 'Repeated rendering replaces the chart');
           count = next;

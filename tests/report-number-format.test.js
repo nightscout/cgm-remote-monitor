@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const numberFormat = require('../lib/report/number-format');
+const numberFormat = require('../lib/report_plugins/shared/number-format');
 const language = require('../lib/language');
 
 describe('report number formats', function () {

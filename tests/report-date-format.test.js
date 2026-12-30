@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
-const dateFormat = require('../lib/report/date-format');
+const dateFormat = require('../lib/report_plugins/shared/date-format');
 const language = require('../lib/language');
 
 describe('report date and time formats', function () {

@@ -257,7 +257,7 @@ input, select, textarea { background: var(--color-neutral-05); color: var(--colo
 /* Elements without a matching light token. */
 #treatments-report .filterbar .recordcount { color: var(--color-blue-21); }
 .rped-bgsource.icon-sort-numeric { color: var(--color-blue-17); }
-#dailystats-placeholder .tir-bar-svg rect.tir-bar-bg { fill: var(--color-neutral-05); stroke: var(--color-blue-15); }
+#daily-stats-placeholder .tir-bar-svg rect.tir-bar-bg { fill: var(--color-neutral-05); stroke: var(--color-blue-15); }
 .report-card { background: var(--color-neutral-03); border-color: var(--color-neutral-08); box-shadow: none; }
 .calibrations-swatch { border-color: var(--color-alpha-41); }
 
@@ -347,7 +347,7 @@ input, select, textarea { background: var(--color-neutral-05); color: var(--colo
 .modern-ui .report-page .daily-display-controls { background: var(--color-neutral-05); }
 .modern-ui .report-page .daily-treatment text { stroke: var(--color-neutral-03); }
 .report-page .authentication-status > strong { color: var(--color-neutral-20); }
-.modern-ui .report-page :is(#percentile-tooltip, .hourlystats-tooltip) { background: var(--color-neutral-06); color: var(--color-neutral-17); border-color: var(--color-neutral-10); box-shadow: 0 4px 16px var(--color-alpha-02); }
+.modern-ui .report-page :is(#percentile-tooltip, .hourly-stats-tooltip) { background: var(--color-neutral-06); color: var(--color-neutral-17); border-color: var(--color-neutral-10); box-shadow: 0 4px 16px var(--color-alpha-02); }
 .modern-ui .report-page .ui-dialog { background: var(--color-neutral-03); color: var(--color-neutral-17); border-color: var(--color-neutral-10); color-scheme: dark; }
 .modern-ui .report-page :is(.ui-dialog-titlebar, .ui-dialog-content, .ui-dialog-buttonpane) { background: var(--color-neutral-03); color: var(--color-neutral-17); border-color: var(--color-neutral-08); }
 .modern-ui .report-page #daytodaycharts > .daily-report-card { box-shadow: none; }

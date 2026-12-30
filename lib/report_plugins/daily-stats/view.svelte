@@ -1,6 +1,6 @@
 <script>
-  import DonutChart from '../../report/donut-chart.svelte';
-  import TirBar from '../../report/tir-bar.svelte';
+  import DonutChart from '../shared/donut-chart.svelte';
+  import TirBar from '../shared/tir-bar.svelte';
 
   /**
    * Daily Stats view. Renders the stats table and the per-day distribution
@@ -29,14 +29,14 @@
   }
 </script>
 
-<section class="report" data-report="dailystats">
+<section class="report" data-report="daily-stats">
   <header>
     <h2>{translate('Daily stats report')}</h2>
     {@html chartStyle}
   </header>
   <div class="report-grid">
     <div class="report-card" data-span="full">
-      <div class="report-scroll" id="dailystats-report">
+      <div class="report-scroll" id="daily-stats-report">
         <table class="report-table">
           <thead>
             <tr>
@@ -66,7 +66,7 @@
                 {:else}
                   <td>
                     {#if selectedStyle === 'pie'}
-                      <div class="dailystats-pie">
+                      <div class="daily-stats-pie">
                         <DonutChart bands={row.bands} size={64} label={translate('Glucose distribution')} innerRadius={0} />
                       </div>
                     {:else}
@@ -98,7 +98,7 @@
 </section>
 
 <style>
-  .dailystats-pie {
+  .daily-stats-pie {
     min-width: 64px;
   }
 </style>

@@ -25,11 +25,11 @@ describe('Hourly basal report without drawing Day to Day', function () {
       tempbasalTreatments: [{mills: START, duration: 30, absolute: 0}, {mills: START + 3600000, duration: 30, absolute: 2}],
       [DAY]: {}, [NEXT]: {}};
     profile.loadData(structuredClone(data.profiles));
-    plugin = require('../lib/report_plugins/hourlystats')();
+    plugin = require('../lib/report_plugins/hourly-stats')();
     env.document.getElementById('report').appendChild(plugin.html(env.window.Nightscout.client));
   });
   afterEach(function () {
-    delete require.cache[require.resolve('../lib/report_plugins/hourlystats')];
+    delete require.cache[require.resolve('../lib/report_plugins/hourly-stats')];
     globals.restoreDomGlobals(state);
   });
   async function render (days = [DAY], basal = false) {
@@ -42,7 +42,7 @@ describe('Hourly basal report without drawing Day to Day', function () {
   it('keeps a single hover tooltip inside the chart container when Show is pressed repeatedly', async function () {
     await render(); await render(); await render();
     assert.equal(env.document.querySelectorAll('.tooltip').length, 1);
-    assert.equal(env.document.querySelectorAll('#hourlystats-overviewchart figure > .tooltip').length, 1);
+    assert.equal(env.document.querySelectorAll('#hourly-stats-overviewchart figure > .tooltip').length, 1);
   });
 
   it('opens directly with the new name and calculated values even when charts are hidden', async function () {

@@ -8,7 +8,7 @@
      * datavisualizationwithsvelte.com/basics/svelte-5-d3-example.
      */
     import * as d3 from '../../d3.mjs';
-    import ChartAxes from '../../report/chart-axes.svelte';
+    import ChartAxes from '../shared/chart-axes.svelte';
     import BasalCell from './basal-cell.svelte';
 
     let {translate = (value) => value, format = {fixed: v => v, rounded: v => v}} = $props();
@@ -165,14 +165,14 @@
     }
 </script>
 
-<section class="report" data-report="hourlystats">
+<section class="report" data-report="hourly-stats">
     <header>
         <h2>{translate('Hourly stats')}</h2>
     </header>
     <div class="report-grid">
         <div class="report-card" data-span="full">
             <h3>{translate('Candlestick Chart')}</h3>
-            <div id="hourlystats-overviewchart" class="report-scroll">
+            <div id="hourly-stats-overviewchart" class="report-scroll">
                 <figure bind:clientWidth={width}>
                     <svg {width} {height} viewBox="0 0 {width} {height}" bind:this={chartElement} role="figure">
 
@@ -251,7 +251,7 @@
 
         <div class="report-card" data-span="full">
             <h3>{translate('Data')}</h3>
-            <div class="report-scroll" id="hourlystats-report">
+            <div class="report-scroll" id="hourly-stats-report">
                 <table class="report-table">
                     <thead>
                     <tr>

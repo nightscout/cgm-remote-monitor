@@ -101,7 +101,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         const registry = Nightscout.report_plugins_preinit;
         Nightscout.client = client;
         Nightscout.report_plugins_preinit = context => {
-          const plugins = registry(context), daily = plugins('dailystats');
+          const plugins = registry(context), daily = plugins('daily-stats');
           // Preserve the real registry and report HTML; focus rendering on Daily Stats.
           const flush = (ms = 0) => new Promise(resolve => setTimeout(resolve, ms));
           plugins.eachPlugin = callback => callback({...daily, async report(storage, days, options) {
@@ -110,11 +110,11 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
             if (charts) {
               $('#owned-statistics-charts').remove();
               const container = $('<div id="owned-statistics-charts" style="width:1000px">').appendTo('body');
-              for (const name of ['percentile', 'hourlystats']) {
+              for (const name of ['percentile', 'hourly-stats']) {
                 const plugin = plugins(name);
                 const node = plugin.html(client);
                 container.append(node);
-                container.find('[data-report="percentile"] svg, #hourlystats-overviewchart').css({height: '500px', width: '1000px'});
+                container.find('[data-report="percentile"] svg, #hourly-stats-overviewchart').css({height: '500px', width: '1000px'});
                 plugin.report(storage, days, options);
                 await flush();
                 const instance = node.svelteInstance;
@@ -146,7 +146,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
                   // Reproduce the legacy box-plot tooltip labels from the rows
                   // the view computed, keeping the report's Intl rounding.
                   const fixed1 = v => new Intl.NumberFormat('en-US', {minimumFractionDigits: 1, maximumFractionDigits: 1}).format(Number(v));
-                  chartSeries['#hourlystats-overviewchart'] = instance.getRows()
+                  chartSeries['#hourly-stats-overviewchart'] = instance.getRows()
                     .filter(row => row.count > 0)
                     .map(row => [
                       row.hour + ':00'
@@ -166,7 +166,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
             if (pentagon) {
               $('#owned-pentagon').remove();
               const container = $('<div id="owned-pentagon">').appendTo('body');
-              const distribution = plugins('glucosedistribution');
+              const distribution = plugins('glucose-distribution');
               container.append(distribution.html(client));
               distribution.report(storage, days, options);
               await flush();
@@ -177,8 +177,8 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
                 values: container.find('.gd-pentagon-values dd').toArray().map(node => node.textContent)
               };
             }
-            pies = Object.fromEntries(Array.from(document.querySelectorAll('#dailystats-report .tir-bar-svg')).map(bar => {
-              const day = days[Array.from(document.querySelectorAll('#dailystats-report tbody > tr')).indexOf(bar.closest('tr'))];
+            pies = Object.fromEntries(Array.from(document.querySelectorAll('#daily-stats-report .tir-bar-svg')).map(bar => {
+              const day = days[Array.from(document.querySelectorAll('#daily-stats-report tbody > tr')).indexOf(bar.closest('tr'))];
               const desc = bar.getAttribute('aria-label') || '';
               const bands = Array.from(desc.matchAll(/([^,]+?): ([\d.]+)%/g))
                 .map(match => ({label: match[1].trim(), data: parseFloat(match[2])}));
@@ -186,7 +186,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
             }));
             // Only inspect the report table's
             // own rows, preserving the original statistics assertions.
-            const table = document.querySelector('#dailystats-report > table');
+            const table = document.querySelector('#daily-stats-report > table');
             const headers = Array.from(table.rows[0].cells, cell => cell.textContent);
             const rows = Array.from(table.rows).slice(1)
               .map(row => Array.from(row.children, cell => cell.textContent));
@@ -195,11 +195,11 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
               pie: pies[day], rows, days: days.slice(), pies, chartSeries, percentileTooltip,
               percentilePaths: Array.from(document.querySelectorAll('[data-report="percentile"] svg path'))
                 .map(path => path.getAttribute('d')).filter(Boolean),
-              hourlyRows: charts ? Array.from(document.querySelector('#hourlystats-report table').rows).slice(1)
+              hourlyRows: charts ? Array.from(document.querySelector('#hourly-stats-report table').rows).slice(1)
                 .map(row => Array.from(row.cells, cell => cell.textContent)) : [],
               statisticsSVGs: document.querySelectorAll('#owned-statistics-charts svg').length,
               stats: days.map(day => storage[day].statsrecords),
-              canvases: document.querySelectorAll('#dailystats-report canvas').length
+              canvases: document.querySelectorAll('#daily-stats-report canvas').length
             }));
           }});
           return plugins;
@@ -301,7 +301,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         assert.deepEqual(result.hourlyRows[0].slice(1), mmol
           ? ['2 (100%)', '8', '5.6', '5.6', '8.4', '11.1', '11.1', '2.7']
           : ['2 (100%)', '150', '100', '100.0', '150.0', '200.0', '200', '50']);
-        const boxes = result.chartSeries['#hourlystats-overviewchart'];
+        const boxes = result.chartSeries['#hourly-stats-overviewchart'];
         assert.equal(boxes.length, 1, 'Empty hours do not acquire boxes');
         assert.deepEqual(boxes[0], mmol
           ? ['0:00', 'Max: 11.1', '90%: 11.1', 'Quartile 75: 11.1', 'Median: 8.4', 'Quartile 25: 5.6', '10%: 5.6', 'Min: 5.6']

@@ -8,7 +8,7 @@
    * ResizeObserver with a clientWidth fallback) instead of viewport media queries.
    */
   import * as d3 from '../../d3.mjs';
-  import ChartAxes from '../../report/chart-axes.svelte';
+  import ChartAxes from '../shared/chart-axes.svelte';
 
   let {translate = (value) => value, format = {fixed: (value) => value}} = $props();
 

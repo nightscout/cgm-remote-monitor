@@ -1,5 +1,5 @@
 <script>
-  import DonutChart from '../../report/donut-chart.svelte';
+  import DonutChart from '../shared/donut-chart.svelte';
 
   /**
    * Glucose distribution view (REPORTS-concept_DE.md, Abschnitt 4.2,
@@ -92,17 +92,17 @@
   const pentAxisEnd = $derived(Array.from({length: 5}, (_, index) => pentPoint(index, RADIUS)));
 </script>
 
-<section class="report" data-report="glucosedistribution">
+<section class="report" data-report="glucose-distribution">
   <header>
     <h2>{translate('Glucose distribution')}</h2>
   </header>
   <div class="gd-wrap">
     {#if empty}
-      <div id="glucosedistribution-days">{translate('Result is empty')}</div>
+      <div id="glucose-distribution-days">{translate('Result is empty')}</div>
     {:else }
       <div class="report-card">
         <h3>{translate('Time in Ranges')}</h3>
-          <div id="glucosedistribution-summary" class="gd-summary">
+          <div id="glucose-distribution-summary" class="gd-summary">
           {#each summary as metric}
             <div class="report-stat">
               <div class="report-stat-value">{metric.value}<span class="report-stat-unit">{metric.unit}</span></div>
@@ -112,25 +112,25 @@
         </div>
         <fieldset class="report-chart-style">
           <legend>{translate('Chart style')}</legend>
-          <label for="glucosedistribution-chartstyle-bar">
-            <input type="radio" id="glucosedistribution-chartstyle-bar" name="glucosedistribution-chartstyle"
+          <label for="glucose-distribution-chartstyle-bar">
+            <input type="radio" id="glucose-distribution-chartstyle-bar" name="glucose-distribution-chartstyle"
                    value="bar" bind:group={selectedStyle} onchange={notify}/> {translate('Bar')}
           </label>
-          <label for="glucosedistribution-chartstyle-pie">
-            <input type="radio" id="glucosedistribution-chartstyle-pie" name="glucosedistribution-chartstyle"
+          <label for="glucose-distribution-chartstyle-pie">
+            <input type="radio" id="glucose-distribution-chartstyle-pie" name="glucose-distribution-chartstyle"
                    value="pie" bind:group={selectedStyle} onchange={notify}/> {translate('Pie')}
           </label>
         </fieldset>
-        <fieldset id="glucosedistribution-rangeselect" class="report-chart-style">
+        <fieldset id="glucose-distribution-rangeselect" class="report-chart-style">
           <legend>{translate('Range metrics')}</legend>
           {#each RANGE_MODES as mode}
             <label>
-              <input type="radio" name="glucosedistribution-rangemode" value="{mode.value}" bind:group={rangeMode} onchange={notify} />
+              <input type="radio" name="glucose-distribution-rangemode" value="{mode.value}" bind:group={rangeMode} onchange={notify} />
               {translate(mode.label)}</label>
           {/each}
         </fieldset>
         <div class="gd-main">
-          <div id="glucosedistribution-overviewchart" class="gd-tirchart">
+          <div id="glucose-distribution-overviewchart" class="gd-tirchart">
             {#if selectedStyle === 'pie'}
               <DonutChart bands={overviewBands} size={260} label={translate('Glucose distribution')} innerRadius={80} showLabels />
             {:else}
@@ -144,7 +144,7 @@
             {/if}
           </div>
           <div class="report-card gd-card gd-reportcard">
-            <div id="glucosedistribution-report">
+            <div id="glucose-distribution-report">
               <table class="centeraligned report-table">
                 <thead>
                 <tr>
@@ -194,7 +194,7 @@
         </div>
       </div>
 
-      <div class="report-card" id="glucosedistribution-stability">
+      <div class="report-card" id="glucose-distribution-stability">
         <div class="report-stat-grid">
           {#each stability as stat}
             <div class="report-stat">
@@ -207,7 +207,7 @@
       </div>
     {/if}
 
-    <section id="glucosedistribution-pentagon" class="report-card gd-card gd-pentagon" aria-live="polite">
+    <section id="glucose-distribution-pentagon" class="report-card gd-card gd-pentagon" aria-live="polite">
       <h3>{translate('Comprehensive Glucose Pentagon')}</h3>
       {#if !pentagon.allHours}
         <p class="gd-pentagon-message">{translate('Select all 24 hours to calculate the glucose pentagon.')}</p>
@@ -269,7 +269,7 @@
         {#each enabledHours as checked, hour}
           <label class="gd-hour">
             {hour}
-            <input type="checkbox" id="glucosedistribution-{hour}" checked={checked} onchange={() => toggleHour(hour)} />
+            <input type="checkbox" id="glucose-distribution-{hour}" checked={checked} onchange={() => toggleHour(hour)} />
           </label>
         {/each}
       </div>
@@ -311,42 +311,42 @@
 </section>
 <style>
   :global {
-    /* glucosedistribution report */
+    /* glucose-distribution report */
     .gd-wrap { color: var(--text-agp-wrap); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", system-ui, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; }
     .gd-summary { margin: 6px 0 16px 0; }
 
     .gd-main { display: flex; gap: 18px; align-items: stretch; margin: 8px 0 18px 0; flex-wrap: wrap; }
-    #glucosedistribution-overviewchart { flex: 0 0 auto; display: flex; align-items: stretch; }
+    #glucose-distribution-overviewchart { flex: 0 0 auto; display: flex; align-items: stretch; }
     .gd-vbar { width: 66px; min-height: 340px; display: flex; flex-direction: column; border-radius: 8px; overflow: hidden; border: 1px solid var(--border-bar); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .gd-vseg { width: 100%; display: flex; align-items: center; justify-content: center; color: var(--text-inverse); font-weight: bold; font-size: 11px; line-height: 1; overflow: hidden; text-shadow: 0 1px 1px var(--shadow-gd-vseg); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .gd-reportcard { flex: 1 1 360px; min-width: 300px; }
 
     .gd-card { margin: 0; }
-    #glucosedistribution-report table, #glucosedistribution-stability table { width: 100%; }
+    #glucose-distribution-report table, #glucose-distribution-stability table { width: 100%; }
     .gd-hours { margin: 18px 0; }
     .gd-explanation { margin-top: 12px; }
 
-    #glucosedistribution-stability .report-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-    #glucosedistribution-stability { margin: 16px 0 }
-    @media (max-width: 700px) { #glucosedistribution-stability .report-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    @media (max-width: 360px) { #glucosedistribution-stability .report-stat-grid { grid-template-columns: minmax(0, 1fr); } }
+    #glucose-distribution-stability .report-stat-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    #glucose-distribution-stability { margin: 16px 0 }
+    @media (max-width: 700px) { #glucose-distribution-stability .report-stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    @media (max-width: 360px) { #glucose-distribution-stability .report-stat-grid { grid-template-columns: minmax(0, 1fr); } }
 
     .gd-hours-list { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
     .gd-hour { display: inline-flex; align-items: center; gap: 2px; min-width: 2.6em; min-height: 28px; }
     .gd-vseg { flex: 1 1 0; width: auto; }
-    #glucosedistribution-report { overflow-x: auto; }
-    #glucosedistribution-summary {
+    #glucose-distribution-report { overflow-x: auto; }
+    #glucose-distribution-summary {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
       gap: 4px 20px;
       align-items: start;
     }
-    #glucosedistribution-summary .report-stat { min-width: 0; }
-    #glucosedistribution-report table { min-width: 520px; }
+    #glucose-distribution-summary .report-stat { min-width: 0; }
+    #glucose-distribution-report table { min-width: 520px; }
     @media (max-width: 700px) {
       .gd-card { padding: 10px; }
       .gd-main { gap: 12px; }
-      #glucosedistribution-overviewchart { flex: 1 1 100%; }
+      #glucose-distribution-overviewchart { flex: 1 1 100%; }
       .gd-vbar { width: 100%; min-height: 0; height: 48px; flex-direction: row; }
       .gd-vseg { height: 100%; }
       .gd-reportcard { flex: 1 1 100%; min-width: 0; }
