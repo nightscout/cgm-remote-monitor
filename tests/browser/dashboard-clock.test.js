@@ -42,6 +42,31 @@ describe('Dashboard seconds clock', function () {
     });
   });
 
+  it('fits the window without a vertical scroll bar, also when the title wraps', async function () {
+    await withPage(fixture.origin, async ({page}) => {
+      await page.clock.setFixedTime(new Date(now));
+      await page.addInitScript(hash => localStorage.setItem('apisecrethash', hash), hash);
+      await page.setViewportSize({width: 1440, height: 900});
+      await page.goto(fixture.origin);
+      await page.waitForFunction(() => document.querySelector('.currentBG')?.textContent.trim() === '123');
+      const layout = () => page.evaluate(() => {
+        const bottom = document.querySelector('.modern-dashboard').getBoundingClientRect().bottom;
+        return {extra: document.documentElement.scrollHeight - innerHeight, gap: Math.abs(Math.round(innerHeight - bottom)),
+          toolbar: document.querySelector('#toolbar').offsetHeight};
+      });
+      for (const [width, height] of [[1920, 1080], [1440, 900], [768, 1024]]) {
+        await page.setViewportSize({width, height});
+        const {extra, gap} = await layout();
+        assert.deepEqual({width, extra, gap}, {width, extra: 0, gap: 0});
+      }
+      const single = (await layout()).toolbar;
+      await page.locator('.customTitle').evaluate(title => {title.textContent = 'A long site name '.repeat(8);});
+      const wrapped = await layout();
+      assert.ok(wrapped.toolbar > single, 'the title wraps');
+      assert.deepEqual([wrapped.extra, wrapped.gap], [0, 0]);
+    });
+  });
+
   for (const units of ['mg/dl', 'mmol']) {
     it('shows units once before the first delta and keeps a zero delta in ' + units, async function () {
       await withPage(fixture.origin, async ({page}) => {
