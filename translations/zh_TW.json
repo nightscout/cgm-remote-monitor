@@ -744,5 +744,5 @@
     "The minimum-data guard does not guarantee a representative result.": "最低資料量門檻無法保證結果具有代表性。",
     "PGR is a research metric and is not a validated prediction of individual complications.": "PGR 是一項研究指標，並非經驗證可用來預測個別併發症。",
     "Glucose Pentagon: original study": "血糖五邊形：原始研究",
-    "This change was not made: a row would have no start time left before midnight.": "This change was not made: a row would have no start time left before midnight."
+    "This change was not made: a row would have no start time left before midnight.": "未套用這項變更：有一列在午夜前將沒有可用的開始時間。"
 }
