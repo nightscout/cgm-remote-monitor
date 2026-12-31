@@ -189,7 +189,7 @@
   },
   "overrides": {
     "follow-redirects": "1.16.3",
-    "node-forge": "1.4.5",
+    "node-forge": "1.5.0",
     "lodash": "4.18.1",
     "ip-address": "10.7.5",
     "postcss": "8.5.28",
