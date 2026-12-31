@@ -181,6 +181,15 @@ input[type=number]:invalid, input[inputmode=decimal]:invalid {
   width: 250px;
 }
 
+#mealPhoto {
+  max-width: 100%;
+}
+
+#treatmentDrawer #removeMealPhoto {
+  font-size: 14px;
+  width: auto;
+}
+
 #about {
   margin-bottom: 55px;
 }

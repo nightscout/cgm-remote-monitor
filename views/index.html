@@ -459,6 +459,16 @@
         <label for="notes" class="extra-space translate">Additional Notes, Comments</label>
         <textarea id="notes"></textarea><br>
 
+        <div id="mealFoodDetails" hidden>
+          <label for="foodWeightGrams" class="left-column extra-space">
+            <span class="translate">Food weight (g)</span>
+            <input type="text" inputmode="decimal" id="foodWeightGrams">
+          </label>
+          <label for="mealPhoto" class="extra-space translate">Meal photo</label>
+          <input type="file" id="mealPhoto" accept="image/jpeg,image/png,image/webp">
+          <button type="button" id="removeMealPhoto" class="translate" hidden>Remove photo</button>
+        </div>
+
         <label for="enteredBy" class="left-column extra-space">
           <span class="translate">Entered By</span>
           <input type="text" id="enteredBy" value="">

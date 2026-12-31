@@ -60,7 +60,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md)
   - [Updating my version?](#updating-my-version)
   - [Configure my uploader to match](#configure-my-uploader-to-match)
   - [Nightscout API](#nightscout-api)
-      - [Example Queries](#example-queries)
+    - [Example Queries](#example-queries)
+    - [CarePortal meal photos and food weight](#careportal-meal-photos-and-food-weight)
   - [Environment](#environment)
     - [Required](#required)
     - [Features](#features)
@@ -228,6 +229,49 @@ Once you've installed Nightscout, you can access API documentation by loading `/
 
 The API is Swagger enabled, so you can generate client code to make working with the API easy.
 To learn more about the Nightscout API, visit https://YOUR-SITE.com/api-docs/ or review [swagger.yaml](lib/server/swagger.yaml).
+
+### CarePortal meal photos and food weight
+
+In CarePortal, pick **Note**, **Meal Bolus**, **Snack Bolus**, **Carb Correction**,
+or **Combo Bolus**. You can add a meal photo, a measured food weight in grams, or
+both. Phones may offer the camera in the file picker. Open **Reports →
+Treatments**, choose the date range, and press **SHOW** to view a photo on its
+treatment or browse **Recent food captures**. **Download original** keeps the
+file exactly as uploaded, including any metadata embedded by the camera.
+
+Nightscout stores images in the `meal_captures` MongoDB collection. Treatments
+reference a capture by ID and carry the optional weight. Captures remain
+available if a treatment is removed. An administrator can delete a capture
+separately. Food weight is independent of logged carbohydrate intake.
+
+A scale or camera can upload a capture without creating a treatment. Give the
+uploader an access token with the `meal-capture-upload` role. To read captures
+with a separate token, grant `meal-capture-view`. The built-in `careportal` role
+can upload and view captures. All capture routes require valid credentials,
+including on sites with public glucose readings.
+
+```sh
+curl --fail-with-body --request PUT \
+  --header "API-SECRET: $NIGHTSCOUT_UPLOAD_TOKEN" \
+  --header 'Content-Type: image/jpeg' \
+  --header 'X-Food-Weight-Grams: 142.5' \
+  --header 'X-Captured-At: 2026-01-01T12:00:00Z' \
+  --data-binary @meal.jpg \
+  "$NIGHTSCOUT_URL/api/v1/meal-captures/5030c7dc-8c6a-4cb5-846e-9035513098d5"
+```
+
+Use a new UUID v4 for each capture and reuse it with the same photo, weight and
+time when retrying. Send an original JPEG, PNG, or WebP up to 8 MiB. The weight
+and timestamp headers are optional. Without a timestamp Nightscout uses the
+first receipt time. The response contains `id`, `capturedAt`, `contentType`,
+`size` in bytes, and `foodWeightGrams` when supplied.
+
+- `GET /api/v1/meal-captures` lists metadata, newest first. Use `?count=1` through
+  `?count=100` to override the default of 20.
+- `GET /api/v1/meal-captures/{id}` returns a single capture's metadata.
+- `GET /api/v1/meal-captures/{id}/photo` returns the original bytes for viewing,
+  export, or analysis.
+- `DELETE /api/v1/meal-captures/{id}` removes the capture with delete permission.
 
 ## Environment
 
