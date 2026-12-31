@@ -88,13 +88,13 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
       }
     });
 
-    it('retains a sub-second dateString difference, synthesizes an omitted date, and refuses a one-second difference', async function () {
+    it('retains a sub-second dateString difference, synthesizes an omitted date, and refuses a difference over one second', async function () {
       const dateString = '2026-11-03T13:30:00.123+05:30';
       const time = Date.parse(dateString);
-      for (const body of [{ date: time - 999 }, {}, { date: time + 1000 }]) {
+      for (const body of [{ date: time - 999 }, {}, { date: time + 1001 }]) {
         await lab.seed([]);
         const date = body.date;
-        const status = date === time + 1000 ? 400 : 201;
+        const status = date === time + 1001 ? 400 : 201;
         const doc = { identifier: 'entry-offset', type: 'sgv', sgv: 123, dateString, app: 'synthetic', ...body };
         const mongo = await lab.reference('post', '/entries').send(doc).expect(status);
         const tenant = await lab.http('post', '/entries').send(doc).expect(status);
@@ -103,7 +103,7 @@ optInSuite(process.env.NS_ENTRIES_CRUD_HTTP_TEST === '1' &&
         for (const rows of [await lab.rows(lab.A), await lab.mongoCollection.find({}).toArray()]) {
           if (status === 400) {
             assert.deepEqual(rows, []);
-            assert.match(tenant.body.message, /dateString and date must differ by less than one second/);
+            assert.match(tenant.body.message, /dateString and date must not differ by more than one second/);
           } else {
             assert.equal(rows.length, 1);
             const [row] = rows;

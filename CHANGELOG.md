@@ -12,7 +12,8 @@ on, and both may change in a later release. See
 
 - **Sign-in through an identity provider (OIDC), beta.** Add `oidc` to `ENABLE`
   and follow the [OIDC sign-in guide](docs/oidc-sign-in.md). The API secret and
-  tokens keep working.
+  tokens keep working. The site does not start if a role in
+  `OIDC_FALLBACK_ROLES` allows more than reading.
 - **Multitenant roles, beta.** `nightscout multitenant <role>` serves many sites
   from one PostgreSQL deployment. Not yet recommended for sites people rely on
   for alarms. The commands `admin`, `migrate`, `load`, `compare` and
@@ -70,7 +71,14 @@ on, and both may change in a later release. See
 - **Upgrading from v15:** Follow the [v16 upgrade checklist](docs/upgrade-to-v16.md).
   The Compose example moves MongoDB from 5.0.32 to 6.0.27 on the same mount.
   An app-only upgrade can keep the operator's database image unchanged.
+  If your database was first set up with MongoDB 4.4, MongoDB 6 will not start
+  until you prepare it, even if you run 5.0.32 now:
+  [check before moving to MongoDB 6](docs/upgrade-to-v16.md#compose-database-check-before-moving-to-mongodb-6).
   Identifier indexes created at startup persist after an app rollback.
+- **Slow Pushover answers:** Nightscout waits up to 30 seconds for Pushover to
+  answer. The answer is what lets an acknowledgement on your phone snooze the
+  alarm. If no answer arrives in that time, the alarm may keep sounding in
+  Nightscout after you acknowledge it on the phone, and may be sent again.
 - **Uploader migration:** Dexcom Share and MiniMed CareLink use Connect.
   Verify the selected source, credentials and region. CareLink requires
   `CONNECT_COUNTRY_CODE` and the Connect plugin.
@@ -107,13 +115,30 @@ on, and both may change in a later release. See
 ### Fixed
 
 - **Treatment and activity timestamps** from older xDrip+ versions can contain
-  Persian or Arabic-Indic digits. API v1 accepts those digits in `created_at`
-  and still requires an explicit UTC offset. A response that used this
+  the digits of the phone's language, such as Persian, Arabic-Indic, Bengali,
+  Devanagari or Burmese. API v1 accepts those digits in `created_at` and still
+  requires an explicit UTC offset. A response that used this
   compatibility setting includes `Deprecation: true`. Set
   `V1_LOCALIZED_TIMESTAMP_DIGITS=false` to require ASCII digits.
+- **Glucose uploads from DiaBLE:** An entry's `date` and `dateString` may
+  differ by up to one second. DiaBLE rounds the two differently, so some
+  readings differ by exactly that. A larger difference is refused.
+- **Refused treatments:** When API v1 refuses a treatment, the `Warning` header
+  gives the number refused and no longer blames `WRITE_VALIDATION`. The reason is
+  in the `refused` member of each treatment, or in the reply's message when all
+  of them are refused.
+- **Admin Tools deletion texts** in Bulgarian, Chinese (Simplified), Dutch,
+  French, Hebrew, Italian, Portuguese (Brazil) and Spanish now name the data
+  the task deletes. Several named another collection, so a confirmation could
+  delete treatments while asking about device status or glucose entries.
 - **Glucose uploads** return the correct record ID when a later reading in
   the same batch moves the timestamp. The `acknowledge` and `refuse` modes
   of `WRITE_RESEND` also apply to duplicates within a batch.
+- **Low alarms** now sound for a reading of 39, which the dashboard shows as
+  LOW. Simple and predictive alarms skipped it, and a low alarm that was
+  already active ended with "All Clear".
+  A treatment entered beside such a reading also takes its place on the graph
+  from it, not only from the higher readings around it.
 - **Reports** retry a full page of 1,000 treatments. If a day contains more
   than 10,000 treatments or the request fails, the report identifies the day
   and withholds partial results. Day to Day and Week to Week calculate the
@@ -160,7 +185,10 @@ on, and both may change in a later release. See
   Check refused ambiguous uploads against the uploader history.
 - **Dependency security updates:** Update the MongoDB driver, Engine.IO,
   Socket.IO adapter, ws, node-forge, follow-redirects and qs. Refresh Swagger UI,
-  the build tools, semver and DOMPurify.
+  the build tools, semver and DOMPurify. Update Axios to 1.23.0, sanitize-html
+  to 2.19.0 and domutils to 4.1.2; `npm audit --omit=dev` then reports no
+  advisories. In stored text, a `<![CDATA[` section is now read up to its first
+  `>`, and text after more than 1000 unclosed HTML elements is discarded.
 - **Hourly basal adjustments:** Calculate the section formerly called netIOB
   directly from loaded profiles and temporary basals. Opening Hourly Stats
   first or hiding the basal chart no longer produces blank or zero totals.
@@ -174,6 +202,57 @@ on, and both may change in a later release. See
   date order, excluding derived readings and missing or stale signals. Explain
   automatic chart selection, label meter values and missing raw data, and use
   colour swatches with a responsive table and chart layout.
+- **Clearing a number:** An update that sends `null` for a number field, such as a
+  food's fat or a treatment's carbs, removes it, as it does for text. This applies
+  to API v3 `PATCH` and `dbUpdate` on the live connection. An empty text or `false`
+  leaves the stored number as it is. A `null` for `date`, `mills` or `utcOffset` is
+  ignored, and `PATCH` stores a cleared `duration` as 0.
+- **Decimal commas:** `7,5` and `7.5` are now both read as 7.5 wherever a dose,
+  carbs, glucose, a target or a profile value is typed: the Careportal, the Loop
+  remote forms, the Bolus Wizard, the profile editor, the treatment editor and
+  target range in reports, and the food editor. Before, some browsers turned
+  `7,5` into 75, and the profile editor saved a basal rate of `0,85` as 0. Text
+  that is not clearly one number, such as `1,000`, `1.000` or `5 x`, is refused:
+  the message names the field, and nothing is saved. The Careportal and Bolus
+  Wizard confirmation shows the number as it was understood; check it before
+  you confirm. In the food editor the portion keeps decimals. Carbs, fat, protein
+  and energy are still cut to whole numbers, as before (7,5 g is saved as 7 g),
+  because AndroidAPS 3.4 cannot load a food list with decimals there.
+  A Careportal duration of `1,5 hours` is 1.5 hours; it was read as 15. A duration
+  or percent that is not clear, such as `1h 30` or `1,440 min`, is refused in the
+  same way: type `1440 min`. In the treatment editor in reports, the duration and
+  percent are read this way too; the duration there is in minutes (`1440`). A food's
+  energy such as `1,500` is refused: type `1500`.
+  Treatments an earlier version saved with a wrong amount are not corrected, and
+  reports still count them.
+- **Whole grams and minutes:** The Careportal and the treatment editor in reports
+  now round protein and fat to whole grams and a duration to whole minutes (at
+  least 1), because AndroidAPS 3.4 cannot load a treatment list with decimals
+  there. The Careportal confirmation shows the rounded number. Insulin, carbs,
+  glucose, targets, basal rates and percent keep their decimals. Stored values you
+  do not edit, and values other apps send, are not changed.
+- **Mistyped `WRITE_*` settings:** The server log now names the setting and the
+  values it takes when the server starts. The site answers every page and upload
+  with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
+  still runs as `off`, and the log says so.
+- **Mistyped on/off settings:** `INSECURE_USE_HTTP`, `SECURE_CSP`,
+  `UUID_HANDLING` and other settings that take only `on`, `off`, `true` or
+  `false` were ignored silently when set to anything else, such as `yes` or `1`.
+  They are still ignored, and the server log now names them, without the value.
+- **Glucose alarm thresholds that cannot be right:** When the server starts, one
+  admin notice and one log line name each of `BG_LOW`, `BG_TARGET_BOTTOM`,
+  `BG_TARGET_TOP` and `BG_HIGH` that is not a number, is outside 40 to 600 mg/dL
+  (2.3 to 29.9 when written in mmol/L) or is out of order. The thresholds in
+  use are unchanged. See
+  [check your alarm thresholds](docs/upgrade-to-v16.md#check-your-alarm-thresholds).
+- **Docker image:** It now contains `tools/identifier-duplicates.js`, which the
+  log and README name when stored records share an identifier. Run it with
+  `docker exec <container> node tools/identifier-duplicates.js report`.
+- **Refused live updates:** Over the live connection, a refused `dbUpdate`,
+  `dbUpdateUnset` or `dbRemove` is answered with one object,
+  `{ result: 'Refused', refused: { status, message, rules } }`. It was a list,
+  which AndroidAPS 3.4 cannot read. `dbAdd` still answers with a list, one
+  object per item.
 - **Day to Day OpenAPS markers:** Keep the connected glucose line's hover
   targets invisible when OpenAPS is selected. They previously appeared as
   overlapping black rings that disappeared as the pointer moved over them.

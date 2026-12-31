@@ -148,6 +148,8 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       let id;
       const steps = [['dbAdd', () => structuredClone(treatment)], ['dbAdd', () => structuredClone(treatment)],
         ['dbUpdate', () => pattern.updateTreatment(id)],
+        ['dbUpdate', () => ({ collection: 'treatments', _id: id, data: { carbs: 20, fat: 4 } })],
+        ['dbUpdate', () => ({ collection: 'treatments', _id: id, data: { carbs: null, fat: null } })],
         ['dbUpdateUnset', () => ({ collection: 'treatments', _id: id, data: { notes: true } })],
         ['dbRemove', () => ({ collection: 'treatments', _id: id })],
         ['dbAdd', () => { const value = pattern.addDeviceStatus(); value.data._id = '5f41abcdef00000000009f02'; return value; }]];
@@ -161,7 +163,9 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
           assert.deepEqual(norm(await rows(lab.A, domain)), norm(await mongo.db(database).collection(domain).find({}).toArray()), 'stored parity at ' + event + '/' + domain);
           assert.deepEqual(await rows(lab.B, domain), [], 'foreign tenant unchanged');
         }
-        if (index < 4) assert.equal(stored.length, 1, 'retried add has one logical row');
+        if (index < 6) assert.equal(stored.length, 1, 'retried add has one logical row');
+        if (index === 3) assert.deepEqual([stored[0].carbs, stored[0].fat], [20, 4]);
+        if (index === 4) assert(!('carbs' in stored[0]) && !('fat' in stored[0]), 'a null number is removed');
       }
       assert(events.length >= 6); assert(events.every(event => event.source === 'socket'));
       assert(await lab.floor(lab.A) > lab.initial, 'socket writes use the durable tenant clock');
@@ -215,7 +219,8 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
         const expected = await send(reference, event, body);
         const actual = await send(forwarded, event, body);
         assert.deepEqual(actual, expected);
-        assert.deepEqual(actual[0][0].refused, refusal);
+        const [reply] = actual;
+        assert.deepEqual((event === 'dbAdd' ? reply[0] : reply).refused, refusal);
       }
       assert.deepEqual(await rows(), before);
       assert.deepEqual(norm(before), norm(await mongo.db(database).collection('treatments').find({}).toArray()));
@@ -237,8 +242,9 @@ optInSuite(process.env.NS_SOCKET_DATA_FORWARDING_TEST === '1' && !!process.env.N
       for (const [event, body] of [['dbAdd', add], ['dbUpdate', { collection: 'treatments', _id: stored.data._id, data: { eventType: long } }]]) {
         const actual = await send(forwarded, event, body);
         assert.equal(actual.length, 1, event + ' answers once');
-        assert.deepEqual(actual[0][0].refused, refused, event + ' typed refusal');
-        assert.equal(actual[0][0]._id, undefined, event + ' names no stored record');
+        const answer = event === 'dbAdd' ? actual[0][0] : actual[0];
+        assert.deepEqual(answer.refused, refused, event + ' typed refusal');
+        assert.equal(answer._id, undefined, event + ' names no stored record');
       }
       assert.deepEqual(await rows(), before, 'nothing written');
       assert.equal(await lab.floor(lab.A), floor, 'no clock advance');

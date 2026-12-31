@@ -719,6 +719,9 @@ optInSuite(process.env.NS_REST_TREATMENTS_HTTP_TEST === '1' &&
       await same('put', '/api/v3/treatments/same-treatment', submitted({ extension: { retained: 1 } }), 200);
       await same('patch', '/api/v3/treatments/same-treatment', { carbs: 12, extension: { added: 2 } }, 200);
       assert.equal((await rows())[0].modifiedBy, 'Current Exact Name');
+      assert.equal((await rows())[0].carbs, 12);
+      await same('patch', '/api/v3/treatments/same-treatment', { carbs: null }, 200);
+      assert(!('carbs' in (await rows())[0]), 'a null number is removed');
       await same('get', '/api/v3/treatments/history/' + BASE, undefined, 200);
       await same('delete', '/api/v3/treatments/same-treatment', undefined, 200);
       assert.equal((await rows())[0].isValid, false);

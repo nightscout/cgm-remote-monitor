@@ -270,7 +270,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         assert.ok(result.percentileTooltip[0].endsWith(mmol ? '90%: 11.1' : '90%: 200'));
 
         assert.deepEqual(result.hourlyRows[0].slice(1), mmol
-          ? ['2 (100%)', '8', '5.6', '5.6', '8.3', '11.1', '11.1', '2.7']
+          ? ['2 (100%)', '8.3', '5.6', '5.6', '8.3', '11.1', '11.1', '2.7']
           : ['2 (100%)', '150', '100', '100.0', '150.0', '200.0', '200', '50']);
         const boxes = result.chartSeries['#hourlystats-overviewchart'];
         assert.equal(boxes.length, 1, 'Empty hours do not acquire boxes');

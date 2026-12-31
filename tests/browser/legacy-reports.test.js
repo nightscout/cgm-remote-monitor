@@ -1245,7 +1245,7 @@ describe('legacy reports in a real browser', function () {
 
   // The editor sends the record as JSON (PUT /api/v1/treatments); the server's
   // clinical field rule stores a number field only as a number or plain decimal.
-  it('sends numbers typed as .5 or 1e1, and number text an older version stored, as numbers, and names a field with no number', async function () {
+  it('sends numbers typed as .5, and number text an older version stored, as numbers, and names a field with no number', async function () {
     const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
     const previous = responses.get(key);
     responses.set(key, [{_id: 'legacy-text', eventType: 'Meal Bolus', created_at: '2015-08-08T06:00:00.000Z',
@@ -1259,7 +1259,7 @@ describe('legacy reports in a real browser', function () {
         page.on('dialog', async dialog => {dialogs.push(dialog.message()); await (accept ? dialog.accept() : dialog.dismiss());});
         const puts = () => requests.filter(request => request.method === 'PUT');
         await page.locator('.editTreatment[data*="legacy-text"]').click();
-        for (const [id, typed] of [['#rped_insulinGiven', '.5'], ['#rped_carbsGiven', '1e1'], ['#rped_absolute', '-.5']]) {
+        for (const [id, typed] of [['#rped_insulinGiven', '.5'], ['#rped_carbsGiven', '10'], ['#rped_absolute', '-.5']]) {
           await page.locator(id).fill('');
           await page.locator(id).pressSequentially(typed);
         }
@@ -1279,5 +1279,95 @@ describe('legacy reports in a real browser', function () {
         assert.deepEqual(clinicalFields.normalize(structuredClone(body), 'treatments', {api1: true}), []);
       });
     } finally {responses.set(key, previous);}
+  });
+
+  // Typed key by key: a number input dropped the comma, so 7,5 became 75.
+  async function type(page, selector, text) {
+    await page.locator(selector).fill('');
+    await page.locator(selector).pressSequentially(text);
+  }
+
+  it('reads a decimal comma in the treatment editor, and refuses text that is not clearly one number', async function () {
+    const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
+    const previous = responses.get(key);
+    responses.set(key, [{_id: 'decimal-comma', eventType: 'Meal Bolus', created_at: '2015-08-08T06:00:00.000Z', carbs: 20, insulin: 2}]);
+    try {
+      await withReports(async page => {
+        await page.locator('#rp_to').fill('2015-08-08');
+        await page.locator('#treatments').click(); await show(page);
+        const alerts = [];
+        page.on('dialog', async dialog => {alerts.push(dialog.message()); await dialog.accept();});
+        const puts = () => requests.filter(request => request.method === 'PUT');
+        const save = page.getByRole('button', {name: 'Save', exact: true});
+        await page.locator('.editTreatment[data*="decimal-comma"]').click();
+        const fields = [['glucoseValue', 'glucose', '105,5', 105.5, 'Glucose Reading (mg/dL)'], ['carbsGiven', 'carbs', '12,5', 12.5, 'Carbs Given'],
+          ['proteinGiven', 'protein', '3,5', 4, 'Protein'], ['fatGiven', 'fat', '1,5', 2, 'Fat'],
+          ['insulinGiven', 'insulin', '7,5', 7.5, 'Insulin Given'], ['absolute', 'absolute', '0,85', 0.85, 'Basal value'],
+          ['duration', 'duration', '1,5', 2, 'Duration'], ['percent', 'percent', '-12,5 %', -12.5, 'Percent']];
+        for (const [id, , typed, , label] of fields) {
+          await type(page, '#rped_' + id, '1,000');
+          await save.click();
+          assert.deepEqual(alerts.splice(0), [label + ': 1,000 is not a valid number']);
+          assert.equal(await page.locator('#rped_' + id).inputValue(), '1,000');
+          await type(page, '#rped_' + id, typed);
+        }
+        // One day in minutes, not 1.44.
+        await type(page, '#rped_duration', '1,440'); await save.click();
+        assert.deepEqual(alerts.splice(0), ['Duration: 1,440 is not a valid number']);
+        await type(page, '#rped_duration', '1,5');
+        assert.equal(puts().length, 0);
+        await save.click(); await idle(page);
+        assert.deepEqual(alerts, []);
+        assert.equal(puts().length, 1);
+        for (const [, field, , value] of fields) assert.strictEqual(puts()[0].body[field], value, field);
+        assert.deepEqual(clinicalFields.normalize(structuredClone(puts()[0].body), 'treatments', {api1: true}), []);
+      });
+    } finally {responses.set(key, previous);}
+  });
+
+  it('keeps a stored duration and percent that were not edited', async function () {
+    const key = queryKey('/api/v1/treatments.json?find[created_at][$gte]=2015-08-08T00:00:00.000Z&find[created_at][$lt]=2015-08-09T00:00:00.000Z&count=1000');
+    const previous = responses.get(key);
+    responses.set(key, [{_id: 'stored-duration', eventType: 'Temp Basal', created_at: '2015-08-08T06:00:00.000Z', duration: 29.125, percent: '1e1'}]);
+    try {
+      await withReports(async page => {
+        await page.locator('#rp_to').fill('2015-08-08');
+        await page.locator('#treatments').click(); await show(page);
+        const alerts = [];
+        page.on('dialog', async dialog => {alerts.push(dialog.message()); await dialog.accept();});
+        await page.locator('.editTreatment[data*="stored-duration"]').click();
+        await page.locator('#rped_adnotes').fill('Synthetic note');
+        await page.getByRole('button', {name: 'Save', exact: true}).click(); await idle(page);
+        assert.deepEqual(alerts, []);
+        const puts = requests.filter(request => request.method === 'PUT');
+        assert.equal(puts.length, 1);
+        assert.strictEqual(puts[0].body.duration, 29.125);
+        assert.strictEqual(puts[0].body.percent, 10);
+      });
+    } finally {responses.set(key, previous);}
+  });
+
+  it('reads a decimal comma in the report targets, and refuses text that is not clearly one number', async function () {
+    await withReports(async page => {
+      await page.locator('#rp_to').fill('2015-08-08');
+      const alerts = [];
+      page.on('dialog', async dialog => {alerts.push(dialog.message()); await dialog.accept();});
+      await page.evaluate(() => {
+        const plugin = window.Nightscout.report_plugins('treatments'), report = plugin.report;
+        plugin.report = function (storage, days, options) {
+          window.reportTargets = [options.targetLow, options.targetHigh];
+          return report.apply(this, arguments);
+        };
+      });
+      await page.locator('#treatments').click();
+      await type(page, '#rp_targetlow', '4,4'); await type(page, '#rp_targethigh', '9,5');
+      await show(page);
+      assert.deepEqual(await page.evaluate(() => window.reportTargets), [4.4, 9.5]);
+      requests.length = 0;
+      await type(page, '#rp_targethigh', '1,000');
+      await page.locator('#rp_show').click();
+      assert.deepEqual(alerts, ['top: 1,000 is not a valid number']);
+      assert.equal(requests.length, 0);
+    });
   });
 });

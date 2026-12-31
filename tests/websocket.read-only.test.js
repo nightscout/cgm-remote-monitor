@@ -4,7 +4,7 @@
 // not changed or removed over the socket, as API v3 already refuses it with
 // 422. The socket's dbUpdate, dbUpdateUnset and dbRemove are refused in the
 // write step (lib/storage/write-intent.js, readOnly: 'refuse') with the
-// ID-Q3 refusal slot, status 422 and API v3's wording; nothing is written.
+// ID-Q3 refusal, status 422 and API v3's wording; nothing is written.
 // API v3 and the socket share one predicate (lib/server/record-read-only.js).
 //
 // Records are seeded straight to MongoDB with a fixed, old srvModified, so
@@ -96,11 +96,9 @@ describe('read-only records over the socket (BF-250)', function ( ) {
   }
 
   function shouldBeReadOnlyRefusal (reply) {
-    assert(Array.isArray(reply), JSON.stringify(reply));
-    reply.length.should.equal(1);
-    reply[0].refused.status.should.equal(422);
-    reply[0].refused.message.should.equal(READ_ONLY_MESSAGE);
-    reply[0].refused.rules.should.eql([{ rule: 'read-only', field: 'isReadOnly' }]);
+    // One object with a `result` that is not 'success' (BF-304): AndroidAPS 3.4 cannot read a list here.
+    reply.should.eql({ result: 'Refused'
+      , refused: { status: 422, message: READ_ONLY_MESSAGE, rules: [{ rule: 'read-only', field: 'isReadOnly' }] } });
   }
 
   function treatment (note, fields) {

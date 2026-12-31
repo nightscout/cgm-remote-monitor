@@ -86,7 +86,7 @@ jobs:
     # in, pull from Docker Hub.
     services:
       mongodb:
-        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        image: mirror.gcr.io/library/mongo:${{ matrix.mongodb-version }}
         ports:
           - 27017:27017
     env:
@@ -195,7 +195,7 @@ jobs:
     # As in the test job: MongoDB from ECR Public, not Docker Hub.
     services:
       mongodb:
-        image: public.ecr.aws/docker/library/mongo:${{ matrix.mongodb-version }}
+        image: mirror.gcr.io/library/mongo:${{ matrix.mongodb-version }}
         ports:
           - 27017:27017
 
@@ -466,7 +466,7 @@ jobs:
           login() { echo "postgres://$1:smokepw@ns-smoke-pg:5432/nightscout?sslmode=disable"; }
           docker network create ns-smoke-net
           docker run --detach --name ns-smoke-pg --network ns-smoke-net \
-            -e POSTGRES_PASSWORD=smokepw -e POSTGRES_DB=nightscout public.ecr.aws/docker/library/postgres:16
+            -e POSTGRES_PASSWORD=smokepw -e POSTGRES_DB=nightscout mirror.gcr.io/library/postgres:16
           SMOKE_DIR=$(mktemp -d)
           trap 'for c in ns-smoke-role ns-smoke-ui ns-smoke-edge; do docker logs $c || true; done; docker rm -f ns-smoke-role ns-smoke-ui ns-smoke-edge ns-smoke-pg; docker network rm ns-smoke-net; rm -rf "$SMOKE_DIR"' EXIT
           # Over TCP: the image's first-start server listens on the socket only, then restarts.

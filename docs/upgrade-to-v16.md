@@ -35,7 +35,7 @@ Nightscout 16 includes two beta features for preview and feedback. **You do not 
 
 | Feature | What to know |
 | --- | --- |
-| [Sign-in through an identity provider (OIDC)](oidc-sign-in.md) | Turned on by `oidc` in `ENABLE`. Wrong or missing settings stop the site from starting; remove `oidc` to recover. Keep the API secret working. Leave `OIDC_FALLBACK_ROLES` unset or read-only. |
+| [Sign-in through an identity provider (OIDC)](oidc-sign-in.md) | Turned on by `oidc` in `ENABLE`. Wrong or missing settings stop the site from starting; remove `oidc` to recover. Keep the API secret working. Leave `OIDC_FALLBACK_ROLES` unset or read-only; a role there that allows more than reading also stops the site from starting. |
 | [Multitenant roles](../README.md#multitenant-roles-nightscout-multitenant-beta) | A separate PostgreSQL deployment for organisations that run many sites. Not yet recommended for sites people rely on for alarms. An ordinary site is not converted by upgrading. |
 
 Try them on a test site, not your only site. Settings and behaviour may change in later releases. Please report what you find in the [issue tracker](https://github.com/nightscout/cgm-remote-monitor/issues), without keys, tokens or health data.
@@ -45,14 +45,171 @@ Try them on a test site, not your only site. Settings and behaviour may change i
 | Starting point | Deployment steps |
 | --- | --- |
 | Existing Compose database, app-only upgrade | Keep the current `mongo.image` and volume mapping. Set `nightscout.image` to the desired published version or digest. Check the rendered service images with `docker compose config --images`. With MongoDB already running, run `docker compose pull nightscout` then `docker compose up -d --no-deps nightscout`. Verify the database image and mount stayed the same. |
-| Existing MongoDB 5.0 standalone, upgrading the database too | Check the [MongoDB 5 to 6 prerequisites](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt), including FCV 5.0. Stop application writes, shut down the server cleanly and follow the standalone procedure. Select `mongo:6.0.27` in Compose, retaining the exact data mount. Verify logs, data and FCV before restarting Nightscout. Treat raising FCV as a separate decision after validation. |
+| Existing MongoDB 5.0 standalone, upgrading the database too | Check the [MongoDB 5 to 6 prerequisites](https://github.com/mongodb/docs/blob/v6.0/source/release-notes/6.0-upgrade-standalone.txt), including FCV 5.0. Stop application writes, shut down the server cleanly and follow the standalone procedure. Select `mongo:6.0.27` in Compose, retaining the exact data mount. Verify logs, data and FCV before restarting Nightscout. Treat raising FCV as a separate decision after validation. On Docker Compose, follow [check before moving to MongoDB 6](#compose-database-check-before-moving-to-mongodb-6). |
 | Existing MongoDB 6, 7 or 8, or externally managed database | Keep the operator's database version and connection settings for the app upgrade. Use your topology's procedure for a separate server upgrade. Never point the example's older binary at a newer data directory. |
-| Existing 4.4 installation | Single-site compatibility is best effort outside the supported test matrix. Follow the vendor's successive major upgrades, first 4.4 to 5.0, then 5.0 to 6.0, then 6.0 to 7.0 and 7.0 to 8.0 as needed. Check the prerequisites and FCV at every step. |
+| Existing 4.4 installation | Single-site compatibility is best effort outside the supported test matrix. Follow the vendor's successive major upgrades, first 4.4 to 5.0, then 5.0 to 6.0, then 6.0 to 7.0 and 7.0 to 8.0 as needed. Check the prerequisites and FCV at every step. Keeping your 4.4 server and updating only Nightscout is also possible. On Docker Compose, see [check before moving to MongoDB 6](#compose-database-check-before-moving-to-mongodb-6). |
 | New deployment | Use an empty data directory and a supported MongoDB release. The example uses 6.0.27. MongoDB 5 and 6 are past upstream support. Choose a release still supported by its vendor within the Nightscout support matrix. Replace example secrets and hostnames before starting. |
 
 The operator chooses the database image directly in Compose. No new Nightscout setting is required. Preserve the existing Compose project and the resolved host path for `/data/db`, including any `NS_MONGO_DATA_DIR` override. Moving the Compose file can change the meaning of a relative path. If an existing database looks empty, stop writes and check the mount first.
 
 See [database support and version-specific steps](runtime-upgrade.md#mongodb-support-during-modernization) for supported patch levels, Atlas authentication and upgrade references.
+
+### Compose database: check before moving to MongoDB 6
+
+This section is for you if you run the database with this project's
+`docker-compose.yml` (the `mongo` service on your own server) and you are changing
+it to `mongo:6.0.27`. The v16 `docker-compose.yml` selects that image, so
+replacing your old file with the new one makes this change.
+
+**You are not affected if:**
+
+- you keep your current `mongo` image line and update only Nightscout. This
+  includes an unchanged MongoDB 4.4 server: Nightscout 16 works with it as best
+  effort. The problem below is only about upgrading the database server itself;
+- your database is run by a provider such as MongoDB Atlas, or is a separate
+  server that `docker-compose.yml` does not manage;
+- you are starting a new, empty site.
+
+**What the problem is.** MongoDB stores a setting with your data called the
+*feature compatibility version* (FCV): the MongoDB release the data is set up
+for. Installing a newer MongoDB does not change it. MongoDB 6 starts only if the
+FCV is 5.0 or higher. Nightscout's `docker-compose.yml` used MongoDB 4.4 up to
+version 15.0.7. If your database was first set up with it, the FCV is probably
+still `4.4`, even if you now run MongoDB 5.0.32. Your data is not damaged if you
+miss this, but the database will not start until you fix it.
+
+**Before you start**
+
+- While the database or Nightscout is stopped, Nightscout shows no readings and
+  sends no alarms, to you or to followers. Keep another way to see glucose and
+  get alarms, such as the sensor's own app or receiver, and tell your followers.
+  If you are not sure how to stay safe without Nightscout, ask your care team.
+  This is not medical advice.
+- Run the commands in the folder that holds your `docker-compose.yml`. A warning
+  that `version` is obsolete is harmless.
+- The commands assume your database is named `nightscout`, as in the example's
+  `MONGO_CONNECTION`. If yours ends in another name, use that name.
+
+#### 1. Check your FCV
+
+While the database runs MongoDB 4.4 or 5.0:
+
+```sh
+docker compose exec mongo mongo --quiet --eval 'printjson(db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1}))'
+```
+
+The answer contains `"version" : "4.4"` or `"version" : "5.0"`. With `5.0`, you
+do not need step 3. Still make the backup in step 2.
+
+#### 2. Back up
+
+Stop Nightscout so that nothing changes during the backup, then copy the database
+to a file:
+
+```sh
+docker compose stop nightscout
+cp docker-compose.yml docker-compose.yml.before-upgrade
+docker compose exec -T mongo mongodump --db nightscout --archive --gzip > nightscout-before-upgrade.archive.gz
+```
+
+Look for a line like `done dumping nightscout.entries (12 documents)`. Your
+number will be larger. If it is missing or says `0`, stop: the backup does not
+hold your readings.
+
+Then check that the file is whole:
+
+```sh
+gunzip -t nightscout-before-upgrade.archive.gz
+```
+
+No answer means that it is. If it prints an error, stop: the backup cannot be
+used. Never use the same file name twice: the backup command empties an existing
+file before it starts. If you make another backup, change the name, for example
+to `nightscout-before-upgrade-2.archive.gz`.
+
+Keep a copy of the file on another computer or drive. It
+holds your health data, so keep it private.
+
+#### 3. Set the FCV to 5.0, while still on MongoDB 5.0
+
+In `docker-compose.yml`, make the image line under `mongo:` read
+`image: mongo:5.0.32`. Then start the database:
+
+```sh
+docker compose up -d mongo
+```
+
+Wait half a minute, then run:
+
+```sh
+docker compose exec mongo mongo --quiet --eval 'printjson(db.adminCommand({setFeatureCompatibilityVersion: "5.0"}))'
+```
+
+It should answer `{ "ok" : 1 }`. Run step 1 again and check that it shows `5.0`.
+After this change a MongoDB 4.4 server can no longer start on this data.
+
+#### 4. Move to MongoDB 6
+
+Change the image line to `image: mongo:6.0.27`, or put in the new
+`docker-compose.yml` with your own settings copied into it. Then:
+
+```sh
+docker compose up -d mongo
+```
+
+Wait a minute, then check that `STATUS` starts with `Up`:
+
+```sh
+docker compose ps -a mongo
+docker compose exec mongo mongosh --quiet --eval 'db.adminCommand({getParameter: 1, featureCompatibilityVersion: 1})'
+docker compose up -d
+```
+
+Open Nightscout and check that your history is there and that new readings
+arrive. Readings from the time it was stopped may or may not be filled in by
+your uploader. Leave the FCV at `5.0` for now.
+
+#### If MongoDB 6 does not start
+
+What you see: the Nightscout page does not load, or shows no data, and
+`docker compose ps -a mongo` shows `Restarting (62)`. This command prints a line
+that mentions `featureCompatibilityVersion` and `4.4`:
+
+```sh
+docker compose logs mongo | grep -m 1 "UPGRADE PROBLEM"
+```
+
+**Do not delete the database folder.** Stop, then go back to MongoDB 5.0 on the
+same data:
+
+```sh
+docker compose stop
+```
+
+Make the image line read `image: mongo:5.0.32`, run `docker compose up -d mongo`,
+wait half a minute, then follow steps 1 to 4 above. If step 2 already gave you a
+good backup, skip it. The data is kept.
+
+#### Restoring the backup
+
+Only if your data is missing or wrong after these steps. This **replaces** the
+Nightscout database with the backup, so anything uploaded after the backup is
+lost. Ask for help first if you can.
+
+First check the file, with its own name if you changed it:
+
+```sh
+gunzip -t nightscout-before-upgrade.archive.gz
+```
+
+If it prints an error, stop: a damaged file would replace your data with only
+part of it. If it prints nothing, go on, with the database running:
+
+```sh
+docker compose stop nightscout
+docker compose exec -T mongo mongorestore --archive --gzip --drop < nightscout-before-upgrade.archive.gz
+docker compose up -d
+```
 
 ### Check persistent identifier indexes
 
@@ -75,6 +232,10 @@ Before upgrading, identify which followers need settings updates. On the test si
 | Settings admin, including the standard AAPSClient 4.0.0 paired role | HTTP 200 | Confirm that the follower receives a settings update after reconnecting. |
 | Settings read without settings admin | HTTP 404, as for a missing document | AAPSClient 4.0.0 continues syncing without refreshing settings. Check glucose, treatments and device status separately. |
 | Neither permission | HTTP 403 | Check the assigned role if this client needs settings. |
+
+**An AAPSClient given a read-only token by hand needs pairing again.** It keeps receiving glucose and treatments, but no longer the main phone's pump type, synced preferences and active scene. What it shows for those can be out of date. Its log says only `no doc yet`. Pair it again from the main phone.
+
+**An AndroidAPS main phone needs settings admin too.** AndroidAPS uploads only when `GET /api/v3/status` shows full access (`crud`) to every collection, or while its live connection is up. A role made by hand with read, create, update and delete but without `api:settings:admin` now shows `cud` for settings, so uploads wait whenever the live connection is down, and stop if it is turned off in the app. The app's log then says `No write permission`. Before upgrading, add `api:settings:admin` to that role. The built-in `admin` role and `api:*:*` already include it.
 
 Use the client's pairing workflow where appropriate. Grant settings admin only to clients trusted with **all** saved settings. Listing settings, reading their history and receiving live settings updates still require settings admin.
 
@@ -232,6 +393,33 @@ The four palettes and browser controls are described in [Display settings](moder
 - Compare the same dates and time zone in both releases. Confirm a note-only edit preserves the reading, units and full timestamp. Check meal counts across Day to Day and Daily Stats. Hourly Stats distinguishes unavailable basal data from a zero adjustment.
 - Distribution percentages use processed readings, including short-gap interpolation. A long gap contributes no readings. The default 70–180 mg/dL range includes 180. A custom 70–180 range places 180 in the high band. The fixed summary keeps its standard thresholds. Distribution and Daily Stats remember Bar or Pie separately.
 
+### Check your alarm thresholds
+
+A mistyped glucose threshold can remove or weaken an alarm, in v16 as in earlier
+releases. Examples are `BG_LOW=3.9` on a site in mg/dL, `BG_LOW=55 mg/dl` with the
+unit in the value, or a `BG_LOW` above `BG_TARGET_BOTTOM`. **The thresholds in
+use are the same as in v15.0.9, but v16 now tells you when one cannot be right.**
+One low alarm does change: a reading of 39 mg/dL (2.2 mmol/L), which the
+dashboard shows as LOW, now raises the low alarm (the urgent low alarm with the
+usual thresholds). v15.0.9 skipped it.
+
+After the first start, sign in as an admin and open the admin notices, or look in
+the server log, for **Check your glucose alarm thresholds**. It names each
+setting and what is wrong with it.
+
+- Correct `BG_LOW`, `BG_TARGET_BOTTOM`, `BG_TARGET_TOP` and `BG_HIGH` and restart.
+  They must be numbers from 40 to 600 mg/dL, with `BG_LOW` the lowest and `BG_HIGH`
+  the highest. On a site with `DISPLAY_UNITS=mmol` you can write them in mmol/L,
+  from 2.3 to 29.9. A number of 30 or more is read as mg/dL there too, so write a
+  higher threshold in mg/dL: `BG_HIGH=33` means 33 mg/dL. The lowest reading is 39, shown as LOW, so a low alarm never
+  sounds with a threshold of 39 mg/dL (2.2 mmol/L) or less.
+- To switch an alarm off on purpose, for example where you now use `BG_LOW=0` or
+  `BG_HIGH=1000`, set `ALARM_URGENT_LOW`, `ALARM_LOW`, `ALARM_HIGH` or
+  `ALARM_URGENT_HIGH` to `off` and give the threshold a normal value. The notice
+  then goes away.
+- Only an admin can read the notice. Other viewers see the notice icon and are asked
+  to sign in. With `ADMIN_NOTIFIES_ENABLED=off` it is only in the log.
+
 ### Check alarm snoozes
 
 **Reload every dashboard after upgrading.** A high snooze leaves low alarms
@@ -276,5 +464,11 @@ Use an isolated test site with synthetic data and notification delivery disabled
 For a single site on MongoDB, rolling back the application normally leaves the database in place. A database restore is a separate recovery step.
 
 Pause writes and capture the current database state first. If your host uses `/api/health`, restore the previous probe before switching back to v15. Record which uploads arrived after the backup. Restore the previous app image, runtime and app configuration while **keeping the current database server and volume**. Do not run an old Compose file wholesale after a database upgrade. Restore the original theme settings and reload each viewer. Check connection, indexes, authenticated reads, retries, new writes and alert delivery. The earlier app can still encounter the original meal overwrite behaviour.
+
+Three effects of going back to 15.0.9:
+
+- **`TRUST_PROXY=private` stops 15.0.9 from starting.** Put back the value you used before, a hop count or an address list, before you start the old version.
+- **AndroidAPS insulin and carbs can be counted twice.** If AndroidAPS sends a bolus (other than an SMB) or carbs of 12 g or more again around the switch, for example because it never saw the reply, 15.0.9 can store a second copy. Insulin on board (IOB) and carbs on board (COB) in Nightscout then read too high. Let uploads finish before you switch. Afterwards compare the last day's boluses and carbs with the pump or AndroidAPS before relying on IOB or COB in Nightscout, and delete any second copy.
+- **The identifier indexes stay in the database, and that is normally fine.** They also stop some duplicates. Remove them only if the 15.0.9 log names `identifier_unique`: an upload is then being refused, and new readings from that uploader can stop arriving. To remove them, start v16 once with `WRITE_IDENTIFIER_INDEX=drop`, check the log, then return to 15.0.9.
 
 If database recovery is needed, restore the verified backup to a separate location, compare it with the current data and account for every later write before switching over. Avoid automated index removal, blind replay or overwriting the only copy.

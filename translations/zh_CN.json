@@ -319,7 +319,7 @@
     "Delete old documents from devicestatus collection?": "删除旧的设备状态数据？",
     "Clean Mongo entries (glucose entries) database": "清空Mongo数据库的葡萄糖条目数据库。",
     "Delete all documents from entries collection older than 180 days": "删除所有超过180天的条目数据",
-    "This task removes all documents from entries collection that are older than 180 days. Useful when uploader battery status is not properly updated.": "此功能将删除所有180天以前的设备状态采集数据。适用于上传设备的电池状态不能正常更新的情况。",
+    "This task removes all documents from entries collection that are older than 180 days. Useful when uploader battery status is not properly updated.": "此功能将删除血糖数据集合中所有180天以前的数据。适用于上传设备的电池状态不能正常更新的情况。",
     "Delete old documents": "删除历史数据",
     "Delete old documents from entries collection?": "从血糖数据集合内删除旧数据？",
     "%1 is not a valid number": "%1 不是有效的数字",

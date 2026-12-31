@@ -3,6 +3,7 @@
 // Synthetic transport regressions for clinical writes, including BF-249.
 require('should');
 const assert = require('node:assert/strict');
+const clinicalFields = require('../lib/server/clinical-fields');
 
 describe('clinical field write contract', function ( ) {
   const self = this
@@ -120,6 +121,60 @@ describe('clinical field write contract', function ( ) {
     assert.equal(row.utcOffset, 210);
   });
 
+  // Every numbering system the runtime's Unicode data writes with ten decimal
+  // digits, so the expected digits do not come from the code under test.
+  const digitSets = Intl.supportedValuesOf('numberingSystem').map(system => {
+    const format = new Intl.NumberFormat('en-u-nu-' + system, { useGrouping: false });
+    return { system, used: format.resolvedOptions().numberingSystem, digits: Array.from({ length: 10 }, (_, n) => format.format(n)) };
+  }).filter(({ system, used, digits }) => used === system && system !== 'latn' && digits.every(digit => /^\p{Nd}$/u.test(digit)));
+  const written = (digits, text) => text.replace(/[0-9]/g, digit => digits[digit]);
+  const digitsOf = system => digitSets.find(set => set.system === system).digits;
+
+  it('BF-275 reads every decimal digit script as the same instant', function () {
+    for (const system of ['arab', 'arabext', 'beng', 'deva', 'mymr', 'thai', 'cakm', 'mathsans', 'fullwide']) assert.ok(digitsOf(system), system);
+    // Two texts that together hold every digit, one with an offset.
+    for (const { system, digits } of digitSets) {
+      for (const [text, instant, offset] of [['2024-12-18T09:57:36.450Z', '2024-12-18T09:57:36.450Z', 0], ['2024-12-18T13:29:05+0330', canonical, 210]]) {
+        for (const sent of [written(digits, text), written(digits, text.slice(0, 19)) + text.slice(19)]) {
+          const doc = { created_at: sent };
+          assert.deepEqual(clinicalFields.normalize(doc, 'treatments', { api1: true }), [], system);
+          assert.deepEqual(doc, { created_at: instant, utcOffset: offset }, system);
+        }
+      }
+    }
+  });
+
+  for (const system of ['beng', 'deva', 'mymr']) {
+    it('BF-275 stores a ' + system + '-digit v1 treatment and activity at the right instant, and honors the opt-out', async function () {
+      const created_at = written(digitsOf(system), '2024-12-18T13:29:05+0330');
+      for (const [method, name] of [['put', 'treatments'], ['post', 'treatments'], ['post', 'activity']]) {
+        const doc = record(name, { created_at });
+        const reply = await v1(method, name, doc);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+        assert.equal(reply.headers.deprecation, 'true');
+        const [row] = await stored(name, doc.wc);
+        assert.equal(row.created_at, canonical);
+        assert.equal(row.utcOffset, 210);
+      }
+      self.instance.env.v1LocalizedTimestampDigits = false;
+      const refused = record('treatments', { created_at });
+      assert.equal((await v1('put', 'treatments', refused)).status, 400);
+      assert.deepEqual(await stored('treatments', refused.wc), []);
+    });
+  }
+
+  it('BF-275 refuses digits of two scripts and numerals that are not decimal digits', async function () {
+    const beng = written(digitsOf('beng'), canonical), deva = written(digitsOf('deva'), canonical);
+    for (const created_at of [beng.slice(0, 10) + deva.slice(10), persianUtc.slice(0, 10) + arabicOffset.slice(10),
+      canonical.replace('1', '\u00b9'), canonical.replace('2', '\u2461'), canonical.replace('2024', '\u4e8c\u3007\u4e8c\u56db'), beng.replace('T', 'x')]) {
+      const doc = record('treatments', { created_at });
+      const reply = await v1('put', 'treatments', doc);
+      assert.equal(reply.status, 400, created_at);
+      assert.match(reply.body.message, /created_at must be/);
+      assert.deepEqual(await stored('treatments', doc.wc), []);
+    }
+  });
+
   it('BF-275 rejects missing or invalid offsets and keeps other fields and transports strict', async function () {
     for (const [method, name, fields, badField] of [
       ['put', 'treatments', { created_at: persianUtc.slice(0, -1) }, 'created_at'],
@@ -184,7 +239,7 @@ describe('clinical field write contract', function ( ) {
     const added = await emit('dbAdd', { collection: 'treatments', data: bad });
     assert.deepEqual(added[0].refused, refusal);
     const updated = await emit('dbUpdate', { collection: 'treatments', _id: id, data: { syncIdentifier: bad.syncIdentifier } });
-    assert.deepEqual(updated[0].refused, refusal);
+    assert.deepEqual(updated, { result: 'Refused', refused: refusal });
     assert.deepEqual(await stored('treatments', good.wc), before);
     assert.deepEqual(await stored('treatments', bad.wc), []);
   });
@@ -315,7 +370,7 @@ describe('clinical field write contract', function ( ) {
     }
   });
 
-  it('canonicalizes entry time text and requires a difference strictly under one second', async function () {
+  it('canonicalizes entry time text and allows a difference of at most one second', async function () {
     const instant = '2026-02-28T15:18:27.045+05:30';
     const time = Date.parse(instant);
     const doc = record('entries', { date: time - 999, dateString: instant });
@@ -325,10 +380,10 @@ describe('clinical field write contract', function ( ) {
     assert.deepEqual([row.date, row.dateString, row.sysTime, row.utcOffset],
       [time - 999, iso(time), iso(time), 330]);
 
-    const mismatch = record('entries', { date: time + 1000, dateString: instant });
+    const mismatch = record('entries', { date: time + 1001, dateString: instant });
     const refused = await v1('post', 'entries', mismatch);
     assert.equal(refused.status, 400);
-    assert.match(refused.body.message, /dateString and date must differ by less than one second/);
+    assert.match(refused.body.message, /dateString and date must not differ by more than one second/);
     assert.deepEqual(await stored('entries', mismatch.wc), []);
 
     const noZone = record('entries', { date: time, dateString: instant.slice(0, -6) });
@@ -342,7 +397,56 @@ describe('clinical field write contract', function ( ) {
       [time, iso(time), 330]);
   });
 
-  it('omits empty, false and null numbers on v1, v3 and socket writes and keeps stored amounts on merge', async function () {
+  // BF-276: DiaBLE sends date rounded to the millisecond and dateString cut to
+  // the whole second, so a reading at .9995 s or later differs by exactly 1000 ms.
+  it('BF-276 stores a reading whose date and whole-second dateString differ by exactly one second', async function () {
+    for (const transport of ['v1', 'v3', 'socket']) {
+      const doc = record('entries', { });
+      const second = Math.floor(doc.date / 1000) * 1000;
+      Object.assign(doc, { date: second + 1000, dateString: iso(second).replace('.000Z', 'Z') });
+      if (transport === 'v1') {
+        const reply = await v1('post', 'entries', doc);
+        assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      } else if (transport === 'v3') {
+        const reply = await self.instance.post('/api/v3/entries', self.jwt.all).send(Object.assign({ app: 'cashape' }, doc));
+        assert.equal(reply.status, 201, JSON.stringify(reply.body));
+      } else {
+        await emit('dbAdd', { collection: 'entries', data: doc });
+      }
+      const rows = await stored('entries', doc.wc);
+      assert.equal(rows.length, 1, transport);
+      // date is stored as sent; dateString keeps its own instant.
+      assert.deepEqual([rows[0].date, rows[0].dateString], [second + 1000, iso(second)], transport);
+    }
+    for (const difference of [1001, -1001]) {
+      const doc = record('entries', { });
+      doc.date += difference;
+      assert.equal((await v1('post', 'entries', doc)).status, 400, String(difference));
+      assert.deepEqual(await stored('entries', doc.wc), []);
+    }
+  });
+
+  it('BF-265 does not blame WRITE_VALIDATION for a clinical field refusal', async function () {
+    const generic = '299 - "1 of 2 treatments refused; see the refused member of each"';
+    for (const mode of ['off', 'log', 'reject']) {
+      setMode(mode);
+      const good = record('treatments'), bad = record('treatments', { created_at: '2026-02-28T15:18:27' });
+      const reply = await v1('post', 'treatments', [good, bad]);
+      assert.equal(reply.status, 200, JSON.stringify(reply.body));
+      assert.equal(reply.headers.warning, generic, mode);
+      const alone = await v1('post', 'treatments', record('treatments', { insulin: 'x' }));
+      assert.equal(alone.status, 400);
+      assert.equal(alone.headers.warning, '299 - "1 of 1 treatments refused; see the refused member of each"', mode);
+    }
+    // Beside a refusal that is WRITE_VALIDATION's, the count covers both.
+    setMode('reject');
+    const target = record('treatments', { eventType: 'Temporary Target', duration: -1, targetTop: 100, targetBottom: 100 });
+    const mixed = await v1('post', 'treatments', [target, record('treatments', { insulin: 'x' }), record('treatments')]);
+    assert.equal(mixed.status, 200, JSON.stringify(mixed.body));
+    assert.equal(mixed.headers.warning, '299 - "2 of 3 treatments refused; see the refused member of each"');
+  });
+
+  it('omits empty, false and null numbers on creates and keeps stored amounts when an update sends an empty text or false', async function () {
     const treatment = record('treatments', { carbs: '', duration: null, absolute: false, insulin: '1.25' });
     assert.equal((await v1('post', 'treatments', treatment)).status, 200);
     const [v1Row] = await stored('treatments', treatment.wc);
@@ -355,7 +459,8 @@ describe('clinical field write contract', function ( ) {
     assert.equal(create.status, 201, JSON.stringify(create.body));
     const [v3Row] = await stored('food', food.wc);
     assert.equal(Object.hasOwn(v3Row, 'portion'), false);
-    for (const value of ['', false, null]) {
+    // A null removes the number: tests/api.null-removes.test.js.
+    for (const value of ['', false]) {
       const patch = await self.instance.patch('/api/v3/food/' + create.body.identifier)
         .set('Authorization', auth).send({ carbs: value, name: 'updated' });
       assert.equal(patch.status, 200, JSON.stringify(patch.body));
@@ -507,8 +612,8 @@ describe('clinical field write contract', function ( ) {
       const before = (await stored('food', doc.wc))[0];
       String(added[0]._id).should.equal(String(before._id));
       const reply = await emit('dbUpdate', { collection: 'food', _id: String(before._id), data: { created_at: SHAPES.number(T0) } });
-      assert(Array.isArray(reply) && reply.length === 1, JSON.stringify(reply));
-      reply[0].refused.message.should.equal('record: created_at must be an ISO 8601 date string');
+      reply.result.should.equal('Refused');
+      reply.refused.message.should.equal('record: created_at must be an ISO 8601 date string');
       (await stored('food', doc.wc))[0].created_at.should.equal(before.created_at);
     });
   });

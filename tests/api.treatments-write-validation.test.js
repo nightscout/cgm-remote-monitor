@@ -348,7 +348,7 @@ describe('Treatment write validation (WRITE_VALIDATION)', function () {
       res.body[1].refused.status.should.equal(400);
       res.body[1].refused.message.should.match(/targetTop is labelled units mmol .* send units mg\/dl/);
       res.body[1].refused.rules.should.containEql({ rule: 'tt-units-plausible', field: 'targetTop' });
-      res.headers.warning.should.match(/^299 - "1 of 3 treatments refused by WRITE_VALIDATION/);
+      res.headers.warning.should.equal('299 - "1 of 3 treatments refused; see the refused member of each"');
 
       (await storedV1(first.created_at)).length.should.equal(1);
       (await storedV1(bad.created_at)).length.should.equal(0);

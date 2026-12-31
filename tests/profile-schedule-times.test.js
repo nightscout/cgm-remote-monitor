@@ -122,7 +122,7 @@ describe('Profile schedule start times are stored in sync', function () {
 
   // What each transport does with one whole record: the stored record, or the refusal's text.
   const answer = (res, ok = [200, 201]) => ok.includes(res.status) ? null : (res.status.should.equal(400), res.body.message);
-  const slot = reply => reply[0].refused ? (reply[0].refused.status.should.equal(400), reply[0].refused.message) : null;
+  const slot = ([reply]) => reply.refused ? (reply.refused.status.should.equal(400), reply.refused.message) : null;
   const transports = {
     'v1 POST': async doc => answer(await v1('post').send(doc)),
     'v1 PUT': async doc => {
@@ -147,7 +147,7 @@ describe('Profile schedule start times are stored in sync', function () {
     'socket dbUpdate': async doc => {
       const kept = await seed(undefined, { notes: doc.notes });
       const reply = await emit('dbUpdate', { _id: kept._id, data: { store: doc.store } });
-      return Array.isArray(reply) ? slot(reply) : null;
+      return slot([reply]);
     }
   };
 
@@ -235,7 +235,7 @@ describe('Profile schedule start times are stored in sync', function () {
     for (const data of [{ 'store.Default.basal.0.time': '06:00' }, { 'store.Default.basal.0.timeAsSeconds': 21600 }
       , { 'basal.0.time': '06:00' }, { 'store.Default.basal.0': { value: 2 } }, { 'store.Default.basal': [row(6)] }]) {
       const kept = await seed();
-      slot(await emit('dbUpdate', { _id: kept._id, data })).should.match(/needs a start/);
+      slot([await emit('dbUpdate', { _id: kept._id, data })]).should.match(/needs a start/);
       const res = await v3('patch', '/' + kept.identifier).send(data);
       res.status.should.equal(400);
       plain((await stored(kept))[0]).should.eql(plain(kept));
@@ -262,7 +262,7 @@ describe('Profile schedule start times are stored in sync', function () {
     for (const text of ['9:00', '09:00', '09:00:00', '09:00:30', '0:05', '9:5', '23:59']) {
       start(text, 60)[1].should.equal(profilefunctions.timeStringToSeconds(text), text);
     }
-    for (const text of [' 09:00 ', '\u0660\u0669:\u0660\u0660', '\u06f0\u06f9:\u06f0\u06f0']) start(text, 60).should.eql(['09:00', 32400]);
+    for (const text of [' 09:00 ', '\u0660\u0669:\u0660\u0660', '\u06f0\u06f9:\u06f0\u06f0', '\u09e6\u09ef:\u09e6\u09e6']) start(text, 60).should.eql(['09:00', 32400]);
     for (const text of [undefined, null, '', 9, 32400, '9', '6:00 PM', '24:00', '09:60', '-1:00', 'noon', {}]) {
       start(text, 21600).should.eql(['06:00', 21600]);
       start(text).should.equal('refused');

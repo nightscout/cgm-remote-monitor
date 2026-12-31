@@ -32,7 +32,7 @@ configuration files.
 | `OIDC_ACCESS_CONFIG`, `OIDC_ACCESS_CONFIG_FILE` | The access JSON below, inline in `OIDC_ACCESS_CONFIG` or in a private file named by `OIDC_ACCESS_CONFIG_FILE`; setting both refuses at start. An `OIDC_ACCESS_CONFIG` value that is not a JSON object is read as a file path, as before. Specifies the separate Nightscout access issuer, distinct data/management audiences and provisioned public keys; on a single site also the bound Transit signing references. Required for multitenant (a static key list or `registry: true`); a single site may use the local signing key instead. |
 | `OIDC_ACCESS_SIGNING_KEY`, `OIDC_ACCESS_SIGNING_KEY_FILE` | Single site only, instead of the access JSON: one Ed25519 private key in PEM (PKCS#8) form, inline (literal `\n` line breaks accepted) or in a private file; never both, and never together with the access JSON. Create one with `openssl genpkey -algorithm ed25519`. |
 | `OIDC_IDENTITIES`, `OIDC_IDENTITIES_FILE` | Single site: the signed-in identities and the existing roles each gets; inline, or a `.csv`, `.tsv` or `.json` file; never both. Applied to the database at each start (below). |
-| `OIDC_FALLBACK_ROLES` | Single site: roles for a signed-in person not on the list, separated like `AUTH_DEFAULT_ROLES`, for example `readable`. Unset: such a person is refused, as before. |
+| `OIDC_FALLBACK_ROLES` | Single site: roles for a signed-in person not on the list, separated like `AUTH_DEFAULT_ROLES`, for example `readable`. A role that allows more than reading refuses at start (below). Unset: such a person is refused, as before. |
 | `OIDC_TENANT_ORIGINS` | Multitenant only: JSON object mapping every configured tenant ID to its canonical HTTPS origin. Register each origin's callback at the provider. |
 | `OIDC_POSTGRES_CONNECTION` | Multitenant only: explicit scoped session service connection from the environment. |
 
@@ -212,7 +212,10 @@ fields. `management: true` adds the management purpose. At most 64 entries.
   data purpose only, under a stable per-person derived subject
   (`oidc-<hash>`); nothing is stored for it but its sessions. Those sessions
   share at most 32 places; the oldest is replaced rather than refusing anyone.
-  Anyone with an account at the issuer can reach the fallback.
+  Anyone with an account at the issuer can reach the fallback, so every
+  permission of a fallback role, as stored at start, must have `read` as its
+  third part; otherwise the start refuses. A role widened later applies at the
+  next request, and the next start refuses it.
 - Each listed subject also has the derived legacy access token every subject
   has; it carries the same roles.
 

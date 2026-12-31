@@ -226,15 +226,15 @@ describe('identifier-held: an edit by _id carrying another record\'s identifier 
 
   describe('the socket\'s dbUpdate by _id', function () {
     ['lenient', 'strict'].forEach(function (mode) {
-      it('with Y\'s identifier (' + mode + '): the refusal slot, 409, no event, X and Y unchanged', async function () {
+      it('with Y\'s identifier (' + mode + '): refused, 409, no event, X and Y unchanged', async function () {
         setMode(mode);
         var pair = await seed('treatments');
         var before = await both('treatments', pair);
         var reply = await emit('dbUpdate', { collection: 'treatments', _id: String(pair.x._id)
           , data: { identifier: ID_Y, notes: 'changed' } });
-        reply.should.eql([{ identifier: ID_Y, notes: 'changed'
-          , refused: { status: 409, message: MESSAGE, rules: [{ rule: 'identifier-held', field: 'identifier' }] } }]);
-        reply[0].refused.message.should.not.containEql(ID_Y);
+        reply.should.eql({ result: 'Refused'
+          , refused: { status: 409, message: MESSAGE, rules: [{ rule: 'identifier-held', field: 'identifier' }] } });
+        reply.refused.message.should.not.containEql(ID_Y);
         events.should.eql([]);
         (await both('treatments', pair)).should.eql(before);
       });
@@ -244,7 +244,7 @@ describe('identifier-held: an edit by _id carrying another record\'s identifier 
       var pair = await seed('food', { isValid: false });
       var before = await both('food', pair);
       var reply = await emit('dbUpdate', { collection: 'food', _id: String(pair.x._id), data: { identifier: ID_Y } });
-      reply[0].refused.status.should.equal(409);
+      reply.refused.status.should.equal(409);
       (await both('food', pair)).should.eql(before);
     });
 

@@ -107,8 +107,27 @@ describe('client-core/careportal form numbers at the send boundary', function ()
   it('leaves out duration text that is not a number', function () {
     var out = careportal({ eventType: 'Exercise', duration: 'abc' });
     out.should.not.have.property('duration');
-    careportal({ eventType: 'Exercise', duration: '0.5' }).duration.should.equal(0.5);
     serverProblems(out).should.eql([]);
+  });
+
+  it('rounds protein, fat and duration to whole numbers, which AndroidAPS 3.4 needs', function () {
+    var out = careportal({ eventType: 'Meal Bolus', insulin: '7.5', carbs: '12.5', protein: '3.5', fat: '1.4' });
+    out.should.containEql({ insulin: 7.5, carbs: 12.5, protein: 4, fat: 1 });
+    serverProblems(out).should.eql([]);
+    [['1.5', 2], ['90.33', 90], ['45', 45], ['0', 0]].forEach(function (pair) {
+      careportal({ eventType: 'Exercise', duration: pair[0] }).duration.should.equal(pair[1]);
+    });
+  });
+
+  it('does not round a short duration to 0, which cancels a temporary target or basal', function () {
+    ['0.4', '0,01'].forEach(function (duration) {
+      careportal({ eventType: 'Temporary Target', duration: duration }).duration.should.equal(1);
+    });
+  });
+
+  it('works out the extended rate of a Combo Bolus from the rounded duration', function () {
+    careportal({ eventType: 'Combo Bolus', insulin: '4', duration: '119.6', splitNowRaw: '50', splitExtRaw: '50' })
+      .should.containEql({ duration: 120, relative: 1 });
   });
 
   it('applies the same rule to the Bolus Wizard fields', function () {

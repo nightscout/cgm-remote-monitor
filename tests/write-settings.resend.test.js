@@ -177,6 +177,32 @@ describe('WRITE_RESEND and WRITE_DELETED_RESEND (lib/server/write-settings.js)',
     });
   });
 
+  it('BF-306: env.js logs each mistyped WRITE_* setting with the values it takes, and no other setting', function ( ) {
+    const lines = [ ], saved = { error: console.error, warn: console.warn };
+    console.error = console.warn = function ( ) { lines.push(Array.prototype.join.call(arguments, ' ')); };
+    try {
+      withEnv({ WRITE_RESEND: 'keep-first', WRITE_DELETED_RESEND: 'undelete', WRITE_IDENTIFIER: 'loose', WRITE_IDENTIFIER_INDEX: 'yes'
+        , WRITE_DELETED_EDIT: 'drop', WRITE_VALIDATION: 'on' }, function (env) {
+        assert.equal(env.err.length, 5);
+        assert.equal(env.write.validation, 'off');
+      });
+      assert.deepStrictEqual(lines.filter(function (line) { return /^WRITE_/.test(line); }).map(function (line) { return line.split('; got ')[0]; }).sort(), [
+        'WRITE_DELETED_EDIT must be one of ignore, refuse'
+        , 'WRITE_DELETED_RESEND must be one of stay, revive'
+        , 'WRITE_IDENTIFIER must be one of lenient, strict'
+        , 'WRITE_IDENTIFIER_INDEX must be one of try, require, off, drop'
+        , 'WRITE_RESEND must be one of replace, merge-except-treatments, acknowledge, refuse'
+        , 'WRITE_VALIDATION must be one of off, log, reject'
+      ]);
+      lines.length = 0;
+      withEnv({ WRITE_RESEND: 'acknowledge', WRITE_VALIDATION: ' LOG ' }, function ( ) { });
+      withEnv({ }, function ( ) { });
+      assert.deepStrictEqual(lines.filter(function (line) { return /WRITE_/.test(line); }), [ ]);
+    } finally {
+      Object.assign(console, saved);
+    }
+  });
+
   it('env.js: a known value records no boot error', function ( ) {
     withEnv({ WRITE_RESEND: 'acknowledge', WRITE_DELETED_RESEND: 'stay' }, function (env) {
       assert.deepStrictEqual(checkEnvErrors(env).filter(function (d) { return /WRITE_/.test(d); }), [ ]);

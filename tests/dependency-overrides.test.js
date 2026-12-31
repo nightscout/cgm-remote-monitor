@@ -77,11 +77,12 @@ describe('advisory floors in the installed tree', function () {
     'fast-uri': { 3: '3.1.9' },
     // EXPECTATION CHANGED at the cut 5 merge: the modernization branch moves
     // axios to 1.x and Express 5 brings body-parser 2.x, so the 0.x and 1.x
-    // copies these floors named are gone. axios 1.x is floored at 1.20.0, the
-    // version dev's own nightscout-connect override holds; body-parser 2.x at
+    // copies these floors named are gone. axios 1.x is floored at 1.23.0, the
+    // version the nightscout-connect override holds; body-parser 2.x at
     // 2.4.0, the first 2.x that survives tests/fixtures/http-middleware-probe.js
     // (2.3.0 crashes it, as 1.20.8 did).
-    'axios': { 1: '1.20.0' },
+    'axios': { 1: '1.23.0' },
+    'domutils': { 4: '4.1.0' },
     'dompurify': { 3: '3.5.0' },
     'mongodb': { 7: '7.9.0' },
     'engine.io': { 6: '6.6.13' },
@@ -95,7 +96,7 @@ describe('advisory floors in the installed tree', function () {
     'webpack-dev-middleware': { 8: '8.3.0' },
     'body-parser': { 2: '2.4.0' },
     'compression': { 1: '1.8.2' },
-    'sanitize-html': { 2: '2.18.1' },
+    'sanitize-html': { 2: '2.19.0' },
     'moment': { 2: '2.31.0' },
     'follow-redirects': { 1: '1.16.3' },
     'qs': { 6: '6.17.2' },
