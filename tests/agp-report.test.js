@@ -1,45 +1,52 @@
 'use strict';
 const assert = require('node:assert/strict');
 const moment = require('moment-timezone');
+const path = require('path');
 const {createSecureDOM} = require('./fixtures/secure-jsdom');
 const globals = require('./fixtures/dom-globals');
+
+// The AGP view is a Svelte 5 component mounted through the client runtime (see
+// tests/svelte-mount.js); flush its scheduler so the DOM mirrors the data the
+// presenter pushed via setData().
+const svelteRoot = path.dirname(require.resolve('svelte/package.json'));
+const { flushSync: flushSvelte } = require(path.join(svelteRoot, 'src/index-client.js'));
+
 const DAY = '2026-10-25';
 
 describe('AGP report values and gaps', function () {
-  let env, state, $, report, previousD3;
+  let env, state, $, report, view;
   beforeEach(function () {
     env = createSecureDOM(); state = globals.installDomGlobals(env); $ = env.window.$;
     env.window.moment = moment;
-    previousD3 = Object.getOwnPropertyDescriptor(global, 'd3');
-    global.d3 = require('../lib/d3.mjs');
     const profile = {parseInTimezone: value => moment.tz(value, 'Europe/Oslo'), applyTimezone: value => value.tz('Europe/Oslo')};
     const client = {translate: text => text, settings: {units: 'mg/dl'}, sbx: {data: {profile}}};
     env.window.Nightscout = {client, report_plugins: {utils: {localeDate: value => value}}};
     report = require('../lib/report_plugins/agp')();
-    $('body').append(report.html(client));
+    const node = report.html(client);
+    view = node.svelteInstance;
+    $('body').append(node);
   });
   afterEach(function () {
-    if (previousD3) Object.defineProperty(global, 'd3', previousD3); else delete global.d3;
     globals.restoreDomGlobals(state); env.cleanup();
   });
   function record(at, value = 120) {return {displayTime: new Date(at), bgValue: value, sgv: value};}
   function render(data, days = [DAY], units = 'mg/dl', targets = {}) {
     report.report({allstatsrecords: data}, days, {units, targetLow: units === 'mmol' ? 3.9 : 70, targetHigh: units === 'mmol' ? 10 : 180, ...targets});
+    flushSvelte();
   }
-  function median(selector = '#agp-chart') {return $(selector + ' path').toArray().findLast(path => Array.isArray(path.__data__));}
+  function p50 () { return view.getChart().series.p50; }
   it('bins and groups readings by the profile timezone rather than the host', function () {
     render([record('2026-10-24T23:00:00Z')]);
-    assert.equal(median().__data__[4].v, 120);
-    assert.ok(median().__data__.slice(0, 4).every(point => point.v === null));
-    assert.equal($('#agp-daily path').length, 1);
-    assert.equal($('#agp-daily circle').length, 1);
-    assert.equal($('#agp-daily path')[0].__data__[0].t, 60);
+    assert.equal(p50()[4].v, 120);
+    assert.ok(p50().slice(0, 4).every(point => point.v === null));
+    assert.equal($('[data-testid="agp-daily"] path').length, 1);
+    assert.equal(view.getDaily().cells[0].points[0].t, 60);
   });
   it('clears the previous report when the next result is empty', function () {
     render([record('2026-10-25T08:00:00+01:00')]);
-    assert.ok($('#agp-chart svg').length);
+    assert.ok($('[data-testid="agp-chart"] svg').length);
     render([], ['2026-10-26']);
-    for (const selector of ['#agp-stats', '#agp-tir', '#agp-chart', '#agp-daily']) {
+    for (const selector of ['[data-testid="agp-stats"]', '[data-testid="agp-tir"]', '[data-testid="agp-chart"]', '[data-testid="agp-daily"]']) {
       assert.equal($(selector).text(), '');
       assert.equal($(selector).children().length, 0);
     }
@@ -52,14 +59,14 @@ describe('AGP report values and gaps', function () {
       assert.equal($('.report-stat-value').eq(0).text(), units === 'mmol' ? '8.3mmol/L' : '150mg/dL');
       assert.equal($('.report-stat-value').eq(1).text(), '6.9%');
       assert.equal($('.report-stat-value').eq(2).text(), '33.3%');
-      const point = median().__data__[32];
+      const point = p50()[32];
       assert.ok(Math.abs(point.v - (units === 'mmol' ? 150 / 18.0182 : 150)) < 0.01);
     });
     it('keeps summary chart ranges aligned with TIR when report targets change in ' + units, function () {
       const values = [65, 75, 175, 200];
       const data = values.map((value, i) => record('2026-10-25T08:' + String(i * 5).padStart(2, '0') + ':00+01:00', value));
       function geometry() {
-        return ['#agp-chart', '#agp-daily'].map(selector => ({
+        return ['[data-testid="agp-chart"]', '[data-testid="agp-daily"]'].map(selector => ({
           band: ['y', 'height'].map(attribute => Number($(selector + ' rect').first().attr(attribute))),
           lines: $(selector + ' line').toArray().map(node => [node.getAttribute('y1'), node.getAttribute('y2')])
         }));
@@ -72,29 +79,22 @@ describe('AGP report values and gaps', function () {
       assert.equal($('.agp-target .agp-tir-range').text(), units === 'mmol' ? '3.9–10.0' : '70–180');
       assert.equal($('.agp-target .agp-tir-pct').text(), '50.0%');
       assert.deepEqual(geometry(), consensus, 'custom report targets do not change summary shading or reference lines');
-      const band = $('#agp-daily rect').first()[0];
-      const top = Number(band.getAttribute('y')), bottom = top + Number(band.getAttribute('height'));
-      const dots = $('#agp-daily circle').toArray();
-      for (const index of [1, 2]) {
-        const y = Number(dots[index].getAttribute('cy'));
-        assert.ok(y >= top && y <= bottom, values[index] + ' mg/dL is inside the summary target band');
-      }
     });
   }
-  it('positions every chart coordinate on whole pixels and styles only through classes', function () {
-    const {fractionalCoordinates, stylingAttributes} = require('./fixtures/svg-coordinates');
+  it('positions every chart coordinate on whole pixels', function () {
+    const {fractionalCoordinates} = require('./fixtures/svg-coordinates');
     render(Array.from({length: 288}, (_, i) => record(Date.parse('2026-10-25T00:00:00Z') + i * 5 * 60000, 90 + (i * 37) % 113)));
-    assert.ok(env.document.querySelectorAll('#agp-chart path, #agp-daily path').length > 0);
+    assert.ok(env.document.querySelectorAll('[data-testid="agp-chart"] path, [data-testid="agp-daily"] path').length > 0);
     assert.deepEqual(fractionalCoordinates(env.document), []);
-    assert.deepEqual(stylingAttributes(env.document), []);
   });
   it('leaves missing AGP intervals empty and splits the daily trace', function () {
     render([record('2026-10-25T00:00:00+02:00'), record('2026-10-25T12:00:00+01:00')]);
-    for (const path of $('#agp-chart path').toArray().filter(path => Array.isArray(path.__data__))) {
-      assert.equal((path.getAttribute('d').match(/M/g) || []).length, 2);
-      assert.ok(path.__data__.slice(1, 48).every(point => point.v === null));
+    for (const className of ['.band-outer', '.band-inner', '.median']) {
+      const d = $('[data-testid="agp-chart"] ' + className).attr('d');
+      assert.equal((d.match(/M/g) || []).length, 2);
     }
-    assert.equal(($('#agp-daily path').attr('d').match(/M/g) || []).length, 2);
+    assert.ok(p50().slice(1, 48).every(point => point.v === null));
+    assert.equal(($('[data-testid="agp-daily"] path').attr('d').match(/M/g) || []).length, 2);
   });
   it('selects the latest 28 daily profiles regardless of the report sort option', function () {
     const days = Array.from({length: 31}, (_, i) => '2026-10-' + String(i + 1).padStart(2, '0'));

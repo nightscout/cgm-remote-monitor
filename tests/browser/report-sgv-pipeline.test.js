@@ -475,7 +475,7 @@ describe('report SGV loading and Daily Stats in a real browser', function () {
         assert.equal(await page.locator('#rp_to').inputValue(), '2025-02-02');
         assert.equal((await page.evaluate(() => window.initialReportDays)).length, 7);
         assert.equal(requests.filter(request => request.url.pathname === '/api/v1/entries.json').length, 7);
-        assert.equal(await page.locator('#agp-chart svg').count(), 1);
+        assert.equal(await page.locator('[data-testid="agp-chart"] svg').count(), 1);
         await page.locator('#rp_from').fill('2025-02-01');
         const before = requests.length;
         await page.evaluate(() => {window.authorizeInitialReport(); window.authorizeInitialReport();});

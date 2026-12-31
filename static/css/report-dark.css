@@ -275,7 +275,6 @@ input, select, textarea { background: var(--color-neutral-05); color: var(--colo
 .report-axis { color: var(--color-blue-18); }
 .agp-tir-swatch { box-shadow: inset 0 0 0 1px var(--color-alpha-41); }
 .agp-tir-row.agp-target .agp-tir-name { color: var(--color-green-12); }
-#agp-daily .agp-daily-point { fill: var(--color-blue-16); }
 #weektoweekcharts .wtw-sample.is-mbg { stroke: var(--color-neutral-17); }
 .wtw-day-5 { --wtw-day: var(--color-orange-07); }
 #calibrations-chart .calibrations-point { stroke: var(--color-neutral-03); }

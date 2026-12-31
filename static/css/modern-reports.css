@@ -81,7 +81,6 @@
 .modern-ui .report-page .agp-tir-time { grid-column: 2 / 4; grid-row: 3; width: auto; margin: 0; color: var(--text-agp-stat-hint); }
 .modern-ui .report-page .agp-target { background: var(--bg-agp-target); border-radius: 6px; }
 .modern-ui .report-page .report-note { color: var(--text-agp-cgmactive); }
-.modern-ui .report-page #agp-chart svg { width: auto; max-width: none; height: auto; }
 .modern-ui .report-page .agp-daily-cell { padding: 0 4px 4px; border-color: var(--border-agp-header); }
 .modern-ui .report-page .agp-daily-cell:hover,
 .modern-ui .report-page .agp-daily-cell:focus-visible { border-color: var(--border-agp-daily-cell-hover); }

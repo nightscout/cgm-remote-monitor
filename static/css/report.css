@@ -196,43 +196,14 @@ label {
 .tooltip.daytoday-reading-tooltip { position: absolute; z-index: 60; max-width: min(360px, calc(100vw - 16px)); padding: 10px 12px; border: 1px solid var(--border-control); border-radius: 8px; background: var(--bg-surface); color: var(--text-body); box-shadow: 0 4px 16px var(--shadow-tooltip-daytoday-reading-tooltip); font-size: 12px; line-height: 1.6; pointer-events: none; }
 
 /* AGP component styles are static; keep them out of the reports JavaScript. */
-.agp-wrap{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text-agp-wrap);max-width:1100px;}
-.agp-wrap *{box-sizing:border-box;}
 :is(.report-card, .report-filter-card) > h3{font-size:15px;font-weight:700;margin:0 0 12px;color:var(--text-agp-card-title);}
-.agp-top{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;}
-.agp-top > .report-card{flex:1 1 330px;margin-bottom:0;}
-.agp-top{margin-bottom:16px;}
 .report-stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
 .report-stat{padding:8px 4px;}
 .report-stat-value{font-size:24px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--text-agp-stat-value);}
 .report-stat-unit{font-size:13px;font-weight:600;color:var(--text-classic-muted);margin-left:3px;}
 .report-stat-label{font-size:12px;color:var(--text-classic-muted);margin-top:2px;}
 .report-stat-hint{font-size:11px;color:var(--text-agp-faint);margin-top:1px;}
-.agp-tir{display:flex;gap:14px;align-items:stretch;}
-.agp-tir-bar{width:46px;min-width:46px;display:flex;flex-direction:column;border-radius:6px;overflow:hidden;height:300px;border:1px solid var(--border-bar);}
-.agp-tir-seg{width:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-.agp-tir-legend{display:flex;flex-direction:column;justify-content:space-between;flex:1;}
-.agp-tir-row{display:flex;align-items:baseline;gap:6px;padding:2px 0;}
-.agp-tir-swatch{width:12px;height:12px;border-radius:3px;display:inline-block;flex:0 0 auto;-webkit-print-color-adjust:exact;print-color-adjust:exact;}
-.agp-tir-name{font-weight:700;font-size:13px;}
-.agp-tir-range{font-size:12px;color:var(--text-classic-muted);}
-.agp-tir-pct{font-weight:700;font-size:14px;margin-left:auto;}
-.agp-tir-time{font-size:11px;color:var(--text-agp-faint);width:100%;margin-left:18px;}
-.agp-tir-row.agp-target .agp-tir-name{color:var(--text-agp-tir-name);}
-#agp-chart svg, #agp-daily svg{display:block;}
 .report-note{font-size:12px;line-height:1.5;color:var(--text-secondary);}
-.agp-wrap .report-note{margin-bottom:10px;}
-.agp-daily-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:10px;}
-@media (max-width:900px){.agp-daily-grid{grid-template-columns:repeat(4,minmax(0,1fr));}
-}
-@media (max-width:600px){.agp-daily-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
-.agp-top>div{min-width:0;}
-.agp-tir{gap:10px;}
-.agp-tir-row{flex-wrap:wrap;}
-.report-stat-value{font-size:21px;}
-}
-.agp-daily-cell{border:1px solid var(--border-agp-daily-cell);border-radius:8px;padding:4px;text-align: center;}
-.agp-daily-label{font-size:11px;color:var(--text-agp-daily-label);margin-bottom:2px;font-weight:600;}
 
 /* Daily chart typography, framing and print-safe colours. */
 #daytoday-placeholder {  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;}
@@ -463,19 +434,6 @@ label {
 .calibrations-color-11 { --calibration-color: var(--series-calibrations-color-11); }
 
 /* AGP report */
-#agp-chart svg { max-width: none; height: auto; }
-#agp-chart :is(rect, path), #agp-daily rect { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-#agp-chart .agp-axis text { font-size: 11px; fill: var(--fill-agp-axis-text); }
-#agp-chart .agp-axis-label { font-size: 11px; fill: var(--fill-agp-axis-label); text-anchor: middle; }
-.agp-tir-seg { flex: 0 1 0; }
-.agp-tir-seg.agp-band-target { box-shadow: inset 0 0 0 2px var(--shadow-agp-tir-seg-agp-band-target); }
-/* Pale band colours need an outline to reach 3:1 against the page (WCAG 1.4.11). */
-.agp-tir-swatch { box-shadow: inset 0 0 0 1px var(--shadow-agp-tir-swatch); }
-.agp-band-vhigh { background: var(--bg-agp-band-vhigh); }
-.agp-band-high { background: var(--bg-agp-band-high); }
-.agp-band-target { background: var(--bg-agp-band-target); }
-.agp-band-low { background: var(--bg-agp-band-low); }
-.agp-band-vlow { background: var(--bg-agp-band-vlow); }
 
 /* Treatments report */
 #treatments-report img:is(.editTreatment, .deleteTreatment) { cursor: pointer; }
@@ -501,20 +459,10 @@ label {
 /* Stroke styling for the remaining report charts. */
 #calibrations-chart .high-line { stroke: var(--stroke-grid); }
 #calibrations-chart .calibrations-point { r: 5px; stroke: var(--stroke-halo); stroke-width: 1; }
-#agp-chart :is(.agp-median, .agp-target-line), #agp-daily .agp-daily-line { fill: none; stroke: var(--stroke-basal); stroke-width: 1; }
-#agp-chart .agp-median { stroke-width: 2.5; }
-#agp-chart .agp-target-line { stroke-dasharray: 4, 3; }
-#agp-chart .agp-target-low { stroke: var(--stroke-percentile-target-low); }
-#agp-chart .agp-target-high { stroke: var(--stroke-percentile-target-high); }
 .treatment-action-icon { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Fill and size of chart elements that used to be set as SVG attributes. */
 :is(.daily-chart-svg, #weektoweekcharts, #calibrations-chart, #hourly-stats-overviewchart) .daily-chart-background { fill: var(--fill-surface); }
-#agp-chart .percentile-target-band { fill: var(--fill-target-band); }
-#agp-chart .percentile-band-outer { fill: var(--fill-agp-chart-percentile-band-outer); }
-#agp-chart .percentile-band-inner { fill: var(--fill-agp-chart-percentile-band-inner); }
-#agp-daily .percentile-target-band { fill: var(--fill-target-band); }
-#agp-daily .agp-daily-point { r: 1px; fill: var(--fill-basal); }
 
 /* Sample size grows with the selected chart width (2px at 800px, +1px per 400px). */
 :is(.daily-chart-svg, .wtw-chart-svg) { --report-sample-r: 3px; }
@@ -648,9 +596,6 @@ label {
   .daily-option-group label { min-height: 44px; }
 }
 
-.agp-daily-cell { cursor: pointer; }
-.agp-daily-cell:hover, .agp-daily-cell:focus-visible { border-color: var(--border-agp-daily-cell-hover, #1f6fc4); outline: none; }
-@media print { .agp-daily-cell { cursor: auto; } }
 
 /* Appearance: labels and dropdowns aligned in two columns. */
 .daily-option-appearance { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px 12px; }
