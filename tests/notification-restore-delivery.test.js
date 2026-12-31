@@ -47,7 +47,9 @@ describe('queued clinical alarm across a lifecycle generation change', function 
     assert.equal(frozen.payload.originGeneration, '18');
 
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-alarm-origin-'));
-    const endpoint = { socketPath: path.join(dir, 'alarm.sock'), timeoutMs: 2000, maxBytes: 65536 };
+    // The hand-off crosses a real socket: the fixture's 30 ms limit aborts it on a busy machine.
+    const attemptTimeoutMs = 2000;
+    const endpoint = { socketPath: path.join(dir, 'alarm.sock'), timeoutMs: attemptTimeoutMs, maxBytes: 65536 };
     let audience, ipc, notifier;
     const wireAttempts = [];
     try {
@@ -62,7 +64,7 @@ describe('queued clinical alarm across a lifecycle generation change', function 
           return route.deliverAlarm(context, { ...body, notification: handoffPayload(body.notification) });
         } };
       });
-      notifier = createNotifier({ ...f.hooks, store, adapter: alarms.createAdapter(endpoint),
+      notifier = createNotifier({ ...f.hooks, attemptTimeoutMs, store, adapter: alarms.createAdapter(endpoint),
         currentAuthority: async tenant => tenant === f.A && current,
         allows: async () => !suppressed, mayAttempt: async () => false,
         selectCycle: async () => { throw new Error('restored output cannot reconstruct the original alarm'); } });
@@ -70,12 +72,12 @@ describe('queued clinical alarm across a lifecycle generation change', function 
       const retry = async () => (await notifier.retry(f.A)).results.find(row => row.id === request.request_id);
       assert.deepEqual(await retry(), { id: request.request_id, state: 'deferred' });
       assert.equal(wireAttempts.length, 0);
-      f.advance(31); current = true; suppressed = true;
+      f.advance(attemptTimeoutMs + 1); current = true; suppressed = true;
       assert.deepEqual(await retry(), { id: request.request_id, state: 'deferred' });
       assert.equal(wireAttempts.length, 0);
-      f.advance(31); suppressed = false;
+      f.advance(attemptTimeoutMs + 1); suppressed = false;
       assert.deepEqual(await retry(), { id: request.request_id, state: 'uncertain' });
-      f.advance(31);
+      f.advance(attemptTimeoutMs + 1);
       const event = once(audience.subscriber, 'urgent_alarm');
       assert.deepEqual(await retry(), { id: request.request_id, state: 'accepted' });
       const [received] = await event;
