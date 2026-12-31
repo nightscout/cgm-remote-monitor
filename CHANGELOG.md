@@ -207,6 +207,10 @@ on, and both may change in a later release. See
   to API v3 `PATCH` and `dbUpdate` on the live connection. An empty text or `false`
   leaves the stored number as it is. A `null` for `date`, `mills` or `utcOffset` is
   ignored, and `PATCH` stores a cleared `duration` as 0.
+- **Bolus Wizard during an AndroidAPS profile switch:** The Bolus Wizard applies
+  the percentage and time shift of an active profile switch to the sensitivity
+  and carb ratio, as the basal pill and the Bolus Wizard Preview do. Another
+  profile chosen in the Bolus Wizard keeps its own values.
 - **Decimal commas:** `7,5` and `7.5` are now both read as 7.5 wherever a dose,
   carbs, glucose, a target or a profile value is typed: the Careportal, the Loop
   remote forms, the Bolus Wizard, the profile editor, the treatment editor and

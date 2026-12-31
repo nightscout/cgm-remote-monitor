@@ -525,12 +525,12 @@ describe('careportal in a real browser', function () {
     }}};
   }
 
-  async function calculateBolus(page, {displayUnits, profiles, eventTime, choice}) {
-    return page.evaluate(({displayUnits, profiles, eventTime, choice}) => {
+  async function calculateBolus(page, {displayUnits, profiles, eventTime, choice, treatments = [], carbs = '0'}) {
+    return page.evaluate(({displayUnits, profiles, eventTime, choice, treatments, carbs}) => {
       const client = window.Nightscout.client, $ = window.$;
       client.settings.units = displayUnits;
       client.dataUpdate({sgvs: [{mgdl: 250, mills: Date.now(), direction: 'Flat', type: 'sgv'}],
-        treatments: [], devicestatus: [], profiles}, true);
+        treatments, devicestatus: [], profiles}, true);
       client.boluscalc.prepare();
       if (eventTime) {
         $('#bc_nowtime').prop('checked', false);
@@ -540,13 +540,14 @@ describe('careportal in a real browser', function () {
       }
       if (choice) $('#bc_profile').val(choice);
       $('#bc_bg').val(displayUnits === 'mg/dl' ? '250' : '13.9');
-      $('#bc_carbs').val('0');
+      $('#bc_carbs').val(carbs);
       $('#bc_othercorrection').val('0');
       const record = client.boluscalc.calculateInsulin();
       return {profile: record.profile, isf: record.isf, ic: record.ic,
         low: record.targetBGLow, high: record.targetBGHigh, correction: record.insulinbg,
+        insulincarbs: record.insulincarbs, insulin: record.insulin,
         eventTime: record.eventTime.toISOString(), currentUnits: client.sbx.data.profile.getUnits('Default')};
-    }, {displayUnits, profiles, eventTime, choice});
+    }, {displayUnits, profiles, eventTime, choice, treatments, carbs});
   }
 
   function assertBolusUnits(record, displayUnits) {
@@ -592,6 +593,41 @@ describe('careportal in a real browser', function () {
         assert.equal(record.isf, choice === 'Default' ? 54 : 27);
         assert.equal(record.ic, choice === 'Default' ? 10 : 5);
         assert.ok(Math.abs(record.correction - (choice === 'Default' ? 2.3 : 4.59)) < 0.001);
+      });
+    });
+  }
+
+  // At 04:00 a shift of +2 h reads the schedule at 02:00, before the step at 03:00.
+  const hour = 60 * 60 * 1000;
+  for (const {name, percentage, timeshift = 0, step, isf, ic, correction, insulincarbs, insulin} of [
+    {name: 'Default (150%)', percentage: 150, isf: 36, ic: 6.667, correction: 3.44, insulincarbs: 9, insulin: 12.45},
+    {name: 'Default (50%)', percentage: 50, isf: 108, ic: 20, correction: 1.15, insulincarbs: 3, insulin: 4.15},
+    {name: 'Default (100%,2h)', percentage: 100, timeshift: 2 * hour, step: true, isf: 54, ic: 10, correction: 2.3, insulincarbs: 6, insulin: 8.3}
+  ]) {
+    it('applies the active AndroidAPS profile switch ' + name + ' in the bolus calculator', async function () {
+      await withApp(async ({page}) => {
+        const profile = unitsProfile('mg/dl');
+        if (step) {
+          profile.store.Default.sens.push({time: '03:00', timeAsSeconds: 10800, value: 27});
+          profile.store.Default.carbratio.push({time: '03:00', timeAsSeconds: 10800, value: 5});
+        }
+        const mills = Date.parse('2024-10-26T03:00:00Z');
+        const treatments = [{_id: '000000000000000000000002', eventType: 'Profile Switch', mills,
+          created_at: new Date(mills).toISOString(), profile: name,
+          profileJson: JSON.stringify(profile.store.Default), percentage, timeshift, duration: 0}];
+        const input = {displayUnits: 'mg/dl', profiles: [profile], treatments, carbs: '60'};
+        const active = await calculateBolus(page, input);
+        assert.ok(active.profile.startsWith(name), active.profile);
+        for (const [field, value] of Object.entries({isf, ic, correction, insulincarbs, insulin})) {
+          assert.ok(Math.abs(active[field] - value) < 0.001, field + ' ' + active[field]);
+        }
+        assert.equal(active.low, 90);
+        assert.equal(active.high, 126);
+        // Another profile chosen by name keeps its own values.
+        const named = await calculateBolus(page, {...input, choice: 'Default'});
+        assert.equal(named.profile, 'Default');
+        assert.equal(named.isf, step ? 27 : 54);
+        assert.equal(named.ic, step ? 5 : 10);
       });
     });
   }
