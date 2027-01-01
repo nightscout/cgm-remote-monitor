@@ -60,11 +60,15 @@
     "theme": {
       "type": "string",
       "allowedValues": [
+        "immersive",
+        "reserved",
+        "2014",
+        "classic",
         "default",
         "colors",
         "colorblindfriendly"
       ],
-      "defaultValue": "colors"
+      "defaultValue": "immersive"
     },
     "time_format": {
       "type": "string",
@@ -183,6 +187,14 @@
       ],
       "defaultValue": "off"
     },
+    "show_seconds": {
+      "type": "string",
+      "allowedValues": [
+        "on",
+        "off"
+      ],
+      "defaultValue": "off"
+    },
     "show_plugins": {
       "type": "string",
       "defaultValue": "careportal dbsize"
@@ -218,7 +230,7 @@
     },
     "WEBSITE_NODE_DEFAULT_VERSION": {
         "type": "string",
-        "defaultValue": "~22"
+        "defaultValue": "~24"
     }
   },
   "resources": [{
@@ -300,6 +312,9 @@
           }, {
             "name": "NIGHT_MODE",
             "value": "[parameters('night_mode')]"
+          }, {
+            "name": "SHOW_SECONDS",
+            "value": "[parameters('show_seconds')]"
           }, {
             "name": "SHOW_PLUGINS",
             "value": "[parameters('show_plugins')]"

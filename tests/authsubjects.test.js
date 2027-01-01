@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const request = require('supertest');
 const should = require('should');
 const language = require('../lib/language')();
@@ -426,11 +428,11 @@ describe('Loading authorization subjects that already have a token on disk', fun
       }
     };
 
-    const ctx = {
+    const ctx = withPorts({
       store: { collection: collection, ensureIndexes: function () { } }
       , collections: collections
       , language: { translate: function translate (text) { return text; } }
-    };
+    });
 
     return require('../lib/authorization/storage')(env, ctx);
   }

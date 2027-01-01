@@ -1,0 +1,45 @@
+'use strict';
+// covers: lib/tenant-lifecycle/resend-order.js, lib/tenant-lifecycle/index.js
+const assert = require('node:assert/strict');
+const order = require('../lib/tenant-lifecycle/resend-order');
+const lifecycle = require('../lib/tenant-lifecycle');
+const artifacts = require('../lib/tenant-lifecycle/artifact');
+const A = '11111111-1111-4111-8111-111111111111';
+const ledger = [{ name: '0001_tenancy', checksum: 'a'.repeat(64) }];
+const food = { table: 'food', columns: [{ name: 'tenant_id', type: 'uuid' }, { name: 'id_kind', type: 'text' },
+  { name: 'doc', type: 'jsonb' }], rows: [{ tenant_id: A, id_kind: 'string', doc: { _id: 'synthetic' } }] };
+function artifact (tables = [food]) {
+  return artifacts.buildArtifact({ tenant: A, sourceCommit: 'f'.repeat(40), exportedAt: 1700000000000, ledger, tables });
+}
+
+describe('clinical order lifecycle inventory', function () {
+  it('restores records by their relative rank and refuses duplicate, absent and noncanonical ranks', function () {
+    const records = [{ id: 'a', rank: '2' }, { id: 'z', rank: '1' }];
+    const ranked = rows => order.byRank(rows, row => row.rank);
+    assert.deepEqual(ranked(records).map(row => row.id), ['z', 'a']);
+    for (const rank of ['1', '3', '0', '01', '-1', null]) {
+      assert.throws(() => ranked([{ rank }, { rank: '1' }]), { code: 'LIFECYCLE_LOGICAL_ORDER_UNAVAILABLE' });
+    }
+  });
+
+  it('refuses a logical restore without real maintenance before entering any transaction', async function () {
+    const connection = { transaction: () => assert.fail('no maintenance: no SQL body may start') };
+    await assert.rejects(lifecycle.restoreLogical(connection, artifact(), { tenant: A }), { code: 'LIFECYCLE_MAINTENANCE_REQUIRED' });
+  });
+
+  it('requires actual held maintenance for clock-bearing logical reconciliation', async function () {
+    const snapshot = artifact([food, { table: 'tenant_write_clock', columns: [{ name: 'tenant_id', type: 'uuid' }, { name: 'last_stamp', type: 'bigint' }],
+      rows: [{ tenant_id: A, last_stamp: '1000' }] }]);
+    const connection = { transaction: fn => fn(), query: () => assert.fail('forged claim must refuse before SQL') };
+    const scope = require('../lib/storage/tenant-scope'), previous = scope.getTenancyMode(); scope.setTenancyMode('multi');
+    try { await assert.rejects(lifecycle.restoreLogical(connection, snapshot, { tenant: A, maintenanceClaim: Object.freeze({})
+    }), { code: 'LIFECYCLE_RESTORE_CLAIM_INVALID' }); } finally { scope.setTenancyMode(previous); }
+  });
+
+  it('keeps PostgreSQL timestamp precision in COPY restore parameters', function () {
+    const { fields } = require('../lib/tenant-lifecycle/copy-table');
+    assert.deepEqual(fields('"2026-11-07 00:00:00.123456+00","",,"a,b"\n'), [
+      ['2026-11-07 00:00:00.123456+00', '', null, 'a,b']
+    ]);
+  });
+});

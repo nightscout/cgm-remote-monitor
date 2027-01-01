@@ -108,6 +108,13 @@ GET /api/v1/treatments?find[eventType]=Correction+Bolus
 
 **MUST support:** `count`, `find[field]`, `find[field][$gte]`, `find[field][$lte]`
 
+Multitenant v1 accepts scalar equality on nested document fields, for example
+`find[boluscalc.foods._id]=sample` in a time-bounded treatments query. Dots
+separate plain field names. Arrays of objects are traversed and equality
+preserves the operand type. Nested indexes into arrays, paths through scalar
+clinical columns, and nested operators other than equality return HTTP 400.
+The error response includes a message describing the accepted filter.
+
 ### 3.2 Input Shape Requirements
 
 #### COMPAT-003: Single Object Support

@@ -19,6 +19,12 @@ describe('COB', function ( ) {
 
   var profile = require('../lib/profilefunctions')([profileData], ctx);
 
+  it('preserves the first carb decay interval when its start precedes all insulin', function firstCarbInterval () {
+    const time = Date.parse('2026-01-01T00:00:00Z');
+    const records = [{mills: time - 60000, insulin: 1}, {mills: time, carbs: 20}];
+    cob.fromTreatments(records, [], profile, time + 41 * 60000).cob.should.equal(10);
+  });
+
   it('should calculate IOB, multiple treatments', function() {
 
     var treatments = [
@@ -130,6 +136,16 @@ describe('COB', function ( ) {
     cob.setProperties(sbx);
     cob.updateVisualisation(sbx);
 
+  });
+
+  it('ignores a future COB block in a current status when selecting a reading', function () {
+    const now = Date.now();
+    const status = { mills: now, loop: { cob: { cob: 0, timestamp: now + 5 * 60000 } } };
+    const earlier = { mills: now - 60000, loop: { cob: { cob: 5 } } };
+    const read = () => cob.cobTotal([], [earlier, status], profile, now);
+    read().cob.should.equal(0);
+    status.loop.cob.timestamp++;
+    read().cob.should.equal(5);
   });
 
   it('should handle virtAsst requests', function (done) {

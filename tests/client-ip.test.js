@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const request = require('supertest');
@@ -249,7 +251,7 @@ describe('explicit trusted proxies', function () {
     const init = require('../lib/authorization');
     for (const trusted of [false, true]) {
       const env = { trustProxy: trusted ? '10.1.0.2' : 'false', settings: {} };
-      const ctx = { store: {collection() { return {}; }}, language: {translate: text => text} };
+      const ctx = withPorts({ store: {collection() { return {}; }}, language: {translate: text => text} });
       const authorization = init(env, ctx);
       let observed;
       authorization.resolve = data => { observed = data; };
@@ -376,9 +378,9 @@ describe('proxy compatibility default', function () {
     const req = raw('10.1.0.2', {'x-forwarded-for': '198.51.100.4'});
     req.header = () => undefined;
     req.query = {};
-    const authorization = require('../lib/authorization')({settings: {}}, {
+    const authorization = require('../lib/authorization')({settings: {}}, withPorts({
       store: {collection() {return {};}}, language: {translate: text => text}
-    });
+    }));
     let observed;
     authorization.resolve = data => {observed = data;};
     authorization.resolveWithRequest(req, () => {});
@@ -460,9 +462,9 @@ describe('dev behaviour with TRUST_PROXY unset', function () {
     const req = raw('10.1.0.2', {'x-forwarded-for': '198.51.100.4, 2001:db8::2'});
     req.header = () => undefined;
     req.query = {};
-    const authorization = require('../lib/authorization')({settings: {}}, {
+    const authorization = require('../lib/authorization')({settings: {}}, withPorts({
       store: {collection() { return {}; }}, language: {translate: text => text}
-    });
+    }));
     let observed;
     authorization.resolve = data => { observed = data; };
     authorization.resolveWithRequest(req, () => {});
@@ -575,9 +577,9 @@ describe('TRUST_PROXY hop counts and true', function () {
       const req = raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4, 203.0.113.50' });
       req.header = () => undefined;
       req.query = {};
-      const authorization = require('../lib/authorization')({ trustProxy: setting, settings: {} }, {
+      const authorization = require('../lib/authorization')({ trustProxy: setting, settings: {} }, withPorts({
         store: { collection () { return {}; } }, language: { translate: text => text }
-      });
+      }));
       let observed;
       authorization.resolve = data => { observed = data; };
       authorization.resolveWithRequest(req, () => {});
@@ -611,5 +613,271 @@ describe('TRUST_PROXY hop counts and true', function () {
       assert.equal(unset(raw(peer, headers)), whenUnset, JSON.stringify(headers));
     }
     freshProcessOrder();
+  });
+});
+
+describe('TRUST_PROXY=private', function () {
+  const resolve = resolverFor('private');
+
+  it('is accepted alone, in any case, and listed with addresses; not with a hop count or other aliases', function () {
+    for (const value of ['private', ' Private ', 'PRIVATE', 'private,203.0.113.7', '203.0.113.0/24, private']) {
+      const trust = policyFor(value);
+      assert.equal(trust.trustsPrivate, true, value);
+      assert.equal(trust.legacyForwardedHeaders, undefined, value);
+    }
+    assert.equal(resolverFor('private,203.0.113.7')(raw('203.0.113.7', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4');
+    for (const value of ['2,private', 'private,2', 'private,loopback', 'private,linklocal', 'internal', 'private,']) {
+      assert.throws(() => policyFor(value), /^Error: TRUST_PROXY must be false, true, a whole number of proxy hops/, value);
+    }
+  });
+
+  it('does not believe a chain from a peer outside private networks', function () {
+    for (const peer of ['203.0.113.10', '198.51.100.20', '2001:db8::10', '::ffff:203.0.113.10']) {
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': '192.0.2.1' })), peer, peer);
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': '192.0.2.1, 10.0.0.2' })), peer, peer);
+    }
+  });
+
+  it('walks a chain of private hops to the first address outside them, at any hop count', function () {
+    // The caller forged 192.0.2.99; the edge appended the caller's real
+    // 198.51.100.4; two more private hops appended theirs.
+    const chain = '192.0.2.99, 198.51.100.4, 172.16.5.5, 192.168.1.2';
+    for (const peer of ['10.0.0.1', '127.0.0.1', '::1', '::ffff:10.0.0.1', 'fd00::1']) {
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': chain })), '198.51.100.4', peer);
+    }
+    assert.equal(resolve(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4');
+    assert.equal(resolve(raw('fd12::3', { 'x-forwarded-for': '2001:db8:2::4, fd12::9' })), '2001:db8:2::4');
+    assert.equal(resolve(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4:51234, [fd12::9]:443' })), '198.51.100.4');
+  });
+
+  // Maintainer, 2026-12-18: link-local and carrier-grade NAT are private
+  // (Azure App Service's front end, Railway, Tailscale); the internet does not
+  // route to them. The next public address is not trusted.
+  it('trusts link-local and carrier-grade NAT peers, and nothing just outside them', function () {
+    for (const peer of ['169.254.1.1', 'fe80::1', '100.64.0.1', '100.127.255.254']) {
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4', peer);
+    }
+    for (const peer of ['100.128.0.1', '100.63.255.255', '169.255.0.1', '172.32.0.1']) {
+      assert.equal(resolve(raw(peer, { 'x-forwarded-for': '198.51.100.4' })), peer, peer);
+    }
+  });
+
+  // A stated weakness: every host on a private network is trusted, so a LAN
+  // caller (or a co-tenant) connecting directly chooses its own address.
+  it('believes a chain from any private peer, including a direct LAN caller', function () {
+    assert.equal(resolve(raw('192.168.1.20', { 'x-forwarded-for': '198.51.100.66' })), '198.51.100.66');
+  });
+
+  it('agrees with Express req.ip, req.secure and hostname', async function () {
+    const res = await request(appFor('private')).get('/')
+      .set('Host', 'direct.example').set('X-Forwarded-For', '192.0.2.99, 198.51.100.4, 10.0.0.2')
+      .set('X-Forwarded-Host', 'edge.example').set('X-Forwarded-Proto', 'https').expect(200);
+    assert.equal(res.body.ip, '198.51.100.4');
+    assert.equal(res.body.expressIP, '198.51.100.4');
+    assert.equal(res.body.secure, true);
+    assert.equal(res.body.hostname, 'edge.example');
+  });
+
+  it('reaches HTTP authorization and API v3 authentication', async function () {
+    const env = { trustProxy: 'private', settings: {} };
+    const req = raw('10.0.0.1', { 'x-forwarded-for': '192.0.2.99, 198.51.100.4' });
+    req.header = () => undefined;
+    req.query = {};
+    const authorization = require('../lib/authorization')(env, withPorts({
+      store: { collection () { return {}; } }, language: { translate: text => text }
+    }));
+    let observed;
+    authorization.resolve = data => { observed = data; };
+    authorization.resolveWithRequest(req, () => {});
+    assert.equal(observed.ip, '198.51.100.4');
+    const app = express();
+    app.set('API3_SECURITY_ENABLE', true);
+    req.header = name => name === 'Authorization' ? 'Bearer owned-test-token' : undefined;
+    const ctx = { authorization: { resolve (data, callback) { observed = data; callback(null, { shiros: [] }); } } };
+    await require('../lib/api3/security').authenticate({ app, ctx, env, req, res: {} });
+    assert.equal(observed.ip, '198.51.100.4');
+  });
+});
+
+describe('TRUST_PROXY_CLIENT_HEADER', function () {
+  const HEADER = 'X-Client-Address';
+  const resolverWith = (trustProxy, trustProxyClientHeader = HEADER) => clientIPFor({ trustProxy, trustProxyClientHeader });
+
+  it('is the client address when a trusted peer sends exactly one valid address', function () {
+    for (const setting of ['private', '1', 'true', '10.0.0.1']) {
+      const resolve = resolverWith(setting);
+      assert.equal(resolve(raw('10.0.0.1', { 'x-client-address': '198.51.100.4', 'x-forwarded-for': '192.0.2.1, 10.0.0.9' })), '198.51.100.4', setting);
+      assert.equal(resolve(raw('10.0.0.1', { 'x-client-address': ' 2001:db8::4 ' })), '2001:db8::4', setting);
+      assert.equal(resolve(raw('10.0.0.1', { 'x-client-address': '198.51.100.4:51234' })), '198.51.100.4', setting);
+    }
+  });
+
+  it('is ignored from a peer TRUST_PROXY does not trust', function () {
+    const resolve = resolverWith('private');
+    assert.equal(resolve(raw('203.0.113.10', { 'x-client-address': '198.51.100.4' })), '203.0.113.10');
+    assert.equal(resolve(raw('203.0.113.10', { 'x-client-address': '198.51.100.4', 'x-forwarded-for': '192.0.2.1' })), '203.0.113.10');
+    assert.equal(resolverWith('10.0.0.1')(raw('10.0.0.2', { 'x-client-address': '198.51.100.4' })), '10.0.0.2');
+  });
+
+  it('falls back to the normal resolution for a missing, listed, repeated or invalid value', function () {
+    const resolve = resolverWith('private');
+    const xff = { 'x-forwarded-for': '192.0.2.99, 198.51.100.4, 10.0.0.2' };
+    for (const value of [undefined, '', '198.51.100.7, 198.51.100.8', 'unknown', '198.51.100.7:abc', '"198.51.100.7"', '10.0.0.0/8']) {
+      const headers = value === undefined ? xff : Object.assign({ 'x-client-address': value }, xff);
+      assert.equal(resolve(raw('10.0.0.1', headers)), '198.51.100.4', String(value));
+      const bare = value === undefined ? {} : { 'x-client-address': value };
+      assert.equal(resolve(raw('10.0.0.1', bare)), '10.0.0.1', String(value));
+    }
+  });
+
+  it('treats a header sent twice on the wire as a list', async function () {
+    const resolve = resolverWith('private');
+    const server = http.createServer((req, res) => res.end(String(resolve(req))));
+    await new Promise(done => server.listen(0, '127.0.0.1', done));
+    try {
+      const body = await new Promise((done, fail) => {
+        const req = http.request({ host: '127.0.0.1', port: server.address().port, path: '/' }, res => {
+          let data = ''; res.on('data', chunk => { data += chunk; }); res.on('end', () => done(data));
+        });
+        req.on('error', fail);
+        req.setHeader('X-Client-Address', ['198.51.100.7', '198.51.100.8']);
+        req.end();
+      });
+      assert.equal(body, '127.0.0.1');
+    } finally { server.close(); }
+  });
+
+  // Maintainer, 2026-12-18: the header with TRUST_PROXY unset implies
+  // private; a setting that cannot work warns once and is ignored.
+  it('with TRUST_PROXY unset, implies private: read from a private peer, never from a public one', function () {
+    for (const setting of [undefined, '', '  ']) {
+      const resolve = resolverWith(setting);
+      assert.equal(resolve(raw('10.0.0.1', { 'x-client-address': '198.51.100.4' })), '198.51.100.4', String(setting));
+      // A public caller's header and chain are both ignored, as under private.
+      assert.equal(resolve(raw('203.0.113.9', { 'x-client-address': '198.51.100.4', 'x-forwarded-for': '198.51.100.5' })), '203.0.113.9', String(setting));
+      assert.equal(trustFor({ trustProxy: setting, trustProxyClientHeader: HEADER }).trustsPrivate, true, String(setting));
+    }
+  });
+
+  it('warns once and is ignored with TRUST_PROXY=false or a name that is not one header', function () {
+    // A fresh copy of the module, so "once per process" starts from nothing.
+    const path = require.resolve('../lib/server/client-ip');
+    const shared = require.cache[path];
+    delete require.cache[path];
+    const fresh = require('../lib/server/client-ip');
+    require.cache[path] = shared;
+    const freshWith = (trustProxy, trustProxyClientHeader = HEADER) => fresh.clientIPFor({ trustProxy, trustProxyClientHeader });
+    const lines = [];
+    const warn = console.warn;
+    console.warn = line => lines.push(line);
+    try {
+      for (let i = 0; i < 2; i++) {
+        assert.equal(freshWith('false')(raw('10.0.0.1', { 'x-client-address': '198.51.100.4' })), '10.0.0.1');
+        for (const name of ['X-A, X-B', 'X A', 'X-A:']) {
+          assert.equal(freshWith('private', name)(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4', name);
+        }
+      }
+    } finally { console.warn = warn; }
+    assert.equal(lines.filter(line => line.includes('TRUST_PROXY=false trusts no proxy')).length, 1, lines.join('\n'));
+    assert.equal(lines.filter(line => line.includes('must be the name of one HTTP header')).length, 1, lines.join('\n'));
+    assert.equal(lines.length, 2, lines.join('\n'));
+    // Empty is unset: nothing changes.
+    assert.equal(resolverWith(undefined, '')(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4');
+  });
+
+  it('reaches HTTP authorization, API v3 authentication and Socket.IO handshakes', async function () {
+    const env = { trustProxy: 'private', trustProxyClientHeader: HEADER, settings: {} };
+    const req = raw('10.0.0.1', { 'x-client-address': '198.51.100.4', 'x-forwarded-for': '192.0.2.1' });
+    req.header = () => undefined;
+    req.query = {};
+    const authorization = require('../lib/authorization')(env, withPorts({
+      store: { collection () { return {}; } }, language: { translate: text => text }
+    }));
+    let observed;
+    authorization.resolve = data => { observed = data; };
+    authorization.resolveWithRequest(req, () => {});
+    assert.equal(observed.ip, '198.51.100.4');
+    const app = express();
+    app.set('API3_SECURITY_ENABLE', true);
+    req.header = name => name === 'Authorization' ? 'Bearer owned-test-token' : undefined;
+    const ctx = { authorization: { resolve (data, callback) { observed = data; callback(null, { shiros: [] }); } } };
+    await require('../lib/api3/security').authenticate({ app, ctx, env, req, res: {} });
+    assert.equal(observed.ip, '198.51.100.4');
+
+    const server = http.createServer();
+    const io = new Server(server);
+    const resolve = clientIPFor(env);
+    io.on('connection', socket => socket.emit('client-address', resolve(socket.request)));
+    await new Promise(done => server.listen(0, '127.0.0.1', done));
+    try {
+      for (const transport of ['polling', 'websocket']) {
+        const client = connect('http://127.0.0.1:' + server.address().port, {
+          transports: [transport], reconnection: false, forceNew: true,
+          extraHeaders: { 'X-Client-Address': '198.51.100.4', 'X-Forwarded-For': '192.0.2.1' }
+        });
+        try {
+          const address = await new Promise((done, fail) => {
+            client.once('client-address', done);
+            client.once('connect_error', fail);
+          });
+          assert.equal(address, '198.51.100.4', transport);
+        } finally { client.disconnect(); }
+      }
+    } finally { await new Promise(done => io.close(done)); }
+  });
+
+  it('is named in the boot line', function () {
+    const lines = [];
+    const info = console.info;
+    console.info = line => lines.push(line);
+    try {
+      require('../lib/authorization/delaylist')({ trustProxy: 'private', trustProxyClientHeader: HEADER, settings: {} });
+      require('../lib/authorization/delaylist')({ trustProxy: '1', trustProxyClientHeader: HEADER, settings: {} });
+    } finally { console.info = info; }
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].includes('TRUST_PROXY=private: proxies on loopback and private networks are trusted'), lines[0]);
+    for (const line of lines) assert.ok(line.includes('a single address in the ' + HEADER + ' header is used first'), line);
+  });
+});
+
+describe('TRUST_PROXY unset: what private would resolve', function () {
+  function capture (fn) {
+    const lines = [];
+    const info = console.info;
+    console.info = line => lines.push(String(line));
+    try { fn(); } finally { console.info = info; }
+    return lines;
+  }
+
+  it('leaves the unset answer unchanged and says once per kind, without addresses, when private would differ', function () {
+    const resolve = resolverFor();
+    const lines = capture(() => {
+      for (let i = 0; i < 3; i++) {
+        freshProcessOrder();
+        // No headers: the same answer, no line.
+        assert.equal(resolve(raw('203.0.113.10')), '203.0.113.10');
+        assert.equal(resolve(raw('10.0.0.1', { 'x-forwarded-for': '198.51.100.4' })), '198.51.100.4');
+        // A public peer's chain: unset believes it, private would not.
+        assert.equal(resolve(raw('203.0.113.10', { 'x-forwarded-for': '192.0.2.1' })), '192.0.2.1');
+      }
+      for (let i = 0; i < 3; i++) {
+        freshProcessOrder();
+        // A private peer with the caller's entry left of the edge's.
+        assert.equal(resolve(raw('10.0.0.1', { 'x-forwarded-for': '192.0.2.99, 198.51.100.4' })), '192.0.2.99');
+      }
+    });
+    freshProcessOrder();
+    assert.equal(lines.length, 2, lines.join('\n'));
+    assert.ok(lines[0].includes('TRUST_PROXY=private') && lines[0].includes('outside loopback and private networks'), lines[0]);
+    assert.ok(lines[1].includes('TRUST_PROXY=private') && lines[1].includes('loopback or private network'), lines[1]);
+    for (const line of lines) assert.ok(!/\d+\.\d+\.\d+\.\d+|[0-9a-f]*::/i.test(line.replace('RFC 1918', '')), line);
+  });
+
+  it('says nothing when TRUST_PROXY is set', function () {
+    for (const setting of ['private', 'false', '1', 'true', '10.0.0.1']) {
+      const resolve = resolverFor(setting);
+      const lines = capture(() => resolve(raw('203.0.113.10', { 'x-forwarded-for': '192.0.2.1' })));
+      assert.deepEqual(lines, [], setting);
+    }
   });
 });

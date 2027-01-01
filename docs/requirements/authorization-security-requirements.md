@@ -26,7 +26,7 @@ This document formally specifies the authentication and authorization requiremen
 | **API_SECRET Hash** | The SHA-1 or SHA-512 digest of the API_SECRET, transmitted instead of the raw secret |
 | **Access Token** | A subject-specific token derived from the subject name and a digest of the subject ID |
 | **JWT** | JSON Web Token signed with a dedicated JWT signing key for time-limited authentication |
-| **JWT Signing Key** | A separate key (loaded from `randomString` file or set via `setJWTKey`) used to sign/verify JWTs |
+| **JWT Signing Key** | A separate key (loaded from `JWT_SIGNING_KEY_FILE` or the installation’s `randomString` file) used to sign/verify JWTs |
 | **Subject** | An entity (user, device, application) that can authenticate |
 | **Role** | A named collection of permissions that can be assigned to subjects |
 | **Permission** | An Apache Shiro-style string defining allowed actions (e.g., `api:entries:read`) |
@@ -160,9 +160,11 @@ The system MUST generate JWTs when a valid access token is provided to the autho
 
 JWTs MUST be signed using HMAC-SHA256 with a dedicated JWT signing key.
 
-**Implementation Detail:** The signing key is stored in `secrets[jwtKey]` and is loaded from a `randomString` file in the cache directory, or can be set via `env.enclave.setJWTKey()`. This is separate from the API_SECRET.
+The single-site server reads the dedicated signing key from `JWT_SIGNING_KEY_FILE` at startup when configured. An empty path, unreadable file or trimmed key shorter than 32 bytes MUST prevent startup. Only an unset option uses the installation’s cached `randomString` file. The key stays in the enclave. Use a separately generated random key for each site, independent of `API_SECRET`. Store it in a secret mount shared by that site’s replicas.
 
-**Reference:** `lib/server/enclave.js:signJWT()`, `lib/server/enclave.js:readKey()`
+To preserve sessions across upgrades and rollbacks, both versions must support the option and load the same key. Restart to apply rotation. Switching keys invalidates outstanding sessions. Subject removal, role changes and expiry still take effect.
+
+**Reference** [Signing key loader](../../lib/server/enclave.js) and [single-site configuration](../../lib/server/env.js)
 
 #### REQ-AUTH-022: JWT Expiration
 
@@ -182,6 +184,10 @@ When a JWT is provided, the system MUST:
 4. Resolve permissions via access token
 
 **Reference:** `lib/server/enclave.js:verifyJWT()`
+
+The dashboard renews a signed session near expiry. A refusal clears local grants and stops retries with that session. If the page signed in with an opaque link, it can exchange the link once for a fresh session. Otherwise, or if that exchange fails, it prompts for sign-in. Transient renewal failures back off from 30 seconds to five minutes. Human sessions retain their own renewal flow.
+
+Operators can count fixed `auth_event` values in logs. `sign_in_failed`, `session_denied`, `renewal_denied`, `socket_denied` and `recovery_denied` distinguish rejected credentials by context. `renewal_expired` records normal expiry without a failure penalty. `socket_reconnect` counts reconnect attempts reported by the dashboard. `recovery_succeeded` records a successful subject exchange marked by the browser with `X-NS-Session-Recovery: 1`. Client hints are diagnostic only. They cannot authorize requests or change throttling. Count events as requests, never as unique users.
 
 #### REQ-AUTH-024: JWT Transmission
 

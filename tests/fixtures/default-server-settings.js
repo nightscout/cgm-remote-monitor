@@ -12,7 +12,7 @@ module.exports = {
     , nightMode: false
     , showRawbg: 'noise'
     , customTitle: 'Test Title'
-    , theme: 'colors'
+    , theme: '2014'
     , alarmUrgentHigh: true
     , alarmHigh: true
     , alarmLow: true

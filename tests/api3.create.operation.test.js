@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 require('should');
 
 const security = require('../lib/api3/security');
@@ -28,7 +30,24 @@ describe('API3 CREATE operation authorization and selector ordering', function (
     console.warn = originalConsoleWarn;
   });
 
-  it('rejects an invalid identifier before querying storage', async function () {
+  it('refuses a nonscalar identifier before querying storage even in lenient mode', async function () {
+    const observed = { findCalls: 0 };
+    const doc = validDocument();
+    doc.identifier = { $ne: null };
+    security.authenticate = async function () {
+      return authWith('api:settings:create');
+    };
+    const handler = createOperation({}, {}, {}, createCollection(observed, []));
+    const res = createResponse();
+
+    await handler(createRequest(doc), res);
+
+    res.statusCode.should.equal(400);
+    res.body.message.should.equal('Bad or missing identifier field');
+    observed.findCalls.should.equal(0);
+  });
+
+  it('rejects an invalid identifier before querying storage (strict)', async function () {
     const observed = { findCalls: 0 };
     const doc = validDocument();
     doc.identifier = { $ne: null };
@@ -36,7 +55,7 @@ describe('API3 CREATE operation authorization and selector ordering', function (
       return authWith('api:settings:create');
     };
 
-    const handler = createOperation({}, {}, {}, createCollection(observed, []));
+    const handler = createOperation({}, { write: { identifier: 'strict' } }, {}, createCollection(observed, []));
     const res = createResponse();
 
     await handler(createRequest(doc), res);
@@ -119,6 +138,10 @@ function validDocument () {
 }
 
 function createCollection (observed, foundDocs) {
+  return withPorts.collection(collectionStub(observed, foundDocs));
+}
+
+function collectionStub (observed, foundDocs) {
   return {
     colName: 'settings',
     dedupFallbackFields: [],

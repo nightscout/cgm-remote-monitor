@@ -34,7 +34,7 @@
   color: white;
 }
 
-input[type=number]:invalid {
+input[type=number]:invalid, input[inputmode=decimal]:invalid {
   background-color: #FFCCCC;
 }
 

@@ -41,9 +41,12 @@ describe('API3 alarm subscription logging', function () {
     const socket = new EventEmitter();
     socket.join = () => {};
     socket.request = { socket: { remoteAddress: '127.0.0.1' }, headers: {} };
-    return { socket, calls, alarm: new AlarmSocket(null, {
+    const alarm = new AlarmSocket(null, {
       settings: { authenticationPromptOnLoad: true }
-    }, ctx) };
+    }, ctx);
+    // init() hands the namespace the socket recheck; subscribe is called directly here.
+    alarm.authority = { track () { return true; }, untrack () {} };
+    return { socket, calls, alarm };
   }
 
   for (const mode of ['accessToken', 'jwtToken', 'missingCredentials']) {

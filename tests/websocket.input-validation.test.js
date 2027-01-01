@@ -1,5 +1,7 @@
 'use strict';
 
+const withPorts = require('./fixtures/storage-ports');
+
 var EventEmitter = require('events');
 var http = require('http');
 var ioClient = require('socket.io-client');
@@ -33,6 +35,10 @@ function matchesValue (actual, condition) {
 
 function matchesQuery (document, query) {
   return Object.keys(query).every(function (field) {
+    // A write the step scoped to the _ids it resolved (WC-STEP-PATCH release 2).
+    if (field === '$and') {
+      return query.$and.every(function (part) { return matchesQuery(document, part); });
+    }
     return matchesValue(document[field], query[field]);
   });
 }
@@ -57,6 +63,24 @@ function fakeCollection () {
       queries.push(query);
       var index = findIndex(query);
       return Promise.resolve(index === -1 ? null : Object.assign({}, documents[index]));
+    },
+    // The socket reads through the storage interface, which reads a cursor:
+    // find(query).limit(1).toArray() is findOne(query).
+    find: function (query) {
+      queries.push(query);
+      var limit = Infinity;
+      var cursor = {
+        sort: function () { return cursor; },
+        skip: function () { return cursor; },
+        project: function () { return cursor; },
+        limit: function (n) { limit = n; return cursor; },
+        toArray: function () {
+          return Promise.resolve(documents.filter(function (document) {
+            return matchesQuery(document, query);
+          }).slice(0, limit).map(function (document) { return Object.assign({}, document); }));
+        }
+      };
+      return cursor;
     },
     insertOne: function (document) {
       var id = Object.prototype.hasOwnProperty.call(document, '_id') ? document._id : 'generated-' + nextId++;
@@ -132,13 +156,16 @@ describe('WebSocket database input validation', function () {
       version: '0.0.0'
     };
 
-    ctx = {
+    ctx = withPorts({
       authorization: {
         checkMultiple: function (permission, shiros) {
           return permission !== 'api:*:read' || shiros.indexOf('write-no-read') === -1;
         },
         resolve: function (credentials, callback) {
           callback(null, {shiros: credentials.token === 'write-no-read' ? ['write-no-read'] : []});
+        },
+        recheck: function (credentials) {
+          return {shiros: credentials.token === 'write-no-read' ? ['write-no-read'] : [], expiresAt: null};
         }
       },
       bus: new EventEmitter(),
@@ -154,7 +181,7 @@ describe('WebSocket database input validation', function () {
           return collections[name];
         }
       }
-    };
+    });
 
     resetStorage();
     server = http.createServer();
