@@ -10,6 +10,7 @@ html.modern-ui {
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
+/* The dashboard takes the height the toolbar leaves, whatever that is. */
 .modern-ui #container {
   position: relative;
   /* Contain legacy/plugin layers below the body-level drawers and dialogs. */
@@ -17,6 +18,10 @@ html.modern-ui {
   isolation: isolate;
   top: auto;
   padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  min-height: 100svh;
 }
 .modern-ui #container #toolbar {
   display: flex;
@@ -102,8 +107,7 @@ html.modern-ui {
   grid-template-rows: auto auto auto minmax(320px, 1fr);
   gap: 6px 20px;
   box-sizing: border-box;
-  min-height: calc(100vh - 48px);
-  min-height: calc(100svh - 48px);
+  flex: 1 0 auto;
   padding: 8px max(14px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
   font-family: inherit;
   white-space: normal;
@@ -359,9 +363,9 @@ html.palette-high-contrast.modern-ui .modern-dashboard .pill.warn:not(.direction
     grid-auto-rows: auto;
     align-content: start;
     gap: 6px;
-    min-height: 0;
     padding: 8px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   }
+  .modern-ui #container { display: block; min-height: 0; }
   .modern-ui #container #toolbar { padding-left: 12px; padding-right: 12px; }
   .modern-ui #toolbar .customTitle { min-width: 110px; font-size: 16px; padding-left: 30px; background-size: 23px auto; }
   .modern-ui #buttonbar { max-width: 100%; }

@@ -231,6 +231,12 @@ on, and both may change in a later release. See
   there. The Careportal confirmation shows the rounded number. Insulin, carbs,
   glucose, targets, basal rates and percent keep their decimals. Stored values you
   do not edit, and values other apps send, are not changed.
+- **Loop remote commands:** Each command is sent to the phone once. After a
+  passing error at Apple it could be sent up to three times more. A failed command
+  now says whether Apple refused it, it was not sent, or it may still have reached
+  Loop. In the last case, check Loop before you send it again.
+- **Hourly Stats:** The average of each hour keeps its decimal on mmol/L sites.
+  Before, 3.9 was shown as 3.
 - **Mistyped `WRITE_*` settings:** The server log now names the setting and the
   values it takes when the server starts. The site answers every page and upload
   with an error until the setting is corrected. An unknown `WRITE_VALIDATION`
