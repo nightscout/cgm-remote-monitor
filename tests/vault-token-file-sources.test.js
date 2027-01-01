@@ -168,3 +168,44 @@ describe('Vault credential source for human access signing and owner credential 
     });
   });
 });
+
+
+describe('Vault token-file resource bounds', function () {
+  const { tokenFileReader } = require('../lib/secrets/vault-token-source');
+  let dir, file;
+
+  function writeFixture (target, value) {
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- isolated synthetic fixture in a temporary directory
+    fs.writeFileSync(target, value);
+  }
+
+  beforeEach(function () {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ns-token-bounds-'));
+    file = path.join(dir, 'token');
+  });
+  afterEach(function () { fs.rmSync(dir, { recursive: true, force: true }); });
+
+  it('rejects an oversized file even when trim would leave a short token', async function () {
+    writeFixture(file, 'synthetic-token' + ' '.repeat(24 * 1024));
+    await assert.rejects(tokenFileReader(file)(), { code: 'SECRETS_PROVIDER_UNAVAILABLE' });
+  });
+  it('rejects a nonregular file and does not expose the path', async function () {
+    await assert.rejects(tokenFileReader(dir)(), { code: 'SECRETS_PROVIDER_UNAVAILABLE',
+      message: 'Secrets provider credential unavailable' });
+  });
+  it('accepts a normal rotated token and retains the character limit', async function () {
+    writeFixture(file, 'a'.repeat(4096) + '\n');
+    const getToken = tokenFileReader(file);
+    assert.equal((await getToken()).length, 4096);
+    writeFixture(file + '.new', 'rotated-synthetic-token\n');
+    // eslint-disable-next-line security/detect-non-literal-fs-filename -- atomic rotation within the test fixture
+    fs.renameSync(file + '.new', file);
+    assert.equal(await getToken(), 'rotated-synthetic-token');
+    writeFixture(file, 'a'.repeat(4097));
+    await assert.rejects(getToken(), { code: 'SECRETS_PROVIDER_UNAVAILABLE' });
+  });
+  it('fails closed on an already-aborted read', async function () {
+    writeFixture(file, 'synthetic-token');
+    await assert.rejects(tokenFileReader(file)({ signal: AbortSignal.abort() }), { code: 'SECRETS_PROVIDER_UNAVAILABLE' });
+  });
+});
