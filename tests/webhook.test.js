@@ -305,3 +305,129 @@ describe('webhook – configuration', function () {
     require('fs').readFileSync(require.resolve('../lib/plugins/webhook'), 'utf8').should.not.match(/process\.env/);
   });
 });
+
+describe('webhook – overlapping readings regression', function () {
+  const assert = require('node:assert/strict');
+
+  it('serializes different timestamps and never resends the newer successful reading', function () {
+    const plugin = makePlugin();
+    const sent = [];
+    plugin.sendWebhook = (payload, success, failure) => sent.push({ payload, success, failure });
+    plugin.checkNotifications(makeSbx(120, 1000));
+    plugin.checkNotifications(makeSbx(130, 2000));
+    plugin.checkNotifications(makeSbx(140, 3000));
+    // Prior code started a second request, allowing the responses to race.
+    assert.deepEqual(sent.map(x => x.payload.mills), [2000]);
+    sent[0].success();
+    plugin.checkNotifications(makeSbx(140, 3000));
+    assert.deepEqual(sent.map(x => x.payload.mills), [2000, 3000]);
+    sent[1].success();
+    plugin.checkNotifications(makeSbx(140, 3000));
+    assert.equal(sent.length, 2);
+  });
+
+  it('ignores a stale completion from a failed attempt while a retry is pending', function () {
+    const plugin = makePlugin();
+    const sent = [];
+    plugin.sendWebhook = (payload, success, failure) => sent.push({ payload, success, failure });
+    plugin.checkNotifications(makeSbx(120, 1000));
+    plugin.checkNotifications(makeSbx(130, 2000));
+    sent[0].failure();
+    plugin.checkNotifications(makeSbx(130, 2000));
+    sent[0].failure(); // duplicate error callback from the previous request
+    plugin.checkNotifications(makeSbx(130, 2000));
+    assert.equal(sent.length, 2);
+    sent[1].success();
+    plugin.checkNotifications(makeSbx(130, 2000));
+    assert.equal(sent.length, 2);
+  });
+
+  it('releases the pending request if the transport throws synchronously', function () {
+    const plugin = makePlugin();
+    let count = 0;
+    plugin.sendWebhook = (payload, success) => {
+      if (++count === 1) throw new Error('test transport error');
+      success();
+    };
+    plugin.checkNotifications(makeSbx(120, 1000));
+    assert.doesNotThrow(() => plugin.checkNotifications(makeSbx(130, 2000)));
+    plugin.checkNotifications(makeSbx(130, 2000));
+    assert.equal(count, 2);
+  });
+
+  it('enforces a wall-clock deadline, even when socket destruction emits no error', function () {
+    const http = require('node:http');
+    const { EventEmitter } = require('node:events');
+    const oldRequest = http.request;
+    const oldSetTimeout = global.setTimeout;
+    const oldClearTimeout = global.clearTimeout;
+    const previous = process.env.WEBHOOK_PROTOCOL;
+    process.env.WEBHOOK_PROTOCOL = 'http';
+    const plugin = makePlugin();
+    if (previous === undefined) delete process.env.WEBHOOK_PROTOCOL;
+    else process.env.WEBHOOK_PROTOCOL = previous;
+    let deadline, destroyed = 0, failed = 0, cleared = 0;
+    const timer = {};
+    const req = new EventEmitter();
+    req.write = () => {};
+    req.end = () => {};
+    req.destroy = () => destroyed++;
+    http.request = () => req;
+    global.setTimeout = (callback, delay) => {
+      assert.equal(delay, 5000);
+      deadline = callback;
+      return timer;
+    };
+    global.clearTimeout = handle => {
+      assert.equal(handle, timer);
+      cleared++;
+    };
+    try {
+      plugin.sendWebhook({}, () => assert.fail('unexpected success'), () => failed++);
+      assert.equal(typeof deadline, 'function');
+      deadline();
+      req.emit('timeout');
+      assert.equal(failed, 1);
+      assert.equal(destroyed, 1);
+      assert.equal(cleared, 1);
+    } finally {
+      http.request = oldRequest;
+      global.setTimeout = oldSetTimeout;
+      global.clearTimeout = oldClearTimeout;
+    }
+  });
+
+  it('releases the request once when an HTTP response is aborted', function () {
+    const http = require('node:http');
+    const { EventEmitter } = require('node:events');
+    const request = http.request;
+    let response, req;
+    const previous = process.env.WEBHOOK_PROTOCOL;
+    process.env.WEBHOOK_PROTOCOL = 'http';
+    const plugin = makePlugin();
+    if (previous === undefined) delete process.env.WEBHOOK_PROTOCOL;
+    else process.env.WEBHOOK_PROTOCOL = previous;
+    let successes = 0, failures = 0;
+    http.request = (options, callback) => {
+      req = new EventEmitter();
+      req.write = () => {};
+      req.end = () => {
+        response = new EventEmitter();
+        callback(response);
+      };
+      req.destroy = () => {};
+      return req;
+    };
+    try {
+      plugin.sendWebhook({}, () => successes++, () => failures++);
+      response.emit('aborted');
+      req.emit('error', new Error('test connection reset'));
+      response.statusCode = 200;
+      response.emit('end');
+      assert.equal(failures, 1);
+      assert.equal(successes, 0);
+    } finally {
+      http.request = request;
+    }
+  });
+});
